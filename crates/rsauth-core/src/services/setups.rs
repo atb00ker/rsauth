@@ -3,6 +3,7 @@
 //! previous one (`AUTH_OPAQUE_SETUP_PREVIOUS`), which answers only the records made under it.
 
 use crate::config::{AuthConfig, OpaqueSetup};
+#[cfg(feature = "password")]
 use crate::entities::OpaqueRecord;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::OpaqueServer;
@@ -11,6 +12,8 @@ use crate::values::base64;
 /// One server setup with its public key (base64url), which every record made under it carries.
 #[derive(Clone)]
 pub(crate) struct Keyed {
+    /// Only password sign-in answers with the setup; the other services read its key.
+    #[cfg(feature = "password")]
     setup: OpaqueSetup,
     key: String,
 }
@@ -19,10 +22,12 @@ impl Keyed {
     fn load(server: &dyn OpaqueServer, setup: &OpaqueSetup) -> AuthResult<Self> {
         Ok(Self {
             key: base64::encode(&server.public_key(setup.bytes())?),
+            #[cfg(feature = "password")]
             setup: setup.clone(),
         })
     }
 
+    #[cfg(feature = "password")]
     /// The serialized setup, for the OPAQUE port.
     pub(crate) fn bytes(&self) -> &[u8] {
         self.setup.bytes()
@@ -122,6 +127,7 @@ impl Setups {
             .collect()
     }
 
+    #[cfg(feature = "password")]
     /// The setup that made `record`; `None` (logged) for a record of another suite or of a
     /// setup this server no longer has, which sign-in then treats as missing.
     pub(crate) fn find(&self, record: &OpaqueRecord) -> Option<&Keyed> {
@@ -138,6 +144,7 @@ impl Setups {
         found
     }
 
+    #[cfg(feature = "password")]
     /// Whether `record` was made under the previous setup, so its owner should register again.
     pub(crate) fn outdated(&self, record: &OpaqueRecord) -> bool {
         record.suite == self.suite

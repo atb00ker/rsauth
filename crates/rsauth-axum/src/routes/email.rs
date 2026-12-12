@@ -17,7 +17,8 @@ use rsauth_core::{AuthError, Delivery};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, JsonBody};
-use crate::routes::convert::{to_outcome, to_user};
+use crate::routes::convert::to_user;
+use crate::routes::outcome::to_outcome;
 use crate::state::AuthState;
 
 /// Runs a delivery after the answer, detached from the request. Its failures are logged by

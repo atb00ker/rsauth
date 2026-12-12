@@ -9,28 +9,38 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["opaque", "postgres"]
+default = ["email", "password", "postgres"]
 # Opt-in axum adapter: HTTP routes, guard layer, and extractors. Applications on another framework
 # (or none) leave it off and call the services directly.
 axum = ["contracts", "dep:rsauth-axum", "dep:utoipa-axum"]
+# Sign-in methods, one feature each. A build has only the methods it names: the others have no
+# service, routes, storage wiring, verifier, or dependencies in it, and `AUTH_METHODS` cannot
+# enable them (startup fails with `rsauth.config.invalid AUTH_METHODS`). Default: `email` and
+# `password`.
+# Email sign-in: a code and a link mailed to the address.
+email = ["rsauth-core/email", "rsauth-axum?/email"]
+# Password sign-in over OPAQUE (ADR-011), with the OPAQUE server of `opaque`.
+password = ["opaque", "rsauth-core/password", "rsauth-axum?/password"]
+# Usernameless passkey sign-in (ADR-015), with the WebAuthn verifier of `webauthn`.
+passkey = ["webauthn", "rsauth-core/passkey", "rsauth-axum?/passkey"]
 # The request and response DTOs (`rsauth::contracts`), with utoipa schemas.
 contracts = ["dep:rsauth-contracts"]
 # Random session tokens, the keyed hasher, the digest, and the two-factor cipher
 # (`rsauth::ports`), to combine with custom storage.
 crypto = ["dep:rsauth-crypto"]
-# Microsoft sign-in's token verifier (`rsauth::microsoft`), with the HTTPS client that fetches
-# the tenant's signing keys (rustls on aws-lc-rs, hybrid post-quantum key exchange first; building
-# it needs a C compiler). Whether Microsoft sign-in runs is decided at startup
-# (`AUTH_METHODS`); without this feature it cannot be enabled.
-microsoft = ["dep:rsauth-microsoft"]
-# OpenID Connect sign-in's ID token verifier (`rsauth::oidc`), with the HTTPS client that fetches
-# the provider's discovery document and signing keys (rustls on aws-lc-rs, like `microsoft`).
-# Whether it runs is decided at startup (`AUTH_METHODS`); without this feature it cannot be
-# enabled.
-oidc = ["dep:rsauth-oidc"]
+# Microsoft sign-in: its service and routes, and the token verifier (`rsauth::microsoft`) with the
+# HTTPS client that fetches the tenant's signing keys (rustls on aws-lc-rs, hybrid post-quantum key
+# exchange first; building it needs a C compiler). Whether it runs is decided at startup
+# (`AUTH_METHODS`).
+microsoft = ["dep:rsauth-microsoft", "rsauth-core/microsoft", "rsauth-axum?/microsoft"]
+# OpenID Connect sign-in (Authelia or any other provider): its service and routes, and the ID
+# token verifier (`rsauth::oidc`) with the HTTPS client that fetches the provider's discovery
+# document and signing keys (rustls on aws-lc-rs, like `microsoft`). Whether it runs is decided at
+# startup (`AUTH_METHODS`).
+oidc = ["dep:rsauth-oidc", "rsauth-core/oidc", "rsauth-axum?/oidc"]
 # OPAQUE, the only password protocol (ADR-011): the server on opaque-ke (ristretto255, 3DH,
-# SHA-512) and a Rust client of the same suite (`rsauth::opaque`). On by default, since password
-# sign-in is the default method; without it `password` cannot be enabled.
+# SHA-512) and a Rust client of the same suite (`rsauth::opaque`). `password` turns it on; a
+# client alone (in WebAssembly) takes `opaque` without `password`.
 opaque = ["dep:rsauth-opaque"]
 # The embedded `auth` schema migrations and `schema_status` only, for a crate that runs the
 # migrate step: Postgres and sqlx, without HTTP, OpenAPI, or hashing crates.

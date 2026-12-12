@@ -20,7 +20,7 @@ use crate::ports::{
     Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
 };
 use crate::services::inputs::{Enrollment, Invitee, RecordCounts, UserChanges};
-use crate::services::opaque::Setups;
+use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, Page, Role, SessionToken, UserId};
 

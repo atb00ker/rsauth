@@ -18,8 +18,8 @@ use rsauth_core::AuthError;
 
 use crate::error::HttpError;
 use crate::extract::{Client, JsonBody};
-use crate::routes::convert::to_enrollment;
 use crate::routes::email::spawn;
+use crate::routes::outcome::to_enrollment;
 use crate::state::AuthState;
 
 /// Mails a password recovery code and link to the address, when it is the verified address of

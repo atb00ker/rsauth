@@ -27,18 +27,23 @@ utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 ```
 
-Each member enables only the features it needs. The defaults are `postgres` and `opaque`: the services, the request helpers, Postgres storage, and the OPAQUE server that password sign-in needs, with no HTTP crate.
+Each member enables only the features it needs. The defaults are `postgres`, `password`, and `email`: the services, the request helpers, Postgres storage, and password and email sign-in, with no HTTP crate.
+
+Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `oidc`, and `passkey`. A build has only the methods it names. The others have no service, routes, storage wiring, verifier, or dependencies in it, so their code is not in the binary at all, and `AUTH_METHODS` cannot enable them: startup fails with `rsauth.config.invalid AUTH_METHODS`. An application that signs in with OpenID Connect only, for example, builds with `default-features = false, features = ["axum", "oidc", "postgres"]`, and `AUTH_METHODS=oidc`.
 
 | Feature | Gives | Typical member |
 | --- | --- | --- |
 | `postgres` (default) | `RsAuth::builder().pool`, the startup schema check (turns on `migrate` and `crypto`) | the crate that serves requests |
-| `opaque` (default) | `rsauth::opaque`, the OPAQUE server the builder uses while password sign-in is on, `generate_setup`, and a Rust client of the same suite (step 16); without it `password` cannot be enabled | the crate that serves requests, and Rust clients |
+| `password` (default) | Password sign-in over OPAQUE: `OpaqueService`, its routes, and the administrator's invite, enroll, unlock, and record counts (turns on `opaque`) | the crate that serves requests |
+| `email` (default) | Email sign-in: `EmailService` and its routes; with `password`, password recovery by email (`RecoveryService`) | the crate that serves requests |
+| `passkey` (opt-in) | Usernameless passkey sign-in: `PasskeyService` and its routes (turns on `webauthn`) | the crate that serves requests |
+| `opaque` | `rsauth::opaque`, the OPAQUE server the builder uses while password sign-in is on, `generate_setup`, and a Rust client of the same suite (step 16); a client alone takes it without `password` | Rust clients |
 | `axum` (opt-in) | `RsAuth::router`, `guard`, `AuthUser`, `OptionalAuthUser`, `HttpError`, `request_scope` (turns on `contracts`) | an axum HTTP crate |
 | `migrate` | `migrate`, `schema_status`; Postgres and sqlx only, no HTTP, OpenAPI, or hashing crates | the crate that runs migrations |
 | `contracts` | `rsauth::contracts::*`, the request and response DTOs | contracts crate |
 | `crypto` | `rsauth::ports::{HmacHasher, MfaCipher, RandomTokens, ShaDigest}`, to combine with custom storage | crate with custom storage |
-| `microsoft` (opt-in) | `rsauth::microsoft`, the Microsoft sign-in verifier and the HTTPS fetch of the tenant's keys; rustls on aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)) | the crate that serves requests, with Microsoft sign-in |
-| `oidc` (opt-in) | `rsauth::oidc`, the OpenID Connect verifier and the HTTPS fetch of the provider's documents; rustls on aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)) | the crate that serves requests, with OpenID Connect sign-in |
+| `microsoft` (opt-in) | Microsoft sign-in: `MicrosoftService`, its setup route, and `rsauth::microsoft`, the token verifier and the HTTPS fetch of the tenant's keys; rustls on aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)) | the crate that serves requests, with Microsoft sign-in |
+| `oidc` (opt-in) | OpenID Connect sign-in: `OidcService`, its routes, and `rsauth::oidc`, the ID token verifier and the HTTPS fetch of the provider's documents; rustls on aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)) | the crate that serves requests, with OpenID Connect sign-in |
 | `smtp` (opt-in) | `rsauth::smtp::{SmtpConfig, SmtpBuilder, SmtpMailer}`, the built-in `Mailer` over SMTP with lettre and rustls on aws-lc-rs ([Send Mail With the Built-In Mailer](#send-mail-with-the-built-in-mailer)); off by default, so applications with their own mailer build no mail crate | the crate that serves requests, when it does not bring its own mailer |
 | `webauthn` (opt-in) | `rsauth::webauthn::WebAuthnVerifier`, which the builder uses while `AUTH_MFA_WEBAUTHN` is on; ring, no OpenSSL, no IO | the crate that serves requests, when security keys are on |
 | `vault` (opt-in) | `rsauth::vault`, the client side of the end-to-end encryption vault; pure Rust, builds for `wasm32-unknown-unknown` with `default-features = false` | a client crate (native, Tauri, WebAssembly) |
@@ -127,7 +132,7 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `AUTH_METHODS` | `password` | Enabled sign-in methods, comma-separated: `password`, `microsoft`, `oidc` (for example `password,oidc`). A method that is off has no routes and its tokens are refused unread |
+| `AUTH_METHODS` | `password` (required in a build without the `password` feature) | Enabled sign-in methods, comma-separated: `password`, `microsoft`, `oidc`, `email`, `passkey` (for example `password,oidc`), each only if the build has its feature. A method that is off has no routes and its tokens are refused unread |
 | `AUTH_OPAQUE_SETUP` | required while `password` is enabled | The OPAQUE server setup, `opaque-v1:` and base64url (step 16); password sign-in is OPAQUE only |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while records still move off it ([Rotate the Setup](#rotate-the-setup)); refused at startup when unreadable, of another suite, equal to the current setup, or set while password sign-in is off |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment link from an administrator stays valid, 1 to 720 hours (step 16; read only while `password` is enabled) |
@@ -633,7 +638,7 @@ One single-tenant app registration serves both the web app and the API:
 
 The server fetches the tenant's signing keys from the cloud's sign-in host on the first Microsoft token and refreshes them daily, so it needs outbound HTTPS to that host. It honours `HTTPS_PROXY` and `NO_PROXY` (an `http://` proxy) and the platform's root certificates (or `SSL_CERT_FILE`). If the application must fetch the keys with its own client, pass a `rsauth::microsoft::KeySource` to `RsAuth::builder().microsoft_keys(...)`.
 
-The facade feature `microsoft` (opt-in, like `axum`) holds the verifier: turn it on with `features = ["microsoft", "postgres"]`. The key fetch prefers hybrid post-quantum TLS on rustls's `aws-lc-rs` provider, which needs a C compiler to build; see [TLS and Build Requirements](#tls-and-build-requirements) for that and for applications that also have ring's provider and build rustls configurations themselves. An application that never uses Microsoft sign-in can turn the feature off (`default-features = false, features = ["axum", "postgres"]`).
+The facade feature `microsoft` (opt-in, like `axum`) holds the verifier: turn it on with `features = ["microsoft", "postgres"]`. The key fetch prefers hybrid post-quantum TLS on rustls's `aws-lc-rs` provider, which needs a C compiler to build; see [TLS and Build Requirements](#tls-and-build-requirements) for that and for applications that also have ring's provider and build rustls configurations themselves. An application that never uses Microsoft sign-in leaves the feature off, and none of its code is built.
 
 ### Call the API From the Web App
 
@@ -1517,7 +1522,7 @@ Password sign-in is OPAQUE only (RFC 9807, [ADR-011](./adr/011-opaque-password-a
 
 ### Set It Up
 
-The facade's `opaque` feature is on by default. Password sign-in (the default `AUTH_METHODS`) needs one more variable:
+The facade's `password` feature (with `opaque`) is on by default. Password sign-in (the default `AUTH_METHODS`) needs one more variable:
 
 ```sh
 AUTH_OPAQUE_SETUP=opaque-v1:...  # cargo run -p rsauth --example opaque-setup
@@ -1693,7 +1698,7 @@ A start fails with `400 VALIDATION_ERROR` on `rekey` for an unknown, expired, or
 - [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state`, sends the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With the key vault (`AUTH_VAULT=true`): clients use `rsauth::vault` (feature `vault`), remember the highest epoch seen per account and call `Keys::current`, and urge two slots of different kinds; the application's server refuses plaintext and other key ids while `auth.vault().status` is `Some`; `VAULT_CONFLICT`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
-- [ ] With password sign-in (OPAQUE only): the facade's `opaque` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
+- [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
 - [ ] With security keys (`AUTH_MFA_WEBAUTHN=true`): the facade's `webauthn` feature; `AUTH_WEBAUTHN_RP_ID` set to the domain you will keep and `AUTH_WEBAUTHN_ORIGINS` to the web app's exact origins; the web app offers `webauthn` when the challenge lists it and sends `credential.toJSON()` back.
 - [ ] Without axum: every protected request goes through `bearer` and `verify`; the public operations run `auth.limiter().check` first; the client address comes from `client_ip` with the connection's own peer address; errors answer with `status()`, `public_message()`, `code()`, and the `WWW-Authenticate` and `Retry-After` headers.
 - [ ] With axum: `auth.router()` merged into the API router and its OpenAPI document; `auth.guard()` in front of every other protected route; served with `into_make_service_with_connect_info`.

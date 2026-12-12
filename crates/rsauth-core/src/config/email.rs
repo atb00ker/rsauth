@@ -109,6 +109,7 @@ impl FromStr for Signups {
 struct Secret(String);
 
 impl Secret {
+    #[cfg(feature = "email")]
     fn bytes(&self) -> &[u8] {
         self.0.as_bytes()
     }
@@ -191,6 +192,7 @@ impl EmailConfig {
         format!("{}#token={token}", self.link_url)
     }
 
+    #[cfg(feature = "email")]
     /// The secrets the hashes of codes and link tokens are keyed with: the current one
     /// (`AUTH_EMAIL_SECRET`) first, which new challenges use, then the previous one
     /// (`AUTH_EMAIL_SECRET_PREVIOUS`) while one is set, which only verifies challenges issued
@@ -201,6 +203,7 @@ impl EmailConfig {
             .map(Secret::bytes)
     }
 
+    #[cfg(feature = "email")]
     /// The current secret, which new challenges are hashed with.
     pub(crate) fn secret(&self) -> &[u8] {
         self.secret.bytes()

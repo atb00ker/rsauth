@@ -67,6 +67,7 @@ test-db:
 boundaries:
 	node scripts/boundaries.mjs
 	bash scripts/check-defaults.sh
+	bash scripts/check-methods.sh
 
 contracts:
 	rm -rf $(CONTRACTS_TS)

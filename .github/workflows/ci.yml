@@ -103,6 +103,9 @@ jobs:
           node scripts/boundaries.mjs
           bash scripts/check-defaults.sh
 
+      - name: Build each sign-in method alone
+        run: bash scripts/check-methods.sh
+
       - name: Run unit tests
         run: cargo test --workspace --locked
 

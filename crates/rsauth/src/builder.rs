@@ -5,10 +5,21 @@
 use std::fmt;
 use std::sync::Arc;
 
+#[cfg(feature = "email")]
+use rsauth_core::EmailService;
+#[cfg(feature = "microsoft")]
+use rsauth_core::MicrosoftService;
+#[cfg(feature = "oidc")]
+use rsauth_core::OidcService;
+#[cfg(feature = "password")]
+use rsauth_core::OpaqueService;
+#[cfg(feature = "passkey")]
+use rsauth_core::PasskeyService;
+#[cfg(all(feature = "email", feature = "password"))]
+use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AdminService, AuthConfig, AuthError, AuthMethod, AuthService, EmailService, Mailer, MfaService,
-    MicrosoftService, OidcService, OpaqueService, PasskeyService, Ports, RateLimiter,
-    RecoveryService, SessionService, SignupService, VaultService,
+    AdminService, AuthConfig, AuthError, AuthMethod, AuthService, Mailer, MfaService, Ports,
+    RateLimiter, SessionService, SignupService, VaultService,
 };
 
 /// Why [`RsAuthBuilder::build`] failed.
@@ -103,30 +114,35 @@ impl RsAuth {
         &self.auth
     }
 
+    #[cfg(feature = "password")]
     /// Password sign-in over OPAQUE (ADR-011: registration, sign-in, password changes, and
     /// enrollments), while `password` is enabled.
     pub fn opaque(&self) -> Option<&Arc<OpaqueService>> {
         self.auth.opaque()
     }
 
+    #[cfg(feature = "microsoft")]
     /// Microsoft sign-in (first-run setup with a Microsoft account), while `microsoft` is
     /// enabled. Its tokens are checked by [`AuthService::verify`] and the guard.
     pub fn microsoft(&self) -> Option<&Arc<MicrosoftService>> {
         self.auth.microsoft()
     }
 
+    #[cfg(feature = "oidc")]
     /// OpenID Connect sign-in (exchanging an ID token for a session, first-run setup), while
     /// `oidc` is enabled.
     pub fn oidc(&self) -> Option<&Arc<OidcService>> {
         self.auth.oidc()
     }
 
+    #[cfg(feature = "email")]
     /// Email sign-in (a code and a link mailed to the address, first-run setup, adding an
     /// address), while `email` is enabled.
     pub fn email(&self) -> Option<&Arc<EmailService>> {
         self.auth.email()
     }
 
+    #[cfg(all(feature = "email", feature = "password"))]
     /// Password recovery by email (ADR-013), while `password` and `email` are enabled and
     /// `AUTH_PASSWORD_RECOVERY_URL` is set.
     pub fn recovery(&self) -> Option<&Arc<RecoveryService>> {
@@ -148,6 +164,7 @@ impl RsAuth {
         self.auth.mfa()
     }
 
+    #[cfg(feature = "passkey")]
     /// Passkey sign-in (ADR-015), while `passkey` is enabled (which needs `AUTH_MFA_WEBAUTHN`).
     pub fn passkey(&self) -> Option<&Arc<PasskeyService>> {
         self.auth.passkey()
@@ -401,7 +418,7 @@ impl RsAuthBuilder {
             ports
         };
         // OPAQUE uses the built-in server unless the ports bring their own.
-        #[cfg(feature = "opaque")]
+        #[cfg(feature = "password")]
         let ports = if config.enabled(AuthMethod::Password) && ports.opaque.is_none() {
             ports.opaque(Arc::new(rsauth_opaque::Server::new()))
         } else {
@@ -595,6 +612,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
         Arc::new(rsauth_crypto::RandomTokens),
         Arc::new(rsauth_core::SystemClock),
     );
+    #[cfg(feature = "email")]
     let ports = if config.enabled(AuthMethod::Email) {
         ports.emails(Arc::new(rsauth_postgres::SqlxEmailRepository::new(
             pool.clone(),
@@ -616,6 +634,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     } else {
         ports
     };
+    #[cfg(feature = "webauthn")]
     let ports = if webauthn(config) {
         ports.passkeys(Arc::new(rsauth_postgres::SqlxPasskeyRepository::new(
             pool.clone(),
@@ -623,6 +642,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     } else {
         ports
     };
+    #[cfg(feature = "password")]
     let ports = if config.enabled(AuthMethod::Password) {
         ports.opaque_records(Arc::new(rsauth_postgres::SqlxOpaqueRepository::new(
             pool.clone(),
@@ -637,6 +657,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     } else {
         ports
     };
+    #[cfg(feature = "oidc")]
     let ports = if config.enabled(AuthMethod::Oidc) {
         ports.replays(Arc::new(rsauth_postgres::SqlxReplayRepository::new(
             pool.clone(),
@@ -644,11 +665,15 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     } else {
         ports
     };
-    if config.enabled(AuthMethod::Microsoft) || config.enabled(AuthMethod::Oidc) {
-        ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(pool)))
+    #[cfg(any(feature = "microsoft", feature = "oidc"))]
+    let ports = if config.enabled(AuthMethod::Microsoft) || config.enabled(AuthMethod::Oidc) {
+        ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(
+            pool.clone(),
+        )))
     } else {
         ports
-    }
+    };
+    ports
 }
 
 /// `ports` with the Microsoft token verifier while Microsoft sign-in is enabled and the ports

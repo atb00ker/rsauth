@@ -9,6 +9,16 @@ license.workspace = true
 repository.workspace = true
 
 [features]
+# One feature per sign-in method. A build without a method's feature has none of its service code,
+# and `AUTH_METHODS` cannot enable it. Inner crates take the core with `default-features = false`
+# (the workspace dependency) and the facade picks the methods; the defaults serve this crate's own
+# tests.
+default = ["email", "microsoft", "oidc", "passkey", "password"]
+email = []
+microsoft = []
+oidc = []
+passkey = []
+password = []
 # In-memory fakes of every port, for unit tests in this workspace and in applications.
 testing = []
 

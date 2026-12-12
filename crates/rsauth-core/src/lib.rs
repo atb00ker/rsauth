@@ -55,14 +55,25 @@ pub use crate::ports::{
     TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{bearer, client_ip};
+#[cfg(feature = "microsoft")]
+pub use crate::services::MicrosoftService;
+#[cfg(feature = "oidc")]
+pub use crate::services::OidcService;
+#[cfg(feature = "password")]
+pub use crate::services::OpaqueService;
+#[cfg(feature = "passkey")]
+pub use crate::services::PasskeyService;
+#[cfg(all(feature = "email", feature = "password"))]
+pub use crate::services::RecoveryService;
 pub use crate::services::{
-    AdminService, AuthService, Decided, Delivery, EmailService, Enrollment, Invitee, KdfInput,
-    LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary, MicrosoftService, NewVault, Notice,
-    OidcProvider, OidcService, OpaqueChange, OpaqueService, OpaqueSignIn, OpaqueStep,
-    PasskeyService, PasskeyStart, RateLimiter, RecordCounts, RecoveryService, Review, Rotation,
-    SessionService, SetupStatus, SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput,
-    TotpSetup, UserChanges, VaultChange, VaultService,
+    AdminService, AuthService, Decided, Enrollment, Invitee, KdfInput, LoginGuard, MfaProof,
+    MfaService, MfaStep, MfaSummary, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn,
+    OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation, SessionService,
+    SetupStatus, SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput, TotpSetup,
+    UserChanges, VaultChange, VaultService,
 };
+#[cfg(feature = "email")]
+pub use crate::services::{Delivery, EmailService};
 pub use crate::values::{
     Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName, Email, FactorKind,
     IpRange, KdfParams, Kid, Label, Page, PasskeyId, Password, PrfSalt, Proof, Role, RpId, Salt,

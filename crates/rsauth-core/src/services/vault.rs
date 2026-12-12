@@ -22,7 +22,7 @@ use crate::config::AuthConfig;
 use crate::entities::{KeySlot, MAX_SLOTS, Principal, Vault, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, Digest, OpaqueRepository, Ports, VaultRepository};
-use crate::services::opaque::Setups;
+use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
 use crate::values::{
     AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RpId, STRONG_MEMORY, Salt,
