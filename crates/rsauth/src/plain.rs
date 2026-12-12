@@ -77,8 +77,9 @@ async fn the_limiter_answers_429_with_a_wait() {
 }
 
 /// OpenID Connect sign-in without a framework: the ID token for a session, then the session
-/// token on every request. Without the `oidc` feature the builder refuses the method unless the
-/// ports bring a verifier.
+/// token on every request. The ports bring a fake verifier, so the test needs the `oidc` method
+/// feature but no provider.
+#[cfg(feature = "oidc")]
 #[tokio::test]
 async fn exchanges_an_oidc_id_token_without_a_framework() {
     use rsauth_core::testing::{FAKE_ISSUER, FakeVerifier};
@@ -162,6 +163,7 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
 
 /// Email sign-in without a framework: start, answer, deliver, then redeem the mailed code for
 /// a session. The builder refuses the method without a mailer.
+#[cfg(feature = "email")]
 #[tokio::test]
 async fn signs_in_by_email_without_a_framework() {
     use std::sync::Arc;
@@ -792,6 +794,7 @@ async fn the_client_library_and_the_service_agree() {
 /// authentication, then a usernameless ceremony whose JSON fields are decoded with
 /// `Assertion::decode`, for an `aal2` session without a second step. The verifier is core's
 /// `FakeKeys`.
+#[cfg(feature = "passkey")]
 #[tokio::test]
 async fn passkey_sign_in_runs_without_a_framework() {
     use crate::base64url as base64;

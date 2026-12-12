@@ -24,8 +24,8 @@ use crate::entities::{
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, Mail, Mailer, Ports, SignupRepository, TokenIssuer, UserRepository};
-use crate::services::email::message::escape;
 use crate::services::limiter::RateLimiter;
+use crate::services::shared::escape;
 use crate::values::{ClientInfo, Email, Role, UserId};
 
 /// What a pending account tells the administrators ([`SignupService::request`]).

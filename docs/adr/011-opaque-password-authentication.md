@@ -61,7 +61,7 @@ The forces:
 
 ### Neutral
 
-- The facade's default features are `postgres` and `opaque`; a crate that only migrates (`migrate`) builds no OPAQUE code.
+- The facade's `password` feature (default) turns on `opaque`; a crate that only migrates (`migrate`) builds no OPAQUE code.
 - Sessions from OPAQUE carry the method `password`; logs mark the protocol (`protocol = "opaque"`).
 
 ## Alternatives Considered

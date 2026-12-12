@@ -168,7 +168,12 @@ pub struct AuthConfig {
 impl Default for AuthConfig {
     fn default() -> Self {
         Self {
-            methods: vec![AuthMethod::Password],
+            // Password sign-in where the build has it; a build without it names its methods.
+            methods: if cfg!(feature = "password") {
+                vec![AuthMethod::Password]
+            } else {
+                Vec::new()
+            },
             opaque_setup: None,
             invalid_setup: false,
             opaque_previous: None,
@@ -721,7 +726,9 @@ impl AuthConfigBuilder {
         let checks = [
             (
                 METHODS,
-                !config.methods.is_empty() && !config.methods.iter().any(AuthMethod::is_factor),
+                !config.methods.is_empty()
+                    && !config.methods.iter().any(AuthMethod::is_factor)
+                    && config.methods.iter().all(AuthMethod::compiled),
             ),
             (
                 opaque::SETUP,

@@ -7,6 +7,7 @@ use chrono::TimeDelta;
 use crate::config::EmailConfig;
 use crate::entities::{Purpose, display_code};
 use crate::ports::Mail;
+use crate::services::shared::escape;
 use crate::values::Email;
 
 /// The mail for a challenge with `code` (and `link`, for sign-in and recovery) to `to`.
@@ -143,22 +144,6 @@ pub(crate) fn notice(config: &EmailConfig, to: Email, new: &Email) -> Mail {
         purpose: Purpose::Changed,
         reject: None,
     }
-}
-
-/// `value` with the characters HTML gives meaning to replaced by entities.
-pub(crate) fn escape(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for char in value.chars() {
-        match char {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
 }
 
 #[cfg(test)]

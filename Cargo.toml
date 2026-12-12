@@ -12,10 +12,10 @@ repository = "https://github.com/host39/rsauth"
 
 [workspace.dependencies]
 # Internal crates
-rsauth = { path = "crates/rsauth" }
-rsauth-axum = { path = "crates/rsauth-axum" }
+rsauth = { path = "crates/rsauth", default-features = false }
+rsauth-axum = { path = "crates/rsauth-axum", default-features = false }
 rsauth-contracts = { path = "crates/rsauth-contracts" }
-rsauth-core = { path = "crates/rsauth-core" }
+rsauth-core = { path = "crates/rsauth-core", default-features = false }
 rsauth-crypto = { path = "crates/rsauth-crypto" }
 rsauth-https = { path = "crates/rsauth-https" }
 rsauth-microsoft = { path = "crates/rsauth-microsoft" }

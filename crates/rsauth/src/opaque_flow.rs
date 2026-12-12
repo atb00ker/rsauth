@@ -177,11 +177,11 @@ async fn the_builder_needs_storage_and_a_server_for_opaque() {
     // service at all.
     assert!(AuthConfig::builder().build().is_err());
     let others = AuthConfig::builder()
-        .methods(vec![AuthMethod::Microsoft])
-        .microsoft(
-            crate::MicrosoftConfig::builder(
-                rsauth_core::testing::FAKE_TENANT,
-                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        .methods(vec![AuthMethod::Email])
+        .email(
+            crate::EmailConfig::builder(
+                "https://app.example/auth/email",
+                "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
             )
             .build()
             .expect("valid"),

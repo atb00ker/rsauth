@@ -124,14 +124,30 @@
 mod builder;
 
 pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
+/// Microsoft sign-in: [`MicrosoftService`] at `auth.microsoft()` while `microsoft` is enabled
+/// (feature `microsoft`).
+#[cfg(feature = "microsoft")]
+pub use rsauth_core::MicrosoftService;
+/// OpenID Connect sign-in: [`OidcService`] at `auth.oidc()` while `oidc` is enabled (feature
+/// `oidc`).
+#[cfg(feature = "oidc")]
+pub use rsauth_core::OidcService;
+/// Passkey sign-in (ADR-015): [`PasskeyService`] at `auth.passkey()` while `passkey` is enabled
+/// (feature `passkey`), and the start of a sign-in it returns.
+#[cfg(feature = "passkey")]
+pub use rsauth_core::PasskeyService;
+pub use rsauth_core::PasskeyStart;
+/// Password recovery by email: [`RecoveryService`] at `auth.recovery()` (features `email` and
+/// `password`).
+#[cfg(all(feature = "email", feature = "password"))]
+pub use rsauth_core::RecoveryService;
 pub use rsauth_core::{
     AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod, AuthResult,
-    AuthService, ClientInfo, ConfigError, Delivery, DisplayName, Email, EmailBuilder, EmailConfig,
-    EmailService, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder, MicrosoftCloud,
-    MicrosoftConfig, MicrosoftService, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
-    OidcProvider, OidcService, Page, Password, Principal, Purpose, RateLimiter, RecoveryService,
-    Role, Session, SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User,
-    UserChanges, UserId, Username, bearer, client_ip,
+    AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder, EmailConfig, IpRange,
+    Lockout, Mail, Mailer, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts,
+    OIDC_ALGORITHMS, OidcBuilder, OidcConfig, OidcProvider, Page, Password, Principal, Purpose,
+    RateLimiter, Role, Session, SessionId, SessionService, SessionToken, SetupStatus, SignedIn,
+    Signups, User, UserChanges, UserId, Username, bearer, client_ip,
 };
 /// Security keys and passkeys as a second factor (ADR-009), while `AUTH_MFA_WEBAUTHN` is on:
 /// the relying party, the options for the browser, the browser's responses
@@ -147,9 +163,9 @@ pub use rsauth_core::{
     Decided, MAX_NOTE_CHARS, Notice, Review, SignupBuilder, SignupConfig, SignupInput,
     SignupRequest, SignupService, Verdict,
 };
-/// Passkey sign-in (ADR-015): [`PasskeyService`] at `auth.passkey()` while `passkey` is enabled,
-/// and the start of a sign-in it returns.
-pub use rsauth_core::{PasskeyService, PasskeyStart};
+/// Email sign-in: [`EmailService`] at `auth.email()` while `email` is enabled (feature `email`).
+#[cfg(feature = "email")]
+pub use rsauth_core::{Delivery, EmailService};
 
 /// base64url without padding (RFC 4648, section 5), the text form of every binary WebAuthn and
 /// vault value: `encode`, and a strict `decode` that accepts only the canonical form.
@@ -161,9 +177,9 @@ pub mod base64url {
 /// of a rotation, ADR-017), the enrollments administrators hand out ([`AdminService::invite`],
 /// [`AdminService::enroll`]), and the records per server setup
 /// ([`AdminService::opaque_records`]).
-pub use rsauth_core::{
-    Enrollment, Invitee, OpaqueChange, OpaqueService, OpaqueSignIn, OpaqueStep, RecordCounts,
-};
+#[cfg(feature = "password")]
+pub use rsauth_core::OpaqueService;
+pub use rsauth_core::{Enrollment, Invitee, OpaqueChange, OpaqueSignIn, OpaqueStep, RecordCounts};
 /// Two-factor authentication (ADR-008): [`MfaService`] at `auth.mfa()` while `AUTH_MFA` is on,
 /// its configuration, the sign-in outcome with a second step, and what it returns.
 pub use rsauth_core::{
@@ -331,7 +347,7 @@ pub mod vault {
 
 #[cfg(test)]
 mod fixture;
-#[cfg(all(test, feature = "opaque"))]
+#[cfg(all(test, feature = "password"))]
 mod opaque_flow;
 #[cfg(test)]
 mod plain;

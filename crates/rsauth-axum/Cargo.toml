@@ -8,6 +8,16 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# One feature per sign-in method (see `rsauth-core`): a build without one has none of its routes
+# or handlers. The facade picks them; the defaults serve this crate's own tests.
+default = ["email", "microsoft", "oidc", "passkey", "password"]
+email = ["rsauth-core/email"]
+microsoft = ["rsauth-core/microsoft"]
+oidc = ["rsauth-core/oidc"]
+passkey = ["rsauth-core/passkey"]
+password = ["rsauth-core/password"]
+
 [dependencies]
 axum = { workspace = true }
 rsauth-contracts = { workspace = true }
