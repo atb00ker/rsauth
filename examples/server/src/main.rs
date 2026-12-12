@@ -178,15 +178,7 @@ async fn shutdown() {
     }
 }
 
-/// The tests sign in with every method, so they run with the default features.
-#[cfg(all(
-    test,
-    feature = "email",
-    feature = "microsoft",
-    feature = "oidc",
-    feature = "passkey",
-    feature = "password"
-))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

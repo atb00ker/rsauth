@@ -154,6 +154,8 @@ Algorithm ids on every long-lived cryptographic format, the agility follow-ups o
 
 ### Changed
 
+- **Breaking: sign-in methods are Cargo features.** The facade has one feature per method: `password`, `email` (both default), `microsoft`, `oidc`, and `passkey`. A build has only the methods it names: the others have no service, routes, storage wiring, verifier, or dependencies in the binary, and `AUTH_METHODS` naming one fails at startup (`rsauth.config.invalid AUTH_METHODS`). `AuthMethod::compiled` tells whether the build has a method. The services, accessors, and re-exports of a method (`OpaqueService`, `EmailService`, `RecoveryService`, `MicrosoftService`, `OidcService`, `PasskeyService`) exist only with its feature. CI builds the facade with each method alone (`scripts/check-methods.sh`).
+
 - The name is written RSAuth in the README, the docs, and the crate and package descriptions, to match the brand kit. Code is unchanged: the facade type stays `RsAuth`, and crate, package, and key names stay `rsauth`. No upgrade step.
 - **Breaking: algorithm ids on stored formats** ([ADR-018](./docs/adr/018-crypto-baseline.md), follow-ups 1, 3, 4, 7):
   - `AUTH_OPAQUE_SETUP` and `AUTH_OPAQUE_SETUP_PREVIOUS` name their suite: `opaque-v1:<base64url>`, as `rsauth::opaque::generate_setup` and the `opaque-setup` example now write it. A value without the prefix is a configuration error (`ConfigError` on the variable); a setup of another suite than the server runs stops the startup (`rsauth.opaque.suite-mismatch AUTH_OPAQUE_SETUP`, or `..._PREVIOUS`).
@@ -239,6 +241,8 @@ Algorithm ids on every long-lived cryptographic format, the agility follow-ups o
 - Vault client hardening (#21): `DataKey::seal` and `Keys::encrypt` return a `Result` instead of an empty ciphertext on failure; `Keys::seal_record` and `Keys::open_record` bind a record to the key id, its kind, and its id; `OsRandom` (facade feature `vault-os`) is the operating system's generator, and the docs no longer suggest a closure. New tests: mangled header JSON never panics, the client and the server agree on Argon2id bounds and base64url, and vault writes ask for a step-up over HTTP while two-factor authentication is on.
 
 ### Upgrade Notes
+
+- **Sign-in method features.** Name the methods the application uses in its `rsauth` features. `opaque` no longer enables password sign-in: use `password` (default), which turns `opaque` on; Rust clients that only need the OPAQUE client keep `opaque`. Email sign-in needs `email` (default). Passkey sign-in needs `passkey` (it turns on `webauthn`). `microsoft` and `oidc` now bring their method's service and routes as well as the verifier. A build without `password` has no default `AUTH_METHODS`: set it.
 
 - **Algorithm ids (ADR-018).** Run migrations (`rsauth::migrate`); the migration `20261220120000_add_crypto_ids` adds `auth.vaults.scheme`, which existing vaults get as `rsauth/v1`. Then:
   - Prefix `AUTH_OPAQUE_SETUP` (and `AUTH_OPAQUE_SETUP_PREVIOUS`, if set) with `opaque-v1:` on every instance, for example `AUTH_OPAQUE_SETUP=opaque-v1:<the value you have>`; the bytes stay the same, so every record keeps working. Without the prefix the server does not start.

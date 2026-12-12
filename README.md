@@ -8,13 +8,13 @@ Reusable authentication and authorization for Rust applications on sqlx and Post
 
 ## What It Covers
 
-- Sign-in methods chosen at startup (`AUTH_METHODS`: any of `password`, `microsoft`, `oidc`, and `email`). A method that is off has no routes, no service, and no token checks, so its code cannot be reached.
+- Sign-in methods chosen at build time, one Cargo feature each (`password`, `email`, `microsoft`, `oidc`, `passkey`), and at startup among those (`AUTH_METHODS`). A method left out of the build has no code in the binary; one that is off has no routes, no service, and no token checks.
 - Microsoft Entra ID sign-in: the access token a web app gets with MSAL is checked on every request (RS256 with the tenant's published keys, issuer, tenant, audience, scope, lifetime). The first sign-in of a person creates a pending account that the application or an administrator approves.
 - OpenID Connect sign-in with any standards-compliant provider (Authelia and others), configured by issuer URL: the web app runs the code flow with PKCE and exchanges the ID token once for an RSAuth session. Accounts are linked by issuer and subject, pending until approved like Microsoft ones.
 - Passwordless email sign-in: one mail holds a one-time code and a link, either of which signs in once. The mail goes through a `Mailer`: the application's own, or the built-in SMTP mailer of the opt-in `smtp` feature (`rsauth::smtp`, configured with `AUTH_SMTP_*`; see [ADR-013](./docs/adr/013-smtp-mailer.md)).
 - Password recovery by email (`AUTH_PASSWORD_RECOVERY_URL`, with `password` and `email` enabled): a mailed code or link resets the account to an OPAQUE enrollment through `POST /auth/password/forgot` and `/auth/password/reset`, so the server never sees the new password. See [ADR-013](./docs/adr/013-smtp-mailer.md).
 - An optional end-to-end encryption key vault (`AUTH_VAULT=true`, off by default): clients wrap a data key they made into slots (passphrase, recovery key, security key) and the server stores only opaque wraps; applications encrypt their own records, with the client side in `rsauth::vault` (feature `vault`). See [ADR-007](./docs/adr/007-e2ee-vault.md).
-- Username and password sign-in over OPAQUE, the only password protocol: the server never sees the password and stores no password hash; the server side and a Rust client are in `rsauth::opaque` (feature `opaque`, on by default), and browsers use `@serenity-kit/opaque`. See [ADR-011](./docs/adr/011-opaque-password-authentication.md).
+- Username and password sign-in over OPAQUE, the only password protocol: the server never sees the password and stores no password hash; the server side and a Rust client are in `rsauth::opaque` (feature `opaque`, which the default `password` feature turns on), and browsers use `@serenity-kit/opaque`. See [ADR-011](./docs/adr/011-opaque-password-authentication.md).
 - Opaque bearer session tokens, stored only as SHA-256 hashes, so they are revocable immediately and need no signing keys.
 - First-run setup: the first account becomes an administrator and needs a setup token.
 - Roles for authorization: `administrator`, `manager`, `user`.
