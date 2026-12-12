@@ -150,6 +150,7 @@ Algorithm ids on every long-lived cryptographic format, the agility follow-ups o
 - Storage: `rekey-grant` and `rekey` in `auth.opaque_states.purpose`, the column `auth.opaque_states.proved`, and the index `opaque_credentials_server_key_idx` (migration `20261219120000_add_opaque_rotation`).
 - Logs: `rsauth.opaque.rekey-offered`, `rsauth.password.rekeyed`; startup errors `rsauth.opaque.setup-invalid` and `rsauth.opaque.setup-repeated` for `AUTH_OPAQUE_SETUP_PREVIOUS`.
 - Documentation: the cryptography baseline ([ADR-018](./docs/adr/018-crypto-baseline.md), #13), with every primitive the library uses (algorithm, key size, crate, quantum exposure, path to hybrid post-quantum), the rules new code follows, a check of each rule against the code, and the follow-ups it found (versioned TOTP secrets, an optional SHA-256 TOTP, a vault header scheme, a scheme for record encryption, the SMTP provider note, refusing classical TLS later, a suite for `AUTH_OPAQUE_SETUP`, one constant-time helper). No code changes.
+- Documentation: the integration guide's "TLS and Build Requirements" and the built-in mailer section say that the SMTP mailer follows the process's default rustls provider when the application installs one (ring means classical key exchange to the mail server), how to keep hybrid post-quantum key exchange, and how to check the mail server's group (ADR-018, follow-up 5).
 
 ### Changed
 
