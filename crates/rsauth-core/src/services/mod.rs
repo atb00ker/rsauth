@@ -12,6 +12,7 @@
 
 mod admin;
 mod auth;
+#[cfg(feature = "email")]
 mod email;
 #[cfg(test)]
 mod fixture;
@@ -19,12 +20,23 @@ mod guard;
 mod inputs;
 mod limiter;
 mod mfa;
+#[cfg(feature = "microsoft")]
 mod microsoft;
+#[cfg(feature = "oidc")]
 mod oidc;
+#[cfg(feature = "password")]
 mod opaque;
+#[cfg(feature = "passkey")]
 mod passkey;
 mod sessions;
+#[cfg(any(
+    feature = "email",
+    feature = "microsoft",
+    feature = "oidc",
+    feature = "password"
+))]
 mod setup;
+mod setups;
 mod shared;
 mod signup;
 mod stepup;
@@ -32,7 +44,10 @@ mod vault;
 
 pub use crate::services::admin::AdminService;
 pub use crate::services::auth::AuthService;
-pub use crate::services::email::{Delivery, EmailService, RecoveryService};
+#[cfg(all(feature = "email", feature = "password"))]
+pub use crate::services::email::RecoveryService;
+#[cfg(feature = "email")]
+pub use crate::services::email::{Delivery, EmailService};
 pub use crate::services::guard::{LoginGuard, Slot};
 pub use crate::services::inputs::{
     Enrollment, Invitee, MfaProof, MfaStep, MfaSummary, OidcProvider, OpaqueChange, OpaqueSignIn,
@@ -40,9 +55,13 @@ pub use crate::services::inputs::{
 };
 pub use crate::services::limiter::RateLimiter;
 pub use crate::services::mfa::MfaService;
+#[cfg(feature = "microsoft")]
 pub use crate::services::microsoft::MicrosoftService;
+#[cfg(feature = "oidc")]
 pub use crate::services::oidc::OidcService;
+#[cfg(feature = "password")]
 pub use crate::services::opaque::OpaqueService;
+#[cfg(feature = "passkey")]
 pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};

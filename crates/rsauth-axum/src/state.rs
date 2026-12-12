@@ -2,10 +2,21 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "email")]
+use rsauth_core::EmailService;
+#[cfg(feature = "microsoft")]
+use rsauth_core::MicrosoftService;
+#[cfg(feature = "oidc")]
+use rsauth_core::OidcService;
+#[cfg(feature = "password")]
+use rsauth_core::OpaqueService;
+#[cfg(feature = "passkey")]
+use rsauth_core::PasskeyService;
+#[cfg(all(feature = "email", feature = "password"))]
+use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AdminService, AuthError, AuthMethod, AuthResult, AuthService, EmailService, IpRange,
-    MfaService, MicrosoftService, OidcService, OpaqueService, PasskeyService, RateLimiter,
-    RecoveryService, SessionService, SignupService, VaultService,
+    AdminService, AuthError, AuthMethod, AuthResult, AuthService, IpRange, MfaService, RateLimiter,
+    SessionService, SignupService, VaultService,
 };
 
 use crate::guard::Guard;
@@ -44,6 +55,7 @@ impl AuthState {
         &self.admin
     }
 
+    #[cfg(feature = "password")]
     /// Password sign-in over OPAQUE; `MethodDisabled` while it is off (its routes are not
     /// mounted then).
     pub fn opaque(&self) -> AuthResult<&OpaqueService> {
@@ -55,6 +67,7 @@ impl AuthState {
             })
     }
 
+    #[cfg(feature = "microsoft")]
     /// Microsoft sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
     pub fn microsoft(&self) -> AuthResult<&MicrosoftService> {
         self.auth
@@ -65,6 +78,7 @@ impl AuthState {
             })
     }
 
+    #[cfg(feature = "oidc")]
     /// OpenID Connect sign-in; `MethodDisabled` while it is off (its routes are not mounted
     /// then).
     pub fn oidc(&self) -> AuthResult<&OidcService> {
@@ -76,6 +90,7 @@ impl AuthState {
             })
     }
 
+    #[cfg(feature = "email")]
     /// Email sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
     pub fn email(&self) -> AuthResult<&Arc<EmailService>> {
         self.auth.email().ok_or(AuthError::MethodDisabled {
@@ -91,6 +106,7 @@ impl AuthState {
             .ok_or_else(|| AuthError::forbidden("Self-signup is not enabled on this server."))
     }
 
+    #[cfg(all(feature = "email", feature = "password"))]
     /// Password recovery by email; `Forbidden` while it is off (its routes are not mounted then).
     pub fn recovery(&self) -> AuthResult<&Arc<RecoveryService>> {
         self.auth
@@ -106,6 +122,7 @@ impl AuthState {
         })
     }
 
+    #[cfg(feature = "passkey")]
     /// Passkey sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
     pub fn passkey(&self) -> AuthResult<&Arc<PasskeyService>> {
         self.auth.passkey().ok_or(AuthError::MethodDisabled {

@@ -18,7 +18,8 @@ use rsauth_contracts::{
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, JsonBody};
-use crate::routes::convert::{to_password, to_sign_in};
+use crate::routes::convert::to_sign_in;
+use crate::routes::outcome::to_password;
 use crate::state::AuthState;
 
 type Details<T> = Json<DetailsResponse<T>>;

@@ -18,6 +18,7 @@
 //! no longer verify.
 
 pub(crate) mod message;
+#[cfg(feature = "password")]
 mod recovery;
 
 use std::sync::Arc;
@@ -30,9 +31,10 @@ use crate::entities::{
     Challenge, ChallengeKey, NewUser, Principal, Purpose, User, code, derive_username, read_code,
 };
 use crate::error::{AuthError, AuthResult};
+#[cfg(feature = "password")]
+use crate::ports::OpaqueRepository;
 use crate::ports::{
-    Clock, EmailRepository, KeyedHasher, Mailer, OpaqueRepository, Ports, TokenIssuer,
-    UserRepository,
+    Clock, EmailRepository, KeyedHasher, Mailer, Ports, TokenIssuer, UserRepository,
 };
 use crate::services::email::message::{compose, notice};
 use crate::services::guard::LoginGuard;
@@ -46,6 +48,7 @@ use crate::values::{
     AuthMethod, ChallengeId, ClientInfo, DisplayName, Email, Role, TokenHash, UserId,
 };
 
+#[cfg(feature = "password")]
 pub use crate::services::email::recovery::RecoveryService;
 
 /// The window the per-address limit counts challenges in.
@@ -87,6 +90,7 @@ pub struct EmailService {
     step: StepUp,
     /// OPAQUE records, while password sign-in is enabled: an account with one has a password
     /// that recovery may replace.
+    #[cfg(feature = "password")]
     records: Option<Arc<dyn OpaqueRepository>>,
     config: EmailConfig,
 }
@@ -99,6 +103,7 @@ enum Kind {
     /// A code that confirms a new address of the account.
     Change(UserId),
     /// A password recovery code and link, to the account the address is verified for.
+    #[cfg(feature = "password")]
     Recover,
 }
 
@@ -141,6 +146,7 @@ impl EmailService {
             deliveries: Arc::new(AtomicUsize::new(0)),
             mfa,
             step: StepUp::new(ports, config),
+            #[cfg(feature = "password")]
             records: config
                 .enabled(AuthMethod::Password)
                 .then(|| ports.opaque_records.clone())
@@ -431,6 +437,7 @@ impl EmailService {
             .collect()
     }
 
+    #[cfg(feature = "password")]
     /// Whether `user` has a password: an OPAQUE record, while password sign-in is enabled.
     /// Accounts that sign in only by email or through a provider have none, and password
     /// recovery leaves them alone.
@@ -585,10 +592,12 @@ impl Delivery {
                     mailed,
                 }))
             }
+            #[cfg(feature = "password")]
             Kind::Recover => self.recovery().await,
         }
     }
 
+    #[cfg(feature = "password")]
     /// The plan of a recovery: only for an enabled account with a password whose verified
     /// address this is.
     async fn recovery(&self) -> AuthResult<Option<Plan>> {

@@ -5,14 +5,19 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
-    DetailsResponse, EnrollmentResponse, ErrorResponse, InviteUserRequest, ListResponse,
-    ListUsersQuery, OpaqueRecordsResponse, UpdateUserRequest, UserResponse,
+    DetailsResponse, ErrorResponse, ListResponse, ListUsersQuery, UpdateUserRequest, UserResponse,
 };
-use rsauth_core::{DisplayName, Invitee, Page, UserChanges, UserId};
+#[cfg(feature = "password")]
+use rsauth_contracts::{EnrollmentResponse, InviteUserRequest, OpaqueRecordsResponse};
+#[cfg(feature = "password")]
+use rsauth_core::Invitee;
+use rsauth_core::{DisplayName, Page, UserChanges, UserId};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
-use crate::routes::convert::{to_enrollment, to_role, to_user};
+use crate::routes::convert::{to_role, to_user};
+#[cfg(feature = "password")]
+use crate::routes::outcome::to_enrollment;
 use crate::state::AuthState;
 
 type Details<T> = Json<DetailsResponse<T>>;
@@ -52,6 +57,7 @@ pub(crate) async fn list(
     }))
 }
 
+#[cfg(feature = "password")]
 /// Creates an account without a password and answers its enrollment: a single-use token with
 /// which the person sets a password (`POST /auth/opaque/enroll/start` and `/finish`). The
 /// server never sees the password.
@@ -80,6 +86,7 @@ pub(crate) async fn invite(
     Ok((StatusCode::CREATED, details(to_enrollment(&enrollment))))
 }
 
+#[cfg(feature = "password")]
 /// Resets the account's password to a new enrollment: deletes its OPAQUE record and earlier
 /// enrollment, clears a lockout, signs the account out everywhere, and answers the enrollment
 /// with which the person sets a new password.
@@ -174,6 +181,7 @@ pub(crate) async fn update(
     Ok(details(to_user(&account)))
 }
 
+#[cfg(feature = "password")]
 /// How many OPAQUE password records the current server setup and, during a rotation, the
 /// previous one (`AUTH_OPAQUE_SETUP_PREVIOUS`) answer (ADR-017). Remove the previous setup once
 /// `previous` reaches `0`, or when the rest may recover their passwords.
@@ -200,6 +208,7 @@ pub(crate) async fn records(
     }))
 }
 
+#[cfg(feature = "password")]
 /// Clears the account's lockout so the person can sign in again at once.
 #[utoipa::path(
     post,

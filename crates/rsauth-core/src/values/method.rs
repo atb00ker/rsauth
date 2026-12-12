@@ -62,6 +62,19 @@ impl AuthMethod {
         }
     }
 
+    /// Whether this build has the method: each sign-in method is a Cargo feature, and a method
+    /// left out of the build cannot be enabled (`AUTH_METHODS`). Second factors are always built.
+    pub fn compiled(&self) -> bool {
+        match self {
+            Self::Password => cfg!(feature = "password"),
+            Self::Microsoft => cfg!(feature = "microsoft"),
+            Self::Oidc => cfg!(feature = "oidc"),
+            Self::Email => cfg!(feature = "email"),
+            Self::Passkey => cfg!(feature = "passkey"),
+            Self::Totp | Self::RecoveryCode | Self::WebAuthn => true,
+        }
+    }
+
     /// Whether this is a second factor rather than a sign-in method.
     pub fn is_factor(&self) -> bool {
         matches!(self, Self::Totp | Self::RecoveryCode | Self::WebAuthn)

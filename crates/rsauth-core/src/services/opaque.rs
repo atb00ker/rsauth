@@ -19,8 +19,6 @@
 //! ([`OpaqueSignIn::rekey`]), with which the signed-in client registers the same password under
 //! the current setup ([`OpaqueService::rekey_start`], [`OpaqueService::rekey_finish`]).
 
-mod setups;
-
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -37,11 +35,10 @@ use crate::services::inputs::{OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, Si
 use crate::services::mfa::MfaService;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
+use crate::services::setups::Setups;
 use crate::services::shared::seconds_until;
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, ClientInfo, DisplayName, Role, SessionToken, UserId, Username};
-
-pub(crate) use crate::services::opaque::setups::Setups;
 
 /// How long the server keeps its half of a protocol run. The client stretches the password
 /// (Argon2id) between the two round trips, which takes seconds at most.

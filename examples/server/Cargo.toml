@@ -8,14 +8,28 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# The sign-in methods this server is built with: each one forwards to the rsauth feature of the
+# same name, and a method left out has no code in the binary. The defaults build every method (the
+# tests use them all); the release binaries build one each:
+#
+#   cargo build --release -p example-server --no-default-features --features microsoft
+#   cargo build --release -p example-server --no-default-features --features oidc
+[features]
+default = ["email", "microsoft", "oidc", "passkey", "password"]
+email = ["rsauth/email"]
+microsoft = ["rsauth/microsoft"]
+oidc = ["rsauth/oidc"]
+# Passkey sign-in needs security keys (`AUTH_MFA_WEBAUTHN`), which `rsauth/passkey` brings.
+passkey = ["rsauth/passkey"]
+password = ["rsauth/password"]
+
 [dependencies]
 # Implements `rsauth::Mailer` (the development-only `LogMailer`).
 async-trait = { workspace = true }
 axum = { workspace = true }
-# `oidc` shows OpenID Connect sign-in; it runs only when `AUTH_METHODS` lists it. `webauthn`
-# lets `AUTH_MFA_WEBAUTHN` turn on security keys, and `opaque` serves password sign-in (OPAQUE, which
-# needs `AUTH_OPAQUE_SETUP`).
-rsauth = { workspace = true, features = ["axum", "oidc", "opaque", "postgres", "webauthn"] }
+# The sign-in methods come from this crate's features, so one source builds every flavor (see
+# `[features]`).
+rsauth = { workspace = true, features = ["axum", "postgres"] }
 serde = { workspace = true }
 # The application owns the pool, so it picks the TLS backend (rustls with ring, like the template).
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki"] }

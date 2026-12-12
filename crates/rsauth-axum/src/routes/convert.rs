@@ -1,16 +1,12 @@
 //! Core entities to contract DTOs and back. Kept here because neither the core crate nor the
 //! contracts crate may know the other.
 
-use axum::Json;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use rsauth_contracts::{
-    DetailsResponse, EnrollmentResponse, MfaChallengeResponse, MfaFactor, MfaStatus,
-    MfaSummaryResponse, SessionResponse, SignInMethod, SignInResponse, UserResponse, UserRole,
+    MfaFactor, MfaSummaryResponse, SessionResponse, SignInMethod, SignInResponse, UserResponse,
+    UserRole,
 };
 use rsauth_core::{
-    AuthError, AuthMethod, AuthResult, Enrollment, FactorKind, MfaStep, MfaSummary, OpaqueSignIn,
-    Role, Session, SessionId, SessionToken, SignIn, SignedIn, User,
+    AuthMethod, AuthResult, FactorKind, MfaSummary, Role, Session, SessionId, SignedIn, User,
 };
 
 /// The core role for a role sent by a client.
@@ -78,15 +74,6 @@ pub(crate) fn to_sign_in(signed: &SignedIn) -> SignInResponse {
     }
 }
 
-/// An enrollment an administrator handed out, with its token (shown once).
-pub(crate) fn to_enrollment(enrollment: &Enrollment) -> EnrollmentResponse {
-    EnrollmentResponse {
-        user: to_user(&enrollment.user),
-        enrollment: enrollment.token.expose().to_owned(),
-        expires_at: enrollment.expires_at,
-    }
-}
-
 /// The wire kinds of second factors; a kind the contracts do not know yet is left out.
 pub(crate) fn to_factors(kinds: &[FactorKind]) -> Vec<MfaFactor> {
     kinds
@@ -100,55 +87,6 @@ pub(crate) fn to_summary(summary: &MfaSummary) -> MfaSummaryResponse {
         factors: to_factors(&summary.factors),
         recovery_codes: summary.recovery_codes,
         required: summary.required,
-    }
-}
-
-fn to_challenge(status: MfaStatus, step: &MfaStep) -> MfaChallengeResponse {
-    MfaChallengeResponse {
-        status,
-        challenge: step.challenge.expose().to_owned(),
-        factors: to_factors(&step.factors),
-        expires_at: step.expires_at,
-        rekey: None,
-    }
-}
-
-/// The answer to a correct first factor: `200` with the session, or `202` with the second step
-/// the account needs (ADR-008). Only accounts with two-factor authentication ever see `202`.
-pub(crate) fn to_outcome(outcome: SignIn) -> AuthResult<Response> {
-    respond(outcome, None)
-}
-
-/// The answer to a proven OPAQUE password: as [`to_outcome`], with the rekey token of a record
-/// under the previous server setup (ADR-017) in either body.
-pub(crate) fn to_password(signed: OpaqueSignIn) -> AuthResult<Response> {
-    respond(signed.outcome, signed.rekey.as_ref())
-}
-
-fn respond(outcome: SignIn, rekey: Option<&SessionToken>) -> AuthResult<Response> {
-    let rekey = rekey.map(|token| token.expose().to_owned());
-    let challenge = |status, step: &MfaStep| {
-        let data = MfaChallengeResponse {
-            rekey: rekey.clone(),
-            ..to_challenge(status, step)
-        };
-        (StatusCode::ACCEPTED, Json(DetailsResponse { data })).into_response()
-    };
-    match outcome {
-        SignIn::Session(signed) => {
-            let data = SignInResponse {
-                rekey: rekey.clone(),
-                ..to_sign_in(&signed)
-            };
-            Ok(Json(DetailsResponse { data }).into_response())
-        }
-        SignIn::MfaRequired(step) => Ok(challenge(MfaStatus::MfaRequired, &step)),
-        SignIn::EnrollmentRequired(step) => Ok(challenge(MfaStatus::MfaEnrollmentRequired, &step)),
-        // An outcome a newer core adds before this adapter knows it.
-        _ => Err(AuthError::internal(
-            "rsauth.http.sign-in-outcome-unknown",
-            "the sign-in answered an outcome this adapter does not know",
-        )),
     }
 }
 

@@ -14,12 +14,20 @@
 mod admin;
 mod auth;
 mod convert;
+#[cfg(feature = "email")]
 mod email;
 mod mfa;
+#[cfg(feature = "microsoft")]
 mod microsoft;
+#[cfg(feature = "oidc")]
 mod oidc;
+#[cfg(feature = "password")]
 mod opaque;
+#[cfg(any(feature = "email", feature = "password"))]
+mod outcome;
+#[cfg(feature = "passkey")]
 mod passkey;
+#[cfg(all(feature = "email", feature = "password"))]
 mod recovery;
 mod sessions;
 mod signup;
@@ -101,7 +109,6 @@ pub fn router<S>(state: AuthState) -> OpenApiRouter<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    let password = state.auth().opaque().is_some();
     let sessions = state.auth().session_service().is_some();
     let limited = || middleware::from_fn_with_state(state.clone(), limit);
 
@@ -121,7 +128,8 @@ where
         admin = admin.routes(routes!(admin::reset_mfa));
     }
     let router = setups(&state);
-    if password {
+    #[cfg(feature = "password")]
+    if state.auth().opaque().is_some() {
         let (opaque_public, opaque_signed_in) = opaque_routes();
         public = public.merge(opaque_public);
         signed_in = signed_in.merge(opaque_signed_in);
@@ -184,22 +192,26 @@ fn optional_routes(
     let mut public = OpenApiRouter::default();
     let mut signed_in = OpenApiRouter::default();
     let mut enrollment = OpenApiRouter::default();
+    #[cfg(feature = "oidc")]
     if auth.oidc().is_some() {
         public = public.routes(routes!(oidc::session));
     }
     if auth.vault().is_some() {
         signed_in = signed_in.merge(vault_routes());
     }
+    #[cfg(feature = "email")]
     if auth.email().is_some() {
         let (start, account) = email_routes();
         public = public.merge(start);
         signed_in = signed_in.merge(account);
     }
+    #[cfg(feature = "passkey")]
     if auth.passkey().is_some() {
         public = public
             .routes(routes!(passkey::begin))
             .routes(routes!(passkey::finish));
     }
+    #[cfg(all(feature = "email", feature = "password"))]
     if auth.recovery().is_some() {
         public = public
             .routes(routes!(recovery::forgot))
@@ -227,6 +239,7 @@ fn optional_routes(
     (public, signed_in, enrollment)
 }
 
+#[cfg(feature = "password")]
 /// The routes of password sign-in over OPAQUE: the public sign-in, registration, and enrollment,
 /// and the signed-in password change.
 fn opaque_routes() -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
@@ -266,6 +279,7 @@ fn webauthn_routes() -> (
     (public, signed_in, enrollment)
 }
 
+#[cfg(feature = "email")]
 /// The routes of email sign-in besides setup: the public ones and the signed-in ones.
 fn email_routes() -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
     let public = OpenApiRouter::default()
@@ -291,19 +305,24 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
 /// Connect, email): signed in (pending accounts too) and rate limited. The rate limit runs
 /// before the guard, so a flood never reaches token checks.
 fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
-    let auth = state.auth();
-    let mut routes = OpenApiRouter::default();
-    if auth.microsoft().is_some() {
-        routes = routes.routes(routes!(microsoft::setup));
-    }
-    if auth.oidc().is_some() {
-        routes = routes.routes(routes!(oidc::setup));
-    }
-    if auth.email().is_some() {
-        routes = routes.routes(routes!(email::setup));
-    }
+    let routes = OpenApiRouter::default();
+    #[cfg(feature = "microsoft")]
+    let routes = match state.auth().microsoft() {
+        Some(_) => routes.routes(routes!(microsoft::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "oidc")]
+    let routes = match state.auth().oidc() {
+        Some(_) => routes.routes(routes!(oidc::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "email")]
+    let routes = match state.auth().email() {
+        Some(_) => routes.routes(routes!(email::setup)),
+        None => routes,
+    };
     // A route layer needs a route to apply to.
-    if auth.microsoft().is_none() && auth.oidc().is_none() && auth.email().is_none() {
+    if routes.get_openapi().paths.paths.is_empty() {
         return routes;
     }
     routes

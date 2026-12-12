@@ -342,6 +342,7 @@ impl MfaService {
         }))
     }
 
+    #[cfg(feature = "passkey")]
     /// Checks the assertion of a passkey sign-in (ADR-015): `key` is the sign-in passkey the
     /// assertion names and `challenge` the one of the ceremony it answers. Returns whether it
     /// passed, and records the use when it did.

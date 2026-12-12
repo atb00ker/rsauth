@@ -31,7 +31,9 @@ use crate::ports::{
     SessionRepository, TokenIssuer, UserRepository,
 };
 use crate::services::guard::{LoginGuard, Slot};
-use crate::services::inputs::{MfaProof, MfaStep, MfaSummary, SignIn, SignedIn, TotpSetup};
+use crate::services::inputs::{MfaProof, MfaSummary, SignedIn, TotpSetup};
+#[cfg(any(feature = "email", feature = "password"))]
+use crate::services::inputs::{MfaStep, SignIn};
 use crate::services::sessions::SessionService;
 use crate::services::shared::seconds_until;
 use crate::services::stepup::StepUp;
@@ -217,6 +219,7 @@ impl MfaService {
         })
     }
 
+    #[cfg(any(feature = "email", feature = "password"))]
     /// The second step a correct first factor of `user` with `method` needs: `None` when it
     /// needs none (MFA does not cover the method, or the account has no factor and its role
     /// does not require one). Otherwise a challenge when `issue` is set, else `MfaRequired` or
@@ -890,6 +893,7 @@ impl MfaService {
         }
     }
 
+    #[cfg(feature = "passkey")]
     /// Counts one failure toward the account's second-step lockout without a check: a sign-in
     /// passkey whose signature verified but a rule refused (ADR-015). Locks at the limit, and
     /// does nothing while the account is already locked or its window is full.

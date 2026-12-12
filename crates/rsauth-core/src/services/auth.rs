@@ -12,34 +12,57 @@ use crate::config::{AuthConfig, Signups};
 use crate::entities::{Principal, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, Ports, UserRepository};
-use crate::services::email::{EmailService, RecoveryService};
+#[cfg(feature = "email")]
+use crate::services::email::EmailService;
+#[cfg(all(feature = "email", feature = "password"))]
+use crate::services::email::RecoveryService;
+#[cfg(feature = "password")]
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::{OidcProvider, SetupStatus};
 use crate::services::mfa::MfaService;
+#[cfg(feature = "microsoft")]
 use crate::services::microsoft::MicrosoftService;
+#[cfg(feature = "oidc")]
 use crate::services::oidc::OidcService;
+#[cfg(feature = "password")]
 use crate::services::opaque::OpaqueService;
+#[cfg(feature = "passkey")]
 use crate::services::passkey::PasskeyService;
 use crate::services::sessions::SessionService;
+#[cfg(any(
+    feature = "email",
+    feature = "microsoft",
+    feature = "oidc",
+    feature = "password"
+))]
 use crate::services::setup::Setup;
 use crate::services::signup::SignupService;
+#[cfg(all(feature = "email", feature = "password"))]
 use crate::services::stepup::StepUp;
 use crate::services::vault::VaultService;
-use crate::values::{AuthMethod, DisplayName, UserId};
+#[cfg(feature = "password")]
+use crate::values::AuthMethod;
+use crate::values::{DisplayName, UserId};
 
 pub struct AuthService {
     users: Arc<dyn UserRepository>,
     clock: Arc<dyn Clock>,
     config: AuthConfig,
     sessions: Option<Arc<SessionService>>,
+    #[cfg(feature = "password")]
     opaque: Option<Arc<OpaqueService>>,
+    #[cfg(feature = "microsoft")]
     microsoft: Option<Arc<MicrosoftService>>,
+    #[cfg(feature = "oidc")]
     oidc: Option<Arc<OidcService>>,
+    #[cfg(feature = "email")]
     email: Option<Arc<EmailService>>,
+    #[cfg(all(feature = "email", feature = "password"))]
     recovery: Option<Arc<RecoveryService>>,
     signup: Option<Arc<SignupService>>,
     vault: Option<Arc<VaultService>>,
     mfa: Option<Arc<MfaService>>,
+    #[cfg(feature = "passkey")]
     passkey: Option<Arc<PasskeyService>>,
 }
 
@@ -56,7 +79,14 @@ impl AuthService {
     /// Sessions are served while password, OpenID Connect, or email sign-in is enabled. The setup token is hashed (or generated
     /// and logged once while no active administrator exists; see `rsauth.setup.token-issued`).
     pub async fn new(ports: Ports, config: AuthConfig) -> AuthResult<Self> {
+        #[cfg(any(
+            feature = "email",
+            feature = "microsoft",
+            feature = "oidc",
+            feature = "password"
+        ))]
         let setup = Arc::new(Setup::new(&ports, &config).await?);
+        #[cfg(feature = "microsoft")]
         let microsoft = match config.microsoft() {
             Some(settings) => Some(Arc::new(MicrosoftService::new(
                 &ports,
@@ -77,6 +107,7 @@ impl AuthService {
             )?)),
             _ => None,
         };
+        #[cfg(feature = "oidc")]
         let oidc = match (config.oidc(), &sessions) {
             (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
                 &ports,
@@ -86,6 +117,7 @@ impl AuthService {
             )?)),
             _ => None,
         };
+        #[cfg(feature = "email")]
         let email = match (config.email(), &sessions) {
             (Some(settings), Some(sessions)) => Some(Arc::new(EmailService::new(
                 &ports,
@@ -97,6 +129,7 @@ impl AuthService {
             )?)),
             _ => None,
         };
+        #[cfg(feature = "passkey")]
         let passkey = match (config.passkey(), &sessions, &mfa) {
             (Some(settings), Some(sessions), Some(mfa)) => Some(Arc::new(PasskeyService::new(
                 &ports,
@@ -112,6 +145,7 @@ impl AuthService {
         } else {
             None
         };
+        #[cfg(feature = "password")]
         let opaque = match &sessions {
             Some(sessions) if config.enabled(AuthMethod::Password) => {
                 let guard = Arc::new(LoginGuard::new(
@@ -131,6 +165,7 @@ impl AuthService {
             _ => None,
         };
         // Password recovery needs both methods: `email` mails, `password` is what it resets.
+        #[cfg(all(feature = "email", feature = "password"))]
         let recovery =
             match (&email, &opaque) {
                 (Some(email), Some(_)) if config.recovery() => Some(Arc::new(
@@ -147,14 +182,20 @@ impl AuthService {
             clock: ports.clock,
             config,
             sessions,
+            #[cfg(feature = "password")]
             opaque,
+            #[cfg(feature = "microsoft")]
             microsoft,
+            #[cfg(feature = "oidc")]
             oidc,
+            #[cfg(feature = "email")]
             email,
+            #[cfg(all(feature = "email", feature = "password"))]
             recovery,
             signup,
             vault,
             mfa,
+            #[cfg(feature = "passkey")]
             passkey,
         })
     }
@@ -163,27 +204,32 @@ impl AuthService {
         &self.config
     }
 
+    #[cfg(feature = "password")]
     /// Password sign-in with OPAQUE (ADR-011: registration, sign-in, password changes, and
     /// enrollments), while `password` is enabled.
     pub fn opaque(&self) -> Option<&Arc<OpaqueService>> {
         self.opaque.as_ref()
     }
 
+    #[cfg(feature = "microsoft")]
     /// Microsoft sign-in, while `microsoft` is enabled.
     pub fn microsoft(&self) -> Option<&Arc<MicrosoftService>> {
         self.microsoft.as_ref()
     }
 
+    #[cfg(feature = "oidc")]
     /// OpenID Connect sign-in, while `oidc` is enabled.
     pub fn oidc(&self) -> Option<&Arc<OidcService>> {
         self.oidc.as_ref()
     }
 
+    #[cfg(feature = "email")]
     /// Email sign-in (a code and a link mailed to the address), while `email` is enabled.
     pub fn email(&self) -> Option<&Arc<EmailService>> {
         self.email.as_ref()
     }
 
+    #[cfg(all(feature = "email", feature = "password"))]
     /// Password recovery by email, while `password` and `email` are enabled and
     /// `AUTH_PASSWORD_RECOVERY_URL` is set.
     pub fn recovery(&self) -> Option<&Arc<RecoveryService>> {
@@ -207,6 +253,7 @@ impl AuthService {
         self.mfa.as_ref()
     }
 
+    #[cfg(feature = "passkey")]
     /// Passkey sign-in (a discoverable passkey that verifies the user, ADR-015), while `passkey`
     /// is enabled.
     pub fn passkey(&self) -> Option<&Arc<PasskeyService>> {
@@ -224,7 +271,7 @@ impl AuthService {
     pub async fn setup_status(&self) -> AuthResult<SetupStatus> {
         Ok(SetupStatus {
             needs_setup: self.users.administrators().await? == 0,
-            registration: if self.opaque.is_some() {
+            registration: if self.password() {
                 self.config.registration()
             } else {
                 Signups::Off
@@ -235,7 +282,7 @@ impl AuthService {
                 issuer: oidc.issuer().to_owned(),
                 client_id: oidc.client_id().to_owned(),
             }),
-            password_recovery: self.recovery.is_some(),
+            password_recovery: self.recovers(),
         })
     }
 
@@ -263,10 +310,11 @@ impl AuthService {
             return Err(AuthError::Unauthorized);
         }
         if bearer.contains('.') {
-            match &self.microsoft {
-                Some(microsoft) => microsoft.verify(bearer).await,
-                None => Err(AuthError::Unauthorized),
+            #[cfg(feature = "microsoft")]
+            if let Some(microsoft) = &self.microsoft {
+                return microsoft.verify(bearer).await;
             }
+            Err(AuthError::Unauthorized)
         } else {
             match &self.sessions {
                 Some(sessions) => sessions.verify(bearer).await,
@@ -361,31 +409,46 @@ impl AuthService {
     /// how many rows in all. Applications call it periodically (hourly is
     /// plenty).
     pub async fn purge(&self) -> AuthResult<u64> {
-        let purged = match &self.sessions {
+        let mut purged = match &self.sessions {
             Some(sessions) => sessions.purge().await?,
             None => 0,
         };
-        let challenges = match &self.email {
-            Some(email) => email.purge().await?,
-            None => 0,
-        };
-        let exchanges = match &self.oidc {
-            Some(oidc) => oidc.purge().await?,
-            None => 0,
-        };
-        let second = match &self.mfa {
-            Some(mfa) => mfa.purge().await?,
-            None => 0,
-        };
-        let states = match &self.opaque {
-            Some(opaque) => opaque.purge().await?,
-            None => 0,
-        };
-        let ceremonies = match &self.passkey {
-            Some(passkey) => passkey.purge().await?,
-            None => 0,
-        };
-        Ok(purged + challenges + exchanges + second + states + ceremonies)
+        #[cfg(feature = "email")]
+        if let Some(email) = &self.email {
+            purged += email.purge().await?;
+        }
+        #[cfg(feature = "oidc")]
+        if let Some(oidc) = &self.oidc {
+            purged += oidc.purge().await?;
+        }
+        if let Some(mfa) = &self.mfa {
+            purged += mfa.purge().await?;
+        }
+        #[cfg(feature = "password")]
+        if let Some(opaque) = &self.opaque {
+            purged += opaque.purge().await?;
+        }
+        #[cfg(feature = "passkey")]
+        if let Some(passkey) = &self.passkey {
+            purged += passkey.purge().await?;
+        }
+        Ok(purged)
+    }
+
+    /// Whether password sign-in runs (built and enabled).
+    fn password(&self) -> bool {
+        #[cfg(feature = "password")]
+        return self.opaque.is_some();
+        #[cfg(not(feature = "password"))]
+        false
+    }
+
+    /// Whether password recovery by email runs.
+    fn recovers(&self) -> bool {
+        #[cfg(all(feature = "email", feature = "password"))]
+        return self.recovery.is_some();
+        #[cfg(not(all(feature = "email", feature = "password")))]
+        false
     }
 }
 
