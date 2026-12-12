@@ -697,7 +697,7 @@ async fn serves_opaque_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     assert!(signs_in(&router, "bob", new).await);
 
-    // There is no classic sign-in.
+    // No route takes the password itself.
     let (status, _) = send(
         &router,
         "POST",

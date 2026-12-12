@@ -77,7 +77,7 @@ Run `make check` before considering work done. If a check needs infrastructure t
 - Design spec: [docs/design/rsauth.md](./docs/design/rsauth.md)
 - Integration guide for applications (keep it in step with the facade and the package): [docs/integration.md](./docs/integration.md)
 - Architecture and storage decisions: [docs/adr/001-architecture.md](./docs/adr/001-architecture.md)
-- Functions first, axum opt-in, and the rename from RustAuth: [docs/adr/004-functions-first.md](./docs/adr/004-functions-first.md)
+- Functions first, axum opt-in, and the name RSAuth: [docs/adr/004-functions-first.md](./docs/adr/004-functions-first.md)
 - Brute-force protection and the (deferred) upgrade policy: [docs/adr/002-lockout-and-upgrades.md](./docs/adr/002-lockout-and-upgrades.md)
 - Sign-in methods and Microsoft sign-in: [docs/adr/003-sign-in-methods.md](./docs/adr/003-sign-in-methods.md)
 - OpenID Connect sign-in: [docs/adr/005-openid-connect.md](./docs/adr/005-openid-connect.md)

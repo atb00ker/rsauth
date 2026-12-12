@@ -42,14 +42,14 @@ Password sign-in had no way back for a person who forgot their password except a
 
 ### Negative
 
-- The library now holds an outbound SMTP client and its credentials when the feature is on.
+- The library holds an outbound SMTP client and its credentials when the feature is on.
 - The old password keeps working until the new one is registered, so someone who knows it keeps signing in until then; the reset ends their sessions, and the person finishes the enrollment on the same page. A client that loses the enrollment token asks for another mail.
 - Recovery depends on email sign-in being enabled, since only it verifies addresses.
 
 ### Neutral
 
 - `Mail` keeps the code, link, and purpose on their own, so an application can render its own templates with any mailer.
-- The development log mode replaces the example server's hand-written log mailer for applications that use the feature.
+- The development log mode writes mails to the log, so development needs no mail server.
 
 ## Alternatives Considered
 
@@ -57,7 +57,7 @@ Password sign-in had no way back for a person who forgot their password except a
 | --- | --- |
 | Keep mail out of the library (ADR-006 as it was) | Every application writes the same SMTP code and makes the same mistakes with credentials in logs |
 | SMTP in the core or on by default | Forces a mail stack and a C compiler (aws-lc) on applications that do not send mail |
-| Recovery sets a classic password from the reset request | The server would see the password; sign-in is moving to OPAQUE only |
+| Recovery sets a password sent in the reset request | The server would see the password; password sign-in is OPAQUE only |
 | Delete the old password at the reset, as an administrator's reset does | A recovery left unfinished leaves an account with no password, which recovery then never mails again |
 | Recovery without email sign-in | No account has a verified address then; address verification would need its own routes |
 

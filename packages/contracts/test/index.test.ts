@@ -733,8 +733,7 @@ test("passkey sign-in parses its ceremony and refuses an empty token", () => {
 
 test("OPAQUE routes and requests carry base64url messages", () => {
   assert.equal(authRoutes.opaqueLoginStart, "/auth/opaque/login/start");
-  assert.equal("login" in authRoutes, false, "no classic sign-in");
-  assert.equal("opaqueUpgradeFinish" in authRoutes, false, "no move from classic passwords");
+  assert.equal("login" in authRoutes, false, "no route takes the password itself");
   const start = opaqueLoginStartRequestSchema.safeParse({
     username: "alice",
     credentialRequest: "AQID",

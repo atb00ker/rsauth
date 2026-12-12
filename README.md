@@ -4,7 +4,7 @@ Reusable authentication and authorization for Rust applications on sqlx and Post
 
 ## Status
 
-**v0.1.** The library started as `rustauth` (repository `lib-rustauth`) and is now `rsauth`, functions first with axum opt-in ([ADR-004](./docs/adr/004-functions-first.md)). The version stays `0.1.0` until the owner names the next one. The domain, Postgres storage, crypto, the request helpers, the axum adapter, the `rsauth` facade, the `@rsauth/contracts` TypeScript package, and the [integration guide](./docs/integration.md) are in place and tested (unit tests with in-memory fakes, route tests, end-to-end tests against Postgres, Zod tests on captured responses, and a scratch application that installs the package from git). Until a release tag is on GitHub, pin a `rev`. What each release adds and how to upgrade to it: [CHANGELOG.md](./CHANGELOG.md).
+**v0.1.** Functions first with axum opt-in ([ADR-004](./docs/adr/004-functions-first.md)). The version stays `0.1.0` until the owner names the next one. The domain, Postgres storage, crypto, the request helpers, the axum adapter, the `rsauth` facade, the `@rsauth/contracts` TypeScript package, and the [integration guide](./docs/integration.md) are in place and tested (unit tests with in-memory fakes, route tests, end-to-end tests against Postgres, Zod tests on captured responses, and a scratch application that installs the package from git). Until a release tag is on GitHub, pin a `rev`. What each release adds and how to upgrade to it: [CHANGELOG.md](./CHANGELOG.md).
 
 ## What It Covers
 
@@ -243,7 +243,7 @@ The example's tests (`cargo test -p example-server`) run the same application on
 
 | Path | Role |
 | --- | --- |
-| `crates/rsauth` | Facade: the only supported Rust surface; features `postgres` and `opaque` (default), `axum`, `microsoft`, `oidc`, `smtp`, `webauthn`, and `vault` (opt-in), `migrate`, `contracts`, `crypto`, `testing`, `ts` |
+| `crates/rsauth` | Facade: the only supported Rust surface; features `postgres`, `password`, and `email` (default), `microsoft`, `oidc`, `passkey`, `axum`, `smtp`, `webauthn`, and `vault` (opt-in), `opaque`, `migrate`, `contracts`, `crypto`, `testing`, `ts` |
 | `crates/rsauth-core` | Domain: value objects, entities, ports, services, `AuthError`, request helpers (`bearer`, `client_ip`) |
 | `crates/rsauth-crypto` | Session token issuer, HMAC-SHA256 keyed hasher, digest, and two-factor cipher |
 | `crates/rsauth-microsoft` | Microsoft Entra ID access token verifier and the HTTPS fetch of the tenant's signing keys |

@@ -70,12 +70,11 @@ Amended after issue #5 (Google sign-in):
 - Revoking someone at the provider does not end their RSAuth sessions; disable the account in RSAuth, or keep sessions short (`AUTH_SESSION_TTL_DAYS`).
 - The front end has to run the authorization code flow with PKCE and keep the nonce until the exchange.
 - Changing `AUTH_OIDC_ISSUER` (even a trailing slash) changes the identity key: existing people get new accounts on their next sign-in.
-- Sessions verify through shared code now; a session of a disabled method is looked up and then refused, instead of being refused unread as before.
-- Rolling back to a release without `oidc` keeps OpenID Connect sessions verifying there while password sign-in is on (that release does not know their method and does not check it).
+- Sessions verify through shared code: a session of a disabled method is looked up and then refused, not refused unread.
 
 ### Neutral
 
-- One migration widens the `provider` check of `auth.identities` to allow `oidc` (expand only), and another adds `auth.oidc_exchanges` for the record of exchanged tokens (expand only).
+- The `provider` check of `auth.identities` allows `oidc`, and `auth.oidc_exchanges` keeps the record of exchanged tokens.
 
 ## Alternatives Considered
 

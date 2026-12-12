@@ -1312,7 +1312,7 @@ With `AUTH_MFA=true`, password and email sign-in take a second step: a six-digit
 ### Turn It On
 
 1. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`) on every instance, from the secret store. The key encrypts authenticator secrets and keys the recovery code hashes: losing it makes every authenticator unusable. To rotate it, see [Rotate the Key](#rotate-the-key).
-2. Optional: `AUTH_MFA_ISSUER` (the name authenticator apps show, default `RsAuth`), `AUTH_MFA_REQUIRED_ROLES` (for example `administrator,manager`: these roles must enroll before they get a session or make a sensitive change), `AUTH_MFA_CHALLENGE_MINUTES` (5), `AUTH_MFA_TOTP_SKEW` (1, at most 2), `AUTH_MFA_MAX_FAILURES` (5, from 3 to 10), and `AUTH_MFA_LOCK_MINUTES` (15, at least 5; each consecutive lock doubles it, up to a day). Values outside those ranges fail at startup.
+2. Optional: `AUTH_MFA_ISSUER` (the name authenticator apps show, default `RSAuth`), `AUTH_MFA_REQUIRED_ROLES` (for example `administrator,manager`: these roles must enroll before they get a session or make a sensitive change), `AUTH_MFA_CHALLENGE_MINUTES` (5), `AUTH_MFA_TOTP_SKEW` (1, at most 2), `AUTH_MFA_MAX_FAILURES` (5, from 3 to 10), and `AUTH_MFA_LOCK_MINUTES` (15, at least 5; each consecutive lock doubles it, up to a day). Values outside those ranges fail at startup.
 3. The `auth` migrations run with `rsauth::migrate`, whether or not two-factor authentication is on. With the default `postgres` and `crypto` features nothing else is needed; with custom ports, set `Ports::mfa` and `Ports::mfa_crypto`, or `build()` fails with `BuildError::MfaUnavailable`.
 
 While `AUTH_MFA` is off (the default), `auth.mfa()` is `None`, no MFA route exists, and every sign-in answers as before.
@@ -1518,7 +1518,7 @@ Every failure answers `PASSKEY_REJECTED` (never `MFA_LOCKED`) and counts against
 
 ## 16. OPAQUE Password Authentication
 
-Password sign-in is OPAQUE only (RFC 9807, [ADR-011](./adr/011-opaque-password-authentication.md)); there is no classic sign-in with the password in the request. The password never leaves the client: the client proves it through an oblivious PRF and a key exchange, and the server stores a record it cannot open. Sign-in, registration, and a password change each take two round trips (`start`, then `finish`), and everything else (sessions, lockouts, rate limits, roles, two-factor authentication) stays as it is.
+Password sign-in is OPAQUE (RFC 9807, [ADR-011](./adr/011-opaque-password-authentication.md)); no request ever carries the password. The password never leaves the client: the client proves it through an oblivious PRF and a key exchange, and the server stores a record it cannot open. Sign-in, registration, and a password change each take two round trips (`start`, then `finish`), and everything else (sessions, lockouts, rate limits, roles, two-factor authentication) stays as it is.
 
 ### Set It Up
 

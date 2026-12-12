@@ -104,7 +104,7 @@ async fn enrollment_confirms_with_a_code_raises_the_session_and_revokes_the_othe
     let other = harness.login("root", PASSWORD).await.expect("signs in");
     let root = harness.principal(&first).await;
     let setup = mfa.begin(&root).await.expect("begins");
-    assert!(setup.uri.starts_with("otpauth://totp/RsAuth:root?secret="));
+    assert!(setup.uri.starts_with("otpauth://totp/RSAuth:root?secret="));
     assert_eq!(
         format!("{setup:?}"),
         r#"TotpSetup { secret: "***", uri: "***" }"#

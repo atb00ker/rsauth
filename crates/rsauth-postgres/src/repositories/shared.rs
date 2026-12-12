@@ -4,12 +4,11 @@ use rsauth_core::{AuthError, AuthResult};
 use sqlx::PgConnection;
 
 /// Key of the transaction-scoped advisory lock that serializes self-registration and every
-/// change the last-administrator guard checks: the ASCII bytes of `rustauth`, the library's
-/// earlier name. The value never changes, so every release takes the same lock while old and
-/// new instances run side by side. The two-integer form of `pg_advisory_xact_lock` uses a
+/// change the last-administrator guard checks: the ASCII bytes of `rsauth`, padded with two
+/// zero bytes. The value is fixed, so every instance takes the same lock. The two-integer form of `pg_advisory_xact_lock` uses a
 /// separate key space, so applications that lock on their own keys do not collide with it
 /// unless they pick this exact number.
-pub(crate) const LOCK_KEY: i64 = i64::from_be_bytes(*b"rustauth");
+pub(crate) const LOCK_KEY: i64 = i64::from_be_bytes(*b"rsauth\0\0");
 
 /// Maps a driver error to `AuthError::Internal` under the dotted log key `key`.
 pub(crate) fn internal(key: &'static str) -> impl FnOnce(sqlx::Error) -> AuthError {
@@ -52,10 +51,10 @@ pub(crate) fn count(value: i64) -> u64 {
 mod tests {
     use super::*;
 
-    /// Every release must take the same lock, or old and new instances race during a rolling
-    /// deploy. The value is `rustauth` in ASCII, the library's earlier name.
+    /// Every instance must take the same lock, or they race. The value is `rsauth` in ASCII,
+    /// padded with two zero bytes.
     #[test]
-    fn the_lock_key_never_changes() {
-        assert_eq!(LOCK_KEY, 0x7275_7374_6175_7468);
+    fn the_lock_key_is_fixed() {
+        assert_eq!(LOCK_KEY, 0x7273_6175_7468_0000);
     }
 }

@@ -21,7 +21,7 @@ pub(crate) const LOCK_MINUTES: &str = "AUTH_MFA_LOCK_MINUTES";
 pub(crate) const ADMIN_RESET: &str = "AUTH_MFA_ADMIN_RESET";
 
 /// The issuer authenticator apps show unless `AUTH_MFA_ISSUER` names another.
-pub const DEFAULT_ISSUER: &str = "RsAuth";
+pub const DEFAULT_ISSUER: &str = "RSAuth";
 const DEFAULT_CHALLENGE_MINUTES: u32 = 5;
 const MAX_CHALLENGE_MINUTES: u32 = 30;
 const DEFAULT_SKEW: u32 = 1;
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn applies_the_defaults() {
         let config = MfaConfig::builder(KEY_TEXT).build().expect("valid");
-        assert_eq!(config.issuer(), "RsAuth");
+        assert_eq!(config.issuer(), "RSAuth");
         assert!(config.required_roles().is_empty());
         assert_eq!(config.challenge_ttl(), TimeDelta::minutes(5));
         assert_eq!(config.skew(), 1);

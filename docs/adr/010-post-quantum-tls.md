@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-The library makes two kinds of outbound request: `rsauth-microsoft` fetches the tenant's signing keys, and `rsauth-oidc` fetches the provider's discovery document and keys. Both ran on rustls with the `ring` provider, so their key exchange was `X25519` (or an elliptic curve), which a future quantum computer could break. A recorded session can be stored now and decrypted later ("harvest now, decrypt later"). NIST IR 8547 deprecates quantum-vulnerable public-key algorithms after 2030 and disallows them after 2035.
+The library makes two kinds of outbound request: `rsauth-microsoft` fetches the tenant's signing keys, and `rsauth-oidc` fetches the provider's discovery document and keys. On rustls with the `ring` provider their key exchange would be `X25519` (or an elliptic curve), which a future quantum computer could break. A recorded session can be stored now and decrypted later ("harvest now, decrypt later"). NIST IR 8547 deprecates quantum-vulnerable public-key algorithms after 2030 and disallows them after 2035.
 
 The forces:
 
