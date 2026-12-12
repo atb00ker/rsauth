@@ -870,6 +870,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_OIDC_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first OpenID Connect sign-in creates |
 | `AUTH_OIDC_ISSUER_ALIASES` | empty | Other `iss` values to accept (at most 4, no whitespace or commas); the discovery document must still name `AUTH_OIDC_ISSUER`, and accounts are linked under it |
 | `AUTH_OIDC_HOSTED_DOMAINS` | empty | Domain names (at most 32, compared in any letter case) the `hd` claim must name; empty does not read `hd` |
+| `AUTH_TLS_HYBRID_ONLY` | `false` | `true` limits the Microsoft and OpenID Connect fetches to TLS 1.3 with `X25519MLKEM768`, refusing providers without it ([ADR-010](../adr/010-post-quantum-tls.md)); read by `rsauth-https` when the verifier is built, any other value stops startup |
 | `AUTH_EMAIL_LINK_URL` | required for `email` | The application's page the link opens; `#token=<token>` is appended as a fragment (`https`, or `http` to the loopback host; no fragment or user info) |
 | `AUTH_EMAIL_SECRET` | required for `email` | Server secret that keys the HMAC-SHA256 hashes of codes and link tokens: 32 to 512 bytes, at least 10 distinct characters, no whitespace, no placeholder words (`changeme`, `example`, `secret`, ...); the same on every instance |
 | `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: verifies challenges issued under it, never keys new ones; same rules, and different from `AUTH_EMAIL_SECRET` |

@@ -70,6 +70,11 @@ pub enum VaultError {
         "This security key or passkey cannot unlock the encryption key: it has no PRF support. Try another key."
     )]
     NoPrf,
+
+    /// A native authenticator ([`crate::prf::native::Authenticator`]) failed or the person
+    /// cancelled: the message says which, for people, and carries no secret.
+    #[error("The security key or passkey did not answer: {0}")]
+    Authenticator(String),
 }
 
 impl VaultError {

@@ -85,7 +85,7 @@ fn servers() -> [Vec<&'static dyn SupportedKxGroup>; 2] {
 
 #[test]
 fn prefers_hybrid_post_quantum_key_exchange() {
-    let tls = config(RootCertStore::empty()).expect("configuration");
+    let tls = config(RootCertStore::empty(), KeyExchange::PreferHybrid).expect("configuration");
     let groups: Vec<NamedGroup> = tls
         .crypto_provider()
         .kx_groups
@@ -101,7 +101,7 @@ async fn fetches_over_hybrid_post_quantum_tls() {
     for groups in servers() {
         let (roots, port, server) = serve(groups, r#"{"keys":[]}"#).await;
         let fetcher = Fetcher::with(
-            config(roots).expect("configuration"),
+            config(roots, KeyExchange::PreferHybrid).expect("configuration"),
             Matcher::builder().build(),
         );
         let body = fetcher
@@ -111,6 +111,76 @@ async fn fetches_over_hybrid_post_quantum_tls() {
         assert_eq!(body, br#"{"keys":[]}"#);
         let group = server.await.expect("server");
         assert_eq!(group, Some(NamedGroup::X25519MLKEM768));
+    }
+}
+
+#[test]
+fn hybrid_only_offers_nothing_else() {
+    let tls = config(RootCertStore::empty(), KeyExchange::HybridOnly).expect("configuration");
+    let groups: Vec<NamedGroup> = tls
+        .crypto_provider()
+        .kx_groups
+        .iter()
+        .map(|group| group.name())
+        .collect();
+    assert_eq!(groups, vec![NamedGroup::X25519MLKEM768]);
+}
+
+#[tokio::test]
+async fn hybrid_only_reaches_hybrid_servers_and_refuses_classical_ones() {
+    for groups in servers() {
+        let (roots, port, server) = serve(groups, "{}").await;
+        let fetcher = Fetcher::with(
+            config(roots, KeyExchange::HybridOnly).expect("configuration"),
+            Matcher::builder().build(),
+        );
+        fetcher
+            .get(&format!("https://127.0.0.1:{port}/keys"))
+            .await
+            .expect("fetched");
+        assert_eq!(
+            server.await.expect("server"),
+            Some(NamedGroup::X25519MLKEM768)
+        );
+    }
+    let (roots, port, server) = serve(vec![kx_group::X25519, kx_group::SECP256R1], "{}").await;
+    let fetcher = Fetcher::with(
+        config(roots, KeyExchange::HybridOnly).expect("configuration"),
+        Matcher::builder().build(),
+    );
+    assert!(
+        fetcher
+            .get(&format!("https://127.0.0.1:{port}/keys"))
+            .await
+            .is_err()
+    );
+    server.abort();
+}
+
+#[test]
+fn reads_the_hybrid_only_switch() {
+    assert_eq!(
+        KeyExchange::parse(None).ok(),
+        Some(KeyExchange::PreferHybrid)
+    );
+    assert_eq!(
+        KeyExchange::parse(Some("")).ok(),
+        Some(KeyExchange::PreferHybrid)
+    );
+    assert_eq!(
+        KeyExchange::parse(Some("false")).ok(),
+        Some(KeyExchange::PreferHybrid)
+    );
+    assert_eq!(
+        KeyExchange::parse(Some(" true ")).ok(),
+        Some(KeyExchange::HybridOnly)
+    );
+    for value in ["yes", "1", "TRUE"] {
+        let error = KeyExchange::parse(Some(value)).expect_err("refused");
+        assert_eq!(
+            error.to_string(),
+            "rsauth.config.invalid AUTH_TLS_HYBRID_ONLY"
+        );
     }
 }
 

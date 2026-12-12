@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the RSAuth side of issue #10: storage, the client library, and the browser package). Native authenticator APIs (Windows WebAuthn, CTAP2 over HID, Android Credential Manager, Apple `ASAuthorization`) and a manual test matrix on hardware follow.
+Accepted (the RSAuth side of issue #10: storage, the client library, the browser package, and the `Authenticator` trait that native platform APIs implement). The platform implementations (Windows WebAuthn, CTAP2 over HID, Apple `ASAuthorization`) and a manual test matrix on hardware follow.
 
 ## Context
 
@@ -77,6 +77,17 @@ As reported in late 2026 (issue #10); not tested on hardware by this change, to 
 | Chromium and Firefox, Android | `navigator.credentials` | Yes | Google Password Manager and other providers |
 | Native apps (Windows, macOS, Linux, Android, iOS) | Windows WebAuthn API, `ASAuthorization`, CTAP2 over HID, Credential Manager | Later | Later |
 
+### Native Authenticators
+
+`rsauth_vault::prf::native` holds what every native client needs, so a platform integration is only the call into its API:
+
+- **`Authenticator`**, a trait of two blocking calls, `create(&CreationOptions)` and `get(&RequestOptions)`, that return the credential's JSON as a browser's `credential.toJSON()` does, with `clientExtensionResults.prf` as browsers report it. Failures and cancellations are `VaultError::Authenticator` with a message for people. The trait is synchronous because the platform APIs block (Windows WebAuthn, CTAP2 over HID) or are wrapped by the application's own runtime (Android, Apple), and this crate stays free of async and IO.
+- **`hmac_salt`**: `SHA-256("WebAuthn PRF" || 0x00 || salt)`, the `hmac-secret` salt a browser sends. A CTAP2 implementation evaluates on it, so the same credential and slot salt give the same output in a browser and in a native app.
+- **`enroll`**: a fresh salt and slot id, creation with PRF, one assertion when creation returned no output, the slot wrapped under that output, then a second, fresh assertion that must open it (`Keys::confirm`) before the slot is returned. An answer from another credential than the new one is refused.
+- **`unlock`**: one assertion allowing every slot at the RP id (`Target::slots`, `request_options`), then `open` with the seal and rollback checks.
+
+Tests run both ceremonies against a fake CTAP2 key (HMAC-SHA256 under a per-credential secret on `hmac_salt`), including a key whose output changes after creation, one without PRF, one that answers as another credential, and a cancelled ceremony. Platform implementations live in the application or a crate of their own, outside `rsauth-vault`, which keeps building for wasm32.
+
 ### Threat Model
 
 - **A lost or stolen key** still needs its PIN or biometric (user verification required). Removing its slot keeps it out of later vault versions only after a rotation, as for every slot: a copy of the old wrap still opens the old data key.
@@ -101,7 +112,7 @@ As reported in late 2026 (issue #10); not tested on hardware by this change, to 
 ### Neutral
 
 - `transports` are not stored yet: `allowCredentials` carries no transport hints, so a browser may show more choices than needed.
-- Native authenticator integrations (a `PrfAuthenticator` trait per platform) are left to a later change; the options and readers here are the JSON those APIs take too.
+- Native platform implementations of `prf::native::Authenticator` are left to later changes; the trait and the ceremonies on it are here.
 
 ## Alternatives Considered
 

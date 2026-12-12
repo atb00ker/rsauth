@@ -20,6 +20,8 @@
 //!   client keeps.
 //! - [`Credential::created`] and [`Credential::asserted`]: the credential id and the PRF output.
 //! - [`open`]: unlock a vault with an assertion's PRF output.
+//! - [`native`]: the [`native::Authenticator`] trait for platform APIs outside a browser, and
+//!   the enrollment and unlock ceremonies on it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -742,6 +744,8 @@ pub fn open(
     let keys = unlock(header, &slot.id, &asserted.output.secret(), seen)?;
     Ok((keys, slot.id.clone()))
 }
+
+pub mod native;
 
 #[cfg(test)]
 mod tests;
