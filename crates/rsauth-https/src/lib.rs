@@ -4,6 +4,10 @@
 //! never installed process-wide ([ADR-010](../../docs/adr/010-post-quantum-tls.md)).
 //!
 //! Internal: applications reach it through the adapters' `HttpsKeys` and `HttpsDocuments`.
+//!
+//! `AUTH_TLS_HYBRID_ONLY=true` ([`KeyExchange::load`]) turns off the classical fallback: TLS 1.3
+//! and `X25519MLKEM768` only, so a server without the hybrid group is refused instead of reached
+//! with a key exchange a quantum computer could later break (ADR-018, follow-up 6).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +22,8 @@ use hyper_util::client::legacy::connect::proxy::Tunnel;
 use hyper_util::client::legacy::connect::{Connect, HttpConnector};
 use hyper_util::client::proxy::matcher::Matcher;
 use hyper_util::rt::TokioExecutor;
+use rustls::crypto::aws_lc_rs::kx_group;
+use rustls::version::TLS13;
 use rustls::{ClientConfig, RootCertStore};
 
 /// A parsed URL, as [`Fetcher::check`] returns it.
@@ -28,6 +34,37 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Largest body read; discovery documents and key sets take a few KiB.
 pub const MAX_BODY_BYTES: usize = 256 * 1024;
+
+/// The variable that turns on [`KeyExchange::HybridOnly`].
+pub const HYBRID_ONLY: &str = "AUTH_TLS_HYBRID_ONLY";
+
+/// Which key exchanges the client offers.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum KeyExchange {
+    /// `X25519MLKEM768` first, then `X25519`, `P-256`, and `P-384`; TLS 1.3 and 1.2.
+    #[default]
+    PreferHybrid,
+    /// `X25519MLKEM768` and TLS 1.3 only: a server without the hybrid group fails the handshake.
+    HybridOnly,
+}
+
+impl KeyExchange {
+    /// Reads [`HYBRID_ONLY`] from the process environment: `true` is [`KeyExchange::HybridOnly`],
+    /// `false` or unset [`KeyExchange::PreferHybrid`]; anything else is an error, so a typo never
+    /// leaves the fallback on unnoticed.
+    pub fn load() -> Result<Self, BoxError> {
+        Self::parse(std::env::var(HYBRID_ONLY).ok().as_deref())
+    }
+
+    /// [`KeyExchange::load`] on a given value.
+    pub fn parse(value: Option<&str>) -> Result<Self, BoxError> {
+        match value.map(str::trim) {
+            None | Some("" | "false") => Ok(Self::PreferHybrid),
+            Some("true") => Ok(Self::HybridOnly),
+            Some(_) => Err(format!("rsauth.config.invalid {HYBRID_ONLY}").into()),
+        }
+    }
+}
 
 /// Longest wait for a connection (the callers' caches limit the whole fetch).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -49,10 +86,10 @@ pub struct Fetcher {
 }
 
 impl Fetcher {
-    /// A fetcher with the platform's roots and the proxy settings of the environment. Fails when
-    /// no TLS configuration can be built.
+    /// A fetcher with the platform's roots and the proxy settings and [`HYBRID_ONLY`] of the
+    /// environment. Fails when no TLS configuration can be built or [`HYBRID_ONLY`] is invalid.
     pub fn new() -> Result<Self, BoxError> {
-        Ok(Self::with(tls()?, Matcher::from_env()))
+        Ok(Self::with(tls(KeyExchange::load()?)?, Matcher::from_env()))
     }
 
     /// A fetcher with the TLS configuration `tls` and the proxy rules `proxies`.
@@ -174,27 +211,33 @@ where
 }
 
 /// TLS on aws-lc-rs with the platform's root certificates (Mozilla's when there are none).
-pub fn tls() -> Result<ClientConfig, BoxError> {
+pub fn tls(exchange: KeyExchange) -> Result<ClientConfig, BoxError> {
     let mut roots = RootCertStore::empty();
     let native = rustls_native_certs::load_native_certs();
     let (added, _) = roots.add_parsable_certificates(native.certs);
     if added == 0 {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     }
-    config(roots)
+    config(roots, exchange)
 }
 
 /// A client configuration on aws-lc-rs that trusts `roots`. With rustls's `prefer-post-quantum`
 /// feature the provider lists the hybrid post-quantum group `X25519MLKEM768` first, so the client
 /// sends its key share in the first hello and falls back to `X25519` for servers without it. The
 /// provider is passed in, never installed process-wide, so an application that also links ring's
-/// provider keeps working.
-pub fn config(roots: RootCertStore) -> Result<ClientConfig, BoxError> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    Ok(ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?
-        .with_root_certificates(roots)
-        .with_no_client_auth())
+/// provider keeps working. [`KeyExchange::HybridOnly`] keeps `X25519MLKEM768` and TLS 1.3 alone.
+pub fn config(roots: RootCertStore, exchange: KeyExchange) -> Result<ClientConfig, BoxError> {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    let builder = match exchange {
+        KeyExchange::PreferHybrid => ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()?,
+        KeyExchange::HybridOnly => {
+            provider.kx_groups = vec![kx_group::X25519MLKEM768];
+            ClientConfig::builder_with_provider(Arc::new(provider))
+                .with_protocol_versions(&[&TLS13])?
+        }
+    };
+    Ok(builder.with_root_certificates(roots).with_no_client_auth())
 }
 
 #[cfg(test)]
