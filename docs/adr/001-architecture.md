@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. [ADR-004](./004-functions-first.md) makes `axum` opt-in, moves the status code of each `AuthError` into the core, and renames the crates from `rustauth` to `rsauth`.
+Accepted. Amended by [ADR-004](./004-functions-first.md): `axum` is opt-in, and the core holds the status code of each `AuthError`.
 
 ## Context
 
@@ -39,7 +39,7 @@ flowchart TB
   end
 ```
 
-- **`rsauth-core`** holds the domain: value objects, entities, the `Principal`, ports (`Clock`, `PasswordHasher` (removed by [ADR-011](./011-opaque-password-authentication.md), which makes OPAQUE the only password protocol), `TokenIssuer`, `UserRepository`, `SessionRepository`), services, and `AuthError`. It depends on no HTTP, database, OpenAPI, TypeScript, or hashing crate and on no other rsauth crate, so every rule (setup token, first administrator, lockout, sliding expiry, last-administrator guard) is unit-tested with in-memory fakes.
+- **`rsauth-core`** holds the domain: value objects, entities, the `Principal`, ports (`Clock`, `TokenIssuer`, `UserRepository`, `SessionRepository`), services, and `AuthError`. It depends on no HTTP, database, OpenAPI, TypeScript, or hashing crate and on no other rsauth crate, so every rule (setup token, first administrator, lockout, sliding expiry, last-administrator guard) is unit-tested with in-memory fakes.
 - **Adapters implement ports or translate HTTP.** `rsauth-crypto` implements hashing and token issuing, `rsauth-postgres` implements the repositories, and `rsauth-axum` maps requests to core services and `AuthError` to HTTP. Adapters hold no domain rules, and `rsauth-axum` never touches storage or crypto directly.
 - **`rsauth-contracts`** holds the request and response DTOs with OpenAPI schemas, and TypeScript derives under the `ts` feature. `packages/contracts` publishes the generated types plus Zod schemas as `@rsauth/contracts` for web apps.
 - **The `rsauth` facade** is the composition root (`RsAuth::builder()` wires the adapters into the services) and the only supported Rust surface. It re-exports what applications need by name. The inner crates may change in any release, which keeps refactoring cheap without breaking consumers. Features `axum` and `postgres` (both on by default) and `ts` let an application leave out what it does not use.

@@ -1,6 +1,6 @@
 # RSAuth Design
 
-Status: draft v2 (2026-11-30). Working spec for `0.1.0` plus the unreleased sign-in methods (see [Sign-In Methods](#sign-in-methods) and [ADR-003](../adr/003-sign-in-methods.md)), the rename, functions first ([ADR-004](../adr/004-functions-first.md)), OpenID Connect sign-in ([ADR-005](../adr/005-openid-connect.md)), and two-factor authentication ([ADR-008](../adr/008-two-factor-authentication.md)).
+Status: working spec for `0.1.0`. The decisions behind it are the [ADRs](../adr/README.md).
 
 ## Goal
 
@@ -451,7 +451,7 @@ The library takes a `PgPool`. It can be the application's pool (same database, s
 
 Column order follows the template's `postgres-column-alignment` rule. Constraints use `text` plus `CHECK` rather than enum types, so adding values later is a plain migration.
 
-The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-checked queries, never the `query!` macros, so building needs no database. `register`, `update`, and `delete` run in one transaction that first takes `pg_advisory_xact_lock` on a fixed key (the ASCII bytes of `rustauth`, the library's earlier name, kept so that every release takes the same lock) and then locks the row, so the first-administrator decision and the last-administrator guard are serialized across connections and processes. `reserve`, `lock`, `clear`, `unlock`, and `prune` are single statements (`reserve` and `clear` read the stored state afterwards only when they refuse). Driver errors become `AuthError::Internal` with `rsauth.<table>.<operation>.failed` keys; a violation of the `lower(username)` unique index becomes `UsernameTaken`. Client IPs are bound as text and cast to `inet` (read back with `host(ip)`), so the crate needs no sqlx `ipnet` feature.
+The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-checked queries, never the `query!` macros, so building needs no database. `register`, `update`, and `delete` run in one transaction that first takes `pg_advisory_xact_lock` on a fixed key (the ASCII bytes of `rsauth`, padded with two zero bytes) and then locks the row, so the first-administrator decision and the last-administrator guard are serialized across connections and processes. `reserve`, `lock`, `clear`, `unlock`, and `prune` are single statements (`reserve` and `clear` read the stored state afterwards only when they refuse). Driver errors become `AuthError::Internal` with `rsauth.<table>.<operation>.failed` keys; a violation of the `lower(username)` unique index becomes `UsernameTaken`. Client IPs are bound as text and cast to `inet` (read back with `host(ip)`), so the crate needs no sqlx `ipnet` feature.
 
 ### `auth.users`
 
@@ -883,7 +883,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_MFA` | `false` | Turns on two-factor authentication ([Two-Factor Authentication](#two-factor-authentication)): `MfaService`, the `/auth/mfa` routes, the second sign-in step, step-up, and storage access. Off means none of them exist |
 | `AUTH_MFA_KEY` | required for `AUTH_MFA` | 32 random bytes, base64url (with or without padding): encrypts authenticator secrets and keys recovery code hashes; the same on every instance |
 | `AUTH_MFA_KEY_PREVIOUS` | empty | The key before a rotation: still opens secrets and verifies recovery codes; different from `AUTH_MFA_KEY` |
-| `AUTH_MFA_ISSUER` | `RsAuth` | The issuer name authenticator apps show: 1 to 64 characters, no `:` or control characters |
+| `AUTH_MFA_ISSUER` | `RSAuth` | The issuer name authenticator apps show: 1 to 64 characters, no `:` or control characters |
 | `AUTH_MFA_REQUIRED_ROLES` | empty | Comma-separated roles that must use a second factor (`administrator`, `manager`, `user`) |
 | `AUTH_MFA_CHALLENGE_MINUTES` | `5` | Lifetime of a sign-in challenge, 1 to 30 |
 | `AUTH_MFA_TOTP_SKEW` | `1` | Time steps accepted either side of now, 0 to 2 |
@@ -1027,7 +1027,7 @@ Until the first release after `1.0.0`, RSAuth keeps **no backward compatibility*
 ### Migrations
 
 - Embedded in the crate and tracked in `auth._sqlx_migrations`, separate from the application's own history. Applications call `rsauth::migrate(&pool)` first, then their own migrations, in their single migrate step. Upgrading the library and running that step applies the new auth migrations automatically.
-- Before 1.0 the history may be squashed into one baseline (it was, into `20261126170000_baseline`); a database that applied the old history then fails to migrate and must recreate the `auth` schema. After 1.0, a released migration file never changes (sqlx checksums it).
+- Before 1.0 the history may be squashed into one baseline; a database that applied the earlier files then fails to migrate and must recreate the `auth` schema. After 1.0, a released migration file never changes (sqlx checksums it).
 - Readers are lenient with stored values: an unknown sign-in method is skipped, an unknown assurance level reads as `aal1`, an unknown role as `user` (the least privilege), and stored usernames and display names are not re-validated. Updates write only the fields they change, so a value read leniently is never overwritten with that reading.
 - **Schema check at startup.** `RsAuth::build()` compares the applied `auth` migrations with the embedded ones (`rsauth::schema_status`). Pending migrations fail it with "Auth schema is out of date: run migrations"; applied migrations the library does not know (the database is newer than the code) with "Auth schema is newer than this version of rsauth"; an applied migration whose checksum differs from the embedded file with "Auth schema does not match this version of rsauth". `rsauth::migrate` itself fails on unknown applied migrations too.
 

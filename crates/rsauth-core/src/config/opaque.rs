@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn refuses_setups_without_a_valid_suite_or_size() {
         let encoded = base64::encode(&[7; 128]);
-        // A bare setup, as earlier versions wrote it, names no suite.
+        // A setup without a suite prefix is refused.
         assert!(OpaqueSetup::parse(&encoded).is_none());
         for suite in ["", "Opaque-v1", "opaque_v1", "opaque v1", &"a".repeat(33)] {
             assert!(

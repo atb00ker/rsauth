@@ -105,7 +105,7 @@ The vault's `security_key` slots ([ADR-007](./007-e2ee-vault.md)) wrap the data 
 
 ### Neutral
 
-- Changing `MfaRepository::remove`, the proof parameters (`impl Into<MfaProof>`), and `MfaCodeRequest.code` (now optional, with `credential`) are source changes for callers before 1.0; the wire stays compatible for clients that send a code.
+- Every proof parameter takes `impl Into<MfaProof>`, and `MfaCodeRequest` carries either a `code` or a `credential`.
 
 ## Alternatives Considered
 

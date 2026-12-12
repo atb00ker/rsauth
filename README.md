@@ -4,7 +4,7 @@ Reusable authentication and authorization for Rust applications on sqlx and Post
 
 ## Status
 
-**v0.1.** The library started as `rustauth` (repository `lib-rustauth`) and is now `rsauth`, functions first with axum opt-in ([ADR-004](./docs/adr/004-functions-first.md)). The version stays `0.1.0` until the owner names the next one. The domain, Postgres storage, crypto, the request helpers, the axum adapter, the `rsauth` facade, the `@rsauth/contracts` TypeScript package, and the [integration guide](./docs/integration.md) are in place and tested (unit tests with in-memory fakes, route tests, end-to-end tests against Postgres, Zod tests on captured responses, and a scratch application that installs the package from git). Until a release tag is on GitHub, pin a `rev`. What each release adds and how to upgrade to it: [CHANGELOG.md](./CHANGELOG.md).
+**v0.1.** Functions first with axum opt-in ([ADR-004](./docs/adr/004-functions-first.md)). The version stays `0.1.0` until the owner names the next one. The domain, Postgres storage, crypto, the request helpers, the axum adapter, the `rsauth` facade, the `@rsauth/contracts` TypeScript package, and the [integration guide](./docs/integration.md) are in place and tested (unit tests with in-memory fakes, route tests, end-to-end tests against Postgres, Zod tests on captured responses, and a scratch application that installs the package from git). Until a release tag is on GitHub, pin a `rev`. What each release adds and how to upgrade to it: [CHANGELOG.md](./CHANGELOG.md).
 
 ## What It Covers
 

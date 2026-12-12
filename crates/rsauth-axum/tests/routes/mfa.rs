@@ -52,7 +52,7 @@ async fn enroll(app: &App, token: &str) -> Vec<u8> {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     let uri = reply.body["data"]["uri"].as_str().expect("uri");
-    assert!(uri.starts_with("otpauth://totp/RsAuth:root?"));
+    assert!(uri.starts_with("otpauth://totp/RSAuth:root?"));
     let secret = decode(reply.body["data"]["secret"].as_str().expect("secret"));
     let reply = app
         .send(

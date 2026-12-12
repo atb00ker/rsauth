@@ -1,4 +1,4 @@
-//! RsAuth: reusable authentication and authorization for Rust applications on sqlx and Postgres.
+//! RSAuth: reusable authentication and authorization for Rust applications on sqlx and Postgres.
 //!
 //! This facade is the only supported Rust surface; the inner crates (`rsauth-core`,
 //! `rsauth-crypto`, `rsauth-postgres`, `rsauth-contracts`, `rsauth-axum`) may change in

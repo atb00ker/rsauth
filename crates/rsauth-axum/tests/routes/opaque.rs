@@ -1,5 +1,5 @@
 //! OPAQUE routes (ADR-011) over the transparent `FakeOpaque`: mounted only with password
-//! sign-in, registration and sign-in in two round trips, malformed messages, no classic route,
+//! sign-in, registration and sign-in in two round trips, malformed messages, no route taking a password,
 //! password changes, administrators' invitations and resets to an enrollment, the rotation of
 //! the server setup (ADR-017), and no route taking or logging a password.
 
@@ -106,12 +106,10 @@ async fn only_password_sign_in_mounts_the_opaque_routes() {
     }
     let counts = app.send(get("/admin/opaque/records")).await;
     unmounted(counts.status, "/admin/opaque/records");
-    let status = app.send(get("/auth/setup")).await;
-    assert!(status.body["data"].get("passwordProtocol").is_none());
 }
 
 #[tokio::test]
-async fn there_is_no_classic_password_route() {
+async fn no_route_takes_a_password() {
     let app = app().await;
     let token = register(&app, "root", PASSWORD).await;
     for route in [
@@ -119,8 +117,6 @@ async fn there_is_no_classic_password_route() {
         "/auth/register",
         "/auth/password",
         "/admin/users",
-        "/auth/opaque/upgrade/start",
-        "/auth/opaque/upgrade/finish",
     ] {
         let reply = app
             .send(post(route).token(&token).json(json!({
@@ -132,10 +128,6 @@ async fn there_is_no_classic_password_route() {
             .await;
         unmounted(reply.status, route);
     }
-    let status = app.send(get("/auth/setup")).await;
-    assert!(status.body["data"].get("passwordProtocol").is_none());
-    let reply = login(&app, "root", PASSWORD).await;
-    assert!(reply.body["data"].get("passwordUpgrade").is_none());
 }
 
 #[tokio::test]

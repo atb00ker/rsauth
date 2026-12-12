@@ -23,13 +23,13 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 
 - Sign-in passkeys are registered through the existing security key registration of ADR-009, with a `passkey` flag on the begin and finish requests (`MfaService::register_options` and `register` take it as a plain `bool`). With the flag, the options require a resident key (`residentKey: "required"`, `requireResidentKey: true`) and user verification, the attestation must carry the user verification flag, and a client that reports `credProps.rk == false` is refused. The two rest on different evidence: user verification is read from the authenticator's signed flags, while "resident key required" rests only on the browser's unsigned `credProps.rk` report, and a client that sends no report passes. A key that turns out not to be discoverable signs in nowhere (the browser cannot offer it without `allowCredentials`); it stays a second factor. The key is stored with `sign_in` set and the default label "Passkey".
 - The flag is refused while the method is off (`METHOD_DISABLED`) and during an enrollment challenge (the two-factor setup a policy forces before the first session), so a sign-in key is only ever added from a full session.
-- Keys registered before, or without the flag, stay second factors only. To use such a key for sign-in, a person removes it and registers it again: `excludeCredentials` lists every key of the account, so a browser will not create a second credential on the same authenticator meanwhile.
+- Keys registered without the flag stay second factors only. To use such a key for sign-in, a person removes it and registers it again: `excludeCredentials` lists every key of the account, so a browser will not create a second credential on the same authenticator meanwhile.
 - One table, `auth.passkeys`, holds both kinds, with a `sign_in` column (default `false`). Every sign-in key is also a second factor, so a password sign-in of an account that has one asks for the second step, and removing the last factor follows ADR-008's rules.
 
 ### User Handle
 
 - The user handle of a new key is `HMAC-SHA256(HMAC-SHA256(AUTH_MFA_KEY, "rsauth.passkey.handle"), user id)`, 32 bytes. It is deterministic, so every key of an account shares one handle (authenticators replace a credential with the same relying party and handle rather than piling them up) and nothing new is stored or raced. It is never the user id or the username, so a handle that leaks from an authenticator names no account.
-- Each key keeps the handle it was created with in its row, and the sign-in compares the assertion's handle with that stored one, never recomputes it. Keys from before this change carry the user id bytes and keep working as second factors. Rotating `AUTH_MFA_KEY` changes the handle of keys created afterwards only.
+- Each key keeps the handle it was created with in its row, and the sign-in compares the assertion's handle with that stored one, never recomputes it. Rotating `AUTH_MFA_KEY` changes the handle of keys created afterwards only.
 
 ### Sign-In Ceremony
 
@@ -63,14 +63,14 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 
 - People sign in with one touch and no username, phishing resistant, at `aal2`.
 - No new registration routes, ports, or verifier: the method reuses ADR-009's ceremony, storage, verifier, and lockout, so the new attack surface is two public routes and one table.
-- The user handle needs no storage and no migration of existing keys, and names no account.
+- The user handle names no account.
 - Administrators can recover a locked-out person without database access, with the reset logged and opt-in.
 
 ### Negative
 
 - Credential ids are not secret: a password sign-in's second step lists them in `allowCredentials`. Bad assertions with a known id cost the sender per-IP failures but neither lock the account nor reveal, by a different answer, that the id exists; only a verified assertion that breaks a rule counts toward the account.
 - "Resident key required" is a request to the browser, checked only against its unsigned `credProps.rk` report (a missing report passes); user verification is checked from signed flags at registration and at every sign-in.
-- Existing security keys must be removed and registered again to sign in with them.
+- A security key registered as a second factor only must be registered again with `passkey` to sign in with it.
 - A rotation of `AUTH_MFA_KEY` gives new keys of an account a handle different from older ones; authenticators then keep both credentials.
 - A reset leaves the person with a password only, so the account is as strong as that password until they register a factor again.
 

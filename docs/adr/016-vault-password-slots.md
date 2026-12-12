@@ -6,7 +6,7 @@ Accepted (issue #12, "the password as an E2EE key"). Amends [ADR-007](./007-e2ee
 
 ## Context
 
-[ADR-007](./007-e2ee-vault.md) left out a slot unlocked by the sign-in password, because the server saw the password. Since [ADR-011](./011-opaque-password-authentication.md) password sign-in is OPAQUE only: every registration and sign-in gives the client a 64-byte **export key** that the server never sees and cannot compute, and that stays the same for every sign-in with the same registration. Unlocking the vault with the password a person already types saves them a second secret.
+A vault slot unlocked by the sign-in password must not depend on anything the server sees. Password sign-in is OPAQUE ([ADR-011](./011-opaque-password-authentication.md)): every registration and sign-in gives the client a 64-byte **export key** that the server never sees and cannot compute, and that stays the same for every sign-in with the same registration. Unlocking the vault with the password a person already types saves them a second secret.
 
 The export key is bound to one registration of the password, not to the password itself. A password change, an administrator's enrollment, a recovery by email ([ADR-013](./013-smtp-mailer.md)), or a new `AUTH_OPAQUE_SETUP` gives another export key, and only the change is made by a client that still holds the old one. Constraints:
 

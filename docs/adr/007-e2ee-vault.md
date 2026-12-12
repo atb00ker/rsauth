@@ -8,7 +8,7 @@ Accepted
 
 Applications on RSAuth want optional end-to-end encryption (E2EE): their clients encrypt records before upload, and the server stores ciphertext it cannot read (issues #8 and #9). Each application building its own key management means each one gets the hard parts (key wrapping, recovery, rollback, two devices racing) separately and slightly wrong. The shape follows GoAuth's E2EE design (a client-made data key, one key-encryption key per slot, opaque wraps on the server), adapted to RSAuth:
 
-- **The server sees sign-in passwords.** Classic password sign-in sends the password to the server, and SSO accounts have none, so the sign-in password cannot protect data the server must not read. A slot unlocked by the sign-in password waited for OPAQUE (issue #12); [ADR-016](./016-vault-password-slots.md) adds it as the `password` kind, keyed by OPAQUE's export key, which the server never sees.
+- **The server sees sign-in passwords.** A password the client sends to the server cannot protect data the server must not read, and SSO accounts have no password at all. A slot unlocked by the sign-in password needs OPAQUE: [ADR-016](./016-vault-password-slots.md) adds it as the `password` kind, keyed by OPAQUE's export key, which the server never sees.
 - **Functions first, isolated capabilities.** Like a sign-in method ([ADR-003](./003-sign-in-methods.md)), the vault is chosen at startup, and while it is off no service, route, or table access exists.
 - **Generic.** RSAuth knows nothing about the application's records. It stores keys; the application stores its encrypted records in its own tables and asks RSAuth whether encryption is on and which key is current.
 - **Hostile server.** The vault must stay safe against a reader of the database, and must let a client that holds the key detect a server that changes or drops its slots, and, with its own memory of the epoch, one that rolls them back.
@@ -89,7 +89,7 @@ The npm package `@rsauth/vault` is `rsauth-vault` compiled to WebAssembly (crate
 
 ## Alternatives Considered
 
-- **The sign-in password as a slot now.** Rejected at the time: the server saw it (classic sign-in) or it did not exist (SSO). Done with OPAQUE's export key in [ADR-016](./016-vault-password-slots.md); SSO accounts still have none.
+- **The sign-in password itself as a slot key.** Rejected: a password sent to the server is one the server sees, and SSO accounts have none. [ADR-016](./016-vault-password-slots.md) keys the `password` slot with OPAQUE's export key instead; SSO accounts still have none.
 - **Server-assigned slot ids.** Rejected: the client could not seal the header before sending it.
 - **Separate routes per slot operation** (`POST`, `PUT`, `DELETE /auth/vault/slots/{id}`). Rejected for one atomic `PATCH`: a migration or a passphrase change often replaces one slot and adds another, which must happen together under one seal, and `DELETE` bodies are dropped by some proxies.
 - **A server-side copy when an application migrates its own key storage into the vault.** Rejected for a client-side one: the server cannot compute the verifier or the seal, so the first session to write after the copy could claim them.

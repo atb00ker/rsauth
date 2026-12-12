@@ -351,13 +351,13 @@ fn document(openapi: &mut OpenApi) {
         TagBuilder::new()
             .name(AUTH_TAG)
             .description(Some(
-                "RsAuth: setup, registration, sign-in, and the caller's account and sessions.",
+                "RSAuth: setup, registration, sign-in, and the caller's account and sessions.",
             ))
             .build(),
         TagBuilder::new()
             .name(ADMIN_TAG)
             .description(Some(
-                "RsAuth: account administration (administrators only).",
+                "RSAuth: account administration (administrators only).",
             ))
             .build(),
     ]);
