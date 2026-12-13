@@ -23,7 +23,7 @@ use crate::values::{Assurance, TokenHash};
 const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 fn setup() -> String {
-    crate::testing::Fakes::setup(5)
+    Fakes::setup(5)
 }
 
 fn config() -> AuthConfigBuilder {
@@ -1112,7 +1112,7 @@ async fn disabled_password_sign_in_seals_the_opaque_ports() {
     .build()
     .expect("valid");
     let config = AuthConfig::builder()
-        .methods(vec![crate::values::AuthMethod::Email])
+        .methods(vec![AuthMethod::Email])
         .email(email)
         .setup_token(SETUP)
         // A setup given anyway is not used while password sign-in is off.
@@ -1127,7 +1127,7 @@ async fn disabled_password_sign_in_seals_the_opaque_ports() {
         username: Username::new("root").expect("valid"),
         role: Role::Administrator,
         session_id: None,
-        method: crate::values::AuthMethod::Email,
+        method: AuthMethod::Email,
         assurance: Assurance::Aal1,
         pending: false,
         signed_in_at: Some(fakes.clock.now()),

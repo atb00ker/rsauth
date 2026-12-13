@@ -19,8 +19,6 @@ rsauth-core = { workspace = true }
 rsauth-https = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# `rt` spawns the key refresh, so a cancelled request cannot abort it.
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]

@@ -215,13 +215,12 @@ impl LocalProvider {
                             }
                             _ => None,
                         };
-                        let response = match body {
-                            Some(body) => Response::new(Full::new(Bytes::from(body))),
-                            None => {
-                                let mut response = Response::new(Full::new(Bytes::new()));
-                                *response.status_mut() = StatusCode::NOT_FOUND;
-                                response
-                            }
+                        let response = if let Some(body) = body {
+                            Response::new(Full::new(Bytes::from(body)))
+                        } else {
+                            let mut response = Response::new(Full::new(Bytes::new()));
+                            *response.status_mut() = StatusCode::NOT_FOUND;
+                            response
                         };
                         async move { Ok::<_, Infallible>(response) }
                     });

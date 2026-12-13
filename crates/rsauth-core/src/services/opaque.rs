@@ -116,7 +116,7 @@ impl OpaqueService {
     /// rotation: records that carry it still sign in, and their clients are asked to register
     /// again (ADR-017).
     pub fn previous_key(&self) -> Option<&str> {
-        self.setups.previous().map(|previous| previous.key())
+        self.setups.previous().map(super::setups::Keyed::key)
     }
 
     /// The protocol version and cipher suite of new records.

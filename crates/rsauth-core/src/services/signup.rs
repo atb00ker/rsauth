@@ -326,23 +326,20 @@ impl SignupService {
         request: Option<SignupRequest>,
         verdict: Verdict,
     ) -> AuthResult<Decided> {
-        let user = match verdict {
-            Verdict::Reject => {
-                if !self.users.delete(user.id).await? {
-                    return Err(AuthError::not_found("User"));
-                }
-                tracing::info!(user_id = %user.id, "rsauth.user.rejected");
-                user
+        let user = if verdict == Verdict::Reject {
+            if !self.users.delete(user.id).await? {
+                return Err(AuthError::not_found("User"));
             }
-            _ => {
-                let patch = UserPatch {
-                    approve: true,
-                    ..UserPatch::default()
-                };
-                let user = self.users.update(user.id, &patch, self.clock.now()).await?;
-                tracing::info!(user_id = %user.id, "rsauth.user.approved");
-                user
-            }
+            tracing::info!(user_id = %user.id, "rsauth.user.rejected");
+            user
+        } else {
+            let patch = UserPatch {
+                approve: true,
+                ..UserPatch::default()
+            };
+            let user = self.users.update(user.id, &patch, self.clock.now()).await?;
+            tracing::info!(user_id = %user.id, "rsauth.user.approved");
+            user
         };
         let to = request
             .and_then(|request| request.email)

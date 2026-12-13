@@ -317,8 +317,7 @@ fn stale(reply: &Value) -> Value {
     reply["data"]["slots"]
         .as_array()
         .and_then(|slots| slots.iter().find(|slot| slot["kind"] == "password"))
-        .map(|slot| slot["stale"].clone())
-        .unwrap_or(Value::Null)
+        .map_or(Value::Null, |slot| slot["stale"].clone())
 }
 
 #[tokio::test]

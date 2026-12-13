@@ -83,8 +83,8 @@ impl User {
     /// The last-administrator guard: changing this user into `next` (or deleting it, `None`)
     /// must leave at least one enabled administrator. `others` is the number of enabled
     /// administrators besides this user, counted inside the same transaction as the change.
-    pub fn ensure_admin_remains(&self, next: Option<&User>, others: u64) -> AuthResult<()> {
-        let stays = next.is_some_and(User::is_active_administrator);
+    pub fn ensure_admin_remains(&self, next: Option<&Self>, others: u64) -> AuthResult<()> {
+        let stays = next.is_some_and(Self::is_active_administrator);
         if self.is_active_administrator() && !stays && others == 0 {
             return Err(AuthError::LastAdministrator);
         }

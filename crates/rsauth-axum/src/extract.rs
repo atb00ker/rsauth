@@ -72,7 +72,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthUser {
     type Rejection = HttpError;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        if let Some(user) = parts.extensions.get::<AuthUser>() {
+        if let Some(user) = parts.extensions.get::<Self>() {
             return Ok(user.clone());
         }
         if parts.extensions.get::<Guarded>().is_none() {

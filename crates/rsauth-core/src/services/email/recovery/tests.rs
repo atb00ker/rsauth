@@ -36,7 +36,7 @@ fn settings(recovery: bool) -> EmailConfig {
 async fn start(fakes: &Fakes, methods: &[AuthMethod], recovery: bool) -> AuthService {
     let config = AuthConfig::builder()
         .methods(methods.to_vec())
-        .opaque_setup(crate::testing::Fakes::setup(5))
+        .opaque_setup(Fakes::setup(5))
         .email(settings(recovery))
         .registration(Signups::Open)
         .setup_token(SETUP)

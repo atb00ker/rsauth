@@ -79,7 +79,7 @@ impl TryFrom<SlotRow> for KeySlot {
     type Error = AuthError;
 
     fn try_from(row: SlotRow) -> AuthResult<Self> {
-        let mut slot = KeySlot::new(
+        let mut slot = Self::new(
             SlotId::from(row.id),
             SlotKind::parse(&row.kind, "kind").map_err(decode)?,
             Scheme::parse(&row.scheme, "scheme").map_err(decode)?,

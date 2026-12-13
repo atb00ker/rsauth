@@ -24,7 +24,7 @@ async fn start_with(fakes: &Fakes, methods: &[AuthMethod], email: EmailConfig) -
         .methods(methods.to_vec())
         .email(email)
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     AuthService::new(fakes.ports(), config)
@@ -247,10 +247,9 @@ async fn starts_answer_alike_and_mail_only_known_addresses_while_off() {
     .await;
     let password = auth.opaque().expect("enabled").clone();
     let email = auth.email().expect("enabled").clone();
-    let root =
-        crate::services::fixture::register(&password, "root", crate::services::fixture::PASSWORD)
-            .await
-            .expect("registered");
+    let root = crate::services::fixture::register(&password, "root", PASSWORD)
+        .await
+        .expect("registered");
     fakes
         .store
         .verify(
@@ -426,10 +425,9 @@ async fn changes_and_confirms_an_address_by_code() {
     .await;
     let password = auth.opaque().expect("enabled").clone();
     let email = auth.email().expect("enabled").clone();
-    let root =
-        crate::services::fixture::register(&password, "root", crate::services::fixture::PASSWORD)
-            .await
-            .expect("registered");
+    let root = crate::services::fixture::register(&password, "root", PASSWORD)
+        .await
+        .expect("registered");
     let principal = auth.verify(root.token.expose()).await.expect("session");
     email
         .change(&principal, JANE, &client())
@@ -616,10 +614,9 @@ async fn a_first_address_sends_no_notice() {
     .await;
     let password = auth.opaque().expect("enabled").clone();
     let email = auth.email().expect("enabled").clone();
-    let root =
-        crate::services::fixture::register(&password, "root", crate::services::fixture::PASSWORD)
-            .await
-            .expect("registered");
+    let root = crate::services::fixture::register(&password, "root", PASSWORD)
+        .await
+        .expect("registered");
     let principal = auth.verify(root.token.expose()).await.expect("session");
     email
         .change(&principal, JANE, &client())
@@ -678,10 +675,9 @@ async fn deliveries_in_flight_are_bounded() {
 /// A password account `name` and its caller, signed in through its session.
 async fn signed_in(auth: &AuthService, name: &str) -> Principal {
     let password = auth.opaque().expect("enabled").clone();
-    let signed =
-        crate::services::fixture::register(&password, name, crate::services::fixture::PASSWORD)
-            .await
-            .expect("registered");
+    let signed = crate::services::fixture::register(&password, name, PASSWORD)
+        .await
+        .expect("registered");
     auth.verify(signed.token.expose()).await.expect("session")
 }
 
@@ -692,7 +688,7 @@ async fn with_password(fakes: &Fakes, settings: EmailConfig) -> AuthService {
         .email(settings)
         .registration(Signups::Open)
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     AuthService::new(fakes.ports(), config)

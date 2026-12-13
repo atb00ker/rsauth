@@ -376,7 +376,7 @@ impl io::Write for Capture {
 }
 
 impl<'a> MakeWriter<'a> for Capture {
-    type Writer = Capture;
+    type Writer = Self;
 
     fn make_writer(&'a self) -> Self::Writer {
         self.clone()

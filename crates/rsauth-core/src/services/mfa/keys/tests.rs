@@ -963,10 +963,9 @@ async fn while_keys_are_off_no_key_port_is_touched() {
     let mfa = auth.mfa().expect("on").clone();
     assert!(!mfa.webauthn());
     let password = auth.opaque().expect("password").clone();
-    let signed =
-        crate::services::fixture::register(&password, "root", crate::services::fixture::PASSWORD)
-            .await
-            .expect("registers");
+    let signed = crate::services::fixture::register(&password, "root", PASSWORD)
+        .await
+        .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     let setup = mfa.begin(&root).await.expect("begins");
     let secret = decode(&setup.secret);

@@ -475,7 +475,7 @@ fn the_seal_covers_the_relying_party() {
     assert_eq!(vault.keys.check(&moved), Err(VaultError::Seal));
     let output = output(&[1; 48], &[11; 32]);
     assert_eq!(
-        crate::unlock(&moved, BLUE_ID, &Secret::SecurityKey(&output), Some(1)).map(|_| ()),
+        unlock(&moved, BLUE_ID, &Secret::SecurityKey(&output), Some(1)).map(|_| ()),
         Err(VaultError::Seal)
     );
     assert!(!moved.slots[position].serves(RP));
@@ -490,7 +490,7 @@ fn the_seal_covers_the_relying_party() {
             .iter()
             .any(|slot| slot["rpId"] == RP)
     );
-    let mut wrong = vault.header.slots.clone();
+    let mut wrong = vault.header.slots;
     wrong[0].rp_id = Some("Not a domain".to_owned());
     assert!(keys.create(wrong, 1).is_err());
     let mut recovery = keys
@@ -585,7 +585,7 @@ fn server_prf_inputs_never_survive() {
     let mut none = json!({
         "challenge": "c2VydmVy", "rpId": "example.org", "userVerification": "preferred",
         "allowCredentials": [{ "type": "public-key", "id": encode(&[1; 48]) }],
-        "extensions": { "prf": hostile.clone(), "credProps": true },
+        "extensions": { "prf": hostile, "credProps": true },
     });
     assert_eq!(extend_request(&mut none, &vault.header.slots), Ok(0));
     assert!(none["extensions"].get("prf").is_none(), "{none}");
@@ -659,7 +659,7 @@ fn split_strips_the_body_by_construction() {
 #[test]
 fn damaged_or_foreign_slots_are_skipped() {
     let vault = vault();
-    let mut slots = vault.header.slots.clone();
+    let mut slots = vault.header.slots;
     let blue = slots
         .iter()
         .position(|slot| slot.id == BLUE_ID)

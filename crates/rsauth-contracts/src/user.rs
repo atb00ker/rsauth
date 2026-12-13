@@ -22,7 +22,7 @@ pub enum UserRole {
 
 impl UserRole {
     /// Every role, from highest to lowest.
-    pub const ALL: [UserRole; 3] = [UserRole::Administrator, UserRole::Manager, UserRole::User];
+    pub const ALL: [Self; 3] = [Self::Administrator, Self::Manager, Self::User];
 
     /// The wire value: `administrator`, `manager`, or `user`.
     pub fn as_str(&self) -> &'static str {

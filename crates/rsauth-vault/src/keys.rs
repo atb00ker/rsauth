@@ -446,7 +446,7 @@ impl Keys {
     /// The request that replaces `old`'s vault (`header`) with this key and `slots`.
     pub fn rotate(
         &self,
-        old: &Keys,
+        old: &Self,
         header: &Header,
         slots: Vec<Slot>,
         seen: Option<i64>,

@@ -332,7 +332,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_usernames_share_a_state_regardless_of_case() {
         let config = AuthConfig::builder()
-            .opaque_setup(crate::testing::Fakes::SETUP)
+            .opaque_setup(Fakes::SETUP)
             .lockout_threshold(2)
             .build()
             .expect("valid");
@@ -351,7 +351,7 @@ mod tests {
     #[tokio::test]
     async fn running_checks_fill_the_window() {
         let config = AuthConfig::builder()
-            .opaque_setup(crate::testing::Fakes::SETUP)
+            .opaque_setup(Fakes::SETUP)
             .lockout_threshold(2)
             .build()
             .expect("valid");
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn counts_running_attempts_per_ip_and_gives_back_the_successful_ones() {
         let config = AuthConfig::builder()
-            .opaque_setup(crate::testing::Fakes::SETUP)
+            .opaque_setup(Fakes::SETUP)
             .ip_failure_limit(2)
             .build()
             .expect("valid");

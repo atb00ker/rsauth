@@ -39,12 +39,12 @@ pub enum SignInMethod {
 
 impl SignInMethod {
     /// Every method.
-    pub const ALL: [SignInMethod; 5] = [
-        SignInMethod::Password,
-        SignInMethod::Microsoft,
-        SignInMethod::Oidc,
-        SignInMethod::Email,
-        SignInMethod::Passkey,
+    pub const ALL: [Self; 5] = [
+        Self::Password,
+        Self::Microsoft,
+        Self::Oidc,
+        Self::Email,
+        Self::Passkey,
     ];
 
     /// The wire value: `password`, `microsoft`, `oidc`, `email`, or `passkey`.

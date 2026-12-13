@@ -134,7 +134,7 @@ async fn down_migrations_revert_to_an_empty_schema(pool: PgPool) {
     assert_eq!(tables(&pool).await.len(), 21);
 }
 
-#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[sqlx::test(migrator = "MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn constraints_reject_unknown_roles_and_assurance_levels(pool: PgPool) {
     let role = sqlx::query(

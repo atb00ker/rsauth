@@ -692,7 +692,7 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
         AuthConfig::builder()
             .mfa(settings.build().expect("valid"))
             .setup_token(SETUP)
-            .opaque_setup(crate::testing::Fakes::SETUP)
+            .opaque_setup(Fakes::SETUP)
             .build()
             .expect("valid config")
     };
@@ -700,10 +700,9 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
         .await
         .expect("starts");
     let password = auth.opaque().expect("password").clone();
-    let signed =
-        crate::services::fixture::register(&password, "root", crate::services::fixture::PASSWORD)
-            .await
-            .expect("registers");
+    let signed = crate::services::fixture::register(&password, "root", PASSWORD)
+        .await
+        .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     let mfa = auth.mfa().expect("on").clone();
     let setup = mfa.begin(&root).await.expect("begins");
@@ -787,7 +786,7 @@ async fn email_sign_in_takes_the_second_step_too() {
         .email(email)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     let auth = AuthService::new(fakes.ports(), config)
@@ -850,17 +849,14 @@ async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
     let on = AuthConfig::builder()
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     let auth = AuthService::new(fakes.ports(), on).await.expect("starts");
-    let signed = crate::services::fixture::register(
-        auth.opaque().expect("password"),
-        "root",
-        crate::services::fixture::PASSWORD,
-    )
-    .await
-    .expect("registers");
+    let signed =
+        crate::services::fixture::register(auth.opaque().expect("password"), "root", PASSWORD)
+            .await
+            .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     let mfa = auth.mfa().expect("on").clone();
     let setup = mfa.begin(&root).await.expect("begins");
@@ -872,7 +868,7 @@ async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
         .expect("confirms");
     let off = AuthConfig::builder()
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     let auth = AuthService::new(fakes.ports(), off).await.expect("starts");
@@ -1006,24 +1002,23 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .ports()
         .mfa(Arc::new(Sealed))
         .mfa_crypto(Arc::new(Sealed))
-        .passkeys(Arc::new(crate::services::mfa::keys::tests::SealedKeys))
-        .webauthn(Arc::new(crate::services::mfa::keys::tests::SealedKeys));
+        .passkeys(Arc::new(keys::tests::SealedKeys))
+        .webauthn(Arc::new(keys::tests::SealedKeys));
     let config = AuthConfig::builder()
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(email_settings())
         .vault(true)
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     let admin = crate::services::AdminService::new(ports.clone(), &config);
     let auth = AuthService::new(ports, config).await.expect("starts");
     assert!(auth.mfa().is_none());
     let password = auth.opaque().expect("password sign-in").clone();
-    let signed =
-        crate::services::fixture::register(&password, "root", crate::services::fixture::PASSWORD)
-            .await
-            .expect("registers");
+    let signed = crate::services::fixture::register(&password, "root", PASSWORD)
+        .await
+        .expect("registers");
     let outcome = crate::services::fixture::sign_in(&password, "root", PASSWORD, &client())
         .await
         .expect("signs in");
@@ -1119,7 +1114,7 @@ async fn while_on_the_ports_are_required() {
     let config = AuthConfig::builder()
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     let error = AuthService::new(ports, config)
@@ -1147,7 +1142,7 @@ async fn disable(harness: &Harness, user: UserId) {
         disabled: Some(true),
         ..crate::entities::UserPatch::default()
     };
-    crate::ports::UserRepository::update(
+    UserRepository::update(
         harness.fakes.store.as_ref(),
         user,
         &patch,
@@ -1166,7 +1161,7 @@ async fn replace_password(harness: &Harness, user: UserId) {
         record: crate::testing::FakeOpaque::upload("a replaced password"),
         at: harness.fakes.clock.now(),
     };
-    crate::ports::OpaqueRepository::save(harness.fakes.store.as_ref(), user, record)
+    OpaqueRepository::save(harness.fakes.store.as_ref(), user, record)
         .await
         .expect("replaced");
 }
@@ -1541,20 +1536,17 @@ async fn an_unreadable_secret_is_an_internal_error_that_counts_no_failure() {
         AuthConfig::builder()
             .mfa(settings.build().expect("valid"))
             .setup_token(SETUP)
-            .opaque_setup(crate::testing::Fakes::SETUP)
+            .opaque_setup(Fakes::SETUP)
             .build()
             .expect("valid config")
     };
     let auth = AuthService::new(fakes.ports(), config(MfaConfig::builder(OTHER_KEY)))
         .await
         .expect("starts");
-    let signed = crate::services::fixture::register(
-        auth.opaque().expect("password"),
-        "root",
-        crate::services::fixture::PASSWORD,
-    )
-    .await
-    .expect("registers");
+    let signed =
+        crate::services::fixture::register(auth.opaque().expect("password"), "root", PASSWORD)
+            .await
+            .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     let mfa = auth.mfa().expect("on").clone();
     let setup = mfa.begin(&root).await.expect("begins");

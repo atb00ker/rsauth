@@ -619,7 +619,7 @@ impl TryFrom<&WebAuthnRegistration> for Attestation {
             .cred_props
             .as_ref()
             .and_then(|props| props.rk);
-        Attestation::decode(
+        Self::decode(
             &credential.raw_id,
             &response.client_data_json,
             &response.attestation_object,
@@ -639,7 +639,7 @@ impl TryFrom<&WebAuthnAuthentication> for Assertion {
         check_credential(&credential.kind, &credential.id, &credential.raw_id)?;
         check_prf(credential.client_extension_results.prf_results())?;
         let response = &credential.response;
-        Assertion::decode(
+        Self::decode(
             &credential.raw_id,
             &response.client_data_json,
             &response.authenticator_data,

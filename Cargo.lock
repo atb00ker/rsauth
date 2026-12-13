@@ -1699,7 +1699,6 @@ name = "rsauth"
 version = "0.1.0"
 dependencies = [
  "axum",
- "chrono",
  "http-body-util",
  "rsauth-axum",
  "rsauth-contracts",
@@ -1787,6 +1786,7 @@ dependencies = [
 name = "rsauth-https"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "http-body-util",
  "hyper",
  "hyper-rustls",

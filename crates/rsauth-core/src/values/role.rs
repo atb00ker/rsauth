@@ -21,7 +21,7 @@ pub enum Role {
 
 impl Role {
     /// Every role, from highest to lowest.
-    pub const ALL: [Role; 3] = [Role::Administrator, Role::Manager, Role::User];
+    pub const ALL: [Self; 3] = [Self::Administrator, Self::Manager, Self::User];
 
     /// A role read back from storage. A value this release does not know (written by a newer
     /// one) reads as [`Role::User`], the least privilege, instead of failing the whole record.

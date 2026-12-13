@@ -169,7 +169,7 @@ async fn accepts_issuer_aliases_and_links_under_the_issuer() {
     let now = now();
     for issuer in [provider.issuer.clone(), alias] {
         let claims = changed(&provider, now, |claims| {
-            claims["iss"] = issuer.clone().into()
+            claims["iss"] = issuer.clone().into();
         });
         let identity = verifier
             .verify(&rs256("rsa-1", &claims), at(now))
@@ -290,7 +290,7 @@ async fn refuses_unsigned_and_confused_tokens() {
     let mut parts: Vec<&str> = token.split('.').collect();
     let forged = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&changed(&provider, now, |claims| {
-            claims["sub"] = "admin".into()
+            claims["sub"] = "admin".into();
         }))
         .expect("json"),
     );

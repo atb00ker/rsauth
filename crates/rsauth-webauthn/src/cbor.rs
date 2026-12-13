@@ -15,15 +15,15 @@ pub(crate) enum Value {
     Integer(i128),
     Bytes(Vec<u8>),
     Text(String),
-    Array(Vec<Value>),
-    Map(Vec<(Value, Value)>),
+    Array(Vec<Self>),
+    Map(Vec<(Self, Self)>),
     Bool(bool),
     Null,
 }
 
 impl Value {
     /// The value under an integer or text `key` of a map.
-    pub(crate) fn get(&self, key: &Value) -> Option<&Value> {
+    pub(crate) fn get(&self, key: &Self) -> Option<&Self> {
         match self {
             Self::Map(entries) => entries
                 .iter()
@@ -34,13 +34,13 @@ impl Value {
     }
 
     /// The value under the integer `key` of a map.
-    pub(crate) fn int_key(&self, key: i128) -> Option<&Value> {
-        self.get(&Value::Integer(key))
+    pub(crate) fn int_key(&self, key: i128) -> Option<&Self> {
+        self.get(&Self::Integer(key))
     }
 
     /// The value under the text `key` of a map.
-    pub(crate) fn text_key(&self, key: &str) -> Option<&Value> {
-        self.get(&Value::Text(key.to_owned()))
+    pub(crate) fn text_key(&self, key: &str) -> Option<&Self> {
+        self.get(&Self::Text(key.to_owned()))
     }
 
     pub(crate) fn as_integer(&self) -> Option<i128> {
