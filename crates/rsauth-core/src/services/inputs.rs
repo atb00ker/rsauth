@@ -4,7 +4,7 @@ use std::fmt;
 
 use chrono::{DateTime, Utc};
 
-use crate::config::Signups;
+use crate::config::{OidcConfig, Signups};
 use crate::entities::{Assertion, RequestOptions, Session, User, UserPatch};
 use crate::error::AuthResult;
 use crate::values::{AuthMethod, DisplayName, FactorKind, Role, SessionToken, Username};
@@ -52,22 +52,34 @@ pub struct SetupStatus {
     pub methods: Vec<AuthMethod>,
     /// Where a client signs in with OpenID Connect, while `oidc` is enabled.
     pub oidc: Option<OidcProvider>,
+    /// Where a client signs in with Google, while `google` is enabled.
+    pub google: Option<OidcProvider>,
     /// Password recovery by email is on (`AUTH_PASSWORD_RECOVERY_URL`), so a sign-in screen
     /// offers "Forgot password".
     pub password_recovery: bool,
 }
 
-/// The OpenID Connect provider a client signs in with: what a sign-in screen shows and what the
+/// The provider a client signs in with an ID token at (OpenID Connect or Google): what a sign-in screen shows and what the
 /// client's authorization request needs. Nothing in it is secret.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct OidcProvider {
-    /// The provider's name for sign-in screens (`AUTH_OIDC_NAME`).
+    /// The provider's name for sign-in screens (`AUTH_OIDC_NAME`, or `Google`).
     pub name: String,
     /// The issuer URL; its discovery document names the authorization endpoint.
     pub issuer: String,
     /// The client id to sign in with.
     pub client_id: String,
+}
+
+impl OidcProvider {
+    pub(crate) fn new(config: &OidcConfig) -> Self {
+        Self {
+            name: config.name().to_owned(),
+            issuer: config.issuer().to_owned(),
+            client_id: config.client_id().to_owned(),
+        }
+    }
 }
 
 /// A successful registration or sign-in. `token` is shown to the client once; only its hash is

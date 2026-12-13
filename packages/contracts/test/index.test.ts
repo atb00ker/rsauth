@@ -117,6 +117,24 @@ describe("responses", () => {
     assert.equal(body.data.oidc?.clientId, "my-app");
   });
 
+  test("setup status names the Google client", () => {
+    const body = setupStatusBodySchema.parse({
+      data: {
+        needsSetup: false,
+        registration: "off",
+        methods: ["google"],
+        passwordRecovery: false,
+        google: {
+          name: "Google",
+          issuer: "https://accounts.google.com",
+          clientId: "web.apps.googleusercontent.com",
+        },
+      },
+    });
+    assert.deepEqual(body.data.methods, ["google"]);
+    assert.equal(body.data.google?.clientId, "web.apps.googleusercontent.com");
+  });
+
   test("setup status must list the sign-in methods", () => {
     const status = { needsSetup: true, registration: "off", passwordRecovery: false };
     assert.equal(setupStatusBodySchema.safeParse({ data: status }).success, false);
@@ -339,6 +357,8 @@ test("the Microsoft setup request needs a token", () => {
 test("the OpenID Connect session request needs a token and a nonce", () => {
   assert.equal(authRoutes.oidcSession, "/auth/oidc/session");
   assert.equal(authRoutes.oidcSetup, "/auth/oidc/setup");
+  assert.equal(authRoutes.googleSession, "/auth/google/session");
+  assert.equal(authRoutes.googleSetup, "/auth/google/setup");
   assert.equal(oidcSessionRequestSchema.safeParse({ idToken: "a.b.c", nonce: "" }).success, false);
   assert.equal(oidcSessionRequestSchema.safeParse({ idToken: "", nonce: "n" }).success, false);
   assert.equal(oidcSessionRequestSchema.safeParse({ idToken: "a.b.c", nonce: "n" }).success, true);

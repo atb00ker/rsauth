@@ -47,6 +47,8 @@ pub struct Fakes {
     pub verifier: Arc<FakeVerifier>,
     /// Checks OpenID Connect ID tokens (used only while the configuration enables `oidc`).
     pub oidc: Arc<FakeVerifier>,
+    /// Checks Google ID tokens (used only while the configuration enables `google`).
+    pub google: Arc<FakeVerifier>,
     /// Keeps the mail of email sign-in (used only while the configuration enables `email`).
     pub mailer: Arc<FakeMailer>,
     /// Checks security key responses (used only while security keys are a second factor).
@@ -75,7 +77,8 @@ impl Fakes {
     }
 
     /// The fakes as service ports. `store` serves as every repository, `verifier` checks
-    /// Microsoft tokens and `oidc` OpenID Connect ID tokens (`store` records the exchanged
+    /// Microsoft tokens, `oidc` OpenID Connect ID tokens, and `google` Google ID tokens
+    /// (`store` records the exchanged
     /// ones), and `mailer` keeps the mail of email sign-in, whose codes `tokens` hashes (each
     /// used only while the configuration enables its method). `store` also keeps vaults, whose
     /// proofs `tokens` hashes (used only while the vault is on), and second factors, whose
@@ -92,6 +95,7 @@ impl Fakes {
         .identities(self.store.clone())
         .microsoft(self.verifier.clone())
         .oidc(self.oidc.clone())
+        .google(self.google.clone())
         .emails(self.store.clone())
         .mailer(self.mailer.clone())
         .keyed(self.tokens.clone())

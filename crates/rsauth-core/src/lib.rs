@@ -31,9 +31,10 @@ pub mod totp;
 pub mod values;
 
 pub use crate::config::{
-    AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig, MfaBuilder, MfaConfig,
-    MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder,
-    OidcConfig, SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
+    AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig, GOOGLE_ISSUER,
+    GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig,
+    NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig, SignupBuilder, SignupConfig, Signups,
+    WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
@@ -57,7 +58,7 @@ pub use crate::ports::{
 pub use crate::request::{bearer, client_ip};
 #[cfg(feature = "microsoft")]
 pub use crate::services::MicrosoftService;
-#[cfg(feature = "oidc")]
+#[cfg(feature = "id-token")]
 pub use crate::services::OidcService;
 #[cfg(feature = "password")]
 pub use crate::services::OpaqueService;

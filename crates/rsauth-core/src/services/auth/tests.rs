@@ -358,6 +358,7 @@ fn microsoft_only(fakes: &Fakes) -> Ports {
     .opaque(Arc::new(Sealed("OPAQUE server")))
     .opaque_records(Arc::new(Sealed("OPAQUE storage")))
     .oidc(Arc::new(Sealed("OpenID Connect verifier")))
+    .google(Arc::new(Sealed("Google verifier")))
     .replays(Arc::new(Sealed("ID token record")))
     .emails(Arc::new(Sealed("email storage")))
     .mailer(Arc::new(Sealed("mailer")))
@@ -370,6 +371,7 @@ fn password_only(fakes: &Fakes) -> Ports {
         .ports()
         .microsoft(Arc::new(Sealed("Microsoft verifier")))
         .oidc(Arc::new(Sealed("OpenID Connect verifier")))
+        .google(Arc::new(Sealed("Google verifier")))
         .identities(Arc::new(Sealed("identity")))
         .replays(Arc::new(Sealed("ID token record")))
         .emails(Arc::new(Sealed("email storage")))
@@ -382,6 +384,7 @@ fn oidc_only(fakes: &Fakes) -> Ports {
     fakes
         .ports()
         .opaque(Arc::new(Sealed("OPAQUE server")))
+        .google(Arc::new(Sealed("Google verifier")))
         .opaque_records(Arc::new(Sealed("OPAQUE storage")))
         .microsoft(Arc::new(Sealed("Microsoft verifier")))
         .emails(Arc::new(Sealed("email storage")))
@@ -398,6 +401,7 @@ fn email_only(fakes: &Fakes) -> Ports {
         .opaque_records(Arc::new(Sealed("OPAQUE storage")))
         .microsoft(Arc::new(Sealed("Microsoft verifier")))
         .oidc(Arc::new(Sealed("OpenID Connect verifier")))
+        .google(Arc::new(Sealed("Google verifier")))
         .identities(Arc::new(Sealed("identity")))
         .replays(Arc::new(Sealed("ID token record")))
 }

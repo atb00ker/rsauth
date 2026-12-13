@@ -4,6 +4,7 @@
 mod admin;
 mod auth;
 mod email;
+mod google;
 mod limits;
 mod merge;
 mod methods;

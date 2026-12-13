@@ -1,5 +1,5 @@
-//! External identities: accounts at an identity provider (Microsoft Entra ID, or any OpenID
-//! Connect provider) that are linked to local accounts, and what a verified provider token says
+//! External identities: accounts at an identity provider (Microsoft Entra ID, Google, or any
+//! OpenID Connect provider) that are linked to local accounts, and what a verified provider token says
 //! about its holder.
 
 use std::fmt;
@@ -8,7 +8,8 @@ use std::str::FromStr;
 use crate::error::AuthError;
 use crate::values::{DisplayName, Username};
 
-/// An identity provider whose tokens RsAuth accepts. Stored as text (`microsoft`, `oidc`); more
+/// An identity provider whose tokens RSAuth accepts. Stored as text (`microsoft`, `oidc`,
+/// `google`); more
 /// providers may come, so match with a wildcard arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
@@ -17,6 +18,8 @@ pub enum Provider {
     /// An OpenID Connect provider configured by its issuer URL (the issuer is the key's
     /// `tenant`).
     Oidc,
+    /// Google (the issuer `https://accounts.google.com` is the key's `tenant`).
+    Google,
 }
 
 impl Provider {
@@ -24,6 +27,7 @@ impl Provider {
         match self {
             Self::Microsoft => "microsoft",
             Self::Oidc => "oidc",
+            Self::Google => "google",
         }
     }
 }
@@ -41,9 +45,10 @@ impl FromStr for Provider {
         match value {
             "microsoft" => Ok(Self::Microsoft),
             "oidc" => Ok(Self::Oidc),
+            "google" => Ok(Self::Google),
             _ => Err(AuthError::validation(
                 "provider",
-                "Identity provider must be microsoft or oidc.",
+                "Identity provider must be microsoft, oidc, or google.",
             )),
         }
     }
@@ -51,7 +56,8 @@ impl FromStr for Provider {
 
 /// Who someone is at a provider, by the provider's stable ids: never by the email or name, which
 /// people and directory administrators can change. For Microsoft these are the tenant id (`tid`)
-/// and the object id (`oid`); for OpenID Connect the issuer (`iss`) and the subject (`sub`).
+/// and the object id (`oid`); for OpenID Connect and Google the issuer (`iss`) and the subject
+/// (`sub`).
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct IdentityKey {
     pub provider: Provider,
@@ -218,7 +224,12 @@ mod tests {
         assert_eq!(Provider::Microsoft.to_string(), "microsoft");
         assert_eq!("oidc".parse::<Provider>().expect("known"), Provider::Oidc);
         assert_eq!(Provider::Oidc.to_string(), "oidc");
-        assert!("google".parse::<Provider>().is_err());
+        assert_eq!(
+            "google".parse::<Provider>().expect("known"),
+            Provider::Google
+        );
+        assert_eq!(Provider::Google.to_string(), "google");
+        assert!("saml".parse::<Provider>().is_err());
     }
 
     fn preferred(value: &str, email: Option<&str>) -> String {

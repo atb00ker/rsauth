@@ -16,6 +16,8 @@ mod auth;
 mod convert;
 #[cfg(feature = "email")]
 mod email;
+#[cfg(feature = "google")]
+mod google;
 mod mfa;
 #[cfg(feature = "microsoft")]
 mod microsoft;
@@ -70,13 +72,16 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/opaque/rekey/finish` (signed in), and for administrators
 ///   `POST /admin/users/invite`, `POST /admin/users/{id}/enroll`,
 ///   `POST /admin/users/{id}/unlock`, and `GET /admin/opaque/records`.
-/// - Password, OpenID Connect, or email sign-in (the methods that issue sessions): `POST /auth/logout`
+/// - Password, OpenID Connect, Google, email, or passkey sign-in (the methods that issue
+///   sessions): `POST /auth/logout`
 ///   (pending accounts too), `GET /auth/sessions`, `DELETE /auth/sessions/{id}`, and
 ///   `POST /auth/sessions/revoke-others`.
 /// - Microsoft sign-in: `POST /auth/microsoft/setup` (signed in, pending accounts too, rate
 ///   limited).
 /// - OpenID Connect sign-in: `POST /auth/oidc/session` (public, rate limited) and
 ///   `POST /auth/oidc/setup` (signed in, pending accounts too, rate limited).
+/// - Google sign-in: `POST /auth/google/session` (public, rate limited) and
+///   `POST /auth/google/setup` (signed in, pending accounts too, rate limited).
 /// - Email sign-in: `POST /auth/email/start` and `POST /auth/email/verify` (public, rate
 ///   limited), `POST /auth/email/change` and `POST /auth/email/confirm` (signed in), and
 ///   `POST /auth/email/setup` (signed in, pending accounts too, rate limited).
@@ -196,6 +201,10 @@ fn optional_routes(
     if auth.oidc().is_some() {
         public = public.routes(routes!(oidc::session));
     }
+    #[cfg(feature = "google")]
+    if auth.google().is_some() {
+        public = public.routes(routes!(google::session));
+    }
     if auth.vault().is_some() {
         signed_in = signed_in.merge(vault_routes());
     }
@@ -302,7 +311,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID
-/// Connect, email): signed in (pending accounts too) and rate limited. The rate limit runs
+/// Connect, Google, email): signed in (pending accounts too) and rate limited. The rate limit runs
 /// before the guard, so a flood never reaches token checks.
 fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     let routes = OpenApiRouter::default();
@@ -314,6 +323,11 @@ fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     #[cfg(feature = "oidc")]
     let routes = match state.auth().oidc() {
         Some(_) => routes.routes(routes!(oidc::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "google")]
+    let routes = match state.auth().google() {
+        Some(_) => routes.routes(routes!(google::setup)),
         None => routes,
     };
     #[cfg(feature = "email")]
@@ -359,7 +373,8 @@ fn document(openapi: &mut OpenApi) {
                     .description(Some(
                         "Session token from `POST /auth/opaque/login/finish`, \
                          `POST /auth/opaque/register/finish`, \
-                         `POST /auth/oidc/session`, or `POST /auth/email/verify`, or a \
+                         `POST /auth/oidc/session`, `POST /auth/google/session`, or \
+                         `POST /auth/email/verify`, or a \
                          Microsoft Entra ID access token, depending on the enabled sign-in \
                          methods.",
                     ))

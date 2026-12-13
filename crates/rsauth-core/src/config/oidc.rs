@@ -1,14 +1,17 @@
-//! `OidcConfig`: the settings of OpenID Connect sign-in (an ID token from any standards-compliant
-//! provider, exchanged once for a session), read from the `AUTH_OIDC_*` variables only while
-//! `oidc` is in `AUTH_METHODS`.
+//! `OidcConfig`: the settings of sign-in with an ID token exchanged once for a session. The
+//! `oidc` method reads them from the `AUTH_OIDC_*` variables (any standards-compliant provider);
+//! `google` starts from [`OidcConfig::google`] (see `crate::config::google`). Each is read only
+//! while its method is in `AUTH_METHODS`.
 
 use chrono::TimeDelta;
 
 use crate::config::microsoft::NewAccounts;
 use crate::config::{ConfigError, Reader};
+use crate::entities::Provider;
 
 pub(crate) const ISSUER: &str = "AUTH_OIDC_ISSUER";
 pub(crate) const CLIENT_ID: &str = "AUTH_OIDC_CLIENT_ID";
+pub(crate) const CLIENTS: &str = "AUTH_OIDC_CLIENTS";
 pub(crate) const NAME: &str = "AUTH_OIDC_NAME";
 pub(crate) const ALGORITHMS: &str = "AUTH_OIDC_ALGORITHMS";
 pub(crate) const CLOCK_SKEW_SECS: &str = "AUTH_OIDC_CLOCK_SKEW_SECS";
@@ -18,6 +21,36 @@ pub(crate) const ISSUER_ALIASES: &str = "AUTH_OIDC_ISSUER_ALIASES";
 pub(crate) const HOSTED_DOMAINS: &str = "AUTH_OIDC_HOSTED_DOMAINS";
 /// Builder-only: how old an ID token may be when it is exchanged.
 pub(crate) const MAX_AGE: &str = "oidc.max_age";
+
+/// The settings errors name, per provider: the variables of the `oidc` method.
+pub(crate) const NAMES: Names = Names {
+    issuer: ISSUER,
+    client_id: CLIENT_ID,
+    clients: CLIENTS,
+    name: NAME,
+    algorithms: ALGORITHMS,
+    clock_skew: CLOCK_SKEW_SECS,
+    keys_url: KEYS_URL,
+    aliases: ISSUER_ALIASES,
+    domains: HOSTED_DOMAINS,
+    max_age: MAX_AGE,
+};
+
+/// The variable (or builder setting) each field of an [`OidcBuilder`] is read from, so that
+/// [`OidcBuilder::build`] errors name what the operator set.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Names {
+    pub(crate) issuer: &'static str,
+    pub(crate) client_id: &'static str,
+    pub(crate) clients: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) algorithms: &'static str,
+    pub(crate) clock_skew: &'static str,
+    pub(crate) keys_url: &'static str,
+    pub(crate) aliases: &'static str,
+    pub(crate) domains: &'static str,
+    pub(crate) max_age: &'static str,
+}
 
 /// The signature algorithms an ID token may use, by their JOSE names. HMAC (`HS*`) and `none`
 /// are never accepted: an HMAC key would be the client secret, and a public client has none.
@@ -38,17 +71,21 @@ const MAX_VALUE_CHARS: usize = 256;
 const MAX_NAME_CHARS: usize = 64;
 /// Most issuer aliases accepted.
 const MAX_ALIASES: usize = 4;
+/// Most client ids accepted besides the first.
+const MAX_CLIENTS: usize = 16;
 /// Most hosted domains accepted.
 const MAX_DOMAINS: usize = 32;
 /// Longest domain name (RFC 1035).
 const MAX_DOMAIN_CHARS: usize = 253;
 
-/// Settings of OpenID Connect sign-in: which provider (by its issuer URL) and which client's ID
-/// tokens are accepted.
+/// Settings of sign-in with an ID token: which provider (by its issuer URL) and which clients'
+/// ID tokens are accepted.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OidcConfig {
+    provider: Provider,
     issuer: String,
-    client_id: String,
+    /// The accepted client ids, the main one first.
+    clients: Vec<String>,
     name: String,
     algorithms: Vec<String>,
     clock_skew: TimeDelta,
@@ -64,8 +101,11 @@ impl OidcConfig {
     /// `iss`) and the client (`aud`) with `client_id`.
     pub fn builder(issuer: impl Into<String>, client_id: impl Into<String>) -> OidcBuilder {
         OidcBuilder {
+            names: NAMES,
+            provider: Provider::Oidc,
             issuer: issuer.into(),
             client_id: client_id.into(),
+            clients: Vec::new(),
             name: DEFAULT_NAME.to_owned(),
             algorithms: DEFAULT_ALGORITHMS.map(str::to_owned).to_vec(),
             clock_skew: TimeDelta::seconds(DEFAULT_SKEW_SECS.into()),
@@ -77,15 +117,27 @@ impl OidcConfig {
         }
     }
 
+    /// The provider that accounts are linked under: [`Provider::Oidc`] for the `oidc` method,
+    /// [`Provider::Google`] for [`OidcConfig::google`].
+    pub fn provider(&self) -> Provider {
+        self.provider
+    }
+
     /// The issuer URL, compared exactly with the discovery document's `issuer` and each ID
     /// token's `iss`.
     pub fn issuer(&self) -> &str {
         &self.issuer
     }
 
-    /// The client id every ID token must name in `aud` (and in `azp` when it is set).
+    /// The main client id: what a sign-in screen starts the sign-in with.
     pub fn client_id(&self) -> &str {
-        &self.client_id
+        &self.clients[0]
+    }
+
+    /// Every accepted client id, the main one first ([`OidcBuilder::clients`] adds the others):
+    /// an ID token must name one in `aud`, and its `azp`, when set, must be one too.
+    pub fn clients(&self) -> &[String] {
+        &self.clients
     }
 
     /// The provider's name for sign-in screens (`AUTH_OIDC_NAME`). Default `OpenID Connect`.
@@ -152,6 +204,7 @@ impl OidcConfig {
     pub(crate) fn parse(reader: &mut Reader<'_>) -> Option<Self> {
         let issuer = reader.text(ISSUER);
         let client_id = reader.text(CLIENT_ID);
+        let clients = reader.list::<String>(CLIENTS);
         if issuer.is_none() {
             reader.reject(ISSUER);
         }
@@ -166,6 +219,7 @@ impl OidcConfig {
         let aliases = reader.list::<String>(ISSUER_ALIASES);
         let domains = reader.list::<String>(HOSTED_DOMAINS);
         let mut builder = Self::builder(issuer?, client_id?)
+            .clients(clients)
             .clock_skew(TimeDelta::seconds(skew.into()))
             .new_accounts(new_accounts)
             .aliases(aliases)
@@ -179,15 +233,7 @@ impl OidcConfig {
         if let Some(url) = keys_url {
             builder = builder.keys_url(url);
         }
-        match builder.build() {
-            Ok(config) => Some(config),
-            Err(error) => {
-                for field in error.fields {
-                    reader.reject(field);
-                }
-                None
-            }
-        }
+        builder.read(reader)
     }
 }
 
@@ -195,8 +241,11 @@ impl OidcConfig {
 /// matching `AUTH_OIDC_*` variables.
 #[derive(Clone, Debug)]
 pub struct OidcBuilder {
+    names: Names,
+    provider: Provider,
     issuer: String,
     client_id: String,
+    clients: Vec<String>,
     name: String,
     algorithms: Vec<String>,
     clock_skew: TimeDelta,
@@ -208,6 +257,36 @@ pub struct OidcBuilder {
 }
 
 impl OidcBuilder {
+    /// A builder for `provider` whose errors name `names`.
+    pub(crate) fn preset(mut self, provider: Provider, names: Names) -> Self {
+        self.provider = provider;
+        self.names = names;
+        self
+    }
+
+    /// Other client ids to accept besides the main one, at most 16, each 1 to 256 characters
+    /// without whitespace, control characters, or commas: the other apps of the same deployment
+    /// (for Google, the Android and iOS clients whose tokens name the web client in `aud` and
+    /// themselves in `azp`). Duplicates and the main one are dropped.
+    #[must_use]
+    pub fn clients(mut self, clients: Vec<String>) -> Self {
+        self.clients = clients;
+        self
+    }
+
+    /// Builds, reporting every invalid field to `reader`.
+    pub(crate) fn read(self, reader: &mut Reader<'_>) -> Option<OidcConfig> {
+        match self.build() {
+            Ok(config) => Some(config),
+            Err(error) => {
+                for field in error.fields {
+                    reader.reject(field);
+                }
+                None
+            }
+        }
+    }
+
     /// The provider's name for sign-in screens, 1 to 64 characters.
     #[must_use]
     pub fn name(mut self, name: impl Into<String>) -> Self {
@@ -300,32 +379,42 @@ impl OidcBuilder {
                 .map(|domain| domain.trim().to_ascii_lowercase())
                 .collect(),
         );
+        let clients = unique(
+            std::iter::once(self.client_id.clone())
+                .chain(self.clients.iter().map(|client| client.trim().to_owned()))
+                .collect(),
+        );
+        let names = self.names;
         let checks = [
-            (ISSUER, url(&self.issuer)),
-            (CLIENT_ID, plain(&self.client_id)),
+            (names.issuer, url(&self.issuer)),
+            (names.client_id, plain(&self.client_id)),
             (
-                NAME,
+                names.clients,
+                clients.len() <= MAX_CLIENTS + 1 && clients[1..].iter().all(|client| plain(client)),
+            ),
+            (
+                names.name,
                 !name.is_empty()
                     && name.chars().count() <= MAX_NAME_CHARS
                     && !name.chars().any(char::is_control),
             ),
-            (ALGORITHMS, algorithms.is_some()),
+            (names.algorithms, algorithms.is_some()),
             (
-                CLOCK_SKEW_SECS,
+                names.clock_skew,
                 self.clock_skew >= TimeDelta::zero()
                     && self.clock_skew <= TimeDelta::seconds(MAX_SKEW_SECS.into()),
             ),
-            (KEYS_URL, self.keys_url.as_deref().is_none_or(url)),
+            (names.keys_url, self.keys_url.as_deref().is_none_or(url)),
             (
-                ISSUER_ALIASES,
+                names.aliases,
                 aliases.len() <= MAX_ALIASES && aliases.iter().all(|alias| plain(alias)),
             ),
             (
-                HOSTED_DOMAINS,
+                names.domains,
                 domains.len() <= MAX_DOMAINS && domains.iter().all(|domain| domain_name(domain)),
             ),
             (
-                MAX_AGE,
+                names.max_age,
                 self.max_age >= TimeDelta::seconds(1) && self.max_age <= TimeDelta::days(1),
             ),
         ];
@@ -336,8 +425,9 @@ impl OidcBuilder {
             .collect();
         match algorithms {
             Some(algorithms) if fields.is_empty() => Ok(OidcConfig {
+                provider: self.provider,
                 issuer: self.issuer,
-                client_id: self.client_id,
+                clients,
                 name,
                 algorithms: unique(algorithms),
                 clock_skew: self.clock_skew,
@@ -554,6 +644,31 @@ mod tests {
                 .build()
                 .expect_err(domain);
             assert_eq!(error.fields, [HOSTED_DOMAINS], "{domain}");
+        }
+    }
+
+    #[test]
+    fn accepts_more_clients() {
+        let config = OidcConfig::builder(ISSUER_URL, "web")
+            .clients(vec![
+                " android ".to_owned(),
+                "web".to_owned(),
+                "android".to_owned(),
+            ])
+            .build()
+            .expect("valid");
+        assert_eq!(config.client_id(), "web");
+        assert_eq!(config.clients(), ["web", "android"]);
+        assert_eq!(config.provider(), Provider::Oidc);
+        for bad in [
+            vec!["a b".to_owned()],
+            (0..17).map(|index| format!("client-{index}")).collect(),
+        ] {
+            let error = OidcConfig::builder(ISSUER_URL, "web")
+                .clients(bad)
+                .build()
+                .expect_err("invalid");
+            assert_eq!(error.fields, [CLIENTS]);
         }
     }
 

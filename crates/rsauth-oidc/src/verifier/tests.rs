@@ -435,3 +435,84 @@ async fn the_age_limit_follows_the_configuration() {
     let old = changed(&provider, now, |claims| claims["iat"] = (now - 61).into());
     refused(&verifier, &rs256("rsa-1", &old), now).await;
 }
+
+#[tokio::test]
+async fn more_clients_are_accepted_in_aud_and_azp() {
+    let provider = provider().await;
+    let config = OidcConfig::builder(provider.issuer.clone(), CLIENT)
+        .clients(vec!["my-app-android".to_owned()])
+        .build()
+        .expect("valid");
+    let source = Arc::new(HttpsDocuments::new().expect("client"));
+    let verifier = OidcVerifier::with_source(&config, source);
+    let now = now();
+    // A mobile token: the main client in `aud`, the mobile client in `azp`.
+    let mobile = changed(&provider, now, |claims| {
+        claims["azp"] = "my-app-android".into();
+    });
+    verifier
+        .verify(&rs256("rsa-1", &mobile), at(now))
+        .await
+        .expect("mobile");
+    let only = changed(&provider, now, |claims| {
+        claims["aud"] = "my-app-android".into();
+    });
+    verifier
+        .verify(&rs256("rsa-1", &only), at(now))
+        .await
+        .expect("other client as audience");
+    for change in [
+        Box::new(|claims: &mut Value| claims["azp"] = "someone-else".into()) as Change,
+        Box::new(|claims: &mut Value| claims["aud"] = "someone-else".into()),
+        Box::new(|claims: &mut Value| claims["aud"] = json!([CLIENT, "my-app-android"])),
+    ] {
+        let claims = changed(&provider, now, change);
+        refused(&verifier, &rs256("rsa-1", &claims), now).await;
+    }
+}
+
+/// Serves fixed documents by URL, the way an application's own client could.
+struct Fixed(Vec<(String, Vec<u8>)>);
+
+#[async_trait::async_trait]
+impl DocumentSource for Fixed {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, rsauth_core::BoxError> {
+        self.0
+            .iter()
+            .find(|(known, _)| known == url)
+            .map(|(_, body)| body.clone())
+            .ok_or_else(|| format!("unexpected fetch of {url}").into())
+    }
+}
+
+#[tokio::test]
+async fn google_tokens_link_under_google() {
+    use rsauth_core::{GOOGLE_ISSUER, GOOGLE_KEYS_URL};
+
+    let config = OidcConfig::google(CLIENT).build().expect("valid");
+    let source = Arc::new(Fixed(vec![
+        (
+            config.discovery_url(),
+            discovery(GOOGLE_ISSUER, GOOGLE_KEYS_URL),
+        ),
+        (
+            GOOGLE_KEYS_URL.to_owned(),
+            jwks(&[rsa_jwk("rsa-1"), ec_jwk("ec-1")]),
+        ),
+    ]));
+    let verifier = OidcVerifier::with_source(&config, source);
+    let now = now();
+    for issuer in [GOOGLE_ISSUER, "accounts.google.com"] {
+        let mut claims = claims(GOOGLE_ISSUER, now);
+        claims["iss"] = issuer.into();
+        let identity = verifier
+            .verify(&rs256("rsa-1", &claims), at(now))
+            .await
+            .expect(issuer);
+        assert_eq!(identity.key.provider, Provider::Google);
+        assert_eq!(identity.key.tenant, GOOGLE_ISSUER);
+        assert_eq!(identity.key.subject, SUBJECT);
+    }
+    // Google signs with RS256 only.
+    refused(&verifier, &es256("ec-1", &claims(GOOGLE_ISSUER, now)), now).await;
+}

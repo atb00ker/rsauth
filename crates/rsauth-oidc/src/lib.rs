@@ -11,7 +11,9 @@
 //!   `X25519MLKEM768` first, honouring `HTTPS_PROXY`), only from the issuer's origin (or the
 //!   pinned key set URL); [`DocumentSource`] lets an application fetch them another way.
 //!
-//! The `rsauth` facade builds this verifier only while `oidc` is in `AUTH_METHODS`. This crate
+//! Google sign-in uses the same verifier with `rsauth_core::OidcConfig::google`. The `rsauth`
+//! facade builds a verifier only for a method (`oidc`, `google`) that is compiled in and listed in
+//! `AUTH_METHODS`. This crate
 //! must not depend on database, HTTP framework, or other adapter crates (`make boundaries`).
 
 mod discovery;

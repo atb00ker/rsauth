@@ -72,6 +72,21 @@ impl FakeVerifier {
         .nonce(Some(nonce.to_owned()))
     }
 
+    /// A Google identity with `email`, for [`Fakes::google`](crate::testing::Fakes): linked
+    /// under the Google issuer, with the `nonce` claim.
+    pub fn google(subject: &str, email: Option<&str>, nonce: &str) -> Identity {
+        Identity::new(
+            IdentityKey {
+                provider: Provider::Google,
+                tenant: crate::config::GOOGLE_ISSUER.to_owned(),
+                subject: subject.to_owned(),
+            },
+            email.map(str::to_owned),
+            None,
+        )
+        .nonce(Some(nonce.to_owned()))
+    }
+
     /// How many tokens were checked, accepted or not.
     pub fn calls(&self) -> u64 {
         self.calls.load(Ordering::SeqCst)

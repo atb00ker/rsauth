@@ -6,7 +6,7 @@ use rsauth_contracts::{
     DetailsResponse, ErrorResponse, OidcProviderResponse, SetupStatusResponse, Signups,
     UpdateProfileRequest, UserResponse,
 };
-use rsauth_core::DisplayName;
+use rsauth_core::{DisplayName, OidcProvider};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, JsonBody};
@@ -39,13 +39,18 @@ pub(crate) async fn setup(
         needs_setup: status.needs_setup,
         registration: Signups::from(status.registration),
         methods: to_methods(&status.methods),
-        oidc: status.oidc.map(|oidc| OidcProviderResponse {
-            name: oidc.name,
-            issuer: oidc.issuer,
-            client_id: oidc.client_id,
-        }),
+        oidc: status.oidc.map(to_provider),
+        google: status.google.map(to_provider),
         password_recovery: status.password_recovery,
     }))
+}
+
+fn to_provider(provider: OidcProvider) -> OidcProviderResponse {
+    OidcProviderResponse {
+        name: provider.name,
+        issuer: provider.issuer,
+        client_id: provider.client_id,
+    }
 }
 
 /// The caller's account, with its two-factor state (`mfa`) while two-factor authentication is
