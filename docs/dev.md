@@ -39,7 +39,7 @@ make package         # install @rsauth/contracts from git (HEAD) into a scratch 
 
 ## Shared Template
 
-RSAuth follows the conventions of [template-rust-init](https://github.com/host39/template-rust-init) where they fit a library: the toolchain, `rustfmt.toml`, `.editorconfig`, `.nvmrc`, Biome and markdownlint settings, the Rust import and boundary scripts, Dependabot, the husky pre-commit hook with lint-staged, the VS Code settings, and the Claude Code rules, skills, settings, and migration hook.
+RSAuth follows the conventions of [template-rust-init](https://github.com/host39/template-rust-init) where they fit a library: the toolchain, `rustfmt.toml`, `.editorconfig`, `.nvmrc`, Biome and markdownlint settings, the Rust import and boundary scripts, Dependabot, the husky pre-commit hook with lint-staged, the VS Code settings, and the Claude Code rules, skills, and settings.
 
 These parts of the template do not apply, because RSAuth is a library that applications add, not an application:
 

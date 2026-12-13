@@ -63,7 +63,7 @@ Run `make check` before considering work done. If a check needs infrastructure t
 - Services fail with `AuthError` variants that carry human-readable messages and stable codes. Only `Internal` uses a dotted key (`AuthError::internal("rsauth.users.insert.failed", error)`). Each variant's HTTP status (a plain number, `AuthError::status`) and client-safe message (`public_message`) live in the core so every framework answers alike; axum responses (`HttpError`, headers, body) live in `rsauth-axum`.
 - Functions first: every operation is reachable through the services and the core's request helpers without axum. Anything security-relevant that an HTTP adapter needs (token parsing, proxy handling, status codes) goes into the core on plain types, never only into `rsauth-axum`. The facade's default features stay free of HTTP crates.
 - Compatibility: no backward compatibility until after the first release past `1.0.0`. Remove old protocols, formats, aliases, deprecated APIs, migration shims, and default trait methods kept for old implementers instead of carrying them; never add new ones. Public enums that may grow are `#[non_exhaustive]`; configuration and inputs use builders or constructors. See "Upgrades and Compatibility" in the design.
-- Migrations: every table lives in the `auth` schema; use `text` plus `CHECK` instead of enum types; before 1.0 the history may be squashed into one baseline when the owner asks; after 1.0 a migration is append-only once a release tag includes it and breaking schema changes ship as expand, then contract.
+- Migrations: every table lives in the `auth` schema; use `text` plus `CHECK` instead of enum types; before 1.0 there is one baseline migration, edited in place (no new migration files, no upgrade paths); after 1.0 a migration is append-only once a release tag includes it and breaking schema changes ship as expand, then contract.
 - Versions: everything stays at its current version (`0.1.0`) until the owner asks for a new one; then follow the `version-bump` skill. Until `1.0.0` a breaking change does not bump the version by itself; from `1.0.0` on, versions follow semver.
 - Releases: record every change under "Unreleased" in `CHANGELOG.md`, with upgrade notes for anything an application must do.
 - Never log passwords, tokens, or hashes. Log with `tracing` macros and `rsauth.*` dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them). Library crates never install a subscriber.
@@ -104,8 +104,8 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | Kind | Location |
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
-| Settings | `.claude/settings.json`: allowed check commands, prompts for commands that install, start Docker, or delete data, and the migration hook |
-| Hooks | `.claude/hooks/deny-migration-edits.py`: blocks edits to committed migrations and applying them by hand (`no-migration-edits`) |
+| Settings | `.claude/settings.json`: allowed check commands, prompts for commands that install, start Docker, or delete data |
+| Hooks | `.claude/hooks/deny-migration-edits.py`: blocks edits to committed migrations and applying them by hand; paused until the 1.0.0 release (not wired in settings), turned back on by the `version-bump` skill |
 | Skills | `.claude/skills/version-bump`: where the version lives and how to change it, only when the owner asks. `.claude/skills/agent-workflows`: the owner's settings for multi-agent work (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use it whenever you plan or run agents, reviews, or CI jobs. `.claude/skills/feature-conductor`: plan and build a feature as its conductor, keeping the plan, interfaces, and high-risk code and routing every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Use it whenever you plan or build a feature that spans several files or steps |
 
 ## Project Rules
@@ -118,7 +118,7 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | `markdown-title-case` | Title case for Markdown headings; no em-dashes |
 | `markdown-tables` | Compact Markdown tables (`MD060` compact) |
 | `import-paths` | TypeScript: no relative imports; `@rsauth/*` across packages, `#generated/*` and `#pkg/*` inside |
-| `no-migration-edits` | Committed migrations are read-only for AI; add a new one instead |
+| `migrations` | Before 1.0, edit the one baseline migration in place; developer applies migrations |
 | `postgres-column-alignment` | Column order in `CREATE TABLE`; `auth` schema conventions |
 | `parallel-db-reads` | Parallel SELECTs outside transactions, bounded by a shared pool |
 | `model-routing` | Free fixes first, the Rust compile and lint loop on a small model, Cargo habits that avoid rebuilds |

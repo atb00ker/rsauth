@@ -1041,7 +1041,7 @@ Until the first release after `1.0.0`, RSAuth keeps **no backward compatibility*
 ### Migrations
 
 - Embedded in the crate and tracked in `auth._sqlx_migrations`, separate from the application's own history. Applications call `rsauth::migrate(&pool)` first, then their own migrations, in their single migrate step. Upgrading the library and running that step applies the new auth migrations automatically.
-- Before 1.0 the history may be squashed into one baseline; a database that applied the earlier files then fails to migrate and must recreate the `auth` schema. After 1.0, a released migration file never changes (sqlx checksums it).
+- Before 1.0 there is one baseline migration, edited in place; a database made by an earlier commit then fails to migrate and must recreate the `auth` schema. After 1.0, a released migration file never changes (sqlx checksums it).
 - Readers are lenient with stored values: an unknown sign-in method is skipped, an unknown assurance level reads as `aal1`, an unknown role as `user` (the least privilege), and stored usernames and display names are not re-validated. Updates write only the fields they change, so a value read leniently is never overwritten with that reading.
 - **Schema check at startup.** `RsAuth::build()` compares the applied `auth` migrations with the embedded ones (`rsauth::schema_status`). Pending migrations fail it with "Auth schema is out of date: run migrations"; applied migrations the library does not know (the database is newer than the code) with "Auth schema is newer than this version of rsauth"; an applied migration whose checksum differs from the embedded file with "Auth schema does not match this version of rsauth". `rsauth::migrate` itself fails on unknown applied migrations too.
 
