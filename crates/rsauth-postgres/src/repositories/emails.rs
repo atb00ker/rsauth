@@ -4,8 +4,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rsauth_core::{
-    Attempt, AuthError, AuthResult, Challenge, ChallengeKey, Email, EmailRepository, NewUser,
-    Purpose, TokenHash, User, UserId,
+    Attempt, AuthError, AuthResult, Challenge, ChallengeKey, Email, EmailRepository, Names,
+    NewUser, Purpose, TokenHash, User, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 
@@ -25,11 +25,12 @@ const EMAIL_INDEX: &str = "users_email_key";
 #[derive(Clone, Debug)]
 pub struct SqlxEmailRepository {
     pool: PgPool,
+    names: Names,
 }
 
 impl SqlxEmailRepository {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, names: Names) -> Self {
+        Self { pool, names }
     }
 
     /// Takes the lock of `name` (an address, a mailbox, or `account:<id>`) until the
@@ -47,6 +48,7 @@ impl SqlxEmailRepository {
     /// The account whose verified email is `email`, on `conn`.
     async fn verified(
         conn: &mut PgConnection,
+        names: &Names,
         email: &Email,
         key: &'static str,
     ) -> AuthResult<Option<User>> {
@@ -60,7 +62,7 @@ impl SqlxEmailRepository {
         .fetch_optional(conn)
         .await
         .map_err(internal(key))?;
-        row.map(User::try_from).transpose()
+        row.map(|row| row.decode(names)).transpose()
     }
 }
 
@@ -83,7 +85,13 @@ impl EmailRepository for SqlxEmailRepository {
             .acquire()
             .await
             .map_err(internal("rsauth.users.find-email.failed"))?;
-        Self::verified(&mut conn, email, "rsauth.users.find-email.failed").await
+        Self::verified(
+            &mut conn,
+            &self.names,
+            email,
+            "rsauth.users.find-email.failed",
+        )
+        .await
     }
 
     async fn issue(
@@ -261,13 +269,13 @@ impl EmailRepository for SqlxEmailRepository {
         const KEY: &str = "rsauth.users.enroll.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         Self::lock(&mut tx, email.as_str(), KEY).await?;
-        if let Some(existing) = Self::verified(&mut tx, email, KEY).await? {
+        if let Some(existing) = Self::verified(&mut tx, &self.names, email, KEY).await? {
             tx.rollback().await.map_err(internal(KEY))?;
             return Ok((existing, false));
         }
         let created_at = user.created_at;
         let role = user.role;
-        let created = SqlxUserRepository::add(&mut tx, user, role, pending).await?;
+        let created = SqlxUserRepository::add(&mut tx, &self.names, user, role, pending).await?;
         let row: UserRow = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET email = $2, email_verified_at = $3 ",
             "WHERE u.id = $1 RETURNING ",
@@ -280,7 +288,7 @@ impl EmailRepository for SqlxEmailRepository {
         .await
         .map_err(email_error(KEY))?;
         tx.commit().await.map_err(internal(KEY))?;
-        Ok((User::try_from(row)?, true))
+        Ok((row.decode(&self.names)?, true))
     }
 
     async fn verify(&self, user: UserId, email: &Email, at: DateTime<Utc>) -> AuthResult<User> {
@@ -296,13 +304,20 @@ impl EmailRepository for SqlxEmailRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(email_error(KEY))?;
-        row.map(User::try_from)
+        row.map(|row| row.decode(&self.names))
             .transpose()?
             .ok_or(AuthError::not_found("User"))
     }
 
     async fn promote(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User> {
-        SqlxUserRepository::claim(&self.pool, user, at, "rsauth.users.claim.failed").await
+        SqlxUserRepository::claim(
+            &self.pool,
+            &self.names,
+            user,
+            at,
+            "rsauth.users.claim.failed",
+        )
+        .await
     }
 
     async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {

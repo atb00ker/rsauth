@@ -30,8 +30,8 @@ fn key(subject: &str) -> IdentityKey {
 
 fn repositories(pool: &PgPool) -> (SqlxUserRepository, SqlxIdentityRepository) {
     (
-        SqlxUserRepository::new(pool.clone()),
-        SqlxIdentityRepository::new(pool.clone()),
+        SqlxUserRepository::new(pool.clone(), crate::support::names()),
+        SqlxIdentityRepository::new(pool.clone(), crate::support::names()),
     )
 }
 
@@ -80,7 +80,7 @@ async fn links_a_pending_account_once(pool: PgPool) {
 async fn concurrent_first_sign_ins_link_one_account(pool: PgPool) {
     let mut running = JoinSet::new();
     for index in 0..4 {
-        let identities = SqlxIdentityRepository::new(pool.clone());
+        let identities = SqlxIdentityRepository::new(pool.clone(), crate::support::names());
         running.spawn(async move {
             identities
                 .link(
@@ -111,7 +111,7 @@ async fn concurrent_first_sign_ins_with_one_username_link_one_account(pool: PgPo
     // The same person and the same derived username, as two browser tabs signing in at once.
     let mut running = JoinSet::new();
     for _ in 0..4 {
-        let identities = SqlxIdentityRepository::new(pool.clone());
+        let identities = SqlxIdentityRepository::new(pool.clone(), crate::support::names());
         running.spawn(async move {
             identities
                 .link(&key("oid-jane"), new_user("jane", Role::User), true)
@@ -162,7 +162,7 @@ async fn setup_is_claimed_once_across_methods(pool: PgPool) {
         registration: Signups::Off,
         setup_token_ok: true,
     };
-    let root = SqlxOpaqueRepository::new(pool.clone())
+    let root = SqlxOpaqueRepository::new(pool.clone(), crate::support::names())
         .sign_up(new_user("root", Role::User), record(1, 0), first)
         .await
         .expect("first administrator");
@@ -280,12 +280,21 @@ async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
         FakeVerifier::identity("oid-jane", Some("jane@example.com"), Some("Jane Doe")),
     );
     let ports = Ports::new(
-        Arc::new(SqlxUserRepository::new(pool.clone())),
-        Arc::new(SqlxSessionRepository::new(pool.clone())),
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
         fakes.tokens.clone(),
         fakes.clock.clone(),
     )
-    .identities(Arc::new(SqlxIdentityRepository::new(pool.clone())))
+    .identities(Arc::new(SqlxIdentityRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    )))
     .microsoft(fakes.verifier.clone());
     let microsoft = MicrosoftConfig::builder(FAKE_TENANT, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         .build()
@@ -338,12 +347,21 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
         FakeVerifier::openid("sub-other", Some("Jane.Doe"), None, NONCE),
     );
     let ports = Ports::new(
-        Arc::new(SqlxUserRepository::new(pool.clone())),
-        Arc::new(SqlxSessionRepository::new(pool.clone())),
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
         fakes.tokens.clone(),
         fakes.clock.clone(),
     )
-    .identities(Arc::new(SqlxIdentityRepository::new(pool.clone())))
+    .identities(Arc::new(SqlxIdentityRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    )))
     .oidc(fakes.oidc.clone())
     .replays(Arc::new(SqlxReplayRepository::new(pool.clone())));
     let config = AuthConfig::builder()
@@ -408,7 +426,7 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
             .iter()
             .all(|session| session.methods == [AuthMethod::Oidc])
     );
-    let stored = SqlxIdentityRepository::new(pool.clone())
+    let stored = SqlxIdentityRepository::new(pool.clone(), crate::support::names())
         .find(&IdentityKey {
             provider: Provider::Oidc,
             tenant: FAKE_ISSUER.to_owned(),

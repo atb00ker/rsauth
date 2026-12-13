@@ -430,7 +430,7 @@ async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
     assert_eq!(repo.purge(at(17), at(17)).await.expect("too recent"), 0);
     assert_eq!(repo.purge(at(18), at(18)).await.expect("purged"), 1);
     // The password lockout is untouched.
-    let stored = SqlxUserRepository::new(pool.clone())
+    let stored = SqlxUserRepository::new(pool.clone(), crate::support::names())
         .get(user.id)
         .await
         .expect("read")
@@ -474,8 +474,8 @@ async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
 #[ignore = "requires Postgres: run make test-db"]
 async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
-    let sessions = SqlxSessionRepository::new(pool.clone());
-    let users = SqlxUserRepository::new(pool.clone());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let user = confirmed(&pool, &repo, "alice").await;
     let current = session(user.id, 1);
     sessions.insert(&current).await.expect("inserted");

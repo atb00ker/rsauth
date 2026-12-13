@@ -49,7 +49,7 @@ fn key(address: &str) -> ChallengeKey {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn redeems_the_newest_challenge_once(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     assert!(
         emails
             .issue(&challenge(JANE, 1, 0), at(-60), 5)
@@ -102,7 +102,7 @@ async fn redeems_the_newest_challenge_once(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn counts_wrong_codes_and_ends_the_code(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     emails
         .issue(&challenge(JANE, 1, 0), at(-60), 5)
         .await
@@ -169,7 +169,7 @@ async fn counts_wrong_codes_and_ends_the_code(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn limits_challenges_per_address(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     for seed in 0..3 {
         let minutes = i64::from(seed);
         assert!(
@@ -204,7 +204,7 @@ async fn limits_challenges_per_address(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn plus_addressed_variants_share_the_limit(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     for (seed, address) in [
         (1, "jane+one@example.com"),
         (2, "jane+two@example.com"),
@@ -255,7 +255,7 @@ async fn plus_addressed_variants_share_the_limit(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn limits_address_changes_per_account(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let change = |address: &str, seed: u8| Challenge {
         purpose: Purpose::Change,
@@ -289,7 +289,7 @@ async fn limits_address_changes_per_account(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn redeems_a_token_by_any_accepted_hash(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     emails
         .issue(&challenge(JANE, 1, 0), at(-60), 5)
         .await
@@ -322,7 +322,10 @@ async fn redeems_a_token_by_any_accepted_hash(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn concurrent_redemptions_succeed_once(pool: PgPool) {
-    let emails = Arc::new(SqlxEmailRepository::new(pool.clone()));
+    let emails = Arc::new(SqlxEmailRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    ));
     emails
         .issue(&challenge(JANE, 1, 0), at(-60), 5)
         .await
@@ -351,7 +354,7 @@ async fn concurrent_redemptions_succeed_once(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn finds_accounts_by_verified_email_only(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     sqlx::query("UPDATE auth.users SET email = $2 WHERE id = $1")
         .bind(alice.id.as_uuid())
@@ -394,7 +397,10 @@ async fn finds_accounts_by_verified_email_only(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn enrolls_one_account_per_address(pool: PgPool) {
-    let emails = Arc::new(SqlxEmailRepository::new(pool.clone()));
+    let emails = Arc::new(SqlxEmailRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    ));
     let mut tasks = JoinSet::new();
     for index in 0..4 {
         let emails = emails.clone();
@@ -435,8 +441,8 @@ async fn enrolls_one_account_per_address(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn change_challenges_belong_to_their_account(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let change = Challenge {
         purpose: Purpose::Change,
@@ -486,7 +492,7 @@ async fn change_challenges_belong_to_their_account(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn recovery_challenges_belong_to_their_account(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let recover = |seed, minutes| Challenge {
         purpose: Purpose::Recover,
@@ -569,10 +575,19 @@ async fn recovery_challenges_belong_to_their_account(pool: PgPool) {
 #[ignore = "requires Postgres: run make test-db"]
 async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
     let fakes = Fakes::new();
-    let emails = Arc::new(SqlxEmailRepository::new(pool.clone()));
+    let emails = Arc::new(SqlxEmailRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    ));
     let ports = Ports::new(
-        Arc::new(SqlxUserRepository::new(pool.clone())),
-        Arc::new(SqlxSessionRepository::new(pool.clone())),
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
         fakes.tokens.clone(),
         fakes.clock.clone(),
     )
@@ -614,9 +629,12 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
     assert_eq!(admin.role, Role::Administrator);
     assert!(auth.verify(signed.token.expose()).await.is_ok());
     assert_eq!(
-        UserRepository::count(&SqlxUserRepository::new(pool.clone()))
-            .await
-            .expect("counted"),
+        UserRepository::count(&SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names()
+        ))
+        .await
+        .expect("counted"),
         1
     );
 }
@@ -626,7 +644,10 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn concurrent_wrong_guesses_never_pass_the_limit(pool: PgPool) {
-    let emails = Arc::new(SqlxEmailRepository::new(pool.clone()));
+    let emails = Arc::new(SqlxEmailRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    ));
     emails
         .issue(&challenge(JANE, 1, 0), at(-60), 5)
         .await
@@ -659,7 +680,10 @@ async fn concurrent_wrong_guesses_never_pass_the_limit(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn a_right_and_a_wrong_guess_racing_redeem_once(pool: PgPool) {
-    let emails = Arc::new(SqlxEmailRepository::new(pool.clone()));
+    let emails = Arc::new(SqlxEmailRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    ));
     emails
         .issue(&challenge(JANE, 1, 0), at(-60), 5)
         .await
@@ -690,7 +714,7 @@ async fn a_right_and_a_wrong_guess_racing_redeem_once(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn recoveries_and_address_changes_have_their_own_budgets(pool: PgPool) {
-    let emails = SqlxEmailRepository::new(pool.clone());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     // A stranger asks for five recoveries of the account in an hour.
     for seed in 1..=5u8 {

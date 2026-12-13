@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rsauth_core::{
-    AuthError, AuthResult, Session, SessionId, SessionRepository, TokenHash, User, UserId,
+    AuthError, AuthResult, Names, Session, SessionId, SessionRepository, TokenHash, User, UserId,
 };
 use sqlx::PgPool;
 
@@ -16,11 +16,12 @@ use crate::repositories::shared::{internal, orphaned};
 #[derive(Clone, Debug)]
 pub struct SqlxSessionRepository {
     pool: PgPool,
+    names: Names,
 }
 
 impl SqlxSessionRepository {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, names: Names) -> Self {
+        Self { pool, names }
     }
 }
 
@@ -73,7 +74,7 @@ impl SessionRepository for SqlxSessionRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.sessions.find.failed"))?;
-        row.map(SignedInRow::decode).transpose()
+        row.map(|row| row.decode(&self.names)).transpose()
     }
 
     async fn touch(

@@ -126,7 +126,7 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     assert!(stored.backup_state);
     assert_eq!(stored.last_used_at, Some(at(9)));
     // Deleting the account takes its keys.
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     assert!(users.delete(alice.id).await.expect("deleted"));
     assert!(keys.list(alice.id).await.expect("lists").is_empty());
 }
@@ -362,7 +362,7 @@ async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
         ))
         .await;
     assert!(orphan.is_err());
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     assert!(users.delete(alice.id).await.expect("deleted"));
 }
 

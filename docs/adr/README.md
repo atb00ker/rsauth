@@ -29,3 +29,4 @@ To add a new ADR:
 - [017 - Rotating the OPAQUE Server Setup](./017-opaque-setup-rotation.md)
 - [018 - Cryptography Baseline and Post-Quantum Readiness](./018-crypto-baseline.md)
 - [019 - Google and Apple Sign-In](./019-google-and-apple-sign-in.md)
+- [020 - Display Names Sealed at Rest](./020-sealed-display-names.md)

@@ -1,12 +1,14 @@
 //! Builders shared by the tests, and the write gate that lines up concurrent transactions.
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
-    Assurance, AuthMethod, DisplayName, NewRecord, NewUser, OpaqueEnrollment, OpaqueRepository,
-    Role, Session, SessionId, TokenHash, User, UserId, Username,
+    Assurance, AuthMethod, DisplayName, Names, NamesConfig, NewRecord, NewUser, OpaqueEnrollment,
+    OpaqueRepository, Role, Session, SessionId, TokenHash, User, UserId, Username,
 };
 use rsauth_postgres::SqlxOpaqueRepository;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -17,6 +19,17 @@ use tokio::task::JoinSet;
 pub fn at(minutes: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(1_800_000_000, 0).expect("valid timestamp")
         + TimeDelta::minutes(minutes)
+}
+
+/// The key the tests seal display names with.
+pub const NAME_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
+/// Seals display names under [`NAME_KEY`] with the fake cipher.
+pub fn names() -> Names {
+    Names::new(
+        Arc::new(FakeTokens::default()),
+        NamesConfig::builder(NAME_KEY).build().expect("valid key"),
+    )
 }
 
 pub fn new_user(username: &str, role: Role) -> NewUser {
@@ -58,7 +71,7 @@ pub fn enrollment(user: UserId) -> OpaqueEnrollment {
 pub async fn create(pool: &PgPool, username: &str, role: Role) -> User {
     let user = new_user(username, role);
     let offer = enrollment(user.id);
-    SqlxOpaqueRepository::new(pool.clone())
+    SqlxOpaqueRepository::new(pool.clone(), names())
         .invite(user, &offer)
         .await
         .expect("created")

@@ -30,7 +30,7 @@ fn request(user: &User, seed: u8) -> SignupRequest {
 }
 
 async fn pending(pool: &PgPool) -> User {
-    SqlxOpaqueRepository::new(pool.clone())
+    SqlxOpaqueRepository::new(pool.clone(), crate::support::names())
         .sign_up(
             new_user("jane", Role::User),
             record(1, 0),
@@ -46,7 +46,7 @@ async fn pending(pool: &PgPool) -> User {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let signups = SqlxSignupRepository::new(pool.clone());
     let admin = create(&pool, "root", Role::Administrator).await;
     assert!(
