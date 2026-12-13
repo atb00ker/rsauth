@@ -51,7 +51,7 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | `packages/contracts` | npm package `@rsauth/contracts`: generated TS types + Zod schemas |
 | `packages/vault` | npm package `@rsauth/vault`: `rsauth-vault` as WebAssembly with a typed wrapper; `make vault` builds `pkg/` (wasm32 target + `wasm-bindgen` CLI) |
 | `examples/server` | Minimal axum application that uses the facade (docs and smoke tests) |
-| `docs` | Design spec, integration guide, ADRs |
+| `docs` | Design spec, integration guide, reference (`docs/reference.md`: features, routes, settings; its Rust examples run as doctests of the facade), development guide (`docs/dev.md`), ADRs |
 
 ## Non-Negotiables
 
@@ -76,6 +76,8 @@ Run `make check` before considering work done. If a check needs infrastructure t
 
 - Design spec: [docs/design/rsauth.md](./docs/design/rsauth.md)
 - Integration guide for applications (keep it in step with the facade and the package): [docs/integration.md](./docs/integration.md)
+- Reference (features, first integration, HTTP routes, settings; the README only says what RSAuth is and links here): [docs/reference.md](./docs/reference.md)
+- Working on the repository (layout, tools, checks): [docs/dev.md](./docs/dev.md)
 - Architecture and storage decisions: [docs/adr/001-architecture.md](./docs/adr/001-architecture.md)
 - Functions first, axum opt-in, and the name RSAuth: [docs/adr/004-functions-first.md](./docs/adr/004-functions-first.md)
 - Brute-force protection and the (deferred) upgrade policy: [docs/adr/002-lockout-and-upgrades.md](./docs/adr/002-lockout-and-upgrades.md)

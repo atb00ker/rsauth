@@ -18,7 +18,7 @@
 //! [`bearer`], [`client_ip`], [`AuthError::status`], and [`AuthError::public_message`] read and
 //! answer requests on plain strings, so any HTTP framework (or none) can use them. The axum
 //! adapter (routes, guard layer, extractors), the Microsoft verifier, and the OpenID Connect
-//! verifier are the opt-in `axum`, `microsoft`, and `oidc` features; see the README and
+//! verifier are the opt-in `axum`, `microsoft`, and `oidc` features; see `docs/reference.md` and
 //! `docs/integration.md` for them.
 //!
 //! ```no_run
@@ -354,8 +354,8 @@ mod plain;
 #[cfg(all(test, feature = "axum"))]
 mod tests;
 
-/// The README's Rust examples, compiled as doctests so they cannot drift from the facade. One of
+/// The Rust examples of `docs/reference.md`, compiled as doctests so they cannot drift from the facade. One of
 /// them uses the axum adapter.
 #[cfg(all(doctest, feature = "axum"))]
-#[doc = include_str!("../../../README.md")]
-struct ReadmeExample;
+#[doc = include_str!("../../../docs/reference.md")]
+struct ReferenceExample;
