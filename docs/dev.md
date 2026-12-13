@@ -36,3 +36,20 @@ make package         # install @rsauth/contracts from git (HEAD) into a scratch 
 ```
 
 `make help` lists every target. [CLAUDE.md](../CLAUDE.md) holds the project rules for people and Claude Code.
+
+## Shared Template
+
+RSAuth follows the conventions of [template-rust-init](https://github.com/host39/template-rust-init) where they fit a library: the toolchain, `rustfmt.toml`, `.editorconfig`, `.nvmrc`, Biome and markdownlint settings, the Rust import and boundary scripts, Dependabot, the husky pre-commit hook with lint-staged, the VS Code settings, and the Claude Code rules, skills, settings, and migration hook.
+
+These parts of the template do not apply, because RSAuth is a library that applications add, not an application:
+
+| Template Part | Why Not Here |
+| --- | --- |
+| `apps/` (API, web, desktop, mobile), `native.mk`, `packages/native` | No application of its own; `examples/server` shows the facade in use |
+| `packages/core`, `packages/database`, `packages/middleware`, `packages/logger` | The `crates/rsauth-*` crates play these roles for authentication |
+| Seed data, `make migrate`, `make migrations` | Applications run the embedded migrations with `rsauth::migrate`; tests use throwaway databases |
+| Bruno tests, `docs/openapi.md`, deployment guides, `.dockerignore` | No deployable API; axum route tests live in `crates/rsauth-axum/tests/routes` |
+| `document-titles`, `shared-css-styles`, `add-domain`, `architecture`, `api-response-patterns`, `bruno-tests`, `dotted-error-messages`, `undraw-illustrations`, `.claude/launch.json` | Web app, API scaffolding, and app error conventions; RSAuth errors are `AuthError` variants |
+| `rsauth` rule | Tells applications how to use RSAuth |
+| `create-project.mjs` | Creates a project from the template |
+| `code-quality.yml` workflow name | `ci.yml` holds the same lint and Rust jobs plus the method, package, and vault checks |

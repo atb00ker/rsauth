@@ -30,3 +30,6 @@ Thumbs.db
 
 # @rsauth/vault build output (`pnpm --filter @rsauth/vault build`)
 packages/vault/pkg
+
+# Python (hook scripts)
+__pycache__/

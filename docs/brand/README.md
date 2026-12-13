@@ -54,7 +54,7 @@ Docs site `<head>`:
 ## Icon Sizes
 
 | File | Size | Notes |
-|---|---|---|
+| --- | --- | --- |
 | `icon-16`, `icon-32`, `icon-48`, `favicon.ico`, `favicon.svg` | 16 to 48 px | Small-size drawing: keyhole and dot drawn larger so both survive at 16 px |
 | `icon-64` to `icon-1024` | 64 to 1024 px | Standard drawing on the rounded tile |
 | `apple-touch-icon-180` | 180 px | Full square, no rounded corners: iOS rounds it, and transparent corners turn black there |
@@ -67,7 +67,7 @@ Docs site `<head>`:
 Host39 core, for the logo and artwork:
 
 | Name | Hex | Use |
-|---|---|---|
+| --- | --- | --- |
 | Ink | #23303A | Tile, keyhole on light tiles, "Auth" |
 | Paper | #F7F5F0 | Keyhole on the dark tile, backgrounds |
 | Ember | #E07A5F | The dot; "RS" on dark backgrounds. Shapes only on light grounds (2.71:1 on Paper) |
@@ -80,7 +80,7 @@ The org's Ember Text (#B4573A) measures 4.42:1 on Paper, just under the 4.5:1 th
 Product tokens (`colors/palette.css`, light / dark). Contrast is measured on the theme's canvas and surface:
 
 | Token | Light | Dark | Light on canvas / surface | Dark on canvas / surface |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `--ra-fg` | #23303A | #ECE9E2 | 12.39 / 13.5 | 12.99 / 11.14 |
 | `--ra-muted` | #5E6B75 | #A7B2BA | 5.02 / 5.47 | 7.29 / 6.25 |
 | `--ra-accent` | #A94F33 | #E8957F | 5.0 / 5.45 | 6.77 / 5.81 |
