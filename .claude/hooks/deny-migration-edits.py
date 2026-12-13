@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse hook: keep committed migrations immutable.
 
-Policy (see .claude/rules/no-migration-edits.md):
+Policy (see .claude/rules/migrations.md). Paused until the 1.0.0 release: not wired in
+.claude/settings.json until the version-bump skill turns it back on.
 
 - Files under crates/rsauth-postgres/migrations/ that exist in the last commit are read-only for
   AI assistants: no edits, renames, or deletes. sqlx checksums applied migrations, so changing one
