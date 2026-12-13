@@ -14,7 +14,7 @@ mod passkeys;
 mod replays;
 mod rows;
 mod sessions;
-mod shared;
+pub(crate) mod shared;
 mod signups;
 mod users;
 mod vaults;

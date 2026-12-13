@@ -138,6 +138,8 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment link from an administrator stays valid, 1 to 720 hours (step 16; read only while `password` is enabled) |
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for an administrator's approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration (16 or more characters, no whitespace) |
+| `AUTH_NAME_KEY` | required with Postgres storage | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`) that seal display names in the database ([Display Names at Rest](#display-names-at-rest)); the same on every instance, from the secret store |
+| `AUTH_NAME_KEY_PREVIOUS` | unset | The name key before a rotation ([Display Names at Rest](#display-names-at-rest)) |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime (at least the TTL) |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
@@ -158,6 +160,16 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 - Behind a reverse proxy, list the proxy in `AUTH_TRUSTED_PROXIES`, or every client shares the proxy's address in the per-IP limits.
 - Applications that keep configuration elsewhere build it with `AuthConfig::builder()` (for example `.registration(Signups::Pending).setup_token(token).build()?`). Two settings exist only there: `failure_window` (15 minutes) and `touch_interval` (1 hour).
 - Document the `AUTH_*` variables with the application's own environment variables.
+
+### Display Names at Rest
+
+With Postgres storage, RSAuth stores every display name sealed under `AUTH_NAME_KEY` (XChaCha20-Poly1305, [ADR-020](../adr/020-sealed-display-names.md)), so a database dump, a backup, or a read-only SQL injection shows no names. Services, routes, and responses still give names in the clear; usernames and email addresses stay in plain text, since sign-in and mail need them. If people's usernames are their real names, a dump still shows those: ask for a handle where that matters.
+
+- **Set the key.** `build()` on a pool fails with `BuildError::MissingNameKey` without it. Keep it in the secret store and back it up: without it no name opens, and requests that read an account answer `500` (`rsauth.users.name-key-unknown`) until it is back. Accounts and sessions are not lost.
+- **Existing databases.** The migration keeps the names stored before it in plain text behind a version byte, and the next `build()` seals them before any service reads one (logged once as `rsauth.users.names-sealed` with a count). Run the migrate step and start the new version; nothing else is needed.
+- **Rotate the key.** Move the current value to `AUTH_NAME_KEY_PREVIOUS` and set a new `AUTH_NAME_KEY` on every instance, then restart them: each start seals every name under the new key, and the previous key only opens what is left. Once all instances run with the new key, remove `AUTH_NAME_KEY_PREVIOUS`. Instances that do not restart can call `rsauth::seal_names(&pool, &names)` instead.
+- **Custom storage.** `rsauth::ports::Names` seals and opens names the same way for storage of your own; RSAuth does not require it there.
+- **Do not query names in SQL.** The column is ciphertext: sort, search, or join on names in the application after reading accounts through the services, or on the username.
 
 ## 5. Call the Services
 
@@ -1719,6 +1731,7 @@ A start fails with `400 VALIDATION_ERROR` on `rekey` for an unknown, expired, or
 - [ ] `rsauth` from git, pinned by `rev` or `tag`, with only the needed features (`axum` only for axum applications); one copy of `sqlx` (and of `axum` and `utoipa`) in `cargo tree -d`.
 - [ ] Migrate step runs `rsauth::migrate` before the application's migrations, in deployments and in database tests.
 - [ ] Application tables reference `auth.users (id)` and never read or write other `auth` tables.
+- [ ] `AUTH_NAME_KEY` from the secret store, the same on every instance and backed up; nothing reads `auth.users.display_name` in SQL.
 - [ ] `AUTH_*` variables documented; `AUTH_METHODS` lists only the sign-in methods the deployment uses; `AUTH_SETUP_TOKEN` set when several instances run; proxies listed in `AUTH_TRUSTED_PROXIES`.
 - [ ] With Microsoft or OpenID Connect sign-in: a C compiler in the build image (aws-lc-rs); one rustls provider installed at startup if the application builds rustls configurations without `builder_with_provider`.
 - [ ] The reverse proxy offers `X25519MLKEM768` (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later); the Postgres connection uses `tls-rustls-aws-lc-rs` where TLS is on.

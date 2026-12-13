@@ -8,6 +8,7 @@ mod email;
 mod google;
 mod mfa;
 mod microsoft;
+mod names;
 mod oidc;
 mod opaque;
 mod signup;
@@ -31,6 +32,7 @@ pub use crate::config::mfa::{DEFAULT_ISSUER, MfaBuilder, MfaConfig};
 pub use crate::config::microsoft::{
     MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts,
 };
+pub use crate::config::names::{NamesBuilder, NamesConfig};
 pub use crate::config::oidc::{OIDC_ALGORITHMS, OidcBuilder, OidcConfig};
 pub(crate) use crate::config::opaque::OpaqueSetup;
 pub use crate::config::signup::{SignupBuilder, SignupConfig};
@@ -120,6 +122,8 @@ const ORDER: &[&str] = &[
     mfa::MAX_FAILURES,
     mfa::LOCK_MINUTES,
     mfa::ADMIN_RESET,
+    names::KEY,
+    names::KEY_PREVIOUS,
     webauthn::WEBAUTHN,
     webauthn::RP_ID,
     webauthn::RP_NAME,
@@ -179,6 +183,7 @@ pub struct AuthConfig {
     email: Option<EmailConfig>,
     signup: Option<SignupConfig>,
     mfa: Option<MfaConfig>,
+    names: Option<NamesConfig>,
     registration: Signups,
     vault: bool,
     setup_token: Option<String>,
@@ -216,6 +221,7 @@ impl Default for AuthConfig {
             email: None,
             signup: None,
             mfa: None,
+            names: None,
             registration: Signups::Off,
             vault: false,
             setup_token: None,
@@ -310,6 +316,7 @@ impl AuthConfig {
         } else {
             None
         };
+        let names = NamesConfig::parse(&mut reader);
         let setup_token = reader.text(SETUP_TOKEN);
         let session_ttl = reader.number(SESSION_TTL_DAYS, 30, MAX_SESSION_DAYS);
         let session_max = reader.number(SESSION_MAX_DAYS, 90, MAX_SESSION_DAYS);
@@ -364,6 +371,9 @@ impl AuthConfig {
         }
         if let Some(mfa) = mfa {
             builder = builder.mfa(mfa);
+        }
+        if let Some(names) = names {
+            builder = builder.names(names);
         }
         let mut fields = reader.invalid;
         match builder.build() {
@@ -521,6 +531,13 @@ impl AuthConfig {
         self.mfa.as_ref()
     }
 
+    /// The keys that seal display names at rest (`AUTH_NAME_KEY`, ADR-020). Postgres storage
+    /// needs them (the facade refuses to build without); custom ports may use them through
+    /// [`Names`](crate::names::Names). Default `None`.
+    pub fn names(&self) -> Option<&NamesConfig> {
+        self.names.as_ref()
+    }
+
     /// The token the first registration must present. When `None`, the service generates one
     /// at startup and logs it once (`rsauth.setup.token-issued`).
     pub fn setup_token(&self) -> Option<&str> {
@@ -602,6 +619,7 @@ impl fmt::Debug for AuthConfig {
             .field("signup", &self.signup)
             .field("vault", &self.vault)
             .field("mfa", &self.mfa)
+            .field("names", &self.names)
             .field("setup_token", &self.setup_token.as_ref().map(|_| "***"))
             .field("session_ttl", &self.session_ttl)
             .field("session_max", &self.session_max)
@@ -719,6 +737,12 @@ impl AuthConfigBuilder {
     /// Turns two-factor authentication on with these settings (ADR-008).
     pub fn mfa(mut self, mfa: MfaConfig) -> Self {
         self.config.mfa = Some(mfa);
+        self
+    }
+
+    /// The keys that seal display names at rest (ADR-020).
+    pub fn names(mut self, names: NamesConfig) -> Self {
+        self.config.names = Some(names);
         self
     }
 
@@ -1215,6 +1239,34 @@ mod tests {
     }
 
     const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+
+    #[test]
+    fn reads_the_name_keys() {
+        let off = AuthConfig::parse(&env(&[])).expect("valid");
+        assert!(off.names().is_none());
+        let on = AuthConfig::parse(&env(&[
+            ("AUTH_NAME_KEY", MFA_KEY),
+            (
+                "AUTH_NAME_KEY_PREVIOUS",
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+            ),
+        ]))
+        .expect("valid");
+        assert!(on.names().is_some());
+        assert!(!format!("{on:?}").contains(MFA_KEY));
+        assert_eq!(fields(&[("AUTH_NAME_KEY", "short")]), ["AUTH_NAME_KEY"]);
+        assert_eq!(
+            fields(&[("AUTH_NAME_KEY_PREVIOUS", MFA_KEY)]),
+            ["AUTH_NAME_KEY"]
+        );
+        assert_eq!(
+            fields(&[
+                ("AUTH_NAME_KEY", MFA_KEY),
+                ("AUTH_NAME_KEY_PREVIOUS", MFA_KEY)
+            ]),
+            ["AUTH_NAME_KEY_PREVIOUS"]
+        );
+    }
 
     #[test]
     fn reads_the_two_factor_settings_only_while_on() {

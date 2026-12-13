@@ -6,8 +6,8 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rsauth_core::{
-    AuthError, AuthResult, DisplayName, Lockout, NewUser, Page, Reservation, Role, Subject, User,
-    UserId, UserPatch, UserRepository,
+    AuthError, AuthResult, Lockout, Names, NewUser, Page, Reservation, Role, Subject, User, UserId,
+    UserPatch, UserRepository,
 };
 use sqlx::{PgConnection, PgPool};
 
@@ -22,14 +22,17 @@ const USERNAME_INDEX: &str = "users_username_key";
 /// Every change the last-administrator guard checks (`update`, `delete`), like
 /// self-registration (`SqlxOpaqueRepository::sign_up`), runs in one transaction that first takes a fixed advisory lock, so these decisions are
 /// serialized across connections and processes. Lockout steps are single atomic statements.
+///
+/// Display names are stored sealed under `names` (ADR-020); every read opens them.
 #[derive(Clone, Debug)]
 pub struct SqlxUserRepository {
     pool: PgPool,
+    names: Names,
 }
 
 impl SqlxUserRepository {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, names: Names) -> Self {
+        Self { pool, names }
     }
 
     /// Inserts the user with `role` and no credential on `conn` (inside the caller's
@@ -37,6 +40,7 @@ impl SqlxUserRepository {
     /// name is in use.
     pub(crate) async fn add(
         conn: &mut PgConnection,
+        names: &Names,
         user: NewUser,
         role: Role,
         pending: bool,
@@ -50,7 +54,7 @@ impl SqlxUserRepository {
         .bind(user.created_at)
         .bind(user.id.as_uuid())
         .bind(user.username.as_str())
-        .bind(user.display_name.as_str())
+        .bind(names.seal(user.id, &user.display_name))
         .bind(role.as_str())
         .bind(pending.then_some(user.created_at))
         .fetch_one(&mut *conn)
@@ -62,7 +66,7 @@ impl SqlxUserRepository {
                 AuthError::internal("rsauth.users.insert.failed", error)
             }
         })?;
-        User::try_from(row)
+        row.decode(names)
     }
 
     /// First-run setup with a sign-in method that has no password: under the registration lock,
@@ -70,6 +74,7 @@ impl SqlxUserRepository {
     /// `Forbidden` otherwise. Errors carry `key`.
     pub(crate) async fn claim(
         pool: &PgPool,
+        names: &Names,
         user: UserId,
         at: DateTime<Utc>,
         key: &'static str,
@@ -94,7 +99,7 @@ impl SqlxUserRepository {
             return Err(AuthError::not_found("User"));
         };
         tx.commit().await.map_err(internal(key))?;
-        User::try_from(row)
+        row.decode(names)
     }
 
     /// The active administrators ([`User::is_active_administrator`]) on `conn`.
@@ -152,6 +157,7 @@ impl SqlxUserRepository {
     /// The user with `id`, locked for the rest of the transaction on `conn`.
     async fn locked(
         conn: &mut PgConnection,
+        names: &Names,
         id: UserId,
         key: &'static str,
     ) -> AuthResult<Option<User>> {
@@ -164,7 +170,7 @@ impl SqlxUserRepository {
         .fetch_optional(&mut *conn)
         .await
         .map_err(internal(key))?;
-        row.map(User::try_from).transpose()
+        row.map(|row| row.decode(names)).transpose()
     }
 
     /// The stored lockout of `subject`, `None` when there is none.
@@ -220,7 +226,7 @@ impl UserRepository for SqlxUserRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.users.get.failed"))?;
-        row.map(User::try_from).transpose()
+        row.map(|row| row.decode(&self.names)).transpose()
     }
 
     async fn get_many(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
@@ -237,7 +243,9 @@ impl UserRepository for SqlxUserRepository {
         .fetch_all(&self.pool)
         .await
         .map_err(internal("rsauth.users.get-many.failed"))?;
-        rows.into_iter().map(User::try_from).collect()
+        rows.into_iter()
+            .map(|row| row.decode(&self.names))
+            .collect()
     }
 
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)> {
@@ -255,7 +263,7 @@ impl UserRepository for SqlxUserRepository {
                 .map_err(internal("rsauth.users.list.failed"))?;
         let users = rows
             .into_iter()
-            .map(User::try_from)
+            .map(|row| row.decode(&self.names))
             .collect::<AuthResult<_>>()?;
         Ok((users, count(total)))
     }
@@ -264,7 +272,7 @@ impl UserRepository for SqlxUserRepository {
         const KEY: &str = "rsauth.users.update.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         advisory_lock(&mut tx, KEY).await?;
-        let user = Self::locked(&mut tx, id, KEY)
+        let user = Self::locked(&mut tx, &self.names, id, KEY)
             .await?
             .ok_or_else(|| AuthError::not_found("User"))?;
         let next = user.patched(patch, at);
@@ -279,7 +287,12 @@ impl UserRepository for SqlxUserRepository {
             user_columns!()
         ))
         .bind(id.as_uuid())
-        .bind(patch.display_name.as_ref().map(DisplayName::as_str))
+        .bind(
+            patch
+                .display_name
+                .as_ref()
+                .map(|name| self.names.seal(id, name)),
+        )
         .bind(patch.role.map(|role| role.as_str()))
         .bind(next.disabled_at)
         .bind(next.updated_at)
@@ -288,14 +301,14 @@ impl UserRepository for SqlxUserRepository {
         .await
         .map_err(internal(KEY))?;
         tx.commit().await.map_err(internal(KEY))?;
-        User::try_from(row)
+        row.decode(&self.names)
     }
 
     async fn delete(&self, id: UserId) -> AuthResult<bool> {
         const KEY: &str = "rsauth.users.delete.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         advisory_lock(&mut tx, KEY).await?;
-        let Some(user) = Self::locked(&mut tx, id, KEY).await? else {
+        let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
             return Ok(false);
         };
         let others = Self::other_admins(&mut tx, id, KEY).await?;

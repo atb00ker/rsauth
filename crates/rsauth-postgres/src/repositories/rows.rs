@@ -12,7 +12,7 @@ use std::net::IpAddr;
 
 use chrono::{DateTime, Utc};
 use rsauth_core::{
-    Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, DisplayName, Email, Lockout,
+    Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, Email, Lockout, Names,
     Purpose, Role, Session, TokenHash, User, UserId, Username,
 };
 use uuid::Uuid;
@@ -76,12 +76,12 @@ impl TryFrom<LockoutRow> for Lockout {
     }
 }
 
-/// One `auth.users` row ([`user_columns`]).
+/// One `auth.users` row ([`user_columns`]). The display name is sealed ([`Names`], ADR-020).
 #[derive(sqlx::FromRow)]
 pub(crate) struct UserRow {
     id: Uuid,
     username: String,
-    display_name: String,
+    display_name: Vec<u8>,
     role: String,
     disabled_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
@@ -93,22 +93,22 @@ pub(crate) struct UserRow {
     email_verified_at: Option<DateTime<Utc>>,
 }
 
-impl TryFrom<UserRow> for User {
-    type Error = AuthError;
-
-    fn try_from(row: UserRow) -> AuthResult<Self> {
-        Ok(Self {
-            id: UserId::from(row.id),
-            username: Username::stored(row.username),
-            display_name: DisplayName::stored(row.display_name),
-            role: Role::stored(&row.role),
-            disabled_at: row.disabled_at,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            lockout: Lockout::try_from(row.lockout)?,
-            pending_since: row.pending_since,
-            email: row.email.map(Email::stored),
-            email_verified_at: row.email_verified_at,
+impl UserRow {
+    /// The user, with its display name opened by `names`.
+    pub(crate) fn decode(self, names: &Names) -> AuthResult<User> {
+        let id = UserId::from(self.id);
+        Ok(User {
+            id,
+            username: Username::stored(self.username),
+            display_name: names.open(id, &self.display_name)?,
+            role: Role::stored(&self.role),
+            disabled_at: self.disabled_at,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            lockout: Lockout::try_from(self.lockout)?,
+            pending_since: self.pending_since,
+            email: self.email.map(Email::stored),
+            email_verified_at: self.email_verified_at,
         })
     }
 }
@@ -174,8 +174,8 @@ pub(crate) struct SignedInRow {
 }
 
 impl SignedInRow {
-    pub(crate) fn decode(self) -> AuthResult<(Session, User)> {
-        Ok((Session::try_from(self.session)?, User::try_from(self.user)?))
+    pub(crate) fn decode(self, names: &Names) -> AuthResult<(Session, User)> {
+        Ok((Session::try_from(self.session)?, self.user.decode(names)?))
     }
 }
 

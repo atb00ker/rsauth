@@ -7,8 +7,8 @@ use std::net::IpAddr;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use rsauth_core::{
-    AuthError, AuthResult, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord,
-    OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User, UserId, Username,
+    AuthError, AuthResult, Names, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
+    OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User, UserId, Username,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -25,11 +25,12 @@ use crate::repositories::users::SqlxUserRepository;
 #[derive(Clone, Debug)]
 pub struct SqlxOpaqueRepository {
     pool: PgPool,
+    names: Names,
 }
 
 impl SqlxOpaqueRepository {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, names: Names) -> Self {
+        Self { pool, names }
     }
 
     /// Inserts or replaces the record of `user` on `conn`, keeping `created_at` on a
@@ -103,8 +104,8 @@ struct AccountRow {
 }
 
 impl AccountRow {
-    fn decode(self) -> AuthResult<(User, Option<OpaqueRecord>)> {
-        let user = User::try_from(self.user)?;
+    fn decode(self, names: &Names) -> AuthResult<(User, Option<OpaqueRecord>)> {
+        let user = self.user.decode(names)?;
         let record = match (
             self.record_created_at,
             self.record_changed_at,
@@ -208,8 +209,8 @@ struct EnrollmentRow {
 }
 
 impl EnrollmentRow {
-    fn decode(self) -> AuthResult<(User, OpaqueEnrollment)> {
-        let user = User::try_from(self.user)?;
+    fn decode(self, names: &Names) -> AuthResult<(User, OpaqueEnrollment)> {
+        let user = self.user.decode(names)?;
         let token_hash = TokenHash::try_from(self.enrollment_hash.as_slice()).map_err(|error| {
             AuthError::internal("rsauth.opaque-enrollments.decode.failed", error.to_string())
         })?;
@@ -238,7 +239,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.opaque-credentials.find.failed"))?;
-        row.map(AccountRow::decode).transpose()
+        row.map(|row| row.decode(&self.names)).transpose()
     }
 
     async fn identifier(
@@ -321,8 +322,14 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         advisory_lock(&mut tx, KEY).await?;
         let administrators = SqlxUserRepository::administrators_on(&mut tx, KEY).await?;
         let admission = policy.decide(administrators)?;
-        let user =
-            SqlxUserRepository::add(&mut tx, user, admission.role, admission.pending).await?;
+        let user = SqlxUserRepository::add(
+            &mut tx,
+            &self.names,
+            user,
+            admission.role,
+            admission.pending,
+        )
+        .await?;
         Self::upsert(&mut tx, user.id, &record, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(user)
@@ -346,7 +353,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         const KEY: &str = "rsauth.opaque-enrollments.invite.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         let role = user.role;
-        let user = SqlxUserRepository::add(&mut tx, user, role, false).await?;
+        let user = SqlxUserRepository::add(&mut tx, &self.names, user, role, false).await?;
         Self::offer(&mut tx, enrollment, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(user)
@@ -389,7 +396,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.opaque-enrollments.find.failed"))?;
-        row.map(EnrollmentRow::decode).transpose()
+        row.map(|row| row.decode(&self.names)).transpose()
     }
 
     /// One transaction: the account's row lock, then the enrollment is deleted (spent) and the

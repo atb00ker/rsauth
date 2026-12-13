@@ -37,8 +37,8 @@ async fn newer_account(pool: &PgPool) -> rsauth_core::User {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn reads_sessions_with_unknown_methods_and_assurance(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
-    let sessions = SqlxSessionRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let fakes = Fakes::new();
     let user = create(&pool, "alice", Role::User).await;
     let (token, hash) = fakes.tokens.issue();
@@ -87,7 +87,10 @@ async fn reads_sessions_with_unknown_methods_and_assurance(pool: PgPool) {
         fakes.tokens.clone(),
         fakes.clock.clone(),
     )
-    .opaque_records(Arc::new(SqlxOpaqueRepository::new(pool.clone())))
+    .opaque_records(Arc::new(SqlxOpaqueRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    )))
     .opaque(fakes.opaque.clone());
     let config = AuthConfig::builder()
         .setup_token("a-long-enough-setup-token")
@@ -102,7 +105,7 @@ async fn reads_sessions_with_unknown_methods_and_assurance(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn reads_unknown_roles_as_users_and_keeps_them(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     create(&pool, "admin", Role::Administrator).await;
     let user = newer_account(&pool).await;
 

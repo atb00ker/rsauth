@@ -45,7 +45,7 @@ pub(crate) struct Key([u8; KEY_BYTES]);
 
 impl Key {
     /// 32 bytes as base64url, with or without `=` padding.
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let decoded = base64::decode(text.trim_end_matches('='))?;
         <[u8; KEY_BYTES]>::try_from(decoded.as_slice())
             .ok()

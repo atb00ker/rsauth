@@ -75,7 +75,7 @@ async fn states(pool: &PgPool) -> i64 {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn signs_up_under_the_registration_rules(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let first = records
         .sign_up(new_user("Alice", Role::User), record(1, 0), FIRST)
         .await
@@ -125,7 +125,7 @@ const KEY: &str = "c2VydmVyLWtleQ";
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let name = Username::new("alice").expect("valid");
     let (_, none) = OpaqueRepository::find(&records, &name)
@@ -209,7 +209,7 @@ fn outdated(seed: u8, minutes: i64) -> NewRecord {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let bob = create(&pool, "bob", Role::User).await;
     records.save(alice.id, outdated(1, 5)).await.expect("saved");
@@ -291,7 +291,7 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn rekey_states_are_stored_and_taken(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     for (seed, purpose, other) in [
         (8, OpaquePurpose::RekeyGrant, OpaquePurpose::Rekey),
@@ -326,7 +326,7 @@ async fn rekey_states_are_stored_and_taken(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn states_are_taken_once_for_their_purpose_before_they_expire(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let login = state(1, OpaquePurpose::Login, Some(alice.id));
     records.start(&login).await.expect("stored");
@@ -397,8 +397,8 @@ async fn states_are_taken_once_for_their_purpose_before_they_expire(pool: PgPool
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
-    let users = SqlxUserRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     create(&pool, "root", Role::Administrator).await;
     records.save(alice.id, record(1, 0)).await.expect("saved");
@@ -418,8 +418,8 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
-    let users = SqlxUserRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let invited = new_user("Bob", Role::Manager);
     let id = invited.id;
     let bob = records
@@ -524,7 +524,7 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn credential_changes_of_one_account_queue_on_its_row(pool: PgPool) {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     for round in 0..3_u8 {
         let mut gate = PgConnection::connect_with(&pool.connect_options())

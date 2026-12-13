@@ -74,6 +74,12 @@ pub enum BuildError {
     #[error("Self-signup is enabled but {missing}")]
     SignupUnavailable { missing: &'static str },
 
+    /// Postgres storage (`pool()`) without the key that seals display names at rest
+    /// (`AUTH_NAME_KEY`, [`AuthConfigBuilder::names`](rsauth_core::AuthConfigBuilder::names),
+    /// ADR-020).
+    #[error("Postgres storage needs AUTH_NAME_KEY, the key that seals display names")]
+    MissingNameKey,
+
     /// The services could not start (for example the database is unreachable).
     #[error(transparent)]
     Auth(#[from] AuthError),
@@ -386,7 +392,8 @@ impl RsAuthBuilder {
         self
     }
 
-    /// Checks the schema (Postgres storage), then starts the services of the enabled sign-in
+    /// Checks the schema and seals display names not yet sealed under `AUTH_NAME_KEY` (Postgres
+    /// storage, ADR-020), then starts the services of the enabled sign-in
     /// methods (`AUTH_METHODS`) and only those. While no active administrator exists and no
     /// setup token is configured, the service generates one and logs it once
     /// (`rsauth.setup.token-issued`); configure `AUTH_SETUP_TOKEN` when several instances run.
@@ -403,7 +410,11 @@ impl RsAuthBuilder {
             #[cfg(feature = "postgres")]
             Storage::Pool(pool) => {
                 check_schema(&pool).await?;
-                postgres_ports(pool, &config)
+                let names = config.names().ok_or(BuildError::MissingNameKey)?;
+                let names =
+                    rsauth_core::Names::new(Arc::new(rsauth_crypto::MfaCipher), names.clone());
+                rsauth_postgres::seal_names(&pool, &names).await?;
+                postgres_ports(pool, &config, &names)
             }
             Storage::Ports(ports) => *ports,
         };
@@ -692,10 +703,16 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 /// `AUTH_MFA_WEBAUTHN` is on too, OPAQUE storage while password sign-in is enabled, and signup
 /// requests while `AUTH_SIGNUP_LINK_URL` is set.
 #[cfg(feature = "postgres")]
-fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
+fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::Names) -> Ports {
     let ports = Ports::new(
-        Arc::new(rsauth_postgres::SqlxUserRepository::new(pool.clone())),
-        Arc::new(rsauth_postgres::SqlxSessionRepository::new(pool.clone())),
+        Arc::new(rsauth_postgres::SqlxUserRepository::new(
+            pool.clone(),
+            names.clone(),
+        )),
+        Arc::new(rsauth_postgres::SqlxSessionRepository::new(
+            pool.clone(),
+            names.clone(),
+        )),
         Arc::new(rsauth_crypto::RandomTokens),
         Arc::new(rsauth_core::SystemClock),
     );
@@ -703,6 +720,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     let ports = if config.enabled(AuthMethod::Email) {
         ports.emails(Arc::new(rsauth_postgres::SqlxEmailRepository::new(
             pool.clone(),
+            names.clone(),
         )))
     } else {
         ports
@@ -733,6 +751,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     let ports = if config.enabled(AuthMethod::Password) {
         ports.opaque_records(Arc::new(rsauth_postgres::SqlxOpaqueRepository::new(
             pool.clone(),
+            names.clone(),
         )))
     } else {
         ports
@@ -766,7 +785,10 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
         || config.enabled(AuthMethod::Google)
         || config.enabled(AuthMethod::Apple)
     {
-        ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(pool)))
+        ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(
+            pool,
+            names.clone(),
+        )))
     } else {
         ports
     };

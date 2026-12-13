@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use rsauth_core::{AuthResult, IdentityKey, IdentityRepository, NewUser, User, UserId};
+use rsauth_core::{AuthResult, IdentityKey, IdentityRepository, Names, NewUser, User, UserId};
 use sqlx::PgPool;
 
 use crate::repositories::rows::{UserRow, user_columns};
@@ -25,11 +25,12 @@ const IDENTITY_LOCK: i32 = i32::from_be_bytes(*b"ruid");
 #[derive(Clone, Debug)]
 pub struct SqlxIdentityRepository {
     pool: PgPool,
+    names: Names,
 }
 
 impl SqlxIdentityRepository {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(pool: PgPool, names: Names) -> Self {
+        Self { pool, names }
     }
 }
 
@@ -48,7 +49,7 @@ impl IdentityRepository for SqlxIdentityRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.identities.find.failed"))?;
-        row.map(User::try_from).transpose()
+        row.map(|row| row.decode(&self.names)).transpose()
     }
 
     async fn link(
@@ -86,11 +87,11 @@ impl IdentityRepository for SqlxIdentityRepository {
         .map_err(internal(KEY))?;
         if let Some(row) = linked {
             tx.rollback().await.map_err(internal(KEY))?;
-            return Ok((User::try_from(row)?, false));
+            return Ok((row.decode(&self.names)?, false));
         }
         let created_at = user.created_at;
         let role = user.role;
-        let created = SqlxUserRepository::add(&mut tx, user, role, pending).await?;
+        let created = SqlxUserRepository::add(&mut tx, &self.names, user, role, pending).await?;
         sqlx::query(concat!(
             "INSERT INTO auth.identities (created_at, user_id, provider, tenant, subject) ",
             "VALUES ($1, $2, $3, $4, $5)"
@@ -108,6 +109,13 @@ impl IdentityRepository for SqlxIdentityRepository {
     }
 
     async fn claim(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User> {
-        SqlxUserRepository::claim(&self.pool, user, at, "rsauth.identities.claim.failed").await
+        SqlxUserRepository::claim(
+            &self.pool,
+            &self.names,
+            user,
+            at,
+            "rsauth.identities.claim.failed",
+        )
+        .await
     }
 }

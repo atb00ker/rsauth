@@ -199,6 +199,9 @@ pub use rsauth_core::{
     KdfInput, KeySlot, NewVault, Rotation, SlotInput, SlotKind, Vault, VaultChange, VaultService,
     VaultStatus,
 };
+/// Display names sealed at rest (ADR-020): the keys (`AUTH_NAME_KEY`), which Postgres storage
+/// needs.
+pub use rsauth_core::{NamesBuilder, NamesConfig};
 
 #[cfg(feature = "axum")]
 pub use rsauth_axum::{
@@ -206,6 +209,10 @@ pub use rsauth_axum::{
     QueryParams, REQUEST_ID_HEADER, SECURITY_SCHEME, request_scope,
 };
 
+/// Seals the display names not yet sealed under the current `AUTH_NAME_KEY` (ADR-020). `build()`
+/// runs it on Postgres storage; call it after a key rotation if instances keep running.
+#[cfg(feature = "postgres")]
+pub use rsauth_postgres::seal_names;
 #[cfg(feature = "migrate")]
 pub use rsauth_postgres::{SchemaStatus, migrate, schema_status};
 
@@ -260,6 +267,8 @@ pub mod contracts {
 /// The ports the services run on, for [`RsAuthBuilder::ports`]: custom storage, or the fakes
 /// from [`testing`]. The default crypto adapters are here too, to combine with custom storage.
 pub mod ports {
+    /// Seals display names for storage (ADR-020), for custom storage that wants the same.
+    pub use rsauth_core::Names;
     pub use rsauth_core::{
         ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Expectation, NewCredential,
         PasskeyChallenge, PasskeyRepository, PasskeyVerifier, RS256, Rejection, Removal, Verified,

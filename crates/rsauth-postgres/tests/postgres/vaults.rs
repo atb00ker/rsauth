@@ -280,7 +280,7 @@ async fn slot_ids_are_unique_per_vault_only(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     vaults.insert(&vault(user.id, 1)).await.expect("inserted");
@@ -322,7 +322,7 @@ async fn a_recreated_vault_is_not_changed_by_a_late_save(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn deleted_vaults_leave_their_epoch(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     assert_eq!(vaults.retired(user.id).await.expect("none"), 0);

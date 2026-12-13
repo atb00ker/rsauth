@@ -11,15 +11,19 @@
 //!   startup check).
 //! - [`SqlxUserRepository`], [`SqlxSessionRepository`], [`SqlxIdentityRepository`], and
 //!   [`SqlxEmailRepository`], [`SqlxVaultRepository`], [`SqlxMfaRepository`],
-//!   [`SqlxPasskeyRepository`], and [`SqlxOpaqueRepository`]: the repository ports.
+//!   [`SqlxPasskeyRepository`], and [`SqlxOpaqueRepository`]: the repository ports. The ones that
+//!   read or write accounts take [`Names`](rsauth_core::Names) and store display names sealed.
+//! - [`seal_names`]: seals the display names not yet sealed under the current key (ADR-020).
 //!
 //! This crate must not depend on HTTP, OpenAPI, or crypto crates (`make boundaries`).
 
 pub mod migrate;
+pub mod names;
 pub mod repositories;
 pub mod schema;
 
 pub use crate::migrate::{MIGRATIONS_TABLE, MIGRATOR, SCHEMA, migrate};
+pub use crate::names::seal_names;
 pub use crate::repositories::{
     SqlxEmailRepository, SqlxIdentityRepository, SqlxMfaRepository, SqlxOpaqueRepository,
     SqlxPasskeyRepository, SqlxReplayRepository, SqlxSessionRepository, SqlxSignupRepository,

@@ -60,7 +60,7 @@ async fn register_concurrently(
     count: usize,
     policy: RegisterPolicy,
 ) -> Vec<AuthResult<User>> {
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let tasks = (0..count)
         .map(|index| {
             let records = records.clone();
@@ -76,8 +76,8 @@ async fn register_concurrently(
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn registers_the_first_account_as_administrator(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let missing = records
         .sign_up(
             new_user("alice", Role::User),
@@ -127,7 +127,7 @@ async fn registers_the_first_account_as_administrator(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn concurrent_first_registrations_produce_one_administrator(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let results = register_concurrently(&pool, 5, FIRST).await;
     let admins = results
         .iter()
@@ -169,10 +169,10 @@ async fn concurrent_open_registrations_still_produce_one_administrator(pool: PgP
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn usernames_are_unique_case_insensitively(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     // An administrator, so setup is over and open registration reaches the insert.
     create(&pool, "Alice", Role::Administrator).await;
-    let records = SqlxOpaqueRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let invitee = new_user("aLiCe", Role::Manager);
     let offer = enrollment(invitee.id);
     let taken = records.invite(invitee, &offer).await.expect_err("taken");
@@ -212,7 +212,7 @@ async fn usernames_are_unique_case_insensitively(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn lists_pages_in_username_order_with_the_total(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     for name in ["delta", "Bravo", "alpha", "Charlie", "echo"] {
         create(&pool, name, Role::User).await;
     }
@@ -237,7 +237,7 @@ async fn lists_pages_in_username_order_with_the_total(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn updates_only_the_patched_fields(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     create(&pool, "admin", Role::Administrator).await;
     let user = create(&pool, "alice", Role::User).await;
     users
@@ -292,7 +292,7 @@ async fn updates_only_the_patched_fields(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn guards_the_last_enabled_administrator(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let admin = create(&pool, "admin", Role::Administrator).await;
     for patch in [&DEMOTE, &DISABLE] {
         let error = users
@@ -343,7 +343,7 @@ async fn guards_the_last_enabled_administrator(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn concurrent_changes_keep_one_administrator(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let refused = |results: &[AuthResult<()>]| {
         results
             .iter()
@@ -385,8 +385,8 @@ async fn concurrent_changes_keep_one_administrator(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn deleting_a_user_removes_its_credential_and_sessions(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
-    let sessions = SqlxSessionRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     create(&pool, "admin", Role::Administrator).await;
     let user = create(&pool, "alice", Role::User).await;
     sessions
@@ -422,7 +422,7 @@ async fn granted(users: &SqlxUserRepository, subject: &Subject, minute: i64) -> 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn reserves_checks_like_the_core_rule(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let window = TimeDelta::minutes(15);
     for subject in [Subject::User(alice.id), name("Nobody")] {
@@ -463,7 +463,7 @@ async fn reserves_checks_like_the_core_rule(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     for subject in [Subject::User(alice.id), name("ghost")] {
         let mut tasks = JoinSet::new();
@@ -488,7 +488,7 @@ async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn locks_once_while_the_failures_hold_and_unlocks(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let user = create(&pool, "alice", Role::User).await;
     for subject in [Subject::User(user.id), name("ghost")] {
         let seen = granted(&users, &subject, 0).await;
@@ -561,7 +561,7 @@ async fn locks_once_while_the_failures_hold_and_unlocks(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn prunes_only_stale_usernames(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     granted(&users, &Subject::User(alice.id), 0).await;
     granted(&users, &name("recent"), 10).await;
@@ -586,7 +586,7 @@ async fn prunes_only_stale_usernames(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn gets_many_accounts_at_once(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let bob = create(&pool, "bob", Role::Manager).await;
     create(&pool, "carol", Role::User).await;
@@ -602,7 +602,7 @@ async fn gets_many_accounts_at_once(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn refuses_to_delete_an_account_other_rows_still_reference(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone());
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     create(&pool, "admin", Role::Administrator).await;
     let author = create(&pool, "author", Role::User).await;
     let owner = create(&pool, "owner", Role::User).await;

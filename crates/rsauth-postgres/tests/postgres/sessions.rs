@@ -14,8 +14,8 @@ use crate::support::{at, create, session};
 
 fn repositories(pool: &PgPool) -> (SqlxUserRepository, SqlxSessionRepository) {
     (
-        SqlxUserRepository::new(pool.clone()),
-        SqlxSessionRepository::new(pool.clone()),
+        SqlxUserRepository::new(pool.clone(), crate::support::names()),
+        SqlxSessionRepository::new(pool.clone(), crate::support::names()),
     )
 }
 
@@ -70,7 +70,7 @@ async fn finds_a_session_with_its_user_by_token_hash(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn refuses_sessions_of_missing_users_and_duplicate_hashes(pool: PgPool) {
-    let sessions = SqlxSessionRepository::new(pool.clone());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let missing = sessions
         .insert(&session(UserId::generate(), 1))
         .await
@@ -95,7 +95,7 @@ async fn refuses_sessions_of_missing_users_and_duplicate_hashes(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn touch_moves_last_use_and_expiry(pool: PgPool) {
-    let sessions = SqlxSessionRepository::new(pool.clone());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let user = create(&pool, "alice", Role::User).await;
     let stored = session(user.id, 1);
     sessions.insert(&stored).await.expect("inserted");
@@ -120,7 +120,7 @@ async fn touch_moves_last_use_and_expiry(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn lists_and_deletes_only_the_owners_sessions(pool: PgPool) {
-    let sessions = SqlxSessionRepository::new(pool.clone());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let bob = create(&pool, "bob", Role::User).await;
     let mine = [
@@ -176,7 +176,7 @@ async fn lists_and_deletes_only_the_owners_sessions(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres: run make test-db"]
 async fn purges_sessions_that_expired_at_or_before_the_cutoff(pool: PgPool) {
-    let sessions = SqlxSessionRepository::new(pool.clone());
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let user = create(&pool, "alice", Role::User).await;
     let mut expired = session(user.id, 1);
     expired.expires_at = at(10);

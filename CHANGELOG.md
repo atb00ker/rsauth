@@ -62,6 +62,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - Hybrid post-quantum TLS (`X25519MLKEM768`) for the outbound fetches of Microsoft and OpenID Connect sign-in, on rustls with aws-lc-rs ([ADR-010](./docs/adr/010-post-quantum-tls.md)); `AUTH_TLS_HYBRID_ONLY=true` refuses providers without the hybrid group.
 - A written cryptography baseline with algorithm ids on every long-lived format and one constant-time comparison helper ([ADR-018](./docs/adr/018-crypto-baseline.md)).
+- Display names sealed at rest ([ADR-020](./docs/adr/020-sealed-display-names.md)): Postgres storage keeps `auth.users.display_name` as XChaCha20-Poly1305 ciphertext under the new required setting `AUTH_NAME_KEY` (with a format version, a key id, and the account id as associated data), so a dump or backup shows no names. `AUTH_NAME_KEY_PREVIOUS` rotates it: `build()` seals every name under the current key at startup (`rsauth::seal_names`). `rsauth::ports::Names` does the same for custom storage. Usernames and email addresses stay in plain text.
 
 #### Web Package
 
@@ -86,5 +87,6 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - First release; there is no earlier release to upgrade from. Pin `rsauth = { git = "https://github.com/host39/rsauth", rev = "<commit>" }` (a `tag` once one is on GitHub) and `@rsauth/contracts` at the same ref, and follow the [integration guide](./docs/integration.md).
 - Schema: creates the `auth` schema with the embedded migrations.
+- If you ran an earlier commit of `main`: set `AUTH_NAME_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`, the same on every instance, from the secret store) before deploying; without it `build()` fails with `BuildError::MissingNameKey`. The migration `add_sealed_names` turns `auth.users.display_name` into `bytea` and keeps the existing names in plain text behind a version byte; the first `build()` after it seals them (`rsauth.users.names-sealed`). Stop every instance of the earlier commit first: it cannot read the new column. Queries of your own that read `display_name` must go through the services instead. Reverting the migration keeps only names not yet sealed; the others become the username.
 
 [Unreleased]: https://github.com/host39/rsauth/commits/main
