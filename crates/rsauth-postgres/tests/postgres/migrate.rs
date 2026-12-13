@@ -139,7 +139,7 @@ async fn down_migrations_revert_to_an_empty_schema(pool: PgPool) {
 async fn constraints_reject_unknown_roles_and_assurance_levels(pool: PgPool) {
     let role = sqlx::query(
         "INSERT INTO auth.users (created_at, updated_at, id, username, display_name, role) \
-         VALUES (now(), now(), gen_random_uuid(), 'alice', 'Alice', 'owner')",
+         VALUES (now(), now(), gen_random_uuid(), 'alice', '\\x01000000000000000000aa', 'owner')",
     )
     .execute(&pool)
     .await
@@ -152,7 +152,7 @@ async fn constraints_reject_unknown_roles_and_assurance_levels(pool: PgPool) {
 
     sqlx::query(
         "INSERT INTO auth.users (created_at, updated_at, id, username, display_name, role) \
-         VALUES (now(), now(), gen_random_uuid(), 'alice', 'Alice', 'user')",
+         VALUES (now(), now(), gen_random_uuid(), 'alice', '\\x01000000000000000000aa', 'user')",
     )
     .execute(&pool)
     .await

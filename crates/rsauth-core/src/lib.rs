@@ -22,7 +22,7 @@
 pub mod config;
 pub mod entities;
 pub mod error;
-pub mod names;
+mod names;
 pub mod ports;
 pub mod request;
 pub mod services;
@@ -34,8 +34,8 @@ pub mod values;
 pub use crate::config::{
     APPLE_ISSUER, AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig,
     GOOGLE_ISSUER, GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder, MicrosoftCloud,
-    MicrosoftConfig, NamesBuilder, NamesConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder,
-    OidcConfig, SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
+    MicrosoftConfig, NamesConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
+    SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,

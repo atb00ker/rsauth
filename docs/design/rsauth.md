@@ -470,7 +470,7 @@ The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-che
 | `lockout_count` | `integer` | not null, default 0 |
 | `id` | `uuid` | primary key |
 | `username` | `text` | not null; unique index on `lower(username)` |
-| `display_name` | `bytea` | not null, `CHECK (length(display_name) > 1)`; sealed ([ADR-020](../adr/020-sealed-display-names.md)): a format version byte (`1`), the 8-byte id of the key that sealed it (`HMAC-SHA256(key, "rsauth.names.key-id")`), then the XChaCha20-Poly1305 nonce and ciphertext under that key (`AUTH_NAME_KEY`, or `AUTH_NAME_KEY_PREVIOUS` during a rotation), with the header and the account id as associated data. Version `0` (plain UTF-8) is only what the migration `add_sealed_names` left of names stored before it; `build()` seals those at startup and reads refuse them. No query sorts or filters by it |
+| `display_name` | `bytea` | not null, `CHECK (octet_length(display_name) > 9)`; sealed ([ADR-020](../adr/020-sealed-display-names.md)): a format version byte (`1`), the 8-byte id of the key that sealed it (`HMAC-SHA256(key, "rsauth.names.key-id")`), then the XChaCha20-Poly1305 nonce and ciphertext under `AUTH_NAME_KEY`, with the header and the account id as associated data. No query sorts or filters by it |
 | `role` | `text` | not null, `CHECK (role IN ('administrator','manager','user'))` |
 | `pending_since` | `timestamptz` | null; set while an account a provider sign-in created waits for approval (added later, so it follows the other columns) |
 | `email_verified_at` | `timestamptz` | null; when the owner proved they read mail sent to `email` (added later) |
@@ -725,7 +725,7 @@ One row per account that has a vault ([ADR-007](../adr/007-e2ee-vault.md)); bina
 | `kdf_lanes` | `integer` | null; passphrase slots only |
 | `id` | `uuid` | not null; chosen by the client, so unique per vault only (primary key with `user_id`) |
 | `user_id` | `uuid` | not null, references `auth.vaults (user_id)` on delete cascade |
-| `kind` | `text` | not null, `CHECK (kind IN ('passphrase','recovery_key','security_key','password'))` (`password` from migration `20261218120000_add_vault_password_slots`) |
+| `kind` | `text` | not null, `CHECK (kind IN ('passphrase','recovery_key','security_key','password'))` |
 | `scheme` | `text` | not null |
 | `label` | `text` | not null, default `''` |
 | `kdf_alg` | `text` | null; with the other `kdf_*` columns, all set for a passphrase slot and all null otherwise (`CHECK`) |
@@ -734,7 +734,7 @@ One row per account that has a vault ([ADR-007](../adr/007-e2ee-vault.md)); bina
 | `credential_id` | `text` | null; unique per vault where set |
 | `wrap` | `text` | not null; `nonce.ciphertext` |
 | `rp_id` | `text` | null; the relying party id of a security key slot's credential, never set on other kinds (`CHECK`) ([ADR-012](../adr/012-vault-security-keys.md)) |
-| `salt` | `text` | null; the HKDF salt of a password slot; with `password_record`, both set for a password slot and both null otherwise (`CHECK`); migration `20261218120000_add_vault_password_slots` ([ADR-016](../adr/016-vault-password-slots.md)) |
+| `salt` | `text` | null; the HKDF salt of a password slot; with `password_record`, both set for a password slot and both null otherwise (`CHECK`) ([ADR-016](../adr/016-vault-password-slots.md)) |
 | `password_record` | `bytea` | null; 32 bytes (`CHECK`), SHA-256 of the account's OPAQUE credential identifier when the slot was wrapped; not sealed |
 
 Partial unique indexes allow one `passphrase` slot (`vault_slots_passphrase_key`) and one `password` slot (`vault_slots_password_key`) per account, and another keeps a security key credential to one slot (`vault_slots_credential_key`). The tables exist whether or not `AUTH_VAULT` is on. `auth.vault_epochs` (`user_id` primary key, `epoch`, `retired_at`) keeps the epoch of each account's last disabled vault, written in the transaction that deletes it, so a new vault starts above it.
@@ -909,7 +909,6 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration |
 | `AUTH_NAME_KEY` | required with Postgres storage | 32 random bytes, base64url (with or without padding): seals display names at rest ([ADR-020](../adr/020-sealed-display-names.md)); the same on every instance. Without it `build()` on a pool fails with `BuildError::MissingNameKey` |
-| `AUTH_NAME_KEY_PREVIOUS` | empty | The key before a rotation: still opens names; `build()` seals every name under `AUTH_NAME_KEY` at startup, so it can go once every instance restarted; different from `AUTH_NAME_KEY` and needs it |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |

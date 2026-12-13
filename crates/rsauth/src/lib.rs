@@ -180,6 +180,9 @@ pub use rsauth_core::{Delivery, EmailService};
 pub mod base64url {
     pub use rsauth_core::values::base64::{decode, encode};
 }
+/// Display names sealed at rest (ADR-020): the key (`AUTH_NAME_KEY`), which Postgres storage
+/// needs.
+pub use rsauth_core::NamesConfig;
 /// Password sign-in over OPAQUE (ADR-011): [`OpaqueService`] at `auth.opaque()` while `password`
 /// is enabled, what the round trips return (a sign-in's [`OpaqueSignIn`] carries the rekey token
 /// of a rotation, ADR-017), the enrollments administrators hand out ([`AdminService::invite`],
@@ -199,9 +202,6 @@ pub use rsauth_core::{
     KdfInput, KeySlot, NewVault, Rotation, SlotInput, SlotKind, Vault, VaultChange, VaultService,
     VaultStatus,
 };
-/// Display names sealed at rest (ADR-020): the keys (`AUTH_NAME_KEY`), which Postgres storage
-/// needs.
-pub use rsauth_core::{NamesBuilder, NamesConfig};
 
 #[cfg(feature = "axum")]
 pub use rsauth_axum::{
@@ -209,10 +209,6 @@ pub use rsauth_axum::{
     QueryParams, REQUEST_ID_HEADER, SECURITY_SCHEME, request_scope,
 };
 
-/// Seals the display names not yet sealed under the current `AUTH_NAME_KEY` (ADR-020). `build()`
-/// runs it on Postgres storage; call it after a key rotation if instances keep running.
-#[cfg(feature = "postgres")]
-pub use rsauth_postgres::seal_names;
 #[cfg(feature = "migrate")]
 pub use rsauth_postgres::{SchemaStatus, migrate, schema_status};
 
