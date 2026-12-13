@@ -105,6 +105,7 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
 | Settings | `.claude/settings.json`: allowed check commands, prompts for commands that install, start Docker, or delete data |
+| Hooks | `.claude/hooks/deny-migration-edits.py`: blocks edits to committed migrations and applying them by hand; paused until the 1.0.0 release (not wired in settings), turned back on by the `version-bump` skill |
 | Skills | `.claude/skills/version-bump`: where the version lives and how to change it, only when the owner asks. `.claude/skills/agent-workflows`: the owner's settings for multi-agent work (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use it whenever you plan or run agents, reviews, or CI jobs. `.claude/skills/feature-conductor`: plan and build a feature as its conductor, keeping the plan, interfaces, and high-risk code and routing every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Use it whenever you plan or build a feature that spans several files or steps |
 
 ## Project Rules
