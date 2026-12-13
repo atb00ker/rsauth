@@ -222,6 +222,8 @@ export const authRoutes = {
   oidcSetup: "/auth/oidc/setup",
   googleSession: "/auth/google/session",
   googleSetup: "/auth/google/setup",
+  appleSession: "/auth/apple/session",
+  appleSetup: "/auth/apple/setup",
   emailStart: "/auth/email/start",
   emailVerify: "/auth/email/verify",
   emailChange: "/auth/email/change",
@@ -312,6 +314,7 @@ export const SIGN_IN_METHODS = [
   "microsoft",
   "oidc",
   "google",
+  "apple",
   "email",
   "passkey",
 ] as const satisfies readonly SignInMethod[];
@@ -485,6 +488,8 @@ export const setupStatusResponseSchema = z.object({
   oidc: oidcProviderResponseSchema.optional(),
   /** The Google client, while the server enables `google`. */
   google: oidcProviderResponseSchema.optional(),
+  /** The Apple client (Services ID), while the server enables `apple`. */
+  apple: oidcProviderResponseSchema.optional(),
   /** Password recovery by email is on (`/auth/password/forgot` and `/reset`). */
   passwordRecovery: z.boolean(),
 }) satisfies z.ZodType<SetupStatusResponse>;

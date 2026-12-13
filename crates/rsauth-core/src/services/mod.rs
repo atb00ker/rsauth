@@ -1,7 +1,7 @@
 //! Use cases over the ports. One service per sign-in method, each built only while its method is
 //! enabled: `OpaqueService` (password sign-in with OPAQUE: registration, sign-in, password
 //! changes, enrollments), `MicrosoftService` (Microsoft Entra ID access tokens), `OidcService` (an
-//! ID token exchanged for a session: one instance for OpenID Connect, one for Google), and `EmailService` (a code or link mailed to an
+//! ID token exchanged for a session: one instance each for OpenID Connect, Google, and Apple), and `EmailService` (a code or link mailed to an
 //! address). `SessionService` serves the sessions that password
 //! and OpenID Connect sign-in issue. `AuthService` holds the enabled ones and serves what they
 //! share (token dispatch, setup status, the caller's account, approval); `AdminService` administers accounts with the last-administrator guard;

@@ -32,6 +32,8 @@ pub enum SignInMethod {
     Oidc,
     /// A Google ID token exchanged for a session (`POST /auth/google/session`).
     Google,
+    /// A Sign in with Apple identity token exchanged for a session (`POST /auth/apple/session`).
+    Apple,
     /// A code or link mailed to the address, redeemed for a session (`POST /auth/email/verify`).
     Email,
     /// A discoverable passkey that verifies the user, without a username
@@ -41,22 +43,25 @@ pub enum SignInMethod {
 
 impl SignInMethod {
     /// Every method.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Password,
         Self::Microsoft,
         Self::Oidc,
         Self::Google,
+        Self::Apple,
         Self::Email,
         Self::Passkey,
     ];
 
-    /// The wire value: `password`, `microsoft`, `oidc`, `google`, `email`, or `passkey`.
+    /// The wire value: `password`, `microsoft`, `oidc`, `google`, `apple`, `email`, or
+    /// `passkey`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Password => "password",
             Self::Microsoft => "microsoft",
             Self::Oidc => "oidc",
             Self::Google => "google",
+            Self::Apple => "apple",
             Self::Email => "email",
             Self::Passkey => "passkey",
         }
@@ -78,7 +83,8 @@ impl SignInMethod {
 pub struct SetupStatusResponse {
     /// No active administrator exists yet: the first one needs the setup token (with
     /// `POST /auth/opaque/register/finish`, `POST /auth/microsoft/setup`,
-    /// `POST /auth/oidc/setup`, `POST /auth/google/setup`, or `POST /auth/email/setup`).
+    /// `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`, or
+    /// `POST /auth/email/setup`).
     pub needs_setup: bool,
     /// Who may sign up with a password once the first account exists: nobody (`off`), anyone
     /// as an account that waits for an administrator's approval (`pending`), or anyone (`open`).
@@ -93,6 +99,9 @@ pub struct SetupStatusResponse {
     /// The Google client to sign in with, while `google` is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub google: Option<OidcProviderResponse>,
+    /// The Apple client (Services ID) to sign in with, while `apple` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple: Option<OidcProviderResponse>,
     /// Password recovery by email is on (`POST /auth/password/forgot` and
     /// `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".
     pub password_recovery: bool,
@@ -123,7 +132,8 @@ impl From<rsauth_core::Signups> for Signups {
     }
 }
 
-/// A provider a server signs in with by ID token, OpenID Connect or Google (`GET /auth/setup`):
+/// A provider a server signs in with by ID token, OpenID Connect, Google, or
+/// Apple (`GET /auth/setup`):
 /// what the sign-in screen shows, and what the client's authorization request needs (the issuer's discovery document names the
 /// authorization and token endpoints).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -326,6 +336,7 @@ mod tests {
             methods: vec![SignInMethod::Microsoft, SignInMethod::Password],
             oidc: None,
             google: None,
+            apple: None,
             password_recovery: false,
         };
         assert_eq!(
@@ -363,6 +374,7 @@ mod tests {
                 client_id: "my-app".to_owned(),
             }),
             google: None,
+            apple: None,
             password_recovery: true,
         };
         assert_eq!(

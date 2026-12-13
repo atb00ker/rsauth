@@ -12,6 +12,8 @@
 //! ```
 
 mod admin;
+#[cfg(feature = "apple")]
+mod apple;
 mod auth;
 mod convert;
 #[cfg(feature = "email")]
@@ -72,7 +74,7 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/opaque/rekey/finish` (signed in), and for administrators
 ///   `POST /admin/users/invite`, `POST /admin/users/{id}/enroll`,
 ///   `POST /admin/users/{id}/unlock`, and `GET /admin/opaque/records`.
-/// - Password, OpenID Connect, Google, email, or passkey sign-in (the methods that issue
+/// - Password, OpenID Connect, Google, Apple, email, or passkey sign-in (the methods that issue
 ///   sessions): `POST /auth/logout`
 ///   (pending accounts too), `GET /auth/sessions`, `DELETE /auth/sessions/{id}`, and
 ///   `POST /auth/sessions/revoke-others`.
@@ -82,6 +84,8 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/oidc/setup` (signed in, pending accounts too, rate limited).
 /// - Google sign-in: `POST /auth/google/session` (public, rate limited) and
 ///   `POST /auth/google/setup` (signed in, pending accounts too, rate limited).
+/// - Sign in with Apple: `POST /auth/apple/session` (public, rate limited) and
+///   `POST /auth/apple/setup` (signed in, pending accounts too, rate limited).
 /// - Email sign-in: `POST /auth/email/start` and `POST /auth/email/verify` (public, rate
 ///   limited), `POST /auth/email/change` and `POST /auth/email/confirm` (signed in), and
 ///   `POST /auth/email/setup` (signed in, pending accounts too, rate limited).
@@ -205,6 +209,10 @@ fn optional_routes(
     if auth.google().is_some() {
         public = public.routes(routes!(google::session));
     }
+    #[cfg(feature = "apple")]
+    if auth.apple().is_some() {
+        public = public.routes(routes!(apple::session));
+    }
     if auth.vault().is_some() {
         signed_in = signed_in.merge(vault_routes());
     }
@@ -311,7 +319,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID
-/// Connect, Google, email): signed in (pending accounts too) and rate limited. The rate limit runs
+/// Connect, Google, Apple, email): signed in (pending accounts too) and rate limited. The rate limit runs
 /// before the guard, so a flood never reaches token checks.
 fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     let routes = OpenApiRouter::default();
@@ -328,6 +336,11 @@ fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     #[cfg(feature = "google")]
     let routes = match state.auth().google() {
         Some(_) => routes.routes(routes!(google::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "apple")]
+    let routes = match state.auth().apple() {
+        Some(_) => routes.routes(routes!(apple::setup)),
         None => routes,
     };
     #[cfg(feature = "email")]
@@ -373,7 +386,8 @@ fn document(openapi: &mut OpenApi) {
                     .description(Some(
                         "Session token from `POST /auth/opaque/login/finish`, \
                          `POST /auth/opaque/register/finish`, \
-                         `POST /auth/oidc/session`, `POST /auth/google/session`, or \
+                         `POST /auth/oidc/session`, `POST /auth/google/session`, \
+                         `POST /auth/apple/session`, or \
                          `POST /auth/email/verify`, or a \
                          Microsoft Entra ID access token, depending on the enabled sign-in \
                          methods.",

@@ -516,3 +516,31 @@ async fn google_tokens_link_under_google() {
     // Google signs with RS256 only.
     refused(&verifier, &es256("ec-1", &claims(GOOGLE_ISSUER, now)), now).await;
 }
+
+#[tokio::test]
+async fn apple_tokens_link_under_apple() {
+    use rsauth_core::APPLE_ISSUER;
+
+    let keys = format!("{APPLE_ISSUER}/auth/keys");
+    let config = OidcConfig::apple(CLIENT).build().expect("valid");
+    let source = Arc::new(Fixed(vec![
+        (config.discovery_url(), discovery(APPLE_ISSUER, &keys)),
+        (keys.clone(), jwks(&[rsa_jwk("rsa-1"), ec_jwk("ec-1")])),
+    ]));
+    let verifier = OidcVerifier::with_source(&config, source);
+    let now = now();
+    let mut claims = claims(APPLE_ISSUER, now);
+    // Apple writes `email_verified` and `is_private_email` as strings; they are not read.
+    claims["email_verified"] = "true".into();
+    claims["is_private_email"] = "true".into();
+    let identity = verifier
+        .verify(&rs256("rsa-1", &claims), at(now))
+        .await
+        .expect("valid");
+    assert_eq!(identity.key.provider, Provider::Apple);
+    assert_eq!(identity.key.tenant, APPLE_ISSUER);
+    refused(&verifier, &es256("ec-1", &claims), now).await;
+    let mut other = claims.clone();
+    other["iss"] = "appleid.apple.com".into();
+    refused(&verifier, &rs256("rsa-1", &other), now).await;
+}

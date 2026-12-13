@@ -66,6 +66,9 @@ pub struct Ports {
     /// The Google ID token verifier; needed for Google sign-in (the `rsauth` facade builds the
     /// default one from the configuration when it is not set).
     pub google: Option<Arc<dyn IdentityVerifier>>,
+    /// The Apple identity token verifier; needed for Sign in with Apple (the `rsauth` facade
+    /// builds the default one from the configuration when it is not set).
+    pub apple: Option<Arc<dyn IdentityVerifier>>,
     /// Challenges and verified addresses; needed for email sign-in.
     pub emails: Option<Arc<dyn EmailRepository>>,
     /// The application's mail delivery; needed for email sign-in.
@@ -117,6 +120,7 @@ impl Ports {
             microsoft: None,
             oidc: None,
             google: None,
+            apple: None,
             emails: None,
             mailer: None,
             keyed: None,
@@ -165,6 +169,13 @@ impl Ports {
     #[must_use]
     pub fn google(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
         self.google = Some(verifier);
+        self
+    }
+
+    /// The Apple identity token verifier.
+    #[must_use]
+    pub fn apple(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
+        self.apple = Some(verifier);
         self
     }
 

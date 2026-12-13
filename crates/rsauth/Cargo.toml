@@ -42,6 +42,10 @@ oidc = ["dep:rsauth-oidc", "rsauth-core/oidc", "rsauth-axum?/oidc"]
 # with Google's issuer, keys, and algorithm fixed. Off by default; whether it runs is decided at
 # startup (`AUTH_METHODS`), and nothing is fetched from Google before the first ID token.
 google = ["dep:rsauth-oidc", "rsauth-core/google", "rsauth-axum?/google"]
+# Sign in with Apple: its service and routes, on the ID token verifier of `oidc` with Apple's
+# issuer and algorithm fixed. Off by default; whether it runs is decided at startup
+# (`AUTH_METHODS`), and nothing is fetched from Apple before the first identity token.
+apple = ["dep:rsauth-oidc", "rsauth-core/apple", "rsauth-axum?/apple"]
 # OPAQUE, the only password protocol (ADR-011): the server on opaque-ke (ristretto255, 3DH,
 # SHA-512) and a Rust client of the same suite (`rsauth::opaque`). `password` turns it on; a
 # client alone (in WebAssembly) takes `opaque` without `password`.

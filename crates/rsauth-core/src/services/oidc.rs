@@ -1,5 +1,5 @@
 //! `OidcService`: the sign-in methods that exchange an ID token for a session, one instance per
-//! method: `oidc` (any OpenID Connect provider) and `google`. The application's front end signs
+//! method: `oidc` (any OpenID Connect provider), `google`, and `apple`. The application's front end signs
 //! the person in at the provider (authorization code flow with PKCE, or the provider's own SDK)
 //! and hands the ID token it got, with the nonce it started the flow with, to
 //! [`OidcService::sign_in`]. The [`IdentityVerifier`] checks the token; the account linked to
@@ -37,7 +37,7 @@ const MAX_NONCE_CHARS: usize = 512;
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 pub struct OidcService {
-    /// The method this instance serves (`oidc` or `google`).
+    /// The method this instance serves (`oidc`, `google`, or `apple`).
     method: AuthMethod,
     verifier: Arc<dyn IdentityVerifier>,
     identities: Arc<dyn IdentityRepository>,
@@ -52,8 +52,8 @@ pub struct OidcService {
 }
 
 impl OidcService {
-    /// Serves `method` with the ID token verifier of its port ([`Ports::oidc`] or
-    /// [`Ports::google`]); needs [`Ports::identities`] and [`Ports::replays`] too.
+    /// Serves `method` with the ID token verifier of its port ([`Ports::oidc`],
+    /// [`Ports::google`], or [`Ports::apple`]); needs [`Ports::identities`] and [`Ports::replays`] too.
     pub(crate) fn new(
         ports: &Ports,
         method: AuthMethod,
@@ -63,6 +63,7 @@ impl OidcService {
     ) -> AuthResult<Self> {
         let verifier = match method {
             AuthMethod::Google => ports.google.clone(),
+            AuthMethod::Apple => ports.apple.clone(),
             _ => ports.oidc.clone(),
         };
         let (Some(verifier), Some(identities), Some(replays)) =
@@ -306,6 +307,8 @@ fn random_suffix() -> String {
     simple[simple.len() - 8..].to_owned()
 }
 
+#[cfg(all(test, feature = "apple"))]
+mod apple;
 #[cfg(all(test, feature = "google"))]
 mod google;
 #[cfg(all(test, feature = "oidc"))]

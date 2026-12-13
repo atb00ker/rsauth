@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rsauth_core::EmailService;
 #[cfg(feature = "microsoft")]
 use rsauth_core::MicrosoftService;
-#[cfg(any(feature = "google", feature = "oidc"))]
+#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
 use rsauth_core::OidcService;
 #[cfg(feature = "password")]
 use rsauth_core::OpaqueService;
@@ -98,6 +98,17 @@ impl AuthState {
             .map(AsRef::as_ref)
             .ok_or(AuthError::MethodDisabled {
                 method: AuthMethod::Google.as_str(),
+            })
+    }
+
+    #[cfg(feature = "apple")]
+    /// Sign in with Apple; `MethodDisabled` while it is off (its routes are not mounted then).
+    pub fn apple(&self) -> AuthResult<&OidcService> {
+        self.auth
+            .apple()
+            .map(AsRef::as_ref)
+            .ok_or(AuthError::MethodDisabled {
+                method: AuthMethod::Apple.as_str(),
             })
     }
 

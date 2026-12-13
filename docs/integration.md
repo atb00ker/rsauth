@@ -812,6 +812,27 @@ The client signs the person in with Google itself and exchanges the ID token, wi
 
 `AUTH_GOOGLE_HOSTED_DOMAINS` checks the `hd` claim, which Google sets for Workspace and Cloud Identity accounts only. The `hd` request parameter of Google's sign-in only preselects an account and is no check: the server's `hd` check is.
 
+### Sign In With Apple
+
+Sign in with Apple is the method `apple`. Like Google it is off unless the build has the facade feature `apple` and `AUTH_METHODS` lists `apple`; until then RSAuth never contacts Apple, and even with it on nothing is fetched before the first identity token. Apple's issuer (`https://appleid.apple.com`), its key set (on the same origin), and RS256 are fixed.
+
+In the Apple Developer account, enable Sign in with Apple for the App ID of each app, and create a Services ID (with the web app's domain and return URL) for the web, then:
+
+```sh
+AUTH_METHODS=password,apple
+AUTH_APPLE_CLIENT_ID=com.example.web
+# The bundle ids of the apps on Apple platforms, whose identity tokens name them in `aud`.
+AUTH_APPLE_CLIENTS=com.example.app
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_APPLE_CLIENT_ID` | required | The Services ID of the web app (or the bundle id when there is no web app); returned by `GET /auth/setup` |
+| `AUTH_APPLE_CLIENTS` | empty | Other client ids (at most 16), usually the bundle ids of the apps; an identity token must name one of the client ids in `aud` |
+| `AUTH_APPLE_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Apple sign-in creates |
+
+The client signs the person in with Apple and exchanges the identity token at `POST /auth/apple/session`, with the nonce whose value Apple put in the token's `nonce` claim. On Apple platforms `ASAuthorizationAppleIDProvider` returns the identity token directly; apps usually pass Apple the SHA-256 of a random nonce, and then send RSAuth that hash, since it is what the claim holds. On the web, Sign in with Apple JS with `response_type=code id_token` (popup mode) returns the identity token to the page, so no client secret is needed. The first administrator uses `POST /auth/apple/setup`. Accounts are linked by provider `apple`, the issuer, and `sub`. Apple's tokens carry no name, and the email may be a private relay address, so a new account's username comes from that address or the subject; the application can let the person change their display name. Configuration in code: `OidcConfig::apple(client_id)` and `AuthConfig::builder().apple(...)`.
+
 ### Sign In From the Web App
 
 The web app starts the flow with a fresh `state`, `nonce`, and PKCE verifier, keeps them until the callback, and sends the nonce with the ID token. A certified OpenID Connect client library can run the redirect and token steps instead, as long as it lets the app read the nonce it sent. Without a library:

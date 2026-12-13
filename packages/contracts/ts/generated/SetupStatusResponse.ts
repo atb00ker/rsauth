@@ -10,7 +10,8 @@ export type SetupStatusResponse = {
 /**
  * No active administrator exists yet: the first one needs the setup token (with
  * `POST /auth/opaque/register/finish`, `POST /auth/microsoft/setup`,
- * `POST /auth/oidc/setup`, `POST /auth/google/setup`, or `POST /auth/email/setup`).
+ * `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`, or
+ * `POST /auth/email/setup`).
  */
 needsSetup: boolean, 
 /**
@@ -31,6 +32,10 @@ oidc?: OidcProviderResponse,
  * The Google client to sign in with, while `google` is enabled.
  */
 google?: OidcProviderResponse, 
+/**
+ * The Apple client (Services ID) to sign in with, while `apple` is enabled.
+ */
+apple?: OidcProviderResponse, 
 /**
  * Password recovery by email is on (`POST /auth/password/forgot` and
  * `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".

@@ -450,4 +450,15 @@ async fn google_links_apart_from_other_providers(pool: PgPool) {
         .expect("read")
         .expect("linked");
     assert_eq!(found.id, first.id);
+    let apple = IdentityKey {
+        provider: Provider::Apple,
+        tenant: rsauth_core::APPLE_ISSUER.to_owned(),
+        subject: "001234.abcd.0042".to_owned(),
+    };
+    let (third, created) = identities
+        .link(&apple, new_user("jane_3", Role::User), true)
+        .await
+        .expect("linked");
+    assert!(created);
+    assert_ne!(third.id, first.id);
 }

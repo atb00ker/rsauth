@@ -28,4 +28,4 @@ To add a new ADR:
 - [016 - The OPAQUE Password as a Vault Slot](./016-vault-password-slots.md)
 - [017 - Rotating the OPAQUE Server Setup](./017-opaque-setup-rotation.md)
 - [018 - Cryptography Baseline and Post-Quantum Readiness](./018-crypto-baseline.md)
-- [019 - Google Sign-In](./019-google-sign-in.md)
+- [019 - Google and Apple Sign-In](./019-google-and-apple-sign-in.md)

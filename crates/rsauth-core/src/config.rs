@@ -3,6 +3,7 @@
 //! (`AUTH_METHODS`) are chosen here, at startup; the settings of a method that is not enabled
 //! are not even read.
 
+mod apple;
 mod email;
 mod google;
 mod mfa;
@@ -23,6 +24,7 @@ use chrono::TimeDelta;
 use crate::entities::Provider;
 use crate::values::{AuthMethod, IpRange};
 
+pub use crate::config::apple::APPLE_ISSUER;
 pub use crate::config::email::{EmailBuilder, EmailConfig, Signups};
 pub use crate::config::google::{GOOGLE_ISSUER, GOOGLE_KEYS_URL};
 pub use crate::config::mfa::{DEFAULT_ISSUER, MfaBuilder, MfaConfig};
@@ -90,6 +92,9 @@ const ORDER: &[&str] = &[
     google::CLIENTS,
     google::HOSTED_DOMAINS,
     google::NEW_ACCOUNTS,
+    apple::CLIENT_ID,
+    apple::CLIENTS,
+    apple::NEW_ACCOUNTS,
     email::LINK_URL,
     email::SECRET,
     email::SECRET_PREVIOUS,
@@ -128,6 +133,14 @@ const ORDER: &[&str] = &[
     google::KEYS_URL,
     google::ALIASES,
     google::MAX_AGE,
+    apple::ISSUER,
+    apple::NAME,
+    apple::ALGORITHMS,
+    apple::CLOCK_SKEW,
+    apple::KEYS_URL,
+    apple::ALIASES,
+    apple::DOMAINS,
+    apple::MAX_AGE,
 ];
 
 /// Longest session lifetimes accepted (about ten years), which keeps date arithmetic in range.
@@ -162,6 +175,7 @@ pub struct AuthConfig {
     microsoft: Option<MicrosoftConfig>,
     oidc: Option<OidcConfig>,
     google: Option<OidcConfig>,
+    apple: Option<OidcConfig>,
     email: Option<EmailConfig>,
     signup: Option<SignupConfig>,
     mfa: Option<MfaConfig>,
@@ -198,6 +212,7 @@ impl Default for AuthConfig {
             microsoft: None,
             oidc: None,
             google: None,
+            apple: None,
             email: None,
             signup: None,
             mfa: None,
@@ -255,6 +270,11 @@ impl AuthConfig {
         };
         let google = if methods.contains(&AuthMethod::Google) {
             google::parse(&mut reader)
+        } else {
+            None
+        };
+        let apple = if methods.contains(&AuthMethod::Apple) {
+            apple::parse(&mut reader)
         } else {
             None
         };
@@ -333,6 +353,9 @@ impl AuthConfig {
         if let Some(google) = google {
             builder = builder.google(google);
         }
+        if let Some(apple) = apple {
+            builder = builder.apple(apple);
+        }
         if let Some(email) = email {
             builder = builder.email(email);
         }
@@ -358,6 +381,7 @@ impl AuthConfig {
                     oidc::ISSUER,
                     oidc::CLIENT_ID,
                     google::CLIENT_ID,
+                    apple::CLIENT_ID,
                     email::LINK_URL,
                     email::SECRET,
                     opaque::SETUP,
@@ -428,6 +452,13 @@ impl AuthConfig {
             .filter(|_| self.enabled(AuthMethod::Google))
     }
 
+    /// The Sign in with Apple settings, while `apple` is enabled.
+    pub fn apple(&self) -> Option<&OidcConfig> {
+        self.apple
+            .as_ref()
+            .filter(|_| self.enabled(AuthMethod::Apple))
+    }
+
     /// The self-signup settings (`AUTH_SIGNUP_LINK_URL` and the rest, ADR-014), while set.
     pub fn signup(&self) -> Option<&SignupConfig> {
         self.signup.as_ref()
@@ -449,12 +480,13 @@ impl AuthConfig {
     }
 
     /// Whether a sign-in method that issues RSAuth sessions (`password`, `oidc`, `google`,
-    /// `email`, or `passkey`) is enabled: only then are session tokens looked up and sessions
+    /// `apple`, `email`, or `passkey`) is enabled: only then are session tokens looked up and sessions
     /// managed.
     pub fn sessions(&self) -> bool {
         self.enabled(AuthMethod::Password)
             || self.enabled(AuthMethod::Oidc)
             || self.enabled(AuthMethod::Google)
+            || self.enabled(AuthMethod::Apple)
             || self.enabled(AuthMethod::Email)
             || self.enabled(AuthMethod::Passkey)
     }
@@ -564,6 +596,7 @@ impl fmt::Debug for AuthConfig {
             .field("microsoft", &self.microsoft())
             .field("oidc", &self.oidc())
             .field("google", &self.google())
+            .field("apple", &self.apple())
             .field("email", &self.email())
             .field("registration", &self.registration)
             .field("signup", &self.signup)
@@ -655,6 +688,13 @@ impl AuthConfigBuilder {
     /// is enabled.
     pub fn google(mut self, google: OidcConfig) -> Self {
         self.config.google = Some(google);
+        self
+    }
+
+    /// The Sign in with Apple settings ([`OidcConfig::apple`]), used while
+    /// [`AuthMethod::Apple`] is enabled.
+    pub fn apple(mut self, apple: OidcConfig) -> Self {
+        self.config.apple = Some(apple);
         self
     }
 
@@ -764,6 +804,11 @@ impl AuthConfigBuilder {
                 .google
                 .as_ref()
                 .is_some_and(|google| google.provider() == Provider::Google);
+        let apple = !config.enabled(AuthMethod::Apple)
+            || config
+                .apple
+                .as_ref()
+                .is_some_and(|apple| apple.provider() == Provider::Apple);
         let email = !config.enabled(AuthMethod::Email) || config.email.is_some();
         // Sign-in passkeys are security keys registered for sign-in (ADR-015).
         let passkey = !config.enabled(AuthMethod::Passkey)
@@ -802,6 +847,7 @@ impl AuthConfigBuilder {
             (oidc::ISSUER, oidc),
             (oidc::CLIENT_ID, oidc),
             (google::CLIENT_ID, google),
+            (apple::CLIENT_ID, apple),
             (email::LINK_URL, email),
             (webauthn::WEBAUTHN, passkey),
             (
@@ -1708,6 +1754,43 @@ mod tests {
             .build()
             .expect_err("not google");
         assert_eq!(error.fields, ["AUTH_GOOGLE_CLIENT_ID"]);
+    }
+
+    #[test]
+    fn reads_every_apple_variable() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_METHODS", "apple,google"),
+            ("AUTH_APPLE_CLIENT_ID", "com.example.web"),
+            ("AUTH_APPLE_CLIENTS", "com.example.app"),
+            ("AUTH_APPLE_NEW_ACCOUNTS", "active"),
+            ("AUTH_GOOGLE_CLIENT_ID", "web.apps.googleusercontent.com"),
+        ]))
+        .expect("valid");
+        assert!(config.sessions());
+        let apple = config.apple().expect("enabled");
+        assert_eq!(apple.provider(), Provider::Apple);
+        assert_eq!(apple.issuer(), APPLE_ISSUER);
+        assert_eq!(apple.clients(), ["com.example.web", "com.example.app"]);
+        assert_eq!(apple.new_accounts(), NewAccounts::Active);
+        assert!(config.google().is_some());
+    }
+
+    #[test]
+    fn apple_is_off_unless_listed_and_needs_a_client() {
+        let config =
+            AuthConfig::parse(&env(&[("AUTH_APPLE_CLIENT_ID", "com.example.web")])).expect("valid");
+        assert!(config.apple().is_none());
+        assert_eq!(
+            fields(&[("AUTH_METHODS", "apple")]),
+            ["AUTH_APPLE_CLIENT_ID"]
+        );
+        let google = OidcConfig::google("web").build().expect("valid");
+        let error = AuthConfig::builder()
+            .methods(vec![AuthMethod::Apple])
+            .apple(google)
+            .build()
+            .expect_err("not apple");
+        assert_eq!(error.fields, ["AUTH_APPLE_CLIENT_ID"]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! `AuthService`: what every sign-in method shares. It holds the services of the enabled methods
-//! ([`OpaqueService`] for passwords, [`MicrosoftService`], [`OidcService`] for OpenID Connect and
-//! for Google, [`EmailService`],
+//! ([`OpaqueService`] for passwords, [`MicrosoftService`], [`OidcService`] for OpenID Connect,
+//! Google, and Apple, [`EmailService`],
 //! [`PasskeyService`]) and nothing of the others, plus
 //! the [`SessionService`] while a method that issues sessions is enabled. It sends each bearer
 //! token to the one place that issues tokens of its shape, and serves what does not depend on the
@@ -58,6 +58,8 @@ pub struct AuthService {
     oidc: Option<Arc<OidcService>>,
     #[cfg(feature = "google")]
     google: Option<Arc<OidcService>>,
+    #[cfg(feature = "apple")]
+    apple: Option<Arc<OidcService>>,
     #[cfg(feature = "email")]
     email: Option<Arc<EmailService>>,
     #[cfg(all(feature = "email", feature = "password"))]
@@ -74,14 +76,15 @@ impl AuthService {
     /// those: password sign-in (OPAQUE) needs [`Ports::opaque_records`], [`Ports::opaque`], and
     /// `AUTH_OPAQUE_SETUP`, Microsoft sign-in needs
     /// [`Ports::microsoft`] and [`Ports::identities`], and OpenID Connect sign-in [`Ports::oidc`],
-    /// [`Ports::identities`], and [`Ports::replays`], Google sign-in the same with [`Ports::google`],
+    /// [`Ports::identities`], and [`Ports::replays`], Google and Apple sign-in the same with
+    /// [`Ports::google`] and [`Ports::apple`],
     /// and email sign-in [`Ports::emails`],
     /// [`Ports::mailer`], and [`Ports::keyed`]. The vault (`AUTH_VAULT`) needs [`Ports::vaults`] and
     /// [`Ports::digest`], and two-factor authentication (`AUTH_MFA`) [`Ports::mfa`] and
     /// [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
     /// security keys on (`AUTH_MFA_WEBAUTHN`, [`Ports::passkeys`], [`Ports::webauthn`]).
-    /// Sessions are served while password, OpenID Connect, Google, email, or passkey sign-in is
-    /// enabled. The setup token is hashed (or generated
+    /// Sessions are served while password, OpenID Connect, Google, Apple, email, or passkey
+    /// sign-in is enabled. The setup token is hashed (or generated
     /// and logged once while no active administrator exists; see `rsauth.setup.token-issued`).
     pub async fn new(ports: Ports, config: AuthConfig) -> AuthResult<Self> {
         #[cfg(any(
@@ -128,6 +131,17 @@ impl AuthService {
             (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
                 &ports,
                 AuthMethod::Google,
+                settings,
+                sessions.clone(),
+                setup.clone(),
+            )?)),
+            _ => None,
+        };
+        #[cfg(feature = "apple")]
+        let apple = match (config.apple(), &sessions) {
+            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
+                &ports,
+                AuthMethod::Apple,
                 settings,
                 sessions.clone(),
                 setup.clone(),
@@ -207,6 +221,8 @@ impl AuthService {
             oidc,
             #[cfg(feature = "google")]
             google,
+            #[cfg(feature = "apple")]
+            apple,
             #[cfg(feature = "email")]
             email,
             #[cfg(all(feature = "email", feature = "password"))]
@@ -246,6 +262,12 @@ impl AuthService {
     /// Google sign-in, while `google` is enabled.
     pub fn google(&self) -> Option<&Arc<OidcService>> {
         self.google.as_ref()
+    }
+
+    #[cfg(feature = "apple")]
+    /// Sign in with Apple, while `apple` is enabled.
+    pub fn apple(&self) -> Option<&Arc<OidcService>> {
+        self.apple.as_ref()
     }
 
     #[cfg(feature = "email")]
@@ -304,6 +326,7 @@ impl AuthService {
             methods: self.config.methods().to_vec(),
             oidc: self.config.oidc().map(OidcProvider::new),
             google: self.config.google().map(OidcProvider::new),
+            apple: self.config.apple().map(OidcProvider::new),
             password_recovery: self.recovers(),
         })
     }
@@ -448,6 +471,10 @@ impl AuthService {
         #[cfg(feature = "google")]
         if let Some(google) = &self.google {
             purged += google.purge().await?;
+        }
+        #[cfg(feature = "apple")]
+        if let Some(apple) = &self.apple {
+            purged += apple.purge().await?;
         }
         if let Some(mfa) = &self.mfa {
             purged += mfa.purge().await?;

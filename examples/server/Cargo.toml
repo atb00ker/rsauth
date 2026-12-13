@@ -17,6 +17,7 @@ axum = { workspace = true }
 rsauth = { workspace = true, features = [
   "axum",
   "email",
+  "apple",
   "google",
   "microsoft",
   "oidc",
