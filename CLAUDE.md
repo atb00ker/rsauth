@@ -70,7 +70,10 @@ Run `make check` before considering work done. If a check needs infrastructure t
 - Dependency versions match the RustInit template (`axum` 0.8.9, `sqlx` 0.9.1, `utoipa` 6.0.0, `utoipa-axum` 0.3.0, `ts-rs` 12.0.1, `tokio` 1.48) so applications compile one copy of each crate. Crates enable only the features they use; the application picks the sqlx TLS backend. No `reqwest`: the only outbound HTTP calls are `rsauth-microsoft`'s fetch of the tenant's signing keys and `rsauth-oidc`'s fetch of the provider's discovery document and keys, both through `rsauth-https`, with hyper and rustls on the aws-lc-rs provider with `prefer-post-quantum` (`X25519MLKEM768` first), given to the client config explicitly, never installed process-wide (`make boundaries` keeps HTTP clients out of every crate but `rsauth-https`, and aws-lc out of the core and the vault).
 - After changing a contract struct, run `make contracts` and update the Zod schema in `packages/contracts/ts/index.ts` (it must `satisfies` the generated type). Internal TypeScript imports use the `#generated/*` subpath import, never `./` or `../`.
 - Rust uses `crate::` paths (no `super::` outside test modules), barrels in `lib.rs` and `mod.rs`, and no glob imports outside tests.
-- No em-dashes in docs, code comments, or commit messages.
+- Outside providers stay off: `microsoft`, `google`, and `apple` are off in the default Cargo features and absent from the default `AUTH_METHODS`. RSAuth never contacts Microsoft, Google, or Apple servers unless that method is compiled in **and** enabled in configuration (the facade builds a provider's verifier only while it is enabled, and key fetches are lazy).
+- Password sign-in is OPAQUE only. Never add a classic password hash path, a plain-password endpoint, or an upgrade flow from one.
+- Approving or rejecting a self-signup always needs an administrator session; there is no token-only approval mode.
+- No em-dashes in docs, code comments, or commit messages. Docs call the product "RSAuth" and describe it as it is now: no history, old names, or removed features.
 
 ## Where to Look
 
@@ -103,12 +106,15 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | Kind | Location |
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
-| Skills | `.claude/skills/version-bump`: where the version lives and how to change it, only when the owner asks. `.claude/skills/agent-workflows`: the owner's settings for multi-agent work (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use it whenever you plan or run agents, reviews, or CI jobs. `.claude/skills/feature-conductor`: plan and build a feature as its conductor, keeping the plan, interfaces, and high-risk code and routing every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Use it whenever you plan or build a feature that spans several files or steps |
+| Skills | `.claude/skills/solve-issue`: the owner's workflow for one issue, from reading it to a merged pull request. Use it for every issue. `.claude/skills/sandbox-setup`: tools and a local Postgres for a fresh machine. `.claude/skills/version-bump`: where the version lives and how to change it, only when the owner asks. `.claude/skills/agent-workflows`: the owner's settings for multi-agent work (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use it whenever you plan or run agents, reviews, or CI jobs. `.claude/skills/feature-conductor`: plan and build a feature as its conductor, keeping the plan, interfaces, and high-risk code and routing every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Use it whenever you plan or build a feature that spans several files or steps |
+
+Agents other than Claude Code start at [AGENTS.md](./AGENTS.md), which points here. Read the `owner-workflow` rule first.
 
 ## Project Rules
 
 | Rule | Topic |
 | --- | --- |
+| `owner-workflow` | Always loaded: issues as the tracker, one issue per pull request, merge when green, no backward compatibility before 1.0, changelog, no em-dashes, public repository |
 | `rust-imports` | `crate::` paths; no `super::` outside test modules; facade re-exports by name |
 | `naming` | Short names; no `From` / `Of` connectors in function names; generic names only |
 | `structured-logging` | `rsauth.*` dotted keys for tracing logs and infrastructure errors; never log secrets |

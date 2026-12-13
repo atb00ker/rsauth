@@ -19,7 +19,7 @@ The owner starts long runs and then does other things. Waiting idle for a reply 
 
 - Keep going through every planned phase to the end without pausing between phases. Do not stop to report and wait; report and continue.
 - Ask questions early (at the start, while the owner is present) or batch them at the end. Ask only with the interactive question tool (multiple-choice options plus "Other"), because it sends the owner a phone notification; a question in plain chat text goes unseen. While a question is open, keep doing every piece of work that does not depend on the answer.
-- Make reasonable decisions where the spec is silent, record them (track notes, ADRs, or the roadmap), and keep going.
+- Make reasonable decisions where the spec is silent, record them (issue comments, ADRs, or docs), and keep going.
 - When a usage or spend limit stops the run, schedule a resume for the reset time and continue automatically when it arrives. No approval is needed.
 - Cloud sessions may refuse to push git tags. Create the tag locally and ask the owner (with the question tool, at the end) to create it on GitHub.
 
@@ -27,7 +27,7 @@ The owner starts long runs and then does other things. Waiting idle for a reply 
 
 The owner may pause the run at any time and resume hours later.
 
-1. Keep a roadmap file with one checkbox per step (for example `docs/design/roadmap.md`) and a "How to Resume" section.
+1. Keep the plan in the GitHub issue the work belongs to (its body or a pinned comment): one checkbox per step and a "How to Resume" section. Never add a roadmap, `TASKS.md`, or `TODO.md` file to the repository.
 2. Every agent commits and pushes after each finished sub-step. Commit subjects use the step id as the scope (`feat(p2.b): ...`) and a `Roadmap-Step:` trailer.
 3. An agent that must stop early pushes a `wip(<step>): ...` commit that says what remains.
 4. Workflows are written so a resumed run skips finished steps (finished agent calls replay from cache; finished work is already on the branch).
