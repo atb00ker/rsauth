@@ -2,6 +2,8 @@
 
 The product documents for RSAuth: [idea.md](./idea.md) and [requirements.md](./requirements.md). Both are the project's documents as written, with three deliberate changes: a top-level heading on each file (markdownlint `MD041`), headings in title case (the `markdown-title-case` rule), and the name spelled RSAuth instead of "RS Auth" (the product name in prose).
 
+[lost-credentials.md](./lost-credentials.md) is the plain-language guide to losing a password, passkey, or recovery key, for apps to link or copy.
+
 ## Requirements Coverage
 
 Each requirement mapped to the behavior that already ships, an issue, or a decision to leave it out of this repository. Checked against the code, the docs, and the issues on 2026-12-13.
@@ -17,7 +19,7 @@ Each requirement mapped to the behavior that already ships, an issue, or a decis
 | Encryption without many extra passwords or slower routine actions | Ships | Optional key vault (#8, #9); the sign-in password can unlock it through OPAQUE (#12, [ADR-016](../adr/016-vault-password-slots.md)); passkeys and security keys as slots (#10, [ADR-012](../adr/012-vault-security-keys.md)) |
 | Passkey-only unlock compared with passwords and passphrases; one credential for sign-in and unlock | Ships, researched | #75 (closed as implemented): passkey and security key slots (#10), OPAQUE password slots (#12); any one slot unlocks |
 | Unlock on a second device and after losing a credential | Ships | Several slots per vault, recovery keys, and the rule that a password slot is never the only slot ([ADR-007](../adr/007-e2ee-vault.md), [ADR-016](../adr/016-vault-password-slots.md)) |
-| The product explains in plain words what happens when a credential is lost | Gap | #80: plain-language guide to losing a password, passkey, or recovery key |
+| The product explains in plain words what happens when a credential is lost | Ships | [lost-credentials.md](./lost-credentials.md): a guide for people who use an app on RSAuth, to link or copy |
 | Platform authenticators for security key slots outside the browser | Deferred | #54, #55, #56, #57 (need hardware) |
 | Which apps adopt the vault (Taskies, Rolodex, Copilot, Fairshare) | Out of scope here | Decided per app in its own repository (#74): host39/taskies#47, host39/rolodex#4, host39/fairshare#36 |
 | End-to-end encryption of names in the auth tables | Research | #76 |
