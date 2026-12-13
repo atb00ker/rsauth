@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(cargo fmt *)",
+      "Bash(cargo clippy *)",
+      "Bash(cargo check *)",
+      "Bash(cargo test *)",
+      "Bash(cargo build *)",
+      "Bash(cargo metadata *)",
+      "Bash(cargo tree *)",
+      "Bash(make help)",
+      "Bash(make lint)",
+      "Bash(make format)",
+      "Bash(make type-check)",
+      "Bash(make test)",
+      "Bash(make test-db)",
+      "Bash(make test-db *)",
+      "Bash(make boundaries)",
+      "Bash(make contracts)",
+      "Bash(make vault)",
+      "Bash(make package)",
+      "Bash(make check)",
+      "Bash(make ci)",
+      "Bash(pnpm type-check)",
+      "Bash(pnpm test)",
+      "Bash(pnpm check *)",
+      "Bash(pnpm check:*)",
+      "Bash(pnpm boundaries)",
+      "Bash(pnpm biome *)",
+      "Bash(pnpm exec biome *)",
+      "Bash(pnpm exec markdownlint *)",
+      "Bash(pnpm --filter * type-check)",
+      "Bash(pnpm --filter * test)",
+      "Bash(pnpm --filter * build)",
+      "Bash(bash scripts/lint-rust-imports.sh)",
+      "Bash(bash scripts/check-defaults.sh)",
+      "Bash(bash scripts/check-methods.sh)",
+      "Bash(bash scripts/check-package.sh)",
+      "Bash(node scripts/boundaries.mjs)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)"
+    ],
+    "ask": [
+      "Bash(make example)",
+      "Bash(make clean)",
+      "Bash(make install)",
+      "Bash(make update)",
+      "Bash(docker compose *)",
+      "Bash(pnpm install *)",
+      "Bash(pnpm install)",
+      "Bash(pnpm up *)",
+      "Bash(pnpm update *)",
+      "Bash(pnpm db:*)",
+      "Bash(cargo update *)",
+      "Bash(cargo add *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/deny-migration-edits.py"
+          }
+        ]
+      }
+    ]
+  }
+}

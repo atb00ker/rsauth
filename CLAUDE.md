@@ -103,6 +103,8 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | Kind | Location |
 | --- | --- |
 | Rules | `.claude/rules/*.md`, loaded by path |
+| Settings | `.claude/settings.json`: allowed check commands, prompts for commands that install, start Docker, or delete data, and the migration hook |
+| Hooks | `.claude/hooks/deny-migration-edits.py`: blocks edits to committed migrations and applying them by hand (`no-migration-edits`) |
 | Skills | `.claude/skills/version-bump`: where the version lives and how to change it, only when the owner asks. `.claude/skills/agent-workflows`: the owner's settings for multi-agent work (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use it whenever you plan or run agents, reviews, or CI jobs. `.claude/skills/feature-conductor`: plan and build a feature as its conductor, keeping the plan, interfaces, and high-risk code and routing every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Use it whenever you plan or build a feature that spans several files or steps |
 
 ## Project Rules
@@ -113,6 +115,9 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | `naming` | Short names; no `From` / `Of` connectors in function names; generic names only |
 | `structured-logging` | `rsauth.*` dotted keys for tracing logs and infrastructure errors; never log secrets |
 | `markdown-title-case` | Title case for Markdown headings; no em-dashes |
+| `markdown-tables` | Compact Markdown tables (`MD060` compact) |
+| `import-paths` | TypeScript: no relative imports; `@rsauth/*` across packages, `#generated/*` and `#pkg/*` inside |
+| `no-migration-edits` | Committed migrations are read-only for AI; add a new one instead |
 | `postgres-column-alignment` | Column order in `CREATE TABLE`; `auth` schema conventions |
 | `parallel-db-reads` | Parallel SELECTs outside transactions, bounded by a shared pool |
 | `model-routing` | Free fixes first, the Rust compile and lint loop on a small model, Cargo habits that avoid rebuilds |
