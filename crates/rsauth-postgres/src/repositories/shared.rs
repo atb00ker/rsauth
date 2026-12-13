@@ -28,7 +28,7 @@ pub(crate) fn violates(error: &sqlx::Error, name: &str) -> bool {
 pub(crate) fn orphaned(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
-        .is_some_and(|error| error.is_foreign_key_violation())
+        .is_some_and(sqlx::error::DatabaseError::is_foreign_key_violation)
 }
 
 /// Takes the advisory lock until the transaction on `conn` ends. Every caller takes it before

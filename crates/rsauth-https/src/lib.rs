@@ -1,7 +1,8 @@
 //! The HTTPS fetch of the identity provider adapters (`rsauth-microsoft` and `rsauth-oidc`), the
-//! only outbound requests the library makes: hyper and rustls on the aws-lc-rs provider with
-//! hybrid post-quantum key exchange (`X25519MLKEM768` first), given to the client explicitly and
-//! never installed process-wide ([ADR-010](../../docs/adr/010-post-quantum-tls.md)).
+//! only outbound requests the library makes, and the cache of their signing keys ([`KeyCache`]).
+//! The fetch runs on hyper and rustls on the aws-lc-rs provider with hybrid post-quantum key
+//! exchange (`X25519MLKEM768` first), given to the client explicitly and never installed
+//! process-wide ([ADR-010](../../docs/adr/010-post-quantum-tls.md)).
 //!
 //! Internal: applications reach it through the adapters' `HttpsKeys` and `HttpsDocuments`.
 //!
@@ -28,6 +29,10 @@ use rustls::{ClientConfig, RootCertStore};
 
 /// A parsed URL, as [`Fetcher::check`] returns it.
 pub use hyper::Uri;
+
+pub use crate::cache::{KeyCache, KeyLoader, Timing, Unavailable};
+
+mod cache;
 
 /// The error of a fetch.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

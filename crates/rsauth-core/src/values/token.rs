@@ -31,7 +31,7 @@ impl fmt::Debug for SessionToken {
 /// SHA-256 of a token string. Sessions are stored and looked up by this hash. `Debug` is
 /// redacted as well, because hashes stay out of logs.
 #[derive(Clone, Copy)]
-pub struct TokenHash([u8; TokenHash::LEN]);
+pub struct TokenHash([u8; Self::LEN]);
 
 impl TokenHash {
     pub const LEN: usize = 32;
@@ -47,7 +47,7 @@ impl TokenHash {
     /// Constant-time equality ([`same`]), for comparing secrets (such as the setup token) by
     /// their hashes. Both sides have the same fixed length, so neither content nor length leaks
     /// through timing.
-    pub fn matches(&self, other: &TokenHash) -> bool {
+    pub fn matches(&self, other: &Self) -> bool {
         same(&self.0, &other.0)
     }
 }

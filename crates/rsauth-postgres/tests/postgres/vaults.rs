@@ -81,7 +81,7 @@ fn slots() -> Vec<KeySlot> {
         KeySlot::new(
             id(5),
             SlotKind::Password,
-            scheme.clone(),
+            scheme,
             Label::parse("Password", "label").expect("label"),
             wrap(5),
             at(0),

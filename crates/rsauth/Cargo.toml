@@ -83,7 +83,6 @@ utoipa-axum = { workspace = true, optional = true }
 
 [dev-dependencies]
 axum = { workspace = true }
-chrono = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }
 serde_json = { workspace = true }
@@ -97,6 +96,10 @@ utoipa = { workspace = true }
 
 [lints]
 workspace = true
+
+# `utoipa` serves only the `docs/reference.md` doctest, which cargo-machete does not read.
+[package.metadata.cargo-machete]
+ignored = ["utoipa"]
 
 # Prints a new value for `AUTH_OPAQUE_SETUP`.
 [[example]]

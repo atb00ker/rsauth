@@ -686,7 +686,7 @@ async fn while_passkey_is_off_there_is_no_service_and_no_port_is_touched() {
     let outcome = crate::services::fixture::sign_in(&opaque, "root", PASSWORD, &client())
         .await
         .expect("password");
-    let crate::services::SignIn::MfaRequired(step) = outcome else {
+    let SignIn::MfaRequired(step) = outcome else {
         panic!("expected a second step");
     };
     let options = mfa

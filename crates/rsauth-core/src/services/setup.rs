@@ -22,15 +22,14 @@ impl Setup {
     /// instance would generate its own.
     pub(crate) async fn new(ports: &Ports, config: &AuthConfig) -> AuthResult<Self> {
         let tokens = ports.tokens.clone();
-        let hash = match config.setup_token() {
-            Some(token) => tokens.hash(token),
-            None => {
-                let (token, hash) = tokens.issue();
-                if ports.users.administrators().await? == 0 {
-                    tracing::info!(setup_token = token.expose(), "rsauth.setup.token-issued");
-                }
-                hash
+        let hash = if let Some(token) = config.setup_token() {
+            tokens.hash(token)
+        } else {
+            let (token, hash) = tokens.issue();
+            if ports.users.administrators().await? == 0 {
+                tracing::info!(setup_token = token.expose(), "rsauth.setup.token-issued");
             }
+            hash
         };
         Ok(Self { tokens, hash })
     }

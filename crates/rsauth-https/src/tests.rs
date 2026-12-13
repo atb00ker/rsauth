@@ -45,7 +45,7 @@ async fn serve(
             .get_ref()
             .1
             .negotiated_key_exchange_group()
-            .map(|group| group.name());
+            .map(SupportedKxGroup::name);
         let mut request = Vec::new();
         let mut buffer = [0; 1024];
         while !request.windows(4).any(|window| window == b"\r\n\r\n") {

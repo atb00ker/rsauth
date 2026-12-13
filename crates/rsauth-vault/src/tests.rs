@@ -345,7 +345,7 @@ fn changes_seal_the_next_epoch() {
             vault.keys.change(&next, None).insert(copy)
         }),
         ("other kind", {
-            let mut changed = again.clone();
+            let mut changed = again;
             changed.kind = SlotKind::RecoveryKey;
             vault.keys.change(&next, None).replace(changed)
         }),
@@ -404,7 +404,7 @@ fn rotation_moves_to_a_new_key() {
         epoch: 2,
         verifier: rotation.verifier.clone(),
         seal: rotation.seal.clone(),
-        slots: rotation.slots.clone(),
+        slots: rotation.slots,
     };
     let opened = unlock(
         &header,
@@ -1077,7 +1077,7 @@ fn password_slots_follow_the_server_rules() {
         keys.create(vec![salted, alone.clone()], 1),
         Err(VaultError::Invalid(_))
     ));
-    let mut unsalted = alone.clone();
+    let mut unsalted = alone;
     unsalted.salt = None;
     assert!(matches!(
         keys.create(vec![recovery, unsalted], 1),

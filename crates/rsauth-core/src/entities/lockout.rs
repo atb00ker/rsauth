@@ -78,7 +78,7 @@ impl Lockout {
     /// reservation returned): nobody locked, unlocked, or signed in since. Only then does a
     /// failure that reached the threshold lock, so concurrent failures lock once and a correct
     /// password that finished first is not undone.
-    pub fn holds(&self, seen: &Lockout) -> bool {
+    pub fn holds(&self, seen: &Self) -> bool {
         self.lockouts == seen.lockouts && self.failed_count >= seen.failed_count
     }
 

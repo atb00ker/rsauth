@@ -364,7 +364,7 @@ impl EmailService {
         let mail = notice(&self.config, previous, new);
         match self.mailer.send(&mail).await {
             Ok(()) => {
-                tracing::info!(user_id = %user, email = %mail.recipient(), "rsauth.email.notice-sent")
+                tracing::info!(user_id = %user, email = %mail.recipient(), "rsauth.email.notice-sent");
             }
             Err(error) => tracing::warn!(
                 user_id = %user,

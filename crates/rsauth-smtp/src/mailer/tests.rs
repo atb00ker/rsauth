@@ -85,7 +85,7 @@ async fn serve(groups: Vec<&'static dyn SupportedKxGroup>) -> (Vec<u8>, u16, Arc
             .get_ref()
             .1
             .negotiated_key_exchange_group()
-            .map(|group| group.name());
+            .map(SupportedKxGroup::name);
         record.lock().expect("lock").group = group;
         let mut stream = BufReader::new(stream);
         stream

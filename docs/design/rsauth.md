@@ -60,7 +60,7 @@ rsauth/
   crates/
     rsauth-core/              domain: entities, value objects, ports, services, AuthError, request helpers
     rsauth-crypto/            token issuer, HMAC keyed hasher, digest, MFA cipher (implements core ports)
-    rsauth-https/             internal: the HTTPS fetch of the two provider adapters (hyper, rustls on aws-lc-rs, hybrid post-quantum key exchange, proxy support)
+    rsauth-https/             internal: the HTTPS fetch of the two provider adapters (hyper, rustls on aws-lc-rs, hybrid post-quantum key exchange, proxy support) and their shared signing key cache
     rsauth-microsoft/         opt-in: Microsoft access token verifier + its key source on `rsauth-https`
     rsauth-oidc/              opt-in: OpenID Connect ID token verifier + its document source on `rsauth-https`
     rsauth-smtp/              opt-in: SMTP `Mailer` on lettre (rustls on aws-lc-rs, `AUTH_SMTP_*` settings, development log mode)

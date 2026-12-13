@@ -864,7 +864,7 @@ async fn callers_without_a_known_sign_in_cannot_create() {
         setup.caller.user_id,
         setup.caller.username.clone(),
         setup.caller.role,
-        crate::values::AuthMethod::Microsoft,
+        AuthMethod::Microsoft,
     );
     let error = setup
         .vault
@@ -1001,7 +1001,7 @@ async fn a_password_change_makes_the_slot_stale_until_it_is_rewrapped() {
 async fn a_record_of_another_setup_counts_as_missing() {
     let setup = with_password().await;
     let store = setup.harness.fakes.store.clone();
-    let (_, record) = crate::ports::OpaqueRepository::find(store.as_ref(), &setup.caller.username)
+    let (_, record) = OpaqueRepository::find(store.as_ref(), &setup.caller.username)
         .await
         .expect("read")
         .expect("an account");
@@ -1013,7 +1013,7 @@ async fn a_record_of_another_setup_counts_as_missing() {
         record: record.record.clone(),
         at: record.changed_at,
     };
-    crate::ports::OpaqueRepository::save(store.as_ref(), setup.caller.user_id, moved)
+    OpaqueRepository::save(store.as_ref(), setup.caller.user_id, moved)
         .await
         .expect("saved");
     let vault = setup.vault.get(&setup.caller).await.expect("stored");
@@ -1041,7 +1041,7 @@ async fn a_rekey_makes_the_slot_stale_until_it_is_rewrapped() {
 
     let setup = with_password().await;
     // The record was made under a setup that is now the previous one.
-    let previous = crate::testing::Fakes::setup(6);
+    let previous = Fakes::setup(6);
     let store = setup.harness.fakes.store.clone();
     let (_, record) = OpaqueRepository::find(store.as_ref(), &setup.caller.username)
         .await
@@ -1332,7 +1332,7 @@ async fn an_off_vault_has_no_service_and_touches_no_port() {
         .vaults(Arc::new(Sealed))
         .digest(Arc::new(Sealed));
     let config = AuthConfig::builder()
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .setup_token("setup-token-for-tests")
         .build()
         .expect("valid");
@@ -1353,7 +1353,7 @@ async fn an_on_vault_needs_its_ports() {
     let mut ports = fakes.ports();
     ports.vaults = None;
     let config = AuthConfig::builder()
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .setup_token("setup-token-for-tests")
         .vault(true)
         .build()

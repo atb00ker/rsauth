@@ -24,7 +24,7 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 
 use crate::config::{AuthConfig, WebAuthnConfig};
-use crate::entities::{Assertion, PasskeyChallenge, RequestOptions};
+use crate::entities::{Assertion, PasskeyChallenge, RequestOptions, User};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, MfaCrypto, PasskeyRepository, Ports, TokenIssuer, UserRepository};
 use crate::services::guard::{LoginGuard, Slot};
@@ -175,7 +175,7 @@ impl PasskeyService {
         // A change that landed meanwhile withdraws the session: the account disabled, or the
         // key removed (an administrator's reset revokes the sessions it finds, not this one).
         let current = self.users.get(user_id).await?;
-        if current.as_ref().is_none_or(|user| user.is_disabled()) {
+        if current.as_ref().is_none_or(User::is_disabled) {
             self.sessions.withdraw(&signed).await?;
             return Err(AuthError::forbidden("This account is disabled."));
         }

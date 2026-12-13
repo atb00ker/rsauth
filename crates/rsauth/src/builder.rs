@@ -388,161 +388,12 @@ impl RsAuthBuilder {
             }
             _ => ports,
         };
-        // Codes and link tokens are hashed with HMAC-SHA256 unless the ports bring their own.
-        #[cfg(feature = "crypto")]
-        let ports = if config.enabled(AuthMethod::Email) && ports.keyed.is_none() {
-            ports.keyed(Arc::new(rsauth_crypto::HmacHasher))
-        } else {
-            ports
-        };
-        // Proofs of key possession are hashed with SHA-256 unless the ports bring their own.
-        #[cfg(feature = "crypto")]
-        let ports = if config.vault() && ports.digest.is_none() {
-            ports.digest(Arc::new(rsauth_crypto::ShaDigest))
-        } else {
-            ports
-        };
-        // Authenticator secrets and recovery codes use the default cipher unless the ports bring
-        // their own.
-        #[cfg(feature = "crypto")]
-        let ports = if config.mfa().is_some() && ports.mfa_crypto.is_none() {
-            ports.mfa_crypto(Arc::new(rsauth_crypto::MfaCipher))
-        } else {
-            ports
-        };
-        // Security keys use the built-in WebAuthn verifier unless the ports bring their own.
-        #[cfg(feature = "webauthn")]
-        let ports = if webauthn(&config) && ports.webauthn.is_none() {
-            ports.webauthn(Arc::new(rsauth_webauthn::WebAuthnVerifier::new()))
-        } else {
-            ports
-        };
-        // OPAQUE uses the built-in server unless the ports bring their own.
-        #[cfg(feature = "password")]
-        let ports = if config.enabled(AuthMethod::Password) && ports.opaque.is_none() {
-            ports.opaque(Arc::new(rsauth_opaque::Server::new()))
-        } else {
-            ports
-        };
+        let ports = defaults(ports, &config);
         #[cfg(feature = "microsoft")]
         let ports = microsoft_ports(ports, &config, self.microsoft_keys)?;
         #[cfg(feature = "oidc")]
         let ports = oidc_ports(ports, &config, self.oidc_documents)?;
-        if config.enabled(AuthMethod::Oidc) {
-            if ports.oidc.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Oidc.as_str(),
-                    missing: "the rsauth `oidc` feature is off",
-                });
-            }
-            if ports.identities.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Oidc.as_str(),
-                    missing: "the ports have no identity storage (Ports::identities)",
-                });
-            }
-            if ports.replays.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Oidc.as_str(),
-                    missing: "the ports have no record of exchanged ID tokens (Ports::replays)",
-                });
-            }
-        }
-        if config.enabled(AuthMethod::Email) {
-            if ports.mailer.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Email.as_str(),
-                    missing: "no mailer is set (RsAuthBuilder::mailer)",
-                });
-            }
-            if ports.emails.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Email.as_str(),
-                    missing: "the ports have no email storage (Ports::emails)",
-                });
-            }
-            if ports.keyed.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Email.as_str(),
-                    missing: "the ports have no keyed hasher (Ports::keyed)",
-                });
-            }
-        }
-        if config.enabled(AuthMethod::Microsoft) {
-            if ports.microsoft.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Microsoft.as_str(),
-                    missing: "the rsauth `microsoft` feature is off",
-                });
-            }
-            if ports.identities.is_none() {
-                return Err(BuildError::MethodUnavailable {
-                    method: AuthMethod::Microsoft.as_str(),
-                    missing: "the ports have no identity storage (Ports::identities)",
-                });
-            }
-        }
-        if config.vault() {
-            if ports.vaults.is_none() {
-                return Err(BuildError::VaultUnavailable {
-                    missing: "the ports have no vault storage (Ports::vaults)",
-                });
-            }
-            if ports.digest.is_none() {
-                return Err(BuildError::VaultUnavailable {
-                    missing: "the ports have no digest (Ports::digest)",
-                });
-            }
-        }
-        if config.mfa().is_some() {
-            if ports.mfa.is_none() {
-                return Err(BuildError::MfaUnavailable {
-                    missing: "the ports have no two-factor storage (Ports::mfa)",
-                });
-            }
-            if ports.mfa_crypto.is_none() {
-                return Err(BuildError::MfaUnavailable {
-                    missing: "the ports have no two-factor cipher (Ports::mfa_crypto)",
-                });
-            }
-        }
-        if webauthn(&config) {
-            if ports.passkeys.is_none() {
-                return Err(BuildError::MfaUnavailable {
-                    missing: "security keys are on but the ports have no key storage \
-                              (Ports::passkeys)",
-                });
-            }
-            if ports.webauthn.is_none() {
-                return Err(BuildError::MfaUnavailable {
-                    missing: "security keys are on but the rsauth `webauthn` feature is off",
-                });
-            }
-        }
-        if config.enabled(AuthMethod::Password) {
-            if ports.opaque_records.is_none() {
-                return Err(BuildError::OpaqueUnavailable {
-                    missing: "the ports have no OPAQUE storage (Ports::opaque_records)",
-                });
-            }
-            if ports.opaque.is_none() {
-                return Err(BuildError::OpaqueUnavailable {
-                    missing: "the rsauth `opaque` feature is off",
-                });
-            }
-        }
-        if config.signup().is_some() {
-            if ports.mailer.is_none() {
-                return Err(BuildError::SignupUnavailable {
-                    missing: "no mailer is set (RsAuthBuilder::mailer)",
-                });
-            }
-            if ports.signups.is_none() {
-                return Err(BuildError::SignupUnavailable {
-                    missing: "the ports have no signup storage (Ports::signups)",
-                });
-            }
-        }
+        check(&ports, &config)?;
         let limiter = RateLimiter::new(ports.clock.clone(), config.rate_limit_per_minute());
         let admin = AdminService::new(ports.clone(), &config);
         let auth = AuthService::new(ports, config).await?;
@@ -552,6 +403,171 @@ impl RsAuthBuilder {
             limiter: Arc::new(limiter),
         })
     }
+}
+
+/// The built-in adapters for the enabled features, where the ports bring none of their own.
+#[cfg_attr(
+    not(any(feature = "crypto", feature = "password", feature = "webauthn")),
+    expect(unused_variables, reason = "this build has no built-in adapter")
+)]
+fn defaults(ports: Ports, config: &AuthConfig) -> Ports {
+    // Codes and link tokens are hashed with HMAC-SHA256 unless the ports bring their own.
+    #[cfg(feature = "crypto")]
+    let ports = if config.enabled(AuthMethod::Email) && ports.keyed.is_none() {
+        ports.keyed(Arc::new(rsauth_crypto::HmacHasher))
+    } else {
+        ports
+    };
+    // Proofs of key possession are hashed with SHA-256 unless the ports bring their own.
+    #[cfg(feature = "crypto")]
+    let ports = if config.vault() && ports.digest.is_none() {
+        ports.digest(Arc::new(rsauth_crypto::ShaDigest))
+    } else {
+        ports
+    };
+    // Authenticator secrets and recovery codes use the default cipher unless the ports bring
+    // their own.
+    #[cfg(feature = "crypto")]
+    let ports = if config.mfa().is_some() && ports.mfa_crypto.is_none() {
+        ports.mfa_crypto(Arc::new(rsauth_crypto::MfaCipher))
+    } else {
+        ports
+    };
+    // Security keys use the built-in WebAuthn verifier unless the ports bring their own.
+    #[cfg(feature = "webauthn")]
+    let ports = if webauthn(config) && ports.webauthn.is_none() {
+        ports.webauthn(Arc::new(rsauth_webauthn::WebAuthnVerifier::new()))
+    } else {
+        ports
+    };
+    // OPAQUE uses the built-in server unless the ports bring their own.
+    #[cfg(feature = "password")]
+    let ports = if config.enabled(AuthMethod::Password) && ports.opaque.is_none() {
+        ports.opaque(Arc::new(rsauth_opaque::Server::new()))
+    } else {
+        ports
+    };
+    ports
+}
+
+/// Fails when an enabled method or feature lacks a port it needs.
+fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
+    if config.enabled(AuthMethod::Oidc) {
+        if ports.oidc.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Oidc.as_str(),
+                missing: "the rsauth `oidc` feature is off",
+            });
+        }
+        if ports.identities.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Oidc.as_str(),
+                missing: "the ports have no identity storage (Ports::identities)",
+            });
+        }
+        if ports.replays.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Oidc.as_str(),
+                missing: "the ports have no record of exchanged ID tokens (Ports::replays)",
+            });
+        }
+    }
+    if config.enabled(AuthMethod::Email) {
+        if ports.mailer.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Email.as_str(),
+                missing: "no mailer is set (RsAuthBuilder::mailer)",
+            });
+        }
+        if ports.emails.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Email.as_str(),
+                missing: "the ports have no email storage (Ports::emails)",
+            });
+        }
+        if ports.keyed.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Email.as_str(),
+                missing: "the ports have no keyed hasher (Ports::keyed)",
+            });
+        }
+    }
+    if config.enabled(AuthMethod::Microsoft) {
+        if ports.microsoft.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Microsoft.as_str(),
+                missing: "the rsauth `microsoft` feature is off",
+            });
+        }
+        if ports.identities.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Microsoft.as_str(),
+                missing: "the ports have no identity storage (Ports::identities)",
+            });
+        }
+    }
+    if config.vault() {
+        if ports.vaults.is_none() {
+            return Err(BuildError::VaultUnavailable {
+                missing: "the ports have no vault storage (Ports::vaults)",
+            });
+        }
+        if ports.digest.is_none() {
+            return Err(BuildError::VaultUnavailable {
+                missing: "the ports have no digest (Ports::digest)",
+            });
+        }
+    }
+    if config.mfa().is_some() {
+        if ports.mfa.is_none() {
+            return Err(BuildError::MfaUnavailable {
+                missing: "the ports have no two-factor storage (Ports::mfa)",
+            });
+        }
+        if ports.mfa_crypto.is_none() {
+            return Err(BuildError::MfaUnavailable {
+                missing: "the ports have no two-factor cipher (Ports::mfa_crypto)",
+            });
+        }
+    }
+    if webauthn(config) {
+        if ports.passkeys.is_none() {
+            return Err(BuildError::MfaUnavailable {
+                missing: "security keys are on but the ports have no key storage \
+                          (Ports::passkeys)",
+            });
+        }
+        if ports.webauthn.is_none() {
+            return Err(BuildError::MfaUnavailable {
+                missing: "security keys are on but the rsauth `webauthn` feature is off",
+            });
+        }
+    }
+    if config.enabled(AuthMethod::Password) {
+        if ports.opaque_records.is_none() {
+            return Err(BuildError::OpaqueUnavailable {
+                missing: "the ports have no OPAQUE storage (Ports::opaque_records)",
+            });
+        }
+        if ports.opaque.is_none() {
+            return Err(BuildError::OpaqueUnavailable {
+                missing: "the rsauth `opaque` feature is off",
+            });
+        }
+    }
+    if config.signup().is_some() {
+        if ports.mailer.is_none() {
+            return Err(BuildError::SignupUnavailable {
+                missing: "no mailer is set (RsAuthBuilder::mailer)",
+            });
+        }
+        if ports.signups.is_none() {
+            return Err(BuildError::SignupUnavailable {
+                missing: "the ports have no signup storage (Ports::signups)",
+            });
+        }
+    }
+    Ok(())
 }
 
 impl fmt::Debug for RsAuthBuilder {
@@ -667,9 +683,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig) -> Ports {
     };
     #[cfg(any(feature = "microsoft", feature = "oidc"))]
     let ports = if config.enabled(AuthMethod::Microsoft) || config.enabled(AuthMethod::Oidc) {
-        ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(
-            pool.clone(),
-        )))
+        ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(pool)))
     } else {
         ports
     };

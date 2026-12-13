@@ -34,11 +34,7 @@ pub enum MfaFactor {
 
 impl MfaFactor {
     /// Every kind.
-    pub const ALL: [MfaFactor; 3] = [
-        MfaFactor::Totp,
-        MfaFactor::WebAuthn,
-        MfaFactor::RecoveryCode,
-    ];
+    pub const ALL: [Self; 3] = [Self::Totp, Self::WebAuthn, Self::RecoveryCode];
 
     /// The wire value: `totp`, `webauthn`, or `recovery_code`.
     pub fn as_str(&self) -> &'static str {

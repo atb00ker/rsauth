@@ -227,7 +227,7 @@ impl UserRepository for SqlxUserRepository {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let ids: Vec<uuid::Uuid> = ids.iter().map(|id| id.as_uuid()).collect();
+        let ids: Vec<uuid::Uuid> = ids.iter().map(UserId::as_uuid).collect();
         let rows: Vec<UserRow> = sqlx::query_as(concat!(
             "SELECT ",
             user_columns!(),

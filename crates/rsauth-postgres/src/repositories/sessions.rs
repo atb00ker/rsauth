@@ -31,7 +31,7 @@ impl SessionRepository for SqlxSessionRepository {
         let methods: Vec<&str> = session
             .methods
             .iter()
-            .map(|method| method.as_str())
+            .map(rsauth_core::AuthMethod::as_str)
             .collect();
         sqlx::query(concat!(
             "INSERT INTO auth.sessions (created_at, last_used_at, expires_at, id, user_id, ",

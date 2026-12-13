@@ -26,7 +26,7 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod], new_accounts: NewAccounts)
         .microsoft(microsoft)
         .registration(Signups::Open)
         .setup_token(SETUP)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
     AuthService::new(fakes.ports(), config)
