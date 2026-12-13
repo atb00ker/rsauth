@@ -1,20 +1,20 @@
 <!-- markdownlint-disable MD033 MD041 -->
 
-<p align="center"><img src="docs/brand/logo/svg/rsauth-lockup.svg" alt="RSAuth" height="72"></p>
+<div align="center">
 
-<p align="center">
-  <strong>Sign-in, sessions, and roles for Rust applications.</strong>
-</p>
+<img src="docs/brand/logo/svg/rsauth-icon.svg" width="88" height="88" alt="" />
 
-<p align="center">
-  One library for authentication and authorization on sqlx and Postgres, so security fixes and new sign-in methods land once for every application that uses it.
-</p>
+# RSAuth
 
-<p align="center">
-  <a href="https://github.com/host39/rsauth/actions/workflows/ci.yml"><img src="https://github.com/host39/rsauth/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-E07A5F" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/rust-1.94%2B-E07A5F" alt="Rust 1.94 or newer">
-</p>
+[![CI](https://github.com/host39/rsauth/actions/workflows/ci.yml/badge.svg)](https://github.com/host39/rsauth/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-E07A5F)](./LICENSE)
+![Rust 1.94 or newer](https://img.shields.io/badge/rust-1.94%2B-E07A5F)
+
+</div>
+
+**Sign-in, sessions, and roles for Rust applications.**
+
+One library for authentication and authorization on sqlx and Postgres, so security fixes and new sign-in methods land once for every application that uses it.
 
 ## Features
 
