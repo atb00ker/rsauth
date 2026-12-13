@@ -28,7 +28,7 @@ pub const NAME_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 pub fn names() -> Names {
     Names::new(
         Arc::new(FakeTokens::default()),
-        NamesConfig::builder(NAME_KEY).build().expect("valid key"),
+        NamesConfig::new(NAME_KEY).expect("valid key"),
     )
 }
 

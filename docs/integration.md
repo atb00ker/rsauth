@@ -139,7 +139,6 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for an administrator's approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration (16 or more characters, no whitespace) |
 | `AUTH_NAME_KEY` | required with Postgres storage | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`) that seal display names in the database ([Display Names at Rest](#display-names-at-rest)); the same on every instance, from the secret store |
-| `AUTH_NAME_KEY_PREVIOUS` | unset | The name key before a rotation ([Display Names at Rest](#display-names-at-rest)) |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime (at least the TTL) |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
@@ -166,8 +165,6 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 With Postgres storage, RSAuth stores every display name sealed under `AUTH_NAME_KEY` (XChaCha20-Poly1305, [ADR-020](../adr/020-sealed-display-names.md)), so a database dump, a backup, or a read-only SQL injection shows no names. Services, routes, and responses still give names in the clear; usernames and email addresses stay in plain text, since sign-in and mail need them. If people's usernames are their real names, a dump still shows those: ask for a handle where that matters.
 
 - **Set the key.** `build()` on a pool fails with `BuildError::MissingNameKey` without it. Keep it in the secret store and back it up: without it no name opens, and requests that read an account answer `500` (`rsauth.users.name-key-unknown`) until it is back. Accounts and sessions are not lost.
-- **Existing databases.** The migration keeps the names stored before it in plain text behind a version byte, and the next `build()` seals them before any service reads one (logged once as `rsauth.users.names-sealed` with a count). Run the migrate step and start the new version; nothing else is needed.
-- **Rotate the key.** Move the current value to `AUTH_NAME_KEY_PREVIOUS` and set a new `AUTH_NAME_KEY` on every instance, then restart them: each start seals every name under the new key, and the previous key only opens what is left. Once all instances run with the new key, remove `AUTH_NAME_KEY_PREVIOUS`. Instances that do not restart can call `rsauth::seal_names(&pool, &names)` instead.
 - **Custom storage.** `rsauth::ports::Names` seals and opens names the same way for storage of your own; RSAuth does not require it there.
 - **Do not query names in SQL.** The column is ciphertext: sort, search, or join on names in the application after reading accounts through the services, or on the username.
 
@@ -1288,7 +1285,7 @@ Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the c
 
 ### Security Keys and Passkeys
 
-A hardware security key or a platform passkey can be a slot of its own, through the WebAuthn PRF extension ([ADR-012](./adr/012-vault-security-keys.md)). The server verifies no ceremony for this and never sees the PRF output: the client creates the credential, reads the output, wraps the data key, and sends the slot with `PATCH /auth/vault`. The slot stores the credential's relying party id (`rpId`, sealed), so a client offers only the slots it can use. Nothing changes on the server beyond running the migration `20261213120000_add_vault_rp_ids`.
+A hardware security key or a platform passkey can be a slot of its own, through the WebAuthn PRF extension ([ADR-012](./adr/012-vault-security-keys.md)). The server verifies no ceremony for this and never sees the PRF output: the client creates the credential, reads the output, wraps the data key, and sends the slot with `PATCH /auth/vault`. The slot stores the credential's relying party id (`rpId`, sealed), so a client offers only the slots it can use. Nothing changes on the server beyond running the migrate step.
 
 In the browser, `@rsauth/vault` builds every option and reads every result:
 
@@ -1322,7 +1319,7 @@ A native client that wraps its platform's API in `rsauth::vault::prf::native::Au
 
 ### Unlock With the Sign-In Password
 
-With password sign-in on (OPAQUE, see [OPAQUE Password Authentication](#16-opaque-password-authentication)), the sign-in password can be a slot of its own ([ADR-016](./adr/016-vault-password-slots.md)). Every OPAQUE registration and sign-in gives the client a 64-byte export key that the server never sees; a `password` slot wraps the data key under `HKDF-SHA256(export_key, salt, "rsauth/vault/kek/password/v1")`. Nothing changes on the server beyond running the migration `20261218120000_add_vault_password_slots`. While password sign-in is off, the server refuses the kind (`400 VALIDATION_ERROR` on the slot's `kind`).
+With password sign-in on (OPAQUE, see [OPAQUE Password Authentication](#16-opaque-password-authentication)), the sign-in password can be a slot of its own ([ADR-016](./adr/016-vault-password-slots.md)). Every OPAQUE registration and sign-in gives the client a 64-byte export key that the server never sees; a `password` slot wraps the data key under `HKDF-SHA256(export_key, salt, "rsauth/vault/kek/password/v1")`. Nothing changes on the server beyond running the migrate step. While password sign-in is off, the server refuses the kind (`400 VALIDATION_ERROR` on the slot's `kind`).
 
 A password slot is only as strong as the sign-in password against a compromise of the server: whoever holds the database and `AUTH_OPAQUE_SETUP` (or `AUTH_OPAQUE_SETUP_PREVIOUS` during a rotation) can test password guesses offline, each at the cost of an Argon2id run, and a right guess unwraps the slot. The database alone is not enough. Tell people who need more to keep a passphrase, recovery key, or security key slot and leave the password slot out.
 

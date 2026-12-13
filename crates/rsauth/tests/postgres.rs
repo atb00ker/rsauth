@@ -25,10 +25,10 @@ use utoipa_axum::router::OpenApiRouter;
 const SETUP: &str = "a-long-enough-setup-token";
 const PASSWORD: &str = "correct horse battery staple";
 const NAME_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-const NEXT_NAME_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+const OTHER_NAME_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
 
 fn names() -> NamesConfig {
-    NamesConfig::builder(NAME_KEY).build().expect("valid key")
+    NamesConfig::new(NAME_KEY).expect("valid key")
 }
 
 fn config() -> AuthConfig {
@@ -733,8 +733,8 @@ async fn stored_name(pool: &PgPool, username: &str) -> Vec<u8> {
         .expect("stored")
 }
 
-/// Display names are sealed in the database under `AUTH_NAME_KEY` and read back in the clear;
-/// after a rotation, the next start seals them under the new key (ADR-020).
+/// Display names are sealed in the database under `AUTH_NAME_KEY` and read back in the clear
+/// (ADR-020).
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres: run make test-db"]
 async fn seals_display_names_on_postgres(pool: PgPool) {
@@ -772,34 +772,17 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
         "the name is not stored in the clear"
     );
 
-    // A rotation: the next start seals every name under the new key.
-    let rotating = NamesConfig::builder(NEXT_NAME_KEY)
-        .previous_key(NAME_KEY)
-        .build()
-        .expect("valid keys");
-    let auth = start(Some(rotating)).await.expect("built");
-    let second = stored_name(&pool, "root").await;
-    assert_eq!(second[0], 1);
-    assert_ne!(second[1..9], first[1..9], "another key id");
     let (status, body) = login(&app(&auth), "root", PASSWORD)
         .await
         .expect("answered");
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["user"]["displayName"], "root");
 
-    // Once resealed, the previous key can go; a key that sealed nothing here cannot open them.
-    let next = NamesConfig::builder(NEXT_NAME_KEY)
-        .build()
-        .expect("valid key");
-    start(Some(next))
+    // Another key cannot open them.
+    let other = NamesConfig::new(OTHER_NAME_KEY).expect("valid key");
+    let auth = start(Some(other)).await.expect("built");
+    let (status, _) = login(&app(&auth), "root", PASSWORD)
         .await
-        .expect("built without the previous key");
-    let other = NamesConfig::builder("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI")
-        .build()
-        .expect("valid key");
-    let error = start(Some(other)).await.expect_err("unknown key");
-    assert!(
-        error.to_string().contains("rsauth.users.name-key-unknown"),
-        "{error}"
-    );
+        .expect("answered");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }

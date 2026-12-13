@@ -56,7 +56,7 @@ A rotation after a suspected leak of the setup is weaker than one on a schedule:
 
 ### Storage
 
-Migration `20261219120000_add_opaque_rotation` adds `rekey-grant` and `rekey` to the purposes of `auth.opaque_states`, the column `proved` (the credential identifier of the record a grant's sign-in proved), and an index on `auth.opaque_credentials (server_key)` for the counts. The repository port gains `rekey` (the conditional replace, matching the server key and the proved identifier), `count` (records per suite and server key), and `identifier` takes a list of server keys.
+The schema adds `rekey-grant` and `rekey` to the purposes of `auth.opaque_states`, the column `proved` (the credential identifier of the record a grant's sign-in proved), and an index on `auth.opaque_credentials (server_key)` for the counts. The repository port gains `rekey` (the conditional replace, matching the server key and the proved identifier), `count` (records per suite and server key), and `identifier` takes a list of server keys.
 
 ## Consequences
 

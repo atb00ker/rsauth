@@ -392,8 +392,7 @@ impl RsAuthBuilder {
         self
     }
 
-    /// Checks the schema and seals display names not yet sealed under `AUTH_NAME_KEY` (Postgres
-    /// storage, ADR-020), then starts the services of the enabled sign-in
+    /// Checks the schema (Postgres storage), then starts the services of the enabled sign-in
     /// methods (`AUTH_METHODS`) and only those. While no active administrator exists and no
     /// setup token is configured, the service generates one and logs it once
     /// (`rsauth.setup.token-issued`); configure `AUTH_SETUP_TOKEN` when several instances run.
@@ -413,7 +412,6 @@ impl RsAuthBuilder {
                 let names = config.names().ok_or(BuildError::MissingNameKey)?;
                 let names =
                     rsauth_core::Names::new(Arc::new(rsauth_crypto::MfaCipher), names.clone());
-                rsauth_postgres::seal_names(&pool, &names).await?;
                 postgres_ports(pool, &config, &names)
             }
             Storage::Ports(ports) => *ports,

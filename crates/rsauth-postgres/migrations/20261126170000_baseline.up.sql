@@ -7,6 +7,8 @@
 -- `REFERENCES auth.users (id) ON DELETE CASCADE`. pending_since is set while an account waits for
 -- approval (NULL: approved). email is lowercase; email_verified_at is when its owner proved they
 -- read mail sent there, and only a verified address selects an account for email sign-in.
+-- display_name is sealed (ADR-020): XChaCha20-Poly1305 under AUTH_NAME_KEY, which the database
+-- never sees, behind a version byte and the key id.
 CREATE TABLE auth.users (
   created_at           timestamptz NOT NULL,
   updated_at           timestamptz NOT NULL,
@@ -19,7 +21,8 @@ CREATE TABLE auth.users (
   lockout_count        integer     NOT NULL DEFAULT 0,
   id                   uuid        PRIMARY KEY,
   username             text        NOT NULL,
-  display_name         text        NOT NULL,
+  display_name         bytea       NOT NULL CONSTRAINT users_display_name_check
+                                   CHECK (octet_length(display_name) > 9),
   role                 text        NOT NULL CHECK (role IN ('administrator', 'manager', 'user')),
   email                text
 );
@@ -63,12 +66,13 @@ CREATE TABLE auth.login_failures (
 );
 
 -- Links between provider identities and accounts, by the provider's stable ids (for Microsoft
--- the tenant id and the object id; for OpenID Connect the issuer URL and the `sub` claim), never
+-- the tenant id and the object id; for OpenID Connect, Google, and Apple the issuer URL and the
+-- `sub` claim), never
 -- by the email, which people and directory administrators can change.
 CREATE TABLE auth.identities (
   created_at timestamptz NOT NULL,
   user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
-  provider   text        NOT NULL CHECK (provider IN ('microsoft', 'oidc')),
+  provider   text        NOT NULL CHECK (provider IN ('microsoft', 'oidc', 'google', 'apple')),
   tenant     text        NOT NULL,
   subject    text        NOT NULL,
   PRIMARY KEY (provider, tenant, subject)
@@ -118,7 +122,8 @@ CREATE INDEX email_challenges_expires_at_idx ON auth.email_challenges (expires_a
 
 -- The end-to-end encryption vault (ADR-007), one per account: the key id of the data key, the
 -- epoch that guards every change, the verifier of the proof of key possession (SHA-256 of the
--- proof), and the client's seal.
+-- proof), the client's seal, and the scheme that names how the client derives all of them
+-- (ADR-018; a later scheme widens the check).
 CREATE TABLE auth.vaults (
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
@@ -126,31 +131,37 @@ CREATE TABLE auth.vaults (
   user_id    uuid        PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
   kid        text        NOT NULL,
   verifier   text        NOT NULL,
-  seal       text        NOT NULL
+  seal       text        NOT NULL,
+  scheme     text        NOT NULL CONSTRAINT vaults_scheme_check CHECK (scheme IN ('rsauth/v1'))
 );
 
 -- The data key wrapped under one key per slot. Slot ids are chosen by clients, so they are
 -- unique per vault only. Passphrase slots carry Argon2id parameters, security key slots a PRF
--- salt, a credential id, and the relying party id of the credential (ADR-012); the other columns
--- stay empty. The server checks the shape of rp_id only; clients seal it.
+-- salt, a credential id, and the relying party id of the credential (ADR-012), password slots
+-- (ADR-016) the HKDF salt and the SHA-256 of the credential identifier of the OPAQUE record the
+-- wrap was made against (`password_record`, so the server can tell a client the slot is stale);
+-- the other columns stay empty. The server checks the shape of rp_id only; clients seal it.
 CREATE TABLE auth.vault_slots (
-  created_at    timestamptz NOT NULL,
-  updated_at    timestamptz NOT NULL,
-  last_used_at  timestamptz,
-  kdf_memory    integer,
-  kdf_passes    integer,
-  kdf_lanes     integer,
-  id            uuid        NOT NULL,
-  user_id       uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
-  kind          text        NOT NULL CHECK (kind IN ('passphrase', 'recovery_key', 'security_key')),
-  scheme        text        NOT NULL,
-  label         text        NOT NULL DEFAULT '',
-  kdf_alg       text,
-  kdf_salt      text,
-  prf_salt      text,
-  credential_id text,
-  rp_id         text,
-  wrap          text        NOT NULL,
+  created_at      timestamptz NOT NULL,
+  updated_at      timestamptz NOT NULL,
+  last_used_at    timestamptz,
+  kdf_memory      integer,
+  kdf_passes      integer,
+  kdf_lanes       integer,
+  id              uuid        NOT NULL,
+  user_id         uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
+  kind            text        NOT NULL CONSTRAINT vault_slots_kind_check
+                              CHECK (kind IN ('passphrase', 'recovery_key', 'security_key', 'password')),
+  scheme          text        NOT NULL,
+  label           text        NOT NULL DEFAULT '',
+  kdf_alg         text,
+  kdf_salt        text,
+  prf_salt        text,
+  credential_id   text,
+  rp_id           text,
+  salt            text,
+  wrap            text        NOT NULL,
+  password_record bytea       CHECK (octet_length(password_record) = 32),
   PRIMARY KEY (user_id, id),
   CHECK (CASE WHEN kind = 'passphrase'
     THEN num_nulls(kdf_alg, kdf_memory, kdf_passes, kdf_lanes, kdf_salt) = 0
@@ -158,11 +169,16 @@ CREATE TABLE auth.vault_slots (
   CHECK (CASE WHEN kind = 'security_key'
     THEN num_nulls(prf_salt, credential_id, rp_id) = 0
     ELSE num_nonnulls(prf_salt, credential_id, rp_id) = 0 END),
+  CONSTRAINT vault_slots_password_check CHECK (CASE WHEN kind = 'password'
+    THEN num_nulls(salt, password_record) = 0
+    ELSE num_nonnulls(salt, password_record) = 0 END),
   CONSTRAINT vault_slots_rp_id_check CHECK (length(rp_id) BETWEEN 1 AND 253)
 );
 
 CREATE UNIQUE INDEX vault_slots_passphrase_key ON auth.vault_slots (user_id)
   WHERE kind = 'passphrase';
+CREATE UNIQUE INDEX vault_slots_password_key ON auth.vault_slots (user_id)
+  WHERE kind = 'password';
 CREATE UNIQUE INDEX vault_slots_credential_key ON auth.vault_slots (user_id, credential_id)
   WHERE credential_id IS NOT NULL;
 
@@ -278,7 +294,7 @@ CREATE INDEX passkey_challenges_expires_at_idx ON auth.passkey_challenges (expir
 -- envelope); the server cannot open it. identifier is the random credential identifier the
 -- server's OPRF key derives from; suite names the protocol version and cipher suite; server_key
 -- is the server's public key (base64url) when the record was made, so a change of
--- AUTH_OPAQUE_SETUP shows.
+-- AUTH_OPAQUE_SETUP shows. Administrators count the records under each server key (ADR-017).
 CREATE TABLE auth.opaque_credentials (
   created_at timestamptz NOT NULL,
   changed_at timestamptz NOT NULL,
@@ -289,11 +305,17 @@ CREATE TABLE auth.opaque_credentials (
   record     bytea       NOT NULL CHECK (octet_length(record) BETWEEN 1 AND 4096)
 );
 
+CREATE INDEX opaque_credentials_server_key_idx ON auth.opaque_credentials (server_key);
+
 -- The server's side of an OPAQUE exchange between its two round trips, under the SHA-256 hash of
 -- the token the client got: a sign-in or password change (with the reservation it made in the
 -- lockout counters, and the client IP key and window it counted a failure against), a
 -- registration, or an enrollment (with the hash of the enrollment token it spends at the
--- finish). Taken (deleted) once; `AuthService::purge` deletes expired ones.
+-- finish). A sign-in that proves a record made under the previous setup
+-- (`AUTH_OPAQUE_SETUP_PREVIOUS`) stores a `rekey-grant`, and the grant starts a `rekey`, the
+-- registration of the same password under the current setup (ADR-017); both keep the credential
+-- identifier of the record the sign-in proved (`proved`). Taken (deleted) once;
+-- `AuthService::purge` deletes expired ones.
 CREATE TABLE auth.opaque_states (
   created_at   timestamptz NOT NULL,
   expires_at   timestamptz NOT NULL,
@@ -302,11 +324,13 @@ CREATE TABLE auth.opaque_states (
   failures     integer     NOT NULL DEFAULT 0 CHECK (failures >= 0),
   user_id      uuid        REFERENCES auth.users (id) ON DELETE CASCADE,
   token_hash   bytea       PRIMARY KEY CHECK (octet_length(token_hash) = 32),
-  purpose      text        NOT NULL CHECK (purpose IN ('login', 'register', 'change', 'enroll')),
+  purpose      text        NOT NULL
+                           CHECK (purpose IN ('login', 'register', 'change', 'enroll', 'rekey-grant', 'rekey')),
   username     text,
   identifier   bytea,
   state        bytea,
   enrollment   bytea       CHECK (octet_length(enrollment) = 32),
+  proved       bytea,
   ip           inet,
   CHECK ((ip IS NULL) = (ip_window IS NULL))
 );
@@ -339,7 +363,7 @@ CREATE TABLE auth.signup_requests (
   expires_at   timestamptz NOT NULL,
   user_id      uuid        PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
   verified     boolean     NOT NULL DEFAULT false,
-  method       text        NOT NULL CHECK (method IN ('password', 'microsoft', 'oidc', 'email')),
+  method       text        NOT NULL CHECK (method IN ('password', 'microsoft', 'oidc', 'google', 'apple', 'email')),
   email        text        CHECK (char_length(email) BETWEEN 3 AND 254),
   note         text        CHECK (char_length(note) <= 1000),
   approve_hash bytea       NOT NULL UNIQUE CHECK (octet_length(approve_hash) = 32),

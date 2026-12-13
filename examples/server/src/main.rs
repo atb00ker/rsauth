@@ -3,7 +3,7 @@
 //!
 //! 1. Reads `DATABASE_URL` and the `AUTH_*` variables (`AuthConfig::parse`).
 //! 2. Runs `rsauth::migrate` (an application would run its own migrations right after).
-//! 3. Builds `RsAuth` on the pool, which checks the `auth` schema and seals display names under
+//! 3. Builds `RsAuth` on the pool, which checks the `auth` schema; display names are sealed under
 //!    `AUTH_NAME_KEY` (required with Postgres storage; 32 random bytes as base64url, for example
 //!    `openssl rand -base64 32 | tr '+/' '-_'`).
 //! 4. Mounts the auth routes of the enabled sign-in methods (`AUTH_METHODS`), a guarded
