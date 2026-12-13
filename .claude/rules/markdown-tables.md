@@ -19,7 +19,7 @@ Use **compact** Markdown tables: short separator dashes and no column padding. T
 <!-- BAD: padded columns, long separator dashes -->
 | Crate               | Role              |
 | ------------------- | ----------------- |
-| `rsauth-core`        | Domain layer      |
+| `rsauth-core`       | Domain layer      |
 
 <!-- GOOD -->
 | Crate | Role |

@@ -1,6 +1,6 @@
 # RSAuth Brand Kit
 
-v1.0, December 2026. The brand for RSAuth (host39/rsauth), the library for sign-in and roles in Rust apps. It builds on the Host39 brand kit in host39/.github `brandkit/`: same tile, palette and fonts, with a keyhole in place of the "39".
+The brand for RSAuth (host39/rsauth), the library for sign-in and roles in Rust apps. It builds on the Host39 brand kit in host39/.github `brandkit/`: same tile, palette and fonts, with a keyhole in place of the "39".
 
 ## The Mark
 
@@ -17,17 +17,16 @@ A keyhole on the Host39 rounded tile, with the Ember dot from the Host39 badge i
 - `icons`: `icon-16` to `icon-1024` PNGs, `favicon.ico` (16, 32, 48), `favicon.svg`, `apple-touch-icon-180.png`, `android-chrome-192.png` and `-512.png`, `maskable-192.png` and `-512.png` with `maskable.svg`, and `monochrome.svg`.
 - `social`: `github-avatar-500.png` (repo or package avatar) and `banner-1280x640.png` / `.svg` (repo social preview, README header).
 - `colors`: `palette.css` (CSS variables, light and dark), `tokens.json` and `palette.png`.
-- `samples`: the six first-round marks. The keyhole (option 1) was chosen.
-- `scripts`: the Python scripts that build every file here from the Outfit and Inter fonts.
+- `scripts`: `rsauth-build-kit.py`, the Python script that builds every file here from the Outfit and Inter fonts.
 
 ## Quick Use
 
 Repo social preview: Settings, General, Social preview, upload `social/banner-1280x640.png`.
 
-README header:
+README header, centered above the title:
 
 ```html
-<img src="docs/brand/logo/svg/rsauth-lockup.svg" alt="RSAuth" height="72">
+<img src="docs/brand/logo/svg/rsauth-icon.svg" width="88" height="88" alt="" />
 ```
 
 Docs site `<head>`:
