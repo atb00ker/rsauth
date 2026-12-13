@@ -1,20 +1,22 @@
-//! `OidcService`: the `oidc` sign-in method. The application's front end signs the person in at
-//! an OpenID Connect provider (authorization code flow with PKCE) and hands the ID token it got,
-//! with the nonce it started the flow with, to [`OidcService::sign_in`]. The
-//! [`IdentityVerifier`] checks the token; the account linked to the issuer and subject is
-//! loaded, or created on the first sign-in (pending unless `AUTH_OIDC_NEW_ACCOUNTS=active`);
-//! and an RsAuth session is issued, which the client then uses like a password session.
+//! `OidcService`: the sign-in methods that exchange an ID token for a session, one instance per
+//! method: `oidc` (any OpenID Connect provider) and `google`. The application's front end signs
+//! the person in at the provider (authorization code flow with PKCE, or the provider's own SDK)
+//! and hands the ID token it got, with the nonce it started the flow with, to
+//! [`OidcService::sign_in`]. The [`IdentityVerifier`] checks the token; the account linked to
+//! the provider, issuer, and subject is loaded, or created on the first sign-in (pending unless
+//! the method's `NEW_ACCOUNTS` setting is `active`); and an RSAuth session is issued, which the
+//! client then uses like a password session.
 //!
-//! Built by `AuthService::new` only while `oidc` is enabled (`AUTH_METHODS`). While it is not,
-//! nothing in this module runs: no route reaches it, no provider metadata or keys are fetched,
-//! and the sessions it issued no longer verify.
+//! Built by `AuthService::new` only for the enabled methods (`AUTH_METHODS`). For a method that
+//! is not enabled nothing here runs: no route reaches it, no provider metadata or keys are
+//! fetched, and the sessions it issued no longer verify.
 
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::config::{NewAccounts, OidcConfig};
-use crate::entities::{Identity, NewUser, Principal, Provider, User};
+use crate::entities::{Identity, NewUser, Principal, User};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, IdentityRepository, IdentityVerifier, Ports, ReplayRepository, TokenIssuer,
@@ -35,6 +37,8 @@ const MAX_NONCE_CHARS: usize = 512;
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 pub struct OidcService {
+    /// The method this instance serves (`oidc` or `google`).
+    method: AuthMethod,
     verifier: Arc<dyn IdentityVerifier>,
     identities: Arc<dyn IdentityRepository>,
     tokens: Arc<dyn TokenIssuer>,
@@ -48,25 +52,31 @@ pub struct OidcService {
 }
 
 impl OidcService {
-    /// Needs [`Ports::oidc`] (the ID token verifier), [`Ports::identities`], and
-    /// [`Ports::replays`].
+    /// Serves `method` with the ID token verifier of its port ([`Ports::oidc`] or
+    /// [`Ports::google`]); needs [`Ports::identities`] and [`Ports::replays`] too.
     pub(crate) fn new(
         ports: &Ports,
+        method: AuthMethod,
         config: &OidcConfig,
         sessions: Arc<SessionService>,
         setup: Arc<Setup>,
     ) -> AuthResult<Self> {
-        let (Some(verifier), Some(identities), Some(replays)) = (
-            ports.oidc.clone(),
-            ports.identities.clone(),
-            ports.replays.clone(),
-        ) else {
+        let verifier = match method {
+            AuthMethod::Google => ports.google.clone(),
+            _ => ports.oidc.clone(),
+        };
+        let (Some(verifier), Some(identities), Some(replays)) =
+            (verifier, ports.identities.clone(), ports.replays.clone())
+        else {
             return Err(AuthError::internal(
                 "rsauth.oidc.ports-missing",
-                "OpenID Connect sign-in needs Ports::oidc, Ports::identities, and Ports::replays",
+                format!(
+                    "{method} sign-in needs its verifier port, Ports::identities, and Ports::replays"
+                ),
             ));
         };
         Ok(Self {
+            method,
             verifier,
             identities,
             tokens: ports.tokens.clone(),
@@ -76,6 +86,11 @@ impl OidcService {
             config: config.clone(),
             replays,
         })
+    }
+
+    /// The method this instance serves.
+    pub fn method(&self) -> AuthMethod {
+        self.method
     }
 
     /// The provider's settings: issuer, client id, and the name for sign-in screens.
@@ -111,11 +126,16 @@ impl OidcService {
         let now = self.clock.now();
         let identity = self.verifier.verify(id_token, now).await?;
         if let Err(reason) = self.admit(&identity, nonce) {
-            tracing::debug!(reason, "rsauth.oidc.token-rejected");
+            tracing::debug!(reason, method = %self.method, "rsauth.oidc.token-rejected");
             return Err(AuthError::Unauthorized);
         }
         let signed = self.exchange(id_token, &identity, now, client).await?;
-        tracing::info!(user_id = %signed.user.id, ip = ?client.ip(), "rsauth.oidc.signed-in");
+        tracing::info!(
+            user_id = %signed.user.id,
+            method = %self.method,
+            ip = ?client.ip(),
+            "rsauth.oidc.signed-in"
+        );
         Ok(signed)
     }
 
@@ -144,7 +164,11 @@ impl OidcService {
             .take(&hash, now + self.retention(), now)
             .await?
         {
-            tracing::debug!(reason = "already exchanged", "rsauth.oidc.token-rejected");
+            tracing::debug!(
+                reason = "already exchanged",
+                method = %self.method,
+                "rsauth.oidc.token-rejected"
+            );
             return Err(AuthError::Unauthorized);
         }
         match self.start(identity, now, client).await {
@@ -162,11 +186,13 @@ impl OidcService {
     }
 
     /// Whether a verified `identity` may sign in, or why not: it belongs to the configured
-    /// issuer and its `nonce` claim is `nonce`.
+    /// provider and issuer and its `nonce` claim is `nonce`.
     fn admit(&self, identity: &Identity, nonce: &str) -> Result<(), &'static str> {
         // A verifier of the application's own must still name an identity of this provider,
-        // so an OpenID Connect sign-in can never select an account linked to another one.
-        if identity.key.provider != Provider::Oidc || identity.key.tenant != self.config.issuer() {
+        // so a sign-in can never select an account linked to another one.
+        if identity.key.provider != self.config.provider()
+            || identity.key.tenant != self.config.issuer()
+        {
             return Err("wrong provider");
         }
         // Compared as hashes, in constant time.
@@ -195,7 +221,7 @@ impl OidcService {
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
         }
-        self.sessions.start(user, AuthMethod::Oidc, client).await
+        self.sessions.start(user, self.method, client).await
     }
 
     /// How long an exchanged ID token is remembered: as long as the verifier could still accept
@@ -210,19 +236,20 @@ impl OidcService {
         self.replays.purge(self.clock.now()).await
     }
 
-    /// First-run setup with OpenID Connect sign-in: when `setup_token` matches and no active
-    /// administrator exists yet, the caller's account becomes an approved administrator. Fails
-    /// with `SetupRequired` for a wrong token and `Forbidden` once an administrator exists or
-    /// when the caller did not sign in with OpenID Connect.
+    /// First-run setup with this method: when `setup_token` matches and no active administrator
+    /// exists yet, the caller's account becomes an approved administrator. Fails with
+    /// `SetupRequired` for a wrong token and `Forbidden` once an administrator exists or when
+    /// the caller did not sign in with this method.
     pub async fn setup(
         &self,
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
-        if principal.method != AuthMethod::Oidc {
-            return Err(AuthError::forbidden(
-                "Setup on this route needs an OpenID Connect sign-in.",
-            ));
+        if principal.method != self.method {
+            return Err(AuthError::forbidden(format!(
+                "Setup on this route needs a sign-in with {}.",
+                self.config.name()
+            )));
         }
         if !self.setup.accepts(setup_token) {
             return Err(AuthError::SetupRequired);
@@ -253,7 +280,12 @@ impl OidcService {
             match self.identities.link(&identity.key, user, pending).await {
                 Ok((user, created)) => {
                     if created {
-                        tracing::info!(user_id = %user.id, pending, "rsauth.oidc.account-created");
+                        tracing::info!(
+                            user_id = %user.id,
+                            method = %self.method,
+                            pending,
+                            "rsauth.oidc.account-created"
+                        );
                     }
                     return Ok(user);
                 }
@@ -274,5 +306,7 @@ fn random_suffix() -> String {
     simple[simple.len() - 8..].to_owned()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "google"))]
+mod google;
+#[cfg(all(test, feature = "oidc"))]
 mod tests;

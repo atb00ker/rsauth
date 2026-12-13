@@ -161,6 +161,96 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
     }
 }
 
+/// Google sign-in contacts Google only once the method is enabled and an ID token arrives:
+/// building with `google` compiled in but not in `AUTH_METHODS` builds no verifier, and building
+/// with it enabled fetches nothing until the first token.
+#[cfg(feature = "google")]
+#[tokio::test]
+async fn google_fetches_nothing_until_enabled_and_used() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use rsauth_core::BoxError;
+
+    use crate::ports::Ports;
+    use crate::{AuthMethod, OidcConfig};
+
+    #[derive(Default)]
+    struct Counting(AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl crate::oidc::DocumentSource for Counting {
+        async fn fetch(&self, _url: &str) -> Result<Vec<u8>, BoxError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err("offline".into())
+        }
+    }
+
+    let fakes = Fakes::new();
+    let bare = || {
+        Ports::new(
+            fakes.store.clone(),
+            fakes.store.clone(),
+            fakes.tokens.clone(),
+            fakes.clock.clone(),
+        )
+        .identities(fakes.store.clone())
+        .replays(fakes.store.clone())
+    };
+    let google = || {
+        OidcConfig::google("web.apps.googleusercontent.com")
+            .build()
+            .expect("valid")
+    };
+    let source = Arc::new(Counting::default());
+    let off = RsAuth::builder()
+        .ports(
+            bare()
+                .opaque_records(fakes.store.clone())
+                .opaque(fakes.opaque.clone()),
+        )
+        .config(
+            AuthConfig::builder()
+                .methods(vec![AuthMethod::Password])
+                .opaque_setup(Fakes::SETUP)
+                .google(google())
+                .build()
+                .expect("valid"),
+        )
+        .oidc_documents(source.clone())
+        .build()
+        .await
+        .expect("built");
+    assert!(off.google().is_none());
+    let on = RsAuth::builder()
+        .ports(bare())
+        .config(
+            AuthConfig::builder()
+                .methods(vec![AuthMethod::Google])
+                .google(google())
+                .build()
+                .expect("valid"),
+        )
+        .oidc_documents(source.clone())
+        .build()
+        .await
+        .expect("built");
+    assert_eq!(source.0.load(Ordering::SeqCst), 0, "nothing fetched yet");
+    let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
+    let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln";
+    let error = on
+        .google()
+        .expect("google")
+        .sign_in(token, "nonce-1", &client)
+        .await
+        .expect_err("offline");
+    assert!(matches!(error, AuthError::Internal { .. }), "{error:?}");
+    assert!(
+        source.0.load(Ordering::SeqCst) > 0,
+        "the first token fetches"
+    );
+}
+
 /// Email sign-in without a framework: start, answer, deliver, then redeem the mailed code for
 /// a session. The builder refuses the method without a mailer.
 #[cfg(feature = "email")]

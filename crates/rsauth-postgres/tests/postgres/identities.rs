@@ -419,3 +419,35 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
         .expect("linked");
     assert_eq!(stored.id, jane.user.id);
 }
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres: run make test-db"]
+async fn google_links_apart_from_other_providers(pool: PgPool) {
+    let (_, identities) = repositories(&pool);
+    let google = IdentityKey {
+        provider: Provider::Google,
+        tenant: rsauth_core::GOOGLE_ISSUER.to_owned(),
+        subject: "1045".to_owned(),
+    };
+    let oidc = IdentityKey {
+        provider: Provider::Oidc,
+        ..google.clone()
+    };
+    let (first, created) = identities
+        .link(&google, new_user("jane", Role::User), true)
+        .await
+        .expect("linked");
+    assert!(created);
+    let (second, created) = identities
+        .link(&oidc, new_user("jane_2", Role::User), true)
+        .await
+        .expect("linked");
+    assert!(created);
+    assert_ne!(first.id, second.id);
+    let found = identities
+        .find(&google)
+        .await
+        .expect("read")
+        .expect("linked");
+    assert_eq!(found.id, first.id);
+}

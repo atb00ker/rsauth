@@ -63,6 +63,9 @@ pub struct Ports {
     /// The OpenID Connect ID token verifier; needed for OpenID Connect sign-in (the `rsauth`
     /// facade builds the default one from the configuration when it is not set).
     pub oidc: Option<Arc<dyn IdentityVerifier>>,
+    /// The Google ID token verifier; needed for Google sign-in (the `rsauth` facade builds the
+    /// default one from the configuration when it is not set).
+    pub google: Option<Arc<dyn IdentityVerifier>>,
     /// Challenges and verified addresses; needed for email sign-in.
     pub emails: Option<Arc<dyn EmailRepository>>,
     /// The application's mail delivery; needed for email sign-in.
@@ -113,6 +116,7 @@ impl Ports {
             identities: None,
             microsoft: None,
             oidc: None,
+            google: None,
             emails: None,
             mailer: None,
             keyed: None,
@@ -154,6 +158,13 @@ impl Ports {
     #[must_use]
     pub fn oidc(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
         self.oidc = Some(verifier);
+        self
+    }
+
+    /// The Google ID token verifier.
+    #[must_use]
+    pub fn google(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
+        self.google = Some(verifier);
         self
     }
 

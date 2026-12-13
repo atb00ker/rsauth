@@ -18,28 +18,31 @@ const MAX_SUBJECT_CHARS: usize = 255;
 /// Longest preferred username, name, or email kept from a token.
 const MAX_HINT_CHARS: usize = 320;
 
-/// Checks ID tokens of one client at one provider:
+/// Checks ID tokens of the configured clients at one provider:
 ///
 /// - the signature: one of [`OidcConfig::algorithms`] (never `none` or HMAC), with the key the
 ///   header's `kid` names in the provider's key set;
 /// - `iss` the configured issuer, exactly, or one of [`OidcConfig::aliases`];
-/// - `aud` contains the client id; with several audiences, `azp` must be the client id, and an
-///   `azp` that is present must always be;
+/// - `aud` contains one of [`OidcConfig::clients`]; with several audiences `azp` must be set, and
+///   an `azp` that is present must always be one of them (Google's Android and iOS tokens name
+///   the web client in `aud` and their own client in `azp`);
 /// - `exp`, `nbf`, and `iat` with [`OidcConfig::clock_skew`], and `iat` no older than
 ///   [`OidcConfig::max_age`];
 /// - `sub`, 1 to 255 characters without control characters;
 /// - `hd` one of [`OidcConfig::domains`] (in any letter case), when any are configured.
 ///
-/// The `nonce` claim is returned with the identity; `OidcService` compares it with the client's.
+/// The identity is linked under [`OidcConfig::provider`] and the issuer. The `nonce` claim is
+/// returned with the identity; `OidcService` compares it with the client's.
 /// Any failure is `AuthError::Unauthorized`, logged at debug level as
 /// `rsauth.oidc.token-rejected` with a reason and never with the token. The claims are read only
 /// after the signature checks out.
 pub struct OidcVerifier {
+    provider: Provider,
     keys: Keys,
     issuer: String,
     aliases: Vec<String>,
     domains: Vec<String>,
-    client_id: String,
+    clients: Vec<String>,
     algorithms: Vec<String>,
     skew: i64,
     max_age: i64,
@@ -72,11 +75,12 @@ impl OidcVerifier {
             keys_url: config.keys_url().map(str::to_owned),
         };
         Self {
+            provider: config.provider(),
             keys: Keys::new(source, provider, timing),
             issuer: config.issuer().to_owned(),
             aliases: config.aliases().to_vec(),
             domains: config.domains().to_vec(),
-            client_id: config.client_id().to_owned(),
+            clients: config.clients().to_vec(),
             algorithms: config.algorithms().to_vec(),
             skew: config.clock_skew().num_seconds(),
             max_age: config.max_age().num_seconds(),
@@ -90,11 +94,13 @@ impl OidcVerifier {
             return Err("wrong issuer");
         }
         let audience = claims.aud.as_ref().ok_or("no audience")?;
-        if !audience.contains(&self.client_id) {
+        if !audience.any(&self.clients) {
             return Err("wrong audience");
         }
         match claims.azp.as_deref() {
-            Some(azp) if azp != self.client_id => return Err("wrong authorized party"),
+            Some(azp) if !self.clients.iter().any(|client| client == azp) => {
+                return Err("wrong authorized party");
+            }
             None if audience.many() => return Err("no authorized party"),
             _ => {}
         }
@@ -139,7 +145,7 @@ impl OidcVerifier {
                 .filter(|value| !value.is_empty() && value.chars().count() <= MAX_HINT_CHARS)
         };
         let key = IdentityKey {
-            provider: Provider::Oidc,
+            provider: self.provider,
             tenant: self.issuer.clone(),
             subject,
         };

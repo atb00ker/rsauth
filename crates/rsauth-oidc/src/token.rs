@@ -101,6 +101,11 @@ impl Audience {
         }
     }
 
+    /// Whether it lists any of `clients`.
+    pub(crate) fn any(&self, clients: &[String]) -> bool {
+        clients.iter().any(|client| self.contains(client))
+    }
+
     /// Whether it lists more than one audience (then `azp` must name the client).
     pub(crate) fn many(&self) -> bool {
         matches!(self, Self::Many(audiences) if audiences.len() > 1)

@@ -4,6 +4,7 @@
 //! are not even read.
 
 mod email;
+mod google;
 mod mfa;
 mod microsoft;
 mod oidc;
@@ -19,9 +20,11 @@ use std::str::FromStr;
 
 use chrono::TimeDelta;
 
+use crate::entities::Provider;
 use crate::values::{AuthMethod, IpRange};
 
 pub use crate::config::email::{EmailBuilder, EmailConfig, Signups};
+pub use crate::config::google::{GOOGLE_ISSUER, GOOGLE_KEYS_URL};
 pub use crate::config::mfa::{DEFAULT_ISSUER, MfaBuilder, MfaConfig};
 pub use crate::config::microsoft::{
     MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts,
@@ -48,7 +51,7 @@ const RECENT_SIGNIN_MINUTES: &str = "AUTH_RECENT_SIGNIN_MINUTES";
 const FAILURE_WINDOW: &str = "failure_window";
 const TOUCH_INTERVAL: &str = "touch_interval";
 /// The order errors list fields in: the variables as documented, then builder-only settings.
-const ORDER: [&str; 64] = [
+const ORDER: &[&str] = &[
     METHODS,
     opaque::SETUP,
     opaque::SETUP_PREVIOUS,
@@ -74,6 +77,7 @@ const ORDER: [&str; 64] = [
     microsoft::NEW_ACCOUNTS,
     oidc::ISSUER,
     oidc::CLIENT_ID,
+    oidc::CLIENTS,
     oidc::NAME,
     oidc::ALGORITHMS,
     oidc::CLOCK_SKEW_SECS,
@@ -82,6 +86,10 @@ const ORDER: [&str; 64] = [
     oidc::ISSUER_ALIASES,
     oidc::HOSTED_DOMAINS,
     oidc::MAX_AGE,
+    google::CLIENT_ID,
+    google::CLIENTS,
+    google::HOSTED_DOMAINS,
+    google::NEW_ACCOUNTS,
     email::LINK_URL,
     email::SECRET,
     email::SECRET_PREVIOUS,
@@ -113,6 +121,13 @@ const ORDER: [&str; 64] = [
     webauthn::ORIGINS,
     FAILURE_WINDOW,
     TOUCH_INTERVAL,
+    google::ISSUER,
+    google::NAME,
+    google::ALGORITHMS,
+    google::CLOCK_SKEW,
+    google::KEYS_URL,
+    google::ALIASES,
+    google::MAX_AGE,
 ];
 
 /// Longest session lifetimes accepted (about ten years), which keeps date arithmetic in range.
@@ -146,6 +161,7 @@ pub struct AuthConfig {
     opaque_enrollment: TimeDelta,
     microsoft: Option<MicrosoftConfig>,
     oidc: Option<OidcConfig>,
+    google: Option<OidcConfig>,
     email: Option<EmailConfig>,
     signup: Option<SignupConfig>,
     mfa: Option<MfaConfig>,
@@ -181,6 +197,7 @@ impl Default for AuthConfig {
             opaque_enrollment: TimeDelta::hours(opaque::DEFAULT_ENROLL_HOURS.into()),
             microsoft: None,
             oidc: None,
+            google: None,
             email: None,
             signup: None,
             mfa: None,
@@ -233,6 +250,11 @@ impl AuthConfig {
         };
         let oidc = if methods.contains(&AuthMethod::Oidc) {
             OidcConfig::parse(&mut reader)
+        } else {
+            None
+        };
+        let google = if methods.contains(&AuthMethod::Google) {
+            google::parse(&mut reader)
         } else {
             None
         };
@@ -308,6 +330,9 @@ impl AuthConfig {
         if let Some(oidc) = oidc {
             builder = builder.oidc(oidc);
         }
+        if let Some(google) = google {
+            builder = builder.google(google);
+        }
         if let Some(email) = email {
             builder = builder.email(email);
         }
@@ -332,6 +357,7 @@ impl AuthConfig {
                     microsoft::CLIENT_ID,
                     oidc::ISSUER,
                     oidc::CLIENT_ID,
+                    google::CLIENT_ID,
                     email::LINK_URL,
                     email::SECRET,
                     opaque::SETUP,
@@ -395,6 +421,13 @@ impl AuthConfig {
             .filter(|_| self.enabled(AuthMethod::Oidc))
     }
 
+    /// The Google sign-in settings, while `google` is enabled.
+    pub fn google(&self) -> Option<&OidcConfig> {
+        self.google
+            .as_ref()
+            .filter(|_| self.enabled(AuthMethod::Google))
+    }
+
     /// The self-signup settings (`AUTH_SIGNUP_LINK_URL` and the rest, ADR-014), while set.
     pub fn signup(&self) -> Option<&SignupConfig> {
         self.signup.as_ref()
@@ -415,11 +448,13 @@ impl AuthConfig {
             && self.email().and_then(EmailConfig::recovery_url).is_some()
     }
 
-    /// Whether a sign-in method that issues RsAuth sessions (`password`, `oidc`, `email`, or
-    /// `passkey`) is enabled: only then are session tokens looked up and sessions managed.
+    /// Whether a sign-in method that issues RSAuth sessions (`password`, `oidc`, `google`,
+    /// `email`, or `passkey`) is enabled: only then are session tokens looked up and sessions
+    /// managed.
     pub fn sessions(&self) -> bool {
         self.enabled(AuthMethod::Password)
             || self.enabled(AuthMethod::Oidc)
+            || self.enabled(AuthMethod::Google)
             || self.enabled(AuthMethod::Email)
             || self.enabled(AuthMethod::Passkey)
     }
@@ -528,6 +563,7 @@ impl fmt::Debug for AuthConfig {
             .field("opaque_enrollment", &self.opaque_enrollment)
             .field("microsoft", &self.microsoft())
             .field("oidc", &self.oidc())
+            .field("google", &self.google())
             .field("email", &self.email())
             .field("registration", &self.registration)
             .field("signup", &self.signup)
@@ -612,6 +648,13 @@ impl AuthConfigBuilder {
     /// The OpenID Connect sign-in settings, used while [`AuthMethod::Oidc`] is enabled.
     pub fn oidc(mut self, oidc: OidcConfig) -> Self {
         self.config.oidc = Some(oidc);
+        self
+    }
+
+    /// The Google sign-in settings ([`OidcConfig::google`]), used while [`AuthMethod::Google`]
+    /// is enabled.
+    pub fn google(mut self, google: OidcConfig) -> Self {
+        self.config.google = Some(google);
         self
     }
 
@@ -716,6 +759,11 @@ impl AuthConfigBuilder {
         let within = |value: TimeDelta, max: TimeDelta| value > TimeDelta::zero() && value <= max;
         let microsoft = !config.enabled(AuthMethod::Microsoft) || config.microsoft.is_some();
         let oidc = !config.enabled(AuthMethod::Oidc) || config.oidc.is_some();
+        let google = !config.enabled(AuthMethod::Google)
+            || config
+                .google
+                .as_ref()
+                .is_some_and(|google| google.provider() == Provider::Google);
         let email = !config.enabled(AuthMethod::Email) || config.email.is_some();
         // Sign-in passkeys are security keys registered for sign-in (ADR-015).
         let passkey = !config.enabled(AuthMethod::Passkey)
@@ -753,6 +801,7 @@ impl AuthConfigBuilder {
             (microsoft::CLIENT_ID, microsoft),
             (oidc::ISSUER, oidc),
             (oidc::CLIENT_ID, oidc),
+            (google::CLIENT_ID, google),
             (email::LINK_URL, email),
             (webauthn::WEBAUTHN, passkey),
             (
@@ -1597,6 +1646,68 @@ mod tests {
         assert_eq!(oidc.new_accounts(), NewAccounts::Active);
         assert_eq!(oidc.aliases(), ["auth.example.com"]);
         assert_eq!(oidc.domains(), ["example.com", "example.org"]);
+    }
+
+    #[test]
+    fn reads_every_google_variable() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_METHODS", "google"),
+            ("AUTH_GOOGLE_CLIENT_ID", "web.apps.googleusercontent.com"),
+            ("AUTH_GOOGLE_CLIENTS", "android.apps.googleusercontent.com"),
+            ("AUTH_GOOGLE_HOSTED_DOMAINS", "Example.com"),
+            ("AUTH_GOOGLE_NEW_ACCOUNTS", "active"),
+            // Settings of methods that are not enabled stay unread.
+            ("AUTH_OIDC_ISSUER", "not a url"),
+        ]))
+        .expect("valid");
+        assert!(config.sessions());
+        assert!(config.oidc().is_none());
+        let google = config.google().expect("enabled");
+        assert_eq!(google.provider(), Provider::Google);
+        assert_eq!(google.issuer(), GOOGLE_ISSUER);
+        assert_eq!(
+            google.clients(),
+            [
+                "web.apps.googleusercontent.com",
+                "android.apps.googleusercontent.com"
+            ]
+        );
+        assert_eq!(google.domains(), ["example.com"]);
+        assert_eq!(google.new_accounts(), NewAccounts::Active);
+    }
+
+    #[test]
+    fn google_is_off_unless_listed_and_needs_a_client() {
+        let config = AuthConfig::parse(&env(&[(
+            "AUTH_GOOGLE_CLIENT_ID",
+            "web.apps.googleusercontent.com",
+        )]))
+        .expect("valid");
+        assert!(!config.enabled(AuthMethod::Google));
+        assert!(config.google().is_none());
+        assert_eq!(
+            fields(&[("AUTH_METHODS", "google")]),
+            ["AUTH_GOOGLE_CLIENT_ID"]
+        );
+        assert_eq!(
+            fields(&[
+                ("AUTH_METHODS", "google"),
+                ("AUTH_GOOGLE_CLIENT_ID", "web"),
+                ("AUTH_GOOGLE_CLIENTS", "a b"),
+                ("AUTH_GOOGLE_NEW_ACCOUNTS", "maybe"),
+            ]),
+            ["AUTH_GOOGLE_CLIENTS", "AUTH_GOOGLE_NEW_ACCOUNTS"]
+        );
+        // The settings must be Google's: a plain OpenID Connect config does not serve `google`.
+        let plain = OidcConfig::builder("https://auth.example.com", "my-app")
+            .build()
+            .expect("valid");
+        let error = AuthConfig::builder()
+            .methods(vec![AuthMethod::Google])
+            .google(plain)
+            .build()
+            .expect_err("not google");
+        assert_eq!(error.fields, ["AUTH_GOOGLE_CLIENT_ID"]);
     }
 
     #[test]

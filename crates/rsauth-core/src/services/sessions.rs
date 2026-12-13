@@ -38,7 +38,7 @@ impl SessionService {
         }
     }
 
-    #[cfg(any(feature = "email", feature = "oidc", feature = "password"))]
+    #[cfg(any(feature = "email", feature = "id-token", feature = "password"))]
     /// Issues a session for `user`, established with `method`.
     pub(crate) async fn start(
         &self,

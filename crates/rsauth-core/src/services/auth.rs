@@ -1,5 +1,6 @@
 //! `AuthService`: what every sign-in method shares. It holds the services of the enabled methods
-//! ([`OpaqueService`] for passwords, [`MicrosoftService`], [`OidcService`], [`EmailService`],
+//! ([`OpaqueService`] for passwords, [`MicrosoftService`], [`OidcService`] for OpenID Connect and
+//! for Google, [`EmailService`],
 //! [`PasskeyService`]) and nothing of the others, plus
 //! the [`SessionService`] while a method that issues sessions is enabled. It sends each bearer
 //! token to the one place that issues tokens of its shape, and serves what does not depend on the
@@ -22,7 +23,7 @@ use crate::services::inputs::{OidcProvider, SetupStatus};
 use crate::services::mfa::MfaService;
 #[cfg(feature = "microsoft")]
 use crate::services::microsoft::MicrosoftService;
-#[cfg(feature = "oidc")]
+#[cfg(feature = "id-token")]
 use crate::services::oidc::OidcService;
 #[cfg(feature = "password")]
 use crate::services::opaque::OpaqueService;
@@ -31,8 +32,8 @@ use crate::services::passkey::PasskeyService;
 use crate::services::sessions::SessionService;
 #[cfg(any(
     feature = "email",
+    feature = "id-token",
     feature = "microsoft",
-    feature = "oidc",
     feature = "password"
 ))]
 use crate::services::setup::Setup;
@@ -40,7 +41,7 @@ use crate::services::signup::SignupService;
 #[cfg(all(feature = "email", feature = "password"))]
 use crate::services::stepup::StepUp;
 use crate::services::vault::VaultService;
-#[cfg(feature = "password")]
+#[cfg(any(feature = "id-token", feature = "password"))]
 use crate::values::AuthMethod;
 use crate::values::{DisplayName, UserId};
 
@@ -55,6 +56,8 @@ pub struct AuthService {
     microsoft: Option<Arc<MicrosoftService>>,
     #[cfg(feature = "oidc")]
     oidc: Option<Arc<OidcService>>,
+    #[cfg(feature = "google")]
+    google: Option<Arc<OidcService>>,
     #[cfg(feature = "email")]
     email: Option<Arc<EmailService>>,
     #[cfg(all(feature = "email", feature = "password"))]
@@ -71,18 +74,20 @@ impl AuthService {
     /// those: password sign-in (OPAQUE) needs [`Ports::opaque_records`], [`Ports::opaque`], and
     /// `AUTH_OPAQUE_SETUP`, Microsoft sign-in needs
     /// [`Ports::microsoft`] and [`Ports::identities`], and OpenID Connect sign-in [`Ports::oidc`],
-    /// [`Ports::identities`], and [`Ports::replays`], and email sign-in [`Ports::emails`],
+    /// [`Ports::identities`], and [`Ports::replays`], Google sign-in the same with [`Ports::google`],
+    /// and email sign-in [`Ports::emails`],
     /// [`Ports::mailer`], and [`Ports::keyed`]. The vault (`AUTH_VAULT`) needs [`Ports::vaults`] and
     /// [`Ports::digest`], and two-factor authentication (`AUTH_MFA`) [`Ports::mfa`] and
     /// [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
     /// security keys on (`AUTH_MFA_WEBAUTHN`, [`Ports::passkeys`], [`Ports::webauthn`]).
-    /// Sessions are served while password, OpenID Connect, or email sign-in is enabled. The setup token is hashed (or generated
+    /// Sessions are served while password, OpenID Connect, Google, email, or passkey sign-in is
+    /// enabled. The setup token is hashed (or generated
     /// and logged once while no active administrator exists; see `rsauth.setup.token-issued`).
     pub async fn new(ports: Ports, config: AuthConfig) -> AuthResult<Self> {
         #[cfg(any(
             feature = "email",
+            feature = "id-token",
             feature = "microsoft",
-            feature = "oidc",
             feature = "password"
         ))]
         let setup = Arc::new(Setup::new(&ports, &config).await?);
@@ -111,6 +116,18 @@ impl AuthService {
         let oidc = match (config.oidc(), &sessions) {
             (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
                 &ports,
+                AuthMethod::Oidc,
+                settings,
+                sessions.clone(),
+                setup.clone(),
+            )?)),
+            _ => None,
+        };
+        #[cfg(feature = "google")]
+        let google = match (config.google(), &sessions) {
+            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
+                &ports,
+                AuthMethod::Google,
                 settings,
                 sessions.clone(),
                 setup.clone(),
@@ -188,6 +205,8 @@ impl AuthService {
             microsoft,
             #[cfg(feature = "oidc")]
             oidc,
+            #[cfg(feature = "google")]
+            google,
             #[cfg(feature = "email")]
             email,
             #[cfg(all(feature = "email", feature = "password"))]
@@ -221,6 +240,12 @@ impl AuthService {
     /// OpenID Connect sign-in, while `oidc` is enabled.
     pub fn oidc(&self) -> Option<&Arc<OidcService>> {
         self.oidc.as_ref()
+    }
+
+    #[cfg(feature = "google")]
+    /// Google sign-in, while `google` is enabled.
+    pub fn google(&self) -> Option<&Arc<OidcService>> {
+        self.google.as_ref()
     }
 
     #[cfg(feature = "email")]
@@ -277,11 +302,8 @@ impl AuthService {
                 Signups::Off
             },
             methods: self.config.methods().to_vec(),
-            oidc: self.config.oidc().map(|oidc| OidcProvider {
-                name: oidc.name().to_owned(),
-                issuer: oidc.issuer().to_owned(),
-                client_id: oidc.client_id().to_owned(),
-            }),
+            oidc: self.config.oidc().map(OidcProvider::new),
+            google: self.config.google().map(OidcProvider::new),
             password_recovery: self.recovers(),
         })
     }
@@ -417,9 +439,15 @@ impl AuthService {
         if let Some(email) = &self.email {
             purged += email.purge().await?;
         }
+        // The exchanged ID tokens of every method share one table: after the first purge the
+        // others find nothing left.
         #[cfg(feature = "oidc")]
         if let Some(oidc) = &self.oidc {
             purged += oidc.purge().await?;
+        }
+        #[cfg(feature = "google")]
+        if let Some(google) = &self.google {
+            purged += google.purge().await?;
         }
         if let Some(mfa) = &self.mfa {
             purged += mfa.purge().await?;

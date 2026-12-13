@@ -7,9 +7,11 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Crates that only some methods need.
+# Crates that only some methods need, by method. A crate listed for one method must not appear in
+# the build of a method that does not list it (`oidc` and `google` share the ID token verifier).
 declare -A crates=(
   [email]=""
+  [google]="rsauth-oidc"
   [microsoft]="rsauth-microsoft"
   [oidc]="rsauth-oidc"
   [passkey]="rsauth-webauthn"
@@ -17,7 +19,7 @@ declare -A crates=(
 )
 
 failed=0
-for method in email microsoft oidc passkey password; do
+for method in email google microsoft oidc passkey password; do
   features="axum,postgres,$method"
   cargo clippy --locked -p rsauth --no-default-features --features "$features" --quiet \
     -- -D warnings
@@ -26,6 +28,7 @@ for method in email microsoft oidc passkey password; do
   for other in "${!crates[@]}"; do
     [ "$other" = "$method" ] && continue
     for crate in ${crates[$other]}; do
+      case " ${crates[$method]} " in *" $crate "*) continue ;; esac
       if grep -q "^$crate v" <<< "$graph"; then
         echo "check-methods: $method alone pulls in $crate of $other" >&2
         failed=1

@@ -220,6 +220,8 @@ export const authRoutes = {
   microsoftSetup: "/auth/microsoft/setup",
   oidcSession: "/auth/oidc/session",
   oidcSetup: "/auth/oidc/setup",
+  googleSession: "/auth/google/session",
+  googleSetup: "/auth/google/setup",
   emailStart: "/auth/email/start",
   emailVerify: "/auth/email/verify",
   emailChange: "/auth/email/change",
@@ -309,6 +311,7 @@ export const SIGN_IN_METHODS = [
   "password",
   "microsoft",
   "oidc",
+  "google",
   "email",
   "passkey",
 ] as const satisfies readonly SignInMethod[];
@@ -480,6 +483,8 @@ export const setupStatusResponseSchema = z.object({
     ),
   /** The OpenID Connect provider, while the server enables `oidc`. */
   oidc: oidcProviderResponseSchema.optional(),
+  /** The Google client, while the server enables `google`. */
+  google: oidcProviderResponseSchema.optional(),
   /** Password recovery by email is on (`/auth/password/forgot` and `/reset`). */
   passwordRecovery: z.boolean(),
 }) satisfies z.ZodType<SetupStatusResponse>;
