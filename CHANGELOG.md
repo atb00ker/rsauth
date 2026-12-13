@@ -66,7 +66,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 #### Documentation
 
-- The [design](./docs/design/rsauth.md), the [integration guide](./docs/integration.md), the [ADRs](./docs/adr/README.md), the [brand kit](./docs/brand/README.md), and the example server (`examples/server`).
+- The [design](./docs/design/rsauth.md), the [integration guide](./docs/integration.md), the [reference](./docs/reference.md) (features, a compiled first integration, HTTP routes, settings), the [development guide](./docs/dev.md), the [ADRs](./docs/adr/README.md), the [brand kit](./docs/brand/README.md), and the example server (`examples/server`).
 
 ### Upgrade Notes
 
