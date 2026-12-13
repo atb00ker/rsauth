@@ -87,6 +87,22 @@ impl FakeVerifier {
         .nonce(Some(nonce.to_owned()))
     }
 
+    /// An Apple identity with `email` (often a private relay address), for
+    /// [`Fakes::apple`](crate::testing::Fakes): linked under the Apple issuer, with the `nonce`
+    /// claim. Apple's tokens carry no name.
+    pub fn apple(subject: &str, email: Option<&str>, nonce: &str) -> Identity {
+        Identity::new(
+            IdentityKey {
+                provider: Provider::Apple,
+                tenant: crate::config::APPLE_ISSUER.to_owned(),
+                subject: subject.to_owned(),
+            },
+            email.map(str::to_owned),
+            None,
+        )
+        .nonce(Some(nonce.to_owned()))
+    }
+
     /// How many tokens were checked, accepted or not.
     pub fn calls(&self) -> u64 {
         self.calls.load(Ordering::SeqCst)

@@ -31,10 +31,10 @@ pub mod totp;
 pub mod values;
 
 pub use crate::config::{
-    AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig, GOOGLE_ISSUER,
-    GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig,
-    NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig, SignupBuilder, SignupConfig, Signups,
-    WebAuthnBuilder, WebAuthnConfig,
+    APPLE_ISSUER, AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig,
+    GOOGLE_ISSUER, GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder, MicrosoftCloud,
+    MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig, SignupBuilder,
+    SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,

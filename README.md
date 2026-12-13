@@ -18,7 +18,7 @@
 
 ## Features
 
-- **Sign in your way**: username and password over OPAQUE (the server never sees the password), passwordless email codes and links, Microsoft Entra ID, Google, any OpenID Connect provider (for example Authelia), and passkeys. Provider sign-in is off by default and never contacts a provider unless built in and turned on.
+- **Sign in your way**: username and password over OPAQUE (the server never sees the password), passwordless email codes and links, Microsoft Entra ID, Google, Apple, any OpenID Connect provider (for example Authelia), and passkeys. Provider sign-in is off by default and never contacts a provider unless built in and turned on.
 - **Only what you build**: each sign-in method is a Cargo feature. A method left out of the build has no code in the binary, and one turned off at startup has no routes, no service, and no token checks.
 - **Sessions you can revoke**: opaque bearer tokens stored only as hashes, so a sign-out, a disabled account, or a revoked device loses access at once. People can list and revoke their own sessions.
 - **Roles and administration**: administrator, manager, and user roles; invitations, approvals of new accounts, password resets, lockouts, and a guard against removing the last administrator.

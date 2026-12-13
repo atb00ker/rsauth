@@ -2,6 +2,7 @@
 //! `tower::ServiceExt::oneshot`.
 
 mod admin;
+mod apple;
 mod auth;
 mod email;
 mod google;

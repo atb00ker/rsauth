@@ -111,6 +111,7 @@ mod tests {
             AuthMethod::Microsoft,
             AuthMethod::Oidc,
             AuthMethod::Google,
+            AuthMethod::Apple,
             AuthMethod::Email,
         ];
         assert_eq!(
@@ -132,6 +133,7 @@ mod tests {
                 SignInMethod::Microsoft,
                 SignInMethod::Oidc,
                 SignInMethod::Google,
+                SignInMethod::Apple,
                 SignInMethod::Email
             ]
         );

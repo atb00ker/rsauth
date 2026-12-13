@@ -7,9 +7,9 @@
 //!
 //! The library is functions first: [`AuthService`] (`auth.service()`), the services of the enabled
 //! sign-in methods ([`OpaqueService`] at `auth.opaque()` for passwords, [`MicrosoftService`] at
-//! `auth.microsoft()`, [`OidcService`] at `auth.oidc()` and at `auth.google()`, [`EmailService`]
-//! at `auth.email()`), the sessions of password, OpenID Connect, Google, email, and passkey
-//! sign-in ([`SessionService`] at
+//! `auth.microsoft()`, [`OidcService`] at `auth.oidc()`, `auth.google()`, and `auth.apple()`,
+//! [`EmailService`] at `auth.email()`), the sessions of password, OpenID Connect, Google, Apple,
+//! email, and passkey sign-in ([`SessionService`] at
 //! `auth.sessions()`), and [`AdminService`]
 //! (`auth.admin()`) hold every operation, along with the end-to-end encryption vault
 //! ([`VaultService`] at `auth.vault()`, while `AUTH_VAULT` is on), two-factor authentication
@@ -19,8 +19,8 @@
 //! [`bearer`], [`client_ip`], [`AuthError::status`], and [`AuthError::public_message`] read and
 //! answer requests on plain strings, so any HTTP framework (or none) can use them. The axum
 //! adapter (routes, guard layer, extractors), the Microsoft verifier, the OpenID Connect
-//! verifier, and Google sign-in are the opt-in `axum`, `microsoft`, `oidc`, and `google`
-//! features; see `docs/reference.md` and
+//! verifier, and Google and Apple sign-in are the opt-in `axum`, `microsoft`, `oidc`, `google`,
+//! and `apple` features; see `docs/reference.md` and
 //! `docs/integration.md` for them.
 //!
 //! ```no_run
@@ -103,6 +103,8 @@
 //!   startup (`AUTH_METHODS`).
 //! - `google` (opt-in): Google sign-in, on the ID token verifier of `oidc` with Google's issuer,
 //!   keys, and algorithm fixed. Whether it runs is decided at startup (`AUTH_METHODS`).
+//! - `apple` (opt-in): Sign in with Apple, on the ID token verifier of `oidc` with Apple's issuer
+//!   and algorithm fixed. Whether it runs is decided at startup (`AUTH_METHODS`).
 //! - `smtp` (opt-in): the built-in SMTP mailer (`smtp`, ADR-013) on lettre, configured by the
 //!   `AUTH_SMTP_*` variables.
 //! - `crypto`: random tokens, the keyed hasher, the digest, and the two-factor cipher in `ports`,
@@ -117,7 +119,7 @@
 //!   (`default-features = false, features = ["vault"]` builds for `wasm32-unknown-unknown`).
 //!
 //! Sign-in methods are chosen at startup with `AUTH_METHODS` (any of `password`, `microsoft`,
-//! `oidc`, `google`, `email`, and `passkey`, as far as the build has them). Email sign-in and password recovery mail through a [`Mailer`]
+//! `oidc`, `google`, `apple`, `email`, and `passkey`, as far as the build has them). Email sign-in and password recovery mail through a [`Mailer`]
 //! ([`RsAuthBuilder::mailer`]): the application's own, or the built-in SMTP mailer of the `smtp`
 //! feature (`smtp::SmtpMailer`).
 //! A method that is not enabled gets no service, no routes, and no token checks: its code never
@@ -133,8 +135,9 @@ pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
 #[cfg(feature = "microsoft")]
 pub use rsauth_core::MicrosoftService;
 /// Sign-in with an ID token: [`OidcService`] at `auth.oidc()` while `oidc` is enabled (feature
-/// `oidc`) and at `auth.google()` while `google` is (feature `google`).
-#[cfg(any(feature = "google", feature = "oidc"))]
+/// `oidc`), at `auth.google()` while `google` is (feature `google`), and at `auth.apple()`
+/// while `apple` is (feature `apple`).
+#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
 pub use rsauth_core::OidcService;
 /// Passkey sign-in (ADR-015): [`PasskeyService`] at `auth.passkey()` while `passkey` is enabled
 /// (feature `passkey`), and the start of a sign-in it returns.
@@ -146,9 +149,9 @@ pub use rsauth_core::PasskeyStart;
 #[cfg(all(feature = "email", feature = "password"))]
 pub use rsauth_core::RecoveryService;
 pub use rsauth_core::{
-    AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod, AuthResult,
-    AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder, EmailConfig,
-    GOOGLE_ISSUER, GOOGLE_KEYS_URL, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder,
+    APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
+    AuthResult, AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,
+    EmailConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder,
     MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
     OidcProvider, Page, Password, Principal, Purpose, RateLimiter, Role, Session, SessionId,
     SessionService, SessionToken, SetupStatus, SignedIn, Signups, User, UserChanges, UserId,
@@ -301,10 +304,10 @@ pub mod microsoft {
     pub use rsauth_microsoft::{HttpsKeys, KeySource, MicrosoftVerifier};
 }
 
-/// The ID token verifier of OpenID Connect and Google sign-in and the sources of the provider's
+/// The ID token verifier of OpenID Connect, Google, and Apple sign-in and the sources of the provider's
 /// documents, for [`RsAuthBuilder::oidc_documents`] or custom ports. The builder makes the
 /// default verifiers from the configuration.
-#[cfg(any(feature = "google", feature = "oidc"))]
+#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
 pub mod oidc {
     pub use rsauth_oidc::{DocumentSource, HttpsDocuments, OidcVerifier};
 }

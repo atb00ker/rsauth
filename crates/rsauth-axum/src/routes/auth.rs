@@ -41,6 +41,7 @@ pub(crate) async fn setup(
         methods: to_methods(&status.methods),
         oidc: status.oidc.map(to_provider),
         google: status.google.map(to_provider),
+        apple: status.apple.map(to_provider),
         password_recovery: status.password_recovery,
     }))
 }

@@ -8,7 +8,7 @@ use crate::error::AuthError;
 /// A sign-in method: how a caller proved who they are. `password` signs in with a username and
 /// password and then uses an opaque session token; `microsoft` presents a Microsoft Entra ID
 /// access token on every request; `oidc` exchanges an OpenID Connect ID token once for an opaque
-/// session token, and `google` a Google ID token; `email` redeems a code or link mailed to a verified address for an opaque
+/// session token, `google` a Google ID token, and `apple` an Apple identity token; `email` redeems a code or link mailed to a verified address for an opaque
 /// session token; `passkey` signs in with a discoverable WebAuthn credential that verifies the
 /// user (ADR-015), a session at `aal2` on its own. More come later, so match with a wildcard arm.
 ///
@@ -26,6 +26,8 @@ pub enum AuthMethod {
     Oidc,
     /// A Google ID token exchanged for a session.
     Google,
+    /// A Sign in with Apple identity token exchanged for a session.
+    Apple,
     Email,
     /// A discoverable security key or passkey that verified the user, without a username
     /// (ADR-015). Not a second factor: it signs in on its own, at `aal2`.
@@ -57,6 +59,7 @@ impl AuthMethod {
             Self::Microsoft => "microsoft",
             Self::Oidc => "oidc",
             Self::Google => "google",
+            Self::Apple => "apple",
             Self::Email => "email",
             Self::Passkey => "passkey",
             Self::Totp => "totp",
@@ -73,6 +76,7 @@ impl AuthMethod {
             Self::Microsoft => cfg!(feature = "microsoft"),
             Self::Oidc => cfg!(feature = "oidc"),
             Self::Google => cfg!(feature = "google"),
+            Self::Apple => cfg!(feature = "apple"),
             Self::Email => cfg!(feature = "email"),
             Self::Passkey => cfg!(feature = "passkey"),
             Self::Totp | Self::RecoveryCode | Self::WebAuthn => true,
@@ -100,11 +104,12 @@ impl FromStr for AuthMethod {
             "microsoft" => Ok(Self::Microsoft),
             "oidc" => Ok(Self::Oidc),
             "google" => Ok(Self::Google),
+            "apple" => Ok(Self::Apple),
             "email" => Ok(Self::Email),
             "passkey" => Ok(Self::Passkey),
             _ => Err(AuthError::validation(
                 "method",
-                "Sign-in method must be password, microsoft, oidc, google, email, or passkey.",
+                "Sign-in method must be password, microsoft, oidc, google, apple, email, or passkey.",
             )),
         }
     }
@@ -182,6 +187,11 @@ mod tests {
             AuthMethod::Google
         );
         assert_eq!(AuthMethod::Google.to_string(), "google");
+        assert_eq!(
+            "apple".parse::<AuthMethod>().expect("known"),
+            AuthMethod::Apple
+        );
+        assert_eq!(AuthMethod::Apple.to_string(), "apple");
         assert_eq!(
             "email".parse::<AuthMethod>().expect("known"),
             AuthMethod::Email
