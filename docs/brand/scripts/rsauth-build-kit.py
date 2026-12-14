@@ -189,7 +189,7 @@ brand = [("Ember #E07A5F on Paper", cr(EMBER, PAPER)), ("Org Ember Text #B4573A 
          ("Ember #E07A5F on Ink", cr(EMBER, INK)), ("Paper on Ink", cr(PAPER, INK)),
          ("Ember Deep #A94F33 on Paper", cr(EMBER_DEEP, PAPER))]
 
-css = ["/* RSAuth brand kit v1 (December 2026). Builds on the Host39 palette (host39/.github brandkit/colors).",
+css = ["/* RSAuth brand kit v1 (December 2026). Builds on the Host39 palette (host39/.github docs/brand/colors).",
        "   Every text token is 4.5:1 or more (WCAG AA) on canvas and surface in its theme; see README. */",
        ":root {", "  color-scheme: light dark;"]
 for k, (lt, dk, use) in tokens.items():
