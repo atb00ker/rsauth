@@ -1,6 +1,6 @@
 # RSAuth Brand Kit
 
-The brand for RSAuth (host39/rsauth), the library for sign-in and roles in Rust apps. It builds on the Host39 brand kit in host39/.github `brandkit/`: same tile, palette and fonts, with a keyhole in place of the "39".
+The brand for RSAuth (host39/rsauth), the library for sign-in and roles in Rust apps. It builds on the Host39 brand kit in host39/.github `docs/brand/`: same tile, palette and fonts, with a keyhole in place of the "39".
 
 ## The Mark
 
