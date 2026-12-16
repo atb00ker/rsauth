@@ -25,7 +25,7 @@ One version covers the whole repository. Change all of these together, in one co
 
 Do not change versions inside released changelog entries or migrations.
 
-When the target is `1.0.0`, turn the migration hook back on in the same commit: add the `PreToolUse` entry for `.claude/hooks/deny-migration-edits.py` to `.claude/settings.json` (matcher `Write|Edit|MultiEdit|NotebookEdit|Bash`), and drop the "Before 1.0" section of the `migrations` rule. From then on committed migrations are immutable.
+When the target is `1.0.0`, turn the migration hook back on in the same commit: add the `PreToolUse` entry for `.claude/hooks/deny-migration-edits.py` to `.claude/settings.json` (matcher `Write|Edit|MultiEdit|NotebookEdit|Bash`), drop the "Before 1.0" section of the `migrations` rule, and delete the `no-backward-compat` rule with its row in `CLAUDE.md`. From then on committed migrations are immutable.
 
 ## Steps
 
