@@ -6,7 +6,7 @@
 
 # RSAuth
 
-[![CI](https://github.com/host39/rsauth/actions/workflows/ci.yml/badge.svg)](https://github.com/host39/rsauth/actions/workflows/ci.yml)
+[![CI](https://github.com/atb00ker/rsauth/actions/workflows/ci.yml/badge.svg)](https://github.com/atb00ker/rsauth/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-E07A5F)](./LICENSE)
 ![Rust 1.94 or newer](https://img.shields.io/badge/rust-1.94%2B-E07A5F)
 
@@ -36,7 +36,7 @@ Add the crate, pinned to a commit until the first release tag exists:
 
 ```toml
 [dependencies]
-rsauth = { git = "https://github.com/host39/rsauth", rev = "<commit>" }
+rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "<commit>" }
 ```
 
 Run `rsauth::migrate` before your own migrations, build `RsAuth` from your pool and the `AUTH_*` settings, and call its services from your handlers. The [reference](docs/reference.md) has a complete first integration for any framework and for axum, and the [integration guide](docs/integration.md) walks through every step, from configuration to the web client. To try it, [`examples/server`](examples/server/src/main.rs) is a small axum application built on it.
@@ -55,7 +55,7 @@ Run `rsauth::migrate` before your own migrations, build `RsAuth` from your pool 
   <tr><td>Architecture decisions</td><td><a href="docs/adr/README.md">docs/adr</a></td></tr>
   <tr><td>Changes and upgrade notes</td><td><a href="CHANGELOG.md">CHANGELOG.md</a></td></tr>
   <tr><td>Brand and logo</td><td><a href="docs/brand/README.md">docs/brand/README.md</a></td></tr>
-  <tr><td>Roadmap</td><td><a href="https://github.com/host39/rsauth/issues">GitHub issues</a></td></tr>
+  <tr><td>Roadmap</td><td><a href="https://github.com/atb00ker/rsauth/issues">GitHub issues</a></td></tr>
 </table>
 
 ## License

@@ -30,7 +30,7 @@ The [integration guide](./integration.md) walks through every step: dependency, 
 
 ```toml
 [dependencies]
-rsauth = { git = "https://github.com/host39/rsauth", rev = "<commit>" } # tag once released
+rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "<commit>" } # tag once released
 ```
 
 ### On Any Framework
@@ -169,7 +169,7 @@ For tests without a database, enable the `testing` feature and build on the in-m
 Web apps install `@rsauth/contracts` (generated TypeScript types, Zod schemas, route paths, error codes) from this repository at the same ref, and compile its TypeScript sources with their bundler:
 
 ```sh
-pnpm add "@rsauth/contracts@github:host39/rsauth#<commit-or-tag>&path:packages/contracts"
+pnpm add "@rsauth/contracts@github:atb00ker/rsauth#<commit-or-tag>&path:packages/contracts"
 ```
 
 ## HTTP API (axum Adapter)

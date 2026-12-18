@@ -145,6 +145,6 @@ Applications should confirm an email address for the account and give recovery c
 
 ## References
 
-- [Issue #11](https://github.com/host39/rsauth/issues/11)
+- [Issue #11](https://github.com/atb00ker/rsauth/issues/11)
 - RFC 6238 (TOTP), RFC 4226 (HOTP), NIST SP 800-63B (authenticator assurance levels)
 - [ADR-002](./002-lockout-and-upgrades.md), [ADR-003](./003-sign-in-methods.md), [ADR-004](./004-functions-first.md), [ADR-006](./006-email-sign-in.md), [ADR-007](./007-e2ee-vault.md)

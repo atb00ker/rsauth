@@ -88,6 +88,6 @@ The schema adds `password` to `auth.vault_slots.kind`, the columns `salt text` a
 
 ## References
 
-- [Issue #12](https://github.com/host39/rsauth/issues/12), issue #13 (cryptography baseline)
+- [Issue #12](https://github.com/atb00ker/rsauth/issues/12), issue #13 (cryptography baseline)
 - [RFC 9807: The OPAQUE Augmented PAKE Protocol](https://www.rfc-editor.org/rfc/rfc9807) (section 6, `export_key`)
 - [ADR-007](./007-e2ee-vault.md), [ADR-011](./011-opaque-password-authentication.md), [ADR-012](./012-vault-security-keys.md), [ADR-013](./013-smtp-mailer.md)

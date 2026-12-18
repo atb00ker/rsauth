@@ -127,6 +127,6 @@ Tests run both ceremonies against a fake CTAP2 key (HMAC-SHA256 under a per-cred
 
 ## References
 
-- [Issue #10](https://github.com/host39/rsauth/issues/10)
+- [Issue #10](https://github.com/atb00ker/rsauth/issues/10)
 - W3C Web Authentication Level 3 (the `prf` extension), CTAP 2.1 (`hmac-secret`)
 - [ADR-007](./007-e2ee-vault.md), [ADR-009](./009-security-keys.md)

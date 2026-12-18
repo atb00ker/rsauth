@@ -120,6 +120,6 @@ The vault's `security_key` slots ([ADR-007](./007-e2ee-vault.md)) wrap the data 
 
 ## References
 
-- [Issue #11](https://github.com/host39/rsauth/issues/11)
+- [Issue #11](https://github.com/atb00ker/rsauth/issues/11)
 - W3C Web Authentication Level 3, RFC 8152 / RFC 9053 (COSE), RFC 8949 (CBOR)
 - [ADR-007](./007-e2ee-vault.md), [ADR-008](./008-two-factor-authentication.md)

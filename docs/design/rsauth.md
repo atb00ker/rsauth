@@ -12,7 +12,7 @@ The library is functions first ([ADR-004](../adr/004-functions-first.md)): the s
 
 RSAuth knows nothing about the applications that use it. Code, docs, examples, tests, table and column names, error codes, and configuration must not mention any particular application or its features. Anything application-specific (profile fields, settings, per-app permissions, product names) stays in the application, which keeps its own tables that reference `auth.users (id)`. When an application needs something new from the library, it is added here only as a general capability that any application could use. Examples use neutral names (`example`, `my-app`, `widgets`).
 
-The design follows the same clean/DDD layering as the RustInit template (`host39/template-rust-init`): domain logic in a pure core crate, adapters in their own crates, and dependency rules checked by a script.
+The design follows the same clean/DDD layering as the RustInit template (`atb00ker/template-rust-init`): domain logic in a pure core crate, adapters in their own crates, and dependency rules checked by a script.
 
 ### Scope
 
@@ -989,7 +989,7 @@ Optional second factor for password and email sign-in ([ADR-008](../adr/008-two-
 
 ## Contracts
 
-`rsauth-contracts` holds the request and response DTOs (camelCase JSON, RFC 3339 timestamps, UUID ids) with `utoipa::ToSchema`, the template's `DetailsResponse<T>` and `ListResponse<T>` envelopes, and `ErrorResponse`. OpenAPI schema names carry a `rsauth.` prefix. Types that hold a password or token print `***` in `Debug`. Under the `ts` feature they derive `ts_rs::TS` so applications can export them into their own generated TypeScript; the facade re-exports them as `rsauth::contracts::*`. It depends on `rsauth-core` for one purpose: the conversions between the core's WebAuthn types and their JSON (`WebAuthnCreationOptions::from(&options)`, `Attestation::try_from(&credential)`, ...), so the axum routes and applications on other frameworks send the same options and run the same shape checks. The repository also ships `packages/contracts` (`@rsauth/contracts`): the generated types plus Zod schemas that `satisfies` them, the envelope helpers, route paths, error codes, and small helpers (`hasRole`, `retryAfterSecs`, `isMfaChallenge`), for web apps that install it from git (`github:host39/rsauth#<ref>&path:packages/contracts`). It ships TypeScript sources that the application's bundler compiles, with `zod` 4 as a peer dependency. Request schemas repeat the server's input rules and messages; response schemas accept a newer server within the same major version (unknown fields are dropped, an unknown role reads as `user`). [The integration guide](../integration.md) covers both the Rust and the web side.
+`rsauth-contracts` holds the request and response DTOs (camelCase JSON, RFC 3339 timestamps, UUID ids) with `utoipa::ToSchema`, the template's `DetailsResponse<T>` and `ListResponse<T>` envelopes, and `ErrorResponse`. OpenAPI schema names carry a `rsauth.` prefix. Types that hold a password or token print `***` in `Debug`. Under the `ts` feature they derive `ts_rs::TS` so applications can export them into their own generated TypeScript; the facade re-exports them as `rsauth::contracts::*`. It depends on `rsauth-core` for one purpose: the conversions between the core's WebAuthn types and their JSON (`WebAuthnCreationOptions::from(&options)`, `Attestation::try_from(&credential)`, ...), so the axum routes and applications on other frameworks send the same options and run the same shape checks. The repository also ships `packages/contracts` (`@rsauth/contracts`): the generated types plus Zod schemas that `satisfies` them, the envelope helpers, route paths, error codes, and small helpers (`hasRole`, `retryAfterSecs`, `isMfaChallenge`), for web apps that install it from git (`github:atb00ker/rsauth#<ref>&path:packages/contracts`). It ships TypeScript sources that the application's bundler compiles, with `zod` 4 as a peer dependency. Request schemas repeat the server's input rules and messages; response schemas accept a newer server within the same major version (unknown fields are dropped, an unknown role reads as `user`). [The integration guide](../integration.md) covers both the Rust and the web side.
 
 ## Security Notes
 
@@ -1029,7 +1029,7 @@ Until the first release after `1.0.0`, RSAuth keeps **no backward compatibility*
 ### Versions and Releases
 
 - Semantic version tags `vMAJOR.MINOR.PATCH`. Before 1.0, any release may break; every break is listed in [`CHANGELOG.md`](../../CHANGELOG.md) under "Upgrade Notes" with the exact steps.
-- Applications pin a tag: `rsauth = { git = "https://github.com/host39/rsauth", tag = "<release>" }` (a `rev` until a release tag is on GitHub; versions stay `0.1.0` until the owner names the next one). The npm package `@rsauth/contracts` carries the same version.
+- Applications pin a tag: `rsauth = { git = "https://github.com/atb00ker/rsauth", tag = "<release>" }` (a `rev` until a release tag is on GitHub; versions stay `0.1.0` until the owner names the next one). The npm package `@rsauth/contracts` carries the same version.
 - The facade crate `rsauth` is the only supported Rust surface. The inner crates may change in any release.
 
 ### Schema Ownership
