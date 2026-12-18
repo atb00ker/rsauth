@@ -12,8 +12,7 @@ export type MfaChallengeResponse = { status: MfaStatus,
  */
 challenge: string, 
 /**
- * The kinds the account can verify with (empty for enrollment). A kind this release does
- * not know is skipped when reading.
+ * The kinds the account can verify with (empty for enrollment).
  */
 factors: Array<MfaFactor>, expiresAt: string, 
 /**
