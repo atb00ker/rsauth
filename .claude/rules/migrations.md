@@ -10,9 +10,9 @@ Migrations in `crates/rsauth-postgres/migrations/` are plain SQL that sqlx embed
 
 ## Before 1.0
 
-No database exists that must be upgraded, so there is one baseline migration and no migration history.
+Use [DotMCP compatibility](https://github.com/atb00ker/dotmcp/blob/main/development/rules/COMPATIBILITY.md) to check whether the target schema can be recreated. Keep applied migrations intact for persistent installations.
 
-1. Migrations may be edited or reset until the 1.0.0 release. Change the schema by editing `20261126170000_baseline.up.sql` (and its `.down.sql`) directly. Do not add a new migration file, and never write data migrations, upgrade paths, or plain-text leftovers for old rows.
+1. For disposable schemas, edit `20261126170000_baseline.up.sql` and its `.down.sql` together. For persistent installations, preserve the applied baseline and append a migration.
 2. Follow the `postgres-column-alignment` rule.
 3. Change the repositories in `crates/rsauth-postgres/src/` and the startup schema check if the change needs it.
 4. Run `make test-db` when Postgres is up.

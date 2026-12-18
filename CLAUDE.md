@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Start with the [DotMCP development working agreement](https://github.com/atb00ker/dotmcp/blob/main/development/CLAUDE.md) and follow the linked guidance for the current task. If access is unavailable, use the owner's reviewed brief and the local instructions below. For project-specific security checks, use the [RSAuth security review](.claude/skills/rsauth-security-review/SKILL.md).
+
 RSAuth: a reusable authentication and authorization library for Rust applications on sqlx and Postgres. It is functions first: applications add the `rsauth` crate, run its migrations, and call its services and request helpers from any HTTP framework (or none); axum applications can turn on the opt-in `axum` feature to mount its router and guard. Sign-in methods (`password`, `microsoft`, `oidc`, `google`, `apple`, `email`, `passkey`) are chosen at build time (one Cargo feature each; provider methods off by default) and at startup with `AUTH_METHODS`; each has its own service, built only while enabled. The design is [docs/design/rsauth.md](./docs/design/rsauth.md); read it before changing behavior, and [ADR-004](./docs/adr/004-functions-first.md) for why axum is opt-in.
 
 ## Commands
@@ -62,8 +64,8 @@ Run `make check` before considering work done. If a check needs infrastructure t
 - The `rsauth` facade is the only supported Rust surface and the composition root: it wires the adapters into the core services. Applications and `examples/server` use the facade, never the inner crates.
 - Services fail with `AuthError` variants that carry human-readable messages and stable codes. Only `Internal` uses a dotted key (`AuthError::internal("rsauth.users.insert.failed", error)`). Each variant's HTTP status (a plain number, `AuthError::status`) and client-safe message (`public_message`) live in the core so every framework answers alike; axum responses (`HttpError`, headers, body) live in `rsauth-axum`.
 - Functions first: every operation is reachable through the services and the core's request helpers without axum. Anything security-relevant that an HTTP adapter needs (token parsing, proxy handling, status codes) goes into the core on plain types, never only into `rsauth-axum`. The facade's default features stay free of HTTP crates.
-- Compatibility: none before `1.0.0` (the always-on `no-backward-compat` rule). Public enums that may grow are `#[non_exhaustive]`; configuration and inputs use builders or constructors. See "Upgrades and Compatibility" in the design.
-- Migrations: every table lives in the `auth` schema; use `text` plus `CHECK` instead of enum types; before 1.0 there is one baseline migration, edited in place (no new migration files, no upgrade paths); after 1.0 a migration is append-only once a release tag includes it and breaking schema changes ship as expand, then contract.
+- Follow [DotMCP compatibility](https://github.com/atb00ker/dotmcp/blob/main/development/rules/COMPATIBILITY.md). Public enums that may grow are `#[non_exhaustive]`; configuration and inputs use builders or constructors. See "Upgrades and Compatibility" in the design.
+- Migrations: every table lives in the `auth` schema; use `text` plus `CHECK` instead of enum types; see the [local migration rule](.claude/rules/migrations.md) for baseline changes and immutable history.
 - Versions: everything stays at its current version (`0.1.0`) until the owner asks for a new one; then follow the `version-bump` skill. Until `1.0.0` a breaking change does not bump the version by itself; from `1.0.0` on, versions follow semver.
 - Releases: record every change under "Unreleased" in `CHANGELOG.md`, with upgrade notes for anything an application must do.
 - Never log passwords, tokens, or hashes. Log with `tracing` macros and `rsauth.*` dotted keys; no `println!` / `eprintln!` / `dbg!` (Clippy denies them). Library crates never install a subscriber.
@@ -106,15 +108,13 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | Rules | `.claude/rules/*.md`, loaded by path |
 | Settings | `.claude/settings.json`: allowed check commands, prompts for commands that install, start Docker, or delete data |
 | Hooks | `.claude/hooks/deny-migration-edits.py`: blocks edits to committed migrations and applying them by hand; paused until the 1.0.0 release (not wired in settings), turned back on by the `version-bump` skill |
-| Skills | `.claude/skills/version-bump`: where the version lives and how to change it, only when the owner asks. `.claude/skills/agent-workflows`: the owner's settings for multi-agent work (2 agents at a time, risk-based reviews, model tiers, smallest CI runners). Use it whenever you plan or run agents, reviews, or CI jobs. `.claude/skills/feature-conductor`: plan and build a feature as its conductor, keeping the plan, interfaces, and high-risk code and routing every other task to the cheapest model tier that holds the quality bar (Rust compile and lint fix loops go to Haiku). Use it whenever you plan or build a feature that spans several files or steps. `.claude/skills/code-quality`: the full quality pass (tools, names, idioms, cleanup, performance) with `naming.md`, `cleanup.md`, and `examples/`. `.claude/skills/security-check`: an on-demand security check of the library, crate by crate |
+| Skills | [Local skills](.claude/skills/) for implementation, verification and versioning |
 
 ## Project Rules
 
 | Rule | Topic |
 | --- | --- |
 | `rust-imports` | `crate::` paths; no `super::` outside test modules; facade re-exports by name |
-| `no-backward-compat` | Always loaded: no backward compatibility, shims, or fallbacks before `1.0.0` |
-| `code-quality` | Always loaded: the quality bar, core naming, generic names; detail in `.claude/skills/code-quality/` |
 | `structured-logging` | `rsauth.*` dotted keys for tracing logs and infrastructure errors; never log secrets |
 | `markdown-title-case` | Title case for Markdown headings; no em-dashes |
 | `markdown-tables` | Compact Markdown tables (`MD060` compact) |
@@ -122,4 +122,3 @@ Run `make check` before considering work done. If a check needs infrastructure t
 | `migrations` | Before 1.0, edit the one baseline migration in place; developer applies migrations |
 | `postgres-column-alignment` | Column order in `CREATE TABLE`; `auth` schema conventions |
 | `parallel-db-reads` | Parallel SELECTs outside transactions, bounded by a shared pool |
-| `model-routing` | Free fixes first, the Rust compile and lint loop on a small model, Cargo habits that avoid rebuilds |
