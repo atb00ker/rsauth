@@ -25,13 +25,13 @@ One version covers the whole repository. Change all of these together, in one co
 
 Do not change versions inside released changelog entries or migrations.
 
-When the target is `1.0.0`, turn the migration hook back on in the same commit: add the `PreToolUse` entry for `.claude/hooks/deny-migration-edits.py` to `.claude/settings.json` (matcher `Write|Edit|MultiEdit|NotebookEdit|Bash`), drop the "Before 1.0" section of the `migrations` rule, and delete the `no-backward-compat` rule with its row in `CLAUDE.md`. From then on committed migrations are immutable.
+When the target is `1.0.0`, turn the migration hook back on in the same commit: add the `PreToolUse` entry for `.claude/hooks/deny-migration-edits.py` to `.claude/settings.json` (matcher `Write|Edit|MultiEdit|NotebookEdit|Bash`), drop the "Before 1.0" section of the `migrations` rule.
 
 ## Steps
 
 1. Confirm the target version is the one the owner named, and that the repository is on the branch the owner wants released.
 2. Edit the files in the table. Write the release's upgrade notes under its new heading if the Unreleased section lacks them (schema changes, breaking changes, whether it may be skipped).
 3. Run `cargo check --workspace` (refreshes `Cargo.lock`), then `make check`. `rsauth::VERSION` comes from `Cargo.toml`, so nothing else needs editing.
-4. Commit as `chore(release): vX.Y.Z` and push.
-5. Tag `vX.Y.Z` on that commit locally (`git tag vX.Y.Z`). Cloud sessions usually cannot push tags: try `git push origin vX.Y.Z`, and if it is refused, ask the owner to push the tag.
+4. Commit as `chore(release): vX.Y.Z` and follow [DotMCP shipping](https://github.com/atb00ker/dotmcp/blob/main/development/skills/ship-change/SKILL.md).
+5. When the owner explicitly authorizes a tag, tag the verified merged commit `vX.Y.Z`.
 6. Tell the owner which applications pin rsauth (Copilot pins it in its root `Cargo.toml` and `packages/contracts/package.json`); moving their pins is a separate step the owner asks for.

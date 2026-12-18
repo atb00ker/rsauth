@@ -8,6 +8,10 @@ The owner decides every version: before `1.0.0` it changes only when the owner a
 
 The first release of RSAuth: reusable authentication and authorization for Rust applications on sqlx and Postgres, functions first with an opt-in axum adapter. Licensed under MIT. The [design](./docs/design/rsauth.md) holds the full specification and the [integration guide](./docs/integration.md) the steps for applications.
 
+### Changed
+
+- Consolidate shared development guidance in DotMCP and retain the RSAuth-specific security review.
+
 ### Added
 
 #### Library
