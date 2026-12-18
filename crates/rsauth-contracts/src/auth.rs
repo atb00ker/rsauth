@@ -7,7 +7,7 @@
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -89,9 +89,7 @@ pub struct SetupStatusResponse {
     /// Who may sign up with a password once the first account exists: nobody (`off`), anyone
     /// as an account that waits for an administrator's approval (`pending`), or anyone (`open`).
     pub registration: Signups,
-    /// The sign-in methods this server accepts, so a client offers only those. A method this
-    /// release does not know (from a newer server) is skipped when reading.
-    #[serde(deserialize_with = "known_methods")]
+    /// The sign-in methods this server accepts, so a client offers only those.
     pub methods: Vec<SignInMethod>,
     /// The OpenID Connect provider to sign in with, while `oidc` is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -188,17 +186,6 @@ impl fmt::Debug for OidcSetupRequest {
             .field("setup_token", &REDACTED)
             .finish()
     }
-}
-
-/// The methods of a list whose values this release knows; the others are skipped.
-fn known_methods<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<SignInMethod>, D::Error> {
-    let values = Vec::<String>::deserialize(deserializer)?;
-    Ok(values
-        .iter()
-        .filter_map(|value| SignInMethod::parse(value))
-        .collect())
 }
 
 /// `POST /auth/microsoft/setup`: the setup token that makes the caller, signed in with
@@ -355,11 +342,13 @@ mod tests {
             .is_err(),
             "methods are required"
         );
-        let newer: SetupStatusResponse = serde_json::from_str(
-            r#"{"needsSetup":false,"registration":"off","passwordRecovery":false,"methods":["saml","microsoft"]}"#,
-        )
-        .expect("reads");
-        assert_eq!(newer.methods, [SignInMethod::Microsoft]);
+        assert!(
+            serde_json::from_str::<SetupStatusResponse>(
+                r#"{"needsSetup":false,"registration":"off","passwordRecovery":false,"methods":["saml","microsoft"]}"#,
+            )
+            .is_err(),
+            "unknown methods are refused"
+        );
         for method in SignInMethod::ALL {
             assert_eq!(SignInMethod::parse(method.as_str()), Some(method));
         }

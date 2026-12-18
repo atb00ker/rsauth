@@ -87,20 +87,15 @@ function issue(result: { success: boolean; error?: { issues: { message: string }
 
 describe("responses", () => {
   test("setup status lists the known sign-in methods", () => {
-    const body = setupStatusBodySchema.parse({
-      data: {
-        needsSetup: true,
-        registration: "off",
-        methods: ["microsoft", "saml", "password"],
-        passwordRecovery: false,
-      },
-    });
-    assert.deepEqual(body.data, {
+    const data = {
       needsSetup: true,
       registration: "off",
       methods: ["microsoft", "password"],
       passwordRecovery: false,
-    });
+    };
+    assert.deepEqual(setupStatusBodySchema.parse({ data }).data, data);
+    const unknown = { ...data, methods: ["microsoft", "saml"] };
+    assert.equal(setupStatusBodySchema.safeParse({ data: unknown }).success, false);
   });
 
   test("setup status names the OpenID Connect provider", () => {
@@ -213,12 +208,12 @@ describe("responses", () => {
     assert.equal(body.items[0]?.lockedUntil, undefined);
   });
 
-  test("a newer server's additions do not break parsing", () => {
+  test("unknown fields are dropped and unknown roles fail", () => {
     const body = userBodySchema.parse({
-      data: { ...admin, role: "auditor", avatarUrl: "https://example.com/a.png" },
+      data: { ...admin, avatarUrl: "https://example.com/a.png" },
     });
-    assert.equal(body.data.role, "user");
     assert.equal("avatarUrl" in body.data, false);
+    assert.equal(userBodySchema.safeParse({ data: { ...admin, role: "auditor" } }).success, false);
   });
 
   test("a response with a malformed id or timestamp fails", () => {
@@ -328,8 +323,7 @@ test("roles are ordered from administrator down", () => {
 });
 
 test("unknown roles fail closed", () => {
-  // A role from a newer server, or a value that never went through the response schemas,
-  // reads as `user`.
+  // A value that never went through the response schemas reads as `user`.
   const owner = "owner" as UserRole;
   const missing = undefined as unknown as UserRole;
   assert.equal(hasRole(owner, "administrator"), false);
@@ -490,11 +484,13 @@ test("two-factor sign-in answers a challenge and skips unknown factor kinds", ()
     data: {
       status: "mfa_required",
       challenge: "DJfZzvbsFkdvtMYcOqM0Kf7g5wZ_Reu6TLwhsF8RKDY",
-      factors: ["push", "totp", "webauthn", "recovery_code"],
+      factors: ["totp", "webauthn", "recovery_code"],
       expiresAt: "2026-12-06T18:20:34.680729334Z",
     },
   });
   assert.deepEqual(body.data.factors, ["totp", "webauthn", "recovery_code"]);
+  const push = { ...body.data, factors: ["push", "totp"] };
+  assert.equal(mfaChallengeBodySchema.safeParse({ data: push }).success, false);
   const status = { ...body.data, status: "something_new" };
   assert.equal(mfaChallengeBodySchema.safeParse({ data: status }).success, false);
 });
@@ -543,13 +539,9 @@ test("two-factor responses parse", () => {
   assert.equal(setup.data.secret, "JBSWY3DPEHPK3PXP");
   const codes = recoveryCodesBodySchema.parse({ data: { codes: ["ABCDE-FGHJK"] } });
   assert.deepEqual(codes.data.codes, ["ABCDE-FGHJK"]);
-  const summary = { factors: ["totp", "push", "webauthn"], recoveryCodes: 9, required: true };
+  const summary = { factors: ["totp", "webauthn"], recoveryCodes: 9, required: true };
   const user = userBodySchema.parse({ data: { ...admin, mfa: summary } });
-  assert.deepEqual(user.data.mfa, {
-    factors: ["totp", "webauthn"],
-    recoveryCodes: 9,
-    required: true,
-  });
+  assert.deepEqual(user.data.mfa, summary);
   assert.equal(userBodySchema.parse({ data: admin }).data.mfa, undefined);
   assert.equal(
     retryAfterSecs({ error: "Locked.", code: "MFA_LOCKED", details: { retryAfterSecs: 900 } }),

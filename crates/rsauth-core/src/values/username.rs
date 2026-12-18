@@ -36,9 +36,8 @@ impl Username {
         Ok(Self(value.to_owned()))
     }
 
-    /// A username read back from storage, without the input rules: a newer release may have
-    /// relaxed them, and a stored account must keep working on an older one. Inputs go through
-    /// [`Username::new`].
+    /// A username read back from storage, trusted as written: only [`Username::new`] puts one
+    /// there.
     pub fn stored(value: impl Into<String>) -> Self {
         Self(value.into())
     }

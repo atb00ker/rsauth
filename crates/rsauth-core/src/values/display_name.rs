@@ -35,8 +35,8 @@ impl DisplayName {
         Ok(Self(value.to_owned()))
     }
 
-    /// A display name read back from storage, without the input rules (a newer release may have
-    /// changed them). Inputs go through [`DisplayName::new`].
+    /// A display name read back from storage or derived from a valid username, trusted as
+    /// written. Inputs go through [`DisplayName::new`].
     pub fn stored(value: impl Into<String>) -> Self {
         Self(value.into())
     }

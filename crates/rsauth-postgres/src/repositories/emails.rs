@@ -200,7 +200,7 @@ impl EmailRepository for SqlxEmailRepository {
         .fetch_optional(&mut *tx)
         .await
         .map_err(internal(KEY))?;
-        let Some(challenge) = row.map(ChallengeRow::decode).transpose()?.flatten() else {
+        let Some(challenge) = row.map(Challenge::try_from).transpose()? else {
             tx.rollback().await.map_err(internal(KEY))?;
             return Ok(None);
         };
@@ -257,7 +257,7 @@ impl EmailRepository for SqlxEmailRepository {
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.email-challenges.redeem.failed"))?;
-        Ok(row.map(ChallengeRow::decode).transpose()?.flatten())
+        row.map(Challenge::try_from).transpose()
     }
 
     async fn enroll(

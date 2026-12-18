@@ -11,6 +11,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 ### Changed
 
 - Consolidate shared development guidance in DotMCP and retain the RSAuth-specific security review.
+- No compatibility across releases before 1.0 ([#92](https://github.com/atb00ker/rsauth/issues/92)): stored roles, sign-in methods, assurance levels, and email challenge purposes are read strictly (an unknown value fails as a corrupt row instead of reading as `user`, `aal1`, or being skipped), `Role::stored` and `Assurance::stored` are gone, and `rsauth-contracts` and `@rsauth/contracts` refuse a role, factor kind, or sign-in method they do not know. Pin `@rsauth/contracts` to the server's release.
 
 ### Added
 

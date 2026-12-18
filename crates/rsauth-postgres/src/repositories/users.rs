@@ -278,8 +278,6 @@ impl UserRepository for SqlxUserRepository {
         let next = user.patched(patch, at);
         let others = Self::other_admins(&mut tx, id, KEY).await?;
         user.ensure_admin_remains(Some(&next), others)?;
-        // Only what `patch` sets is written: a stored value this release reads leniently (a role
-        // from a newer release reads as `user`) stays as stored unless the patch replaces it.
         let row: UserRow = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET display_name = COALESCE($2, u.display_name), ",
             "role = COALESCE($3, u.role), disabled_at = $4, updated_at = $5, ",
