@@ -14,7 +14,7 @@ use crate::migrate::{MIGRATIONS_TABLE, MIGRATOR};
 pub struct SchemaStatus {
     /// Embedded migrations not applied yet, or whose last run failed.
     pub pending: Vec<i64>,
-    /// Applied migrations this version does not embed: the database was migrated by a newer
+    /// Applied migrations this version does not embed: the database was migrated by another
     /// version of the library.
     pub unknown: Vec<i64>,
     /// Applied migrations whose file has changed since (a different checksum).

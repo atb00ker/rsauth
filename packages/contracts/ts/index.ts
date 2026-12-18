@@ -9,9 +9,9 @@
 //
 // Request schemas repeat the server's input rules and messages for form validation; the server
 // stays the authority and answers `400 VALIDATION_ERROR` with the failing `field`. Response
-// schemas accept what a newer server may add within the same major version: unknown fields are
-// dropped, an unknown role reads as `user`, and an unknown sign-in method is skipped. A field the
-// server must send is required: there is no backward compatibility before 1.0.
+// schemas match the server of the same release: there is no compatibility across releases before
+// 1.0, so an unknown role, factor kind, or sign-in method fails parsing, and so does a missing
+// required field. Unknown fields are dropped.
 
 import { z } from "zod";
 import type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
@@ -338,8 +338,8 @@ function rank(role: unknown): number {
  * Whether `role` is `minimum` or higher (`administrator > manager > user`), like the server's
  * `Principal::has_role`. For showing or hiding UI only: the server checks every request.
  *
- * Fails closed: a role it does not know (from a newer server, or a value that skipped the
- * response schemas) reads as `user`, the lowest, and a `minimum` it does not know is never met.
+ * Fails closed: a role it does not know (a value that skipped the response schemas) reads as
+ * `user`, the lowest, and a `minimum` it does not know is never met.
  */
 export function hasRole(role: UserRole, minimum: UserRole): boolean {
   const needed = rank(minimum);
@@ -424,23 +424,11 @@ export function detailsResponseSchema<T extends z.ZodType>(data: T) {
 /** A known role, for requests and forms. */
 export const userRoleSchema = z.enum(USER_ROLES) satisfies z.ZodType<UserRole>;
 
-/** A role in a response: a role added by a newer server reads as the lowest role, `user`. */
-const responseRole = z
-  .string()
-  .transform((value): UserRole => userRoleSchema.safeParse(value).data ?? "user");
-
 /** A known kind of second factor. */
 export const mfaFactorSchema = z.enum(MFA_FACTORS) satisfies z.ZodType<MfaFactor>;
 
-/** Factor kinds in a response: a kind added by a newer server is skipped. */
-const responseFactors = z
-  .array(z.string())
-  .transform((values): MfaFactor[] =>
-    values.flatMap((value) => mfaFactorSchema.safeParse(value).data ?? [])
-  );
-
 export const mfaSummaryResponseSchema = z.object({
-  factors: responseFactors,
+  factors: z.array(mfaFactorSchema),
   recoveryCodes: z.number().int().nonnegative(),
   required: z.boolean(),
 }) satisfies z.ZodType<MfaSummaryResponse>;
@@ -449,7 +437,7 @@ export const userResponseSchema = z.object({
   id: z.uuid(),
   username: z.string(),
   displayName: z.string(),
-  role: responseRole,
+  role: userRoleSchema,
   disabled: z.boolean(),
   /** Waits for approval. */
   pending: z.boolean(),
@@ -478,12 +466,7 @@ export const setupStatusResponseSchema = z.object({
   needsSetup: z.boolean(),
   /** Who may sign up with a password: nobody, anyone pending approval, or anyone. */
   registration: signupsSchema,
-  /** Unknown methods (from a newer server) are skipped. */
-  methods: z
-    .array(z.string())
-    .transform((values): SignInMethod[] =>
-      values.flatMap((value) => signInMethodSchema.safeParse(value).data ?? [])
-    ),
+  methods: z.array(signInMethodSchema),
   /** The OpenID Connect provider, while the server enables `oidc`. */
   oidc: oidcProviderResponseSchema.optional(),
   /** The Google client, while the server enables `google`. */
@@ -613,7 +596,7 @@ export const mfaStatusSchema = z.enum([
 export const mfaChallengeResponseSchema = z.object({
   status: mfaStatusSchema,
   challenge: z.string(),
-  factors: responseFactors,
+  factors: z.array(mfaFactorSchema),
   expiresAt: timestamp,
   rekey: z.string().optional(),
 }) satisfies z.ZodType<MfaChallengeResponse>;

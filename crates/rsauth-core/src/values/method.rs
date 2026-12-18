@@ -41,9 +41,8 @@ pub enum AuthMethod {
 }
 
 impl AuthMethod {
-    /// A method read back from storage, second factors included; `None` for one this release
-    /// does not know (added by a newer one), which readers skip instead of failing the whole
-    /// session.
+    /// A method read back from storage, second factors included; `None` for a value that is no
+    /// method, which readers treat as a corrupt row.
     pub fn stored(value: &str) -> Option<Self> {
         match value {
             "totp" => Some(Self::Totp),
@@ -126,12 +125,6 @@ pub enum Assurance {
 }
 
 impl Assurance {
-    /// A level read back from storage. A level this release does not know (written by a newer
-    /// one) reads as [`Assurance::Aal1`], the lowest, instead of failing the whole session.
-    pub fn stored(value: &str) -> Self {
-        value.parse().unwrap_or(Self::Aal1)
-    }
-
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Aal1 => "aal1",
@@ -225,13 +218,10 @@ mod tests {
     }
 
     #[test]
-    fn stored_unknown_values_read_as_the_lowest() {
+    fn stored_reads_methods_and_factors_only() {
         assert_eq!(AuthMethod::stored("password"), Some(AuthMethod::Password));
         assert_eq!(AuthMethod::stored("passkey"), Some(AuthMethod::Passkey));
         assert_eq!(AuthMethod::stored("saml"), None);
-        assert_eq!(Assurance::stored("aal1"), Assurance::Aal1);
-        assert_eq!(Assurance::stored("aal2"), Assurance::Aal2);
-        assert_eq!(Assurance::stored("aal3"), Assurance::Aal1);
     }
 
     #[test]

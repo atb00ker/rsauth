@@ -1,12 +1,10 @@
 //! Row types and their conversion into core entities.
 //!
-//! Stored values are read leniently, with the `stored` constructors of core: a newer release on
-//! the same schema may write values this one does not know (a new sign-in method or assurance
-//! level, a new role, relaxed username rules), and a rolling deploy or a rollback must keep
-//! working on them. Unknown methods are skipped, an unknown assurance level reads as the lowest,
-//! and an unknown role as `user` (the least privilege). Only values no release writes, such as a
-//! malformed token hash or address, fail with `rsauth.users.decode.failed` or
-//! `rsauth.sessions.decode.failed`.
+//! Stored values are read strictly: the schema's `CHECK` constraints admit only the roles,
+//! methods, assurance levels, and purposes this release knows, so any other value is a corrupt row
+//! and fails with `rsauth.users.decode.failed`, `rsauth.sessions.decode.failed`, or
+//! `rsauth.email-challenges.decode.failed`. Usernames, display names, and addresses are trusted as
+//! written, since only the input rules of core put them there.
 
 use std::net::IpAddr;
 
@@ -101,7 +99,7 @@ impl UserRow {
             id,
             username: Username::stored(self.username),
             display_name: names.open(id, &self.display_name)?,
-            role: Role::stored(&self.role),
+            role: self.role.parse::<Role>().map_err(user_error)?,
             disabled_at: self.disabled_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
@@ -140,8 +138,11 @@ impl TryFrom<SessionRow> for Session {
         let methods = row
             .methods
             .iter()
-            .filter_map(|method| AuthMethod::stored(method))
-            .collect();
+            .map(|method| {
+                AuthMethod::stored(method)
+                    .ok_or_else(|| session_error(format!("unknown method {method}")))
+            })
+            .collect::<AuthResult<_>>()?;
         let ip = row
             .ip
             .as_deref()
@@ -153,7 +154,7 @@ impl TryFrom<SessionRow> for Session {
             user_id: row.user_id.into(),
             token_hash: TokenHash::try_from(row.token_hash.as_slice()).map_err(session_error)?,
             methods,
-            assurance: Assurance::stored(&row.assurance),
+            assurance: row.assurance.parse::<Assurance>().map_err(session_error)?,
             created_at: row.created_at,
             last_used_at: row.last_used_at,
             expires_at: row.expires_at,
@@ -207,24 +208,21 @@ pub(crate) struct ChallengeRow {
     consumed_at: Option<DateTime<Utc>>,
 }
 
-impl ChallengeRow {
-    /// The challenge, or `None` for a purpose this release does not know (written by a newer
-    /// one), which readers treat as no challenge.
-    pub(crate) fn decode(self) -> AuthResult<Option<Challenge>> {
-        let Ok(purpose) = self.purpose.parse::<Purpose>() else {
-            return Ok(None);
-        };
-        Ok(Some(Challenge {
-            id: self.id.into(),
-            email: Email::stored(self.email),
-            purpose,
-            user_id: self.user_id.map(UserId::from),
-            code_hash: TokenHash::try_from(self.code_hash.as_slice()).map_err(challenge_error)?,
-            token_hash: TokenHash::try_from(self.token_hash.as_slice()).map_err(challenge_error)?,
-            attempts: u32::try_from(self.attempts).map_err(challenge_error)?,
-            created_at: self.created_at,
-            expires_at: self.expires_at,
-            consumed_at: self.consumed_at,
-        }))
+impl TryFrom<ChallengeRow> for Challenge {
+    type Error = AuthError;
+
+    fn try_from(row: ChallengeRow) -> AuthResult<Self> {
+        Ok(Self {
+            id: row.id.into(),
+            email: Email::stored(row.email),
+            purpose: row.purpose.parse::<Purpose>().map_err(challenge_error)?,
+            user_id: row.user_id.map(UserId::from),
+            code_hash: TokenHash::try_from(row.code_hash.as_slice()).map_err(challenge_error)?,
+            token_hash: TokenHash::try_from(row.token_hash.as_slice()).map_err(challenge_error)?,
+            attempts: u32::try_from(row.attempts).map_err(challenge_error)?,
+            created_at: row.created_at,
+            expires_at: row.expires_at,
+            consumed_at: row.consumed_at,
+        })
     }
 }

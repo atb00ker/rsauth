@@ -89,7 +89,7 @@ async fn migrate(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- `rsauth::migrate` is safe on every start and from several processes at once: applied migrations are skipped, and a Postgres advisory lock serializes the runs. Auth migrations from a newer release (after a rollback, or while an older instance restarts during a rolling deploy) are left alone; `build()` decides whether to start against them (below).
+- `rsauth::migrate` is safe on every start and from several processes at once: applied migrations are skipped, and a Postgres advisory lock serializes the runs. It fails on auth migrations it does not know (below).
 - `sqlx migrate run` (sqlx-cli) only knows the application's migrations. Use a migrate binary or startup code like the function above, also in deploy scripts and containers.
 - Database tests use the same order. With `#[sqlx::test]`, turn off the automatic migrations and call the function:
 
@@ -102,7 +102,7 @@ async fn widgets_follow_their_owner(pool: PgPool) {
 }
 ```
 
-- `RsAuth::build()` checks the schema at startup. Pending auth migrations fail it with "Auth schema is out of date: run migrations". Auth migrations the library does not know (the database is newer, for example after rolling the application back) fail it with "Auth schema is newer than this version of rsauth", and so does `rsauth::migrate`.
+- `RsAuth::build()` checks the schema at startup. Pending auth migrations fail it with "Auth schema is out of date: run migrations". Auth migrations the library does not know (another version migrated the database) fail it with "Auth schema is newer than this version of rsauth", and so does `rsauth::migrate`.
 - The pool can be the application's own (same database, separate schema, foreign keys possible) or a pool to another database (no foreign keys across databases).
 
 ## 3. Reference `auth.users` From Your Tables
@@ -610,7 +610,7 @@ export function describe(error: unknown): { message: string; field?: string; wai
 - **Waiting.** On `429` (`RATE_LIMITED` or `ACCOUNT_LOCKED`), `retryAfterSecs(body)` says how long to keep the submit button disabled.
 - **Signed out.** A `401` with `UNAUTHORIZED` on any route means the session expired or was revoked: clear the token and show the sign-in screen. A wrong password answers `INVALID_CREDENTIALS` instead.
 - **Devices.** `GET /auth/sessions` lists the caller's sessions with the current one flagged; `DELETE /auth/sessions/{id}` and `POST /auth/sessions/revoke-others` revoke them.
-- **Roles.** Responses parse an unknown role from a newer server as `user`, and drop unknown fields, so an older web build keeps working after a server upgrade within the same major version.
+- **Versions.** Pin `@rsauth/contracts` to the same release as the server. Before 1.0 there is no compatibility across releases: a response with a role, factor kind, or sign-in method the package does not know fails parsing. Unknown fields are dropped.
 - **Request ids.** Sending `X-Request-Id` (`REQUEST_ID_HEADER`) makes error bodies echo it as `requestId`, for support and log correlation.
 
 ### Storing the Token

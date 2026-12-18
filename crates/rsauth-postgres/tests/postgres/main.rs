@@ -8,7 +8,6 @@ mod emails;
 mod identities;
 mod mfa;
 mod migrate;
-mod newer;
 mod opaque;
 mod passkeys;
 mod replays;

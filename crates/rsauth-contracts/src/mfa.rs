@@ -6,7 +6,7 @@
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::webauthn::WebAuthnAuthentication;
@@ -53,15 +53,6 @@ impl MfaFactor {
     }
 }
 
-/// Reads factor kinds, skipping values a newer server may send.
-fn known_factors<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<MfaFactor>, D::Error> {
-    let values = Vec::<String>::deserialize(deserializer)?;
-    Ok(values
-        .iter()
-        .filter_map(|value| MfaFactor::parse(value))
-        .collect())
-}
-
 /// Which second step a sign-in needs.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -86,9 +77,8 @@ pub struct MfaChallengeResponse {
     pub status: MfaStatus,
     /// The challenge token for the second step; single use, returned only here.
     pub challenge: String,
-    /// The kinds the account can verify with (empty for enrollment). A kind this release does
-    /// not know is skipped when reading.
-    #[serde(default, deserialize_with = "known_factors")]
+    /// The kinds the account can verify with (empty for enrollment).
+    #[serde(default)]
     pub factors: Vec<MfaFactor>,
     pub expires_at: DateTime<Utc>,
     /// Only from `POST /auth/opaque/login/finish`, while the account's password record was made
@@ -249,7 +239,7 @@ impl fmt::Debug for RecoveryCodesResponse {
 #[schema(as = rsauth::MfaSummaryResponse)]
 pub struct MfaSummaryResponse {
     /// The kinds the account can verify with, primary ones first.
-    #[serde(default, deserialize_with = "known_factors")]
+    #[serde(default)]
     pub factors: Vec<MfaFactor>,
     /// Unused recovery codes.
     pub recovery_codes: u32,
@@ -295,14 +285,13 @@ mod tests {
     }
 
     #[test]
-    fn unknown_factor_kinds_are_skipped() {
-        let summary: MfaSummaryResponse = serde_json::from_value(serde_json::json!({
+    fn unknown_factor_kinds_are_refused() {
+        let summary = serde_json::from_value::<MfaSummaryResponse>(serde_json::json!({
             "factors": ["push", "webauthn", "totp"],
             "recoveryCodes": 3,
             "required": false,
-        }))
-        .expect("valid body");
-        assert_eq!(summary.factors, [MfaFactor::WebAuthn, MfaFactor::Totp]);
+        }));
+        assert!(summary.is_err());
     }
 
     #[test]

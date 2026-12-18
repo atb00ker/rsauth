@@ -1,9 +1,9 @@
 //! `SqlxVaultRepository`: end-to-end encryption vaults in `auth.vaults` and their slots in
 //! `auth.vault_slots`.
 //!
-//! Stored values are read strictly: a slot of a kind this release does not know (written by a
-//! newer release) fails with `rsauth.vaults.decode.failed` instead of being skipped, since a
-//! later save replaces the whole slot set and would delete it.
+//! Stored values are read strictly: a slot of a kind this release does not know fails with
+//! `rsauth.vaults.decode.failed` instead of being skipped, since a later save replaces the whole
+//! slot set and would delete it.
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};

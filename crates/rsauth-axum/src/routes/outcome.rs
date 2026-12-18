@@ -69,7 +69,7 @@ fn respond(outcome: SignIn, rekey: Option<&SessionToken>) -> AuthResult<Response
         }
         SignIn::MfaRequired(step) => Ok(challenge(MfaStatus::MfaRequired, &step)),
         SignIn::EnrollmentRequired(step) => Ok(challenge(MfaStatus::MfaEnrollmentRequired, &step)),
-        // An outcome a newer core adds before this adapter knows it.
+        // `SignIn` is `#[non_exhaustive]`: an outcome this adapter does not map yet.
         _ => Err(AuthError::internal(
             "rsauth.http.sign-in-outcome-unknown",
             "the sign-in answered an outcome this adapter does not know",

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for brute-force protection. The upgrade policy is **deferred until after the first release past 1.0.0**: until then RSAuth keeps no backward compatibility (no expand then contract, deprecation periods, rollbacks across releases, or upgrade testing), the migrations were squashed into one baseline, and the upgrade harness, its CI job, and `allow_newer_schema` were removed ([#31](https://github.com/atb00ker/rsauth/issues/31)). The reasoning below stays as the plan for after 1.0.
+Accepted for brute-force protection. The upgrade policy is **deferred until after the first release past 1.0.0**: until then RSAuth keeps no backward compatibility (no expand then contract, deprecation periods, rollbacks across releases, or upgrade testing), the migrations were squashed into one baseline, and the upgrade harness, its CI job, and `allow_newer_schema` were removed ([#31](https://github.com/atb00ker/rsauth/issues/31)). The lenient readers of point 5 went too ([#92](https://github.com/atb00ker/rsauth/issues/92)): stored roles, methods, assurance levels, and purposes are read strictly, and contract responses refuse values the release does not know. The reasoning below stays as the plan for after 1.0.
 
 ## Context
 
