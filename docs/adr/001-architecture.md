@@ -92,5 +92,5 @@ Cargo already limits each crate to what its `Cargo.toml` lists; `make boundaries
 ## References
 
 - [RSAuth design spec](../design/rsauth.md)
-- RustInit template ADR-001, Domain-Driven Design and Clean Architecture (`host39/template-rust-init`, `docs/adr/001-domain-driven-design.md`)
+- RustInit template ADR-001, Domain-Driven Design and Clean Architecture (`atb00ker/template-rust-init`, `docs/adr/001-domain-driven-design.md`)
 - [sqlx `Migrator`](https://docs.rs/sqlx/0.9.1/sqlx/migrate/struct.Migrator.html)

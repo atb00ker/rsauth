@@ -7,7 +7,7 @@ TypeScript types and Zod schemas for the RSAuth HTTP API, as the routes of its a
 The package is not published to a registry. Install it from the rsauth repository, pinned to the same tag or commit as the `rsauth` crate:
 
 ```sh
-pnpm add "@rsauth/contracts@github:host39/rsauth#<tag-or-commit>&path:packages/contracts"
+pnpm add "@rsauth/contracts@github:atb00ker/rsauth#<tag-or-commit>&path:packages/contracts"
 ```
 
 `zod` 4 is a peer dependency, so the schemas share the application's copy.

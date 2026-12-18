@@ -16,7 +16,7 @@ Pin a commit with `rev` until the first release tag exists, then a tag. Cargo re
 ```toml
 # Cargo.toml (workspace root)
 [workspace.dependencies]
-rsauth = { git = "https://github.com/host39/rsauth", rev = "<commit>", default-features = false }
+rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "<commit>", default-features = false }
 # Once a release tag is on GitHub: tag = "<release>" instead of rev.
 
 # Same versions as rsauth, so Cargo builds one copy of each.
@@ -457,12 +457,12 @@ opt-level = 3
 `@rsauth/contracts` holds the TypeScript types generated from the Rust DTOs, Zod schemas that `satisfies` them, route paths, error codes, and small helpers. The route paths and bodies are those of the axum adapter (step 6); an application that writes its own endpoints can still use the types and schemas, and the route paths too if it keeps the same paths and bodies (the `contracts` feature gives the Rust DTOs). Install it from the same commit or tag as the Rust crate:
 
 ```sh
-pnpm add "@rsauth/contracts@github:host39/rsauth#<commit-or-tag>&path:packages/contracts"
+pnpm add "@rsauth/contracts@github:atb00ker/rsauth#<commit-or-tag>&path:packages/contracts"
 ```
 
 ```json
 "dependencies": {
-  "@rsauth/contracts": "github:host39/rsauth#<commit-or-tag>&path:packages/contracts",
+  "@rsauth/contracts": "github:atb00ker/rsauth#<commit-or-tag>&path:packages/contracts",
   "zod": "^4.6.7"
 }
 ```

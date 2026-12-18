@@ -85,8 +85,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 #### This Release
 
-- First release; there is no earlier release to upgrade from. Pin `rsauth = { git = "https://github.com/host39/rsauth", rev = "<commit>" }` (a `tag` once one is on GitHub) and `@rsauth/contracts` at the same ref, and follow the [integration guide](./docs/integration.md).
+- First release; there is no earlier release to upgrade from. Pin `rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "<commit>" }` (a `tag` once one is on GitHub) and `@rsauth/contracts` at the same ref, and follow the [integration guide](./docs/integration.md).
 - Schema: creates the `auth` schema with the embedded migrations.
 - Schema: one baseline migration; earlier commits of `main` had more. A database made by an earlier commit is not upgraded: drop the `auth` schema and run the migrate step again.
 
-[Unreleased]: https://github.com/host39/rsauth/commits/main
+[Unreleased]: https://github.com/atb00ker/rsauth/commits/main

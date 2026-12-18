@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/host39/rsauth.git",
+    "url": "git+https://github.com/atb00ker/rsauth.git",
     "directory": "packages/contracts"
   },
   "type": "module",

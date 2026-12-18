@@ -5,7 +5,7 @@
 # sources wrongly (`files`, `exports`, the `#generated/*` imports, the zod peer).
 #
 # It installs the committed HEAD of this repository through `git+file://`, which uses the same
-# git fetcher as `github:host39/rsauth#<ref>&path:packages/contracts`. Commit first.
+# git fetcher as `github:atb00ker/rsauth#<ref>&path:packages/contracts`. Commit first.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

@@ -93,4 +93,4 @@ The schema adds `rekey-grant` and `rekey` to the purposes of `auth.opaque_states
 
 - [ADR-011](./011-opaque-password-authentication.md), [ADR-013](./013-smtp-mailer.md), [ADR-016](./016-vault-password-slots.md)
 - [RFC 9807: The OPAQUE Augmented PAKE Protocol](https://www.rfc-editor.org/rfc/rfc9807)
-- [Issue #12](https://github.com/host39/rsauth/issues/12)
+- [Issue #12](https://github.com/atb00ker/rsauth/issues/12)
