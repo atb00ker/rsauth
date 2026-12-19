@@ -161,6 +161,69 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
     }
 }
 
+/// Forward-auth sign-in without a framework (ADR-021): the application passes the connection's
+/// peer and the identity header's values, and gets a session; custom ports without identity
+/// storage cannot run the method.
+#[cfg(feature = "forward")]
+#[tokio::test]
+async fn exchanges_a_forward_identity_without_a_framework() {
+    use crate::ports::Ports;
+    use crate::{AuthMethod, BuildError, ForwardConfig};
+
+    let config = || {
+        AuthConfig::builder()
+            .methods(vec![AuthMethod::Forward])
+            .forward(
+                ForwardConfig::builder("authelia", vec!["172.18.0.2".parse().expect("range")])
+                    .build()
+                    .expect("valid"),
+            )
+            .setup_token(SETUP)
+            .build()
+            .expect("valid config")
+    };
+    let fakes = Fakes::new();
+    let auth = RsAuth::builder()
+        .ports(fakes.ports())
+        .config(config())
+        .build()
+        .await
+        .expect("built");
+    let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
+    let forward = auth.forward().expect("forward sign-in");
+    let signed = forward
+        .sign_in(Some(ip("172.18.0.2")), &[b"jane"], &[], &client)
+        .await
+        .expect("signed in");
+    let header = format!("Bearer {}", signed.token.expose());
+    let principal = auth
+        .service()
+        .identify(bearer(&header).expect("bearer"))
+        .await
+        .expect("session");
+    assert_eq!(principal.method, AuthMethod::Forward);
+    let error = forward
+        .sign_in(Some(ip("203.0.113.9")), &[b"jane"], &[], &client)
+        .await
+        .expect_err("not from the proxy");
+    assert_eq!(error.status(), 401);
+
+    let bare = Ports::new(
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.tokens.clone(),
+        fakes.clock.clone(),
+    );
+    let built = RsAuth::builder().ports(bare).config(config()).build().await;
+    assert!(matches!(
+        built.err(),
+        Some(BuildError::MethodUnavailable {
+            method: "forward",
+            ..
+        })
+    ));
+}
+
 /// Google sign-in contacts Google only once the method is enabled and an ID token arrives:
 /// building with `google` compiled in but not in `AUTH_METHODS` builds no verifier, and building
 /// with it enabled fetches nothing until the first token.

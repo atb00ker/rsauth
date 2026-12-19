@@ -8,7 +8,8 @@
 //! `LoginGuard` is the account lockout and per-IP failure limit of password sign-in; and
 //! `RateLimiter` limits the public routes. `VaultService` keeps end-to-end encryption keys while
 //! `AUTH_VAULT` is on, and `MfaService` the second factors while `AUTH_MFA` is on.
-//! `PasskeyService` signs in with a discoverable passkey while `passkey` is enabled.
+//! `PasskeyService` signs in with a discoverable passkey while `passkey` is enabled, and
+//! `ForwardService` with the identity a trusted reverse proxy asserts while `forward` is.
 
 mod admin;
 mod auth;
@@ -16,6 +17,8 @@ mod auth;
 mod email;
 #[cfg(test)]
 mod fixture;
+#[cfg(feature = "forward")]
+mod forward;
 mod guard;
 mod inputs;
 mod limiter;
@@ -28,9 +31,12 @@ mod oidc;
 mod opaque;
 #[cfg(feature = "passkey")]
 mod passkey;
+#[cfg(any(feature = "forward", feature = "id-token", feature = "microsoft"))]
+mod provision;
 mod sessions;
 #[cfg(any(
     feature = "email",
+    feature = "forward",
     feature = "id-token",
     feature = "microsoft",
     feature = "password"
@@ -48,6 +54,8 @@ pub use crate::services::auth::AuthService;
 pub use crate::services::email::RecoveryService;
 #[cfg(feature = "email")]
 pub use crate::services::email::{Delivery, EmailService};
+#[cfg(feature = "forward")]
+pub use crate::services::forward::ForwardService;
 pub use crate::services::guard::{LoginGuard, Slot};
 pub use crate::services::inputs::{
     Enrollment, Invitee, MfaProof, MfaStep, MfaSummary, OidcProvider, OpaqueChange, OpaqueSignIn,

@@ -54,7 +54,7 @@ Amended after issue #5 (Google sign-in):
 
 ### Later
 
-- **Forward-auth headers** (`Remote-User`, `Remote-Groups` from a reverse proxy in front of the application). Safe only when every request provably passed the proxy, so it needs its own threat model, the trusted proxy list, and an opt-in; not part of this decision.
+- **Forward-auth headers** (`Remote-User`, `Remote-Groups` from a reverse proxy in front of the application). Safe only when every request provably passed the proxy, so it needs its own threat model, the trusted proxy list, and an opt-in; not part of this decision (decided in [ADR-021](./021-forward-auth.md)).
 - Several providers at once, provider group claims mapped to roles, RP-initiated logout, back-channel logout, and the hashed nonce above.
 
 ## Consequences

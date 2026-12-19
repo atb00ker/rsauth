@@ -30,3 +30,4 @@ To add a new ADR:
 - [018 - Cryptography Baseline and Post-Quantum Readiness](./018-crypto-baseline.md)
 - [019 - Google and Apple Sign-In](./019-google-and-apple-sign-in.md)
 - [020 - Display Names Sealed at Rest](./020-sealed-display-names.md)
+- [021 - Forward-Auth Sign-In Behind a Trusted Reverse Proxy](./021-forward-auth.md)

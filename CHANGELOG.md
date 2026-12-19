@@ -45,6 +45,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - Provider methods (`microsoft`, `oidc`, `google`, `apple`) are off by default in the build and in `AUTH_METHODS`, and never contact their provider unless compiled in and enabled; even then nothing is fetched before the first token.
 - `email`: passwordless email sign-in with a one-time code and a magic link from one mailed challenge ([ADR-006](./docs/adr/006-email-sign-in.md)), and verified addresses for every account.
 - `passkey`: usernameless sign-in with a discoverable passkey that verifies the user ([ADR-015](./docs/adr/015-passkey-sign-in.md)).
+- `forward` ([#113](https://github.com/atb00ker/rsauth/issues/113)): forward-auth sign-in for the web app behind a trusted reverse proxy such as Authelia ([ADR-021](./docs/adr/021-forward-auth.md)), off by default in the build and in `AUTH_METHODS`. `POST /auth/forward/session` exchanges the user the proxy asserts (`Remote-User`) once for a session, only when the connection's peer lies in `AUTH_FORWARD_PROXIES` and the request holds exactly one unambiguous value; accounts are linked by `AUTH_FORWARD_PROVIDER` and the user, pending unless `AUTH_FORWARD_NEW_ACCOUNTS=active`, and `POST /auth/forward/setup` makes the first administrator (`AUTH_FORWARD_USER_HEADER`, `AUTH_FORWARD_NAME_HEADER`).
 
 #### Two-Factor Authentication
 

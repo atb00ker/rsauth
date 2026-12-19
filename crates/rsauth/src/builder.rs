@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "email")]
 use rsauth_core::EmailService;
+#[cfg(feature = "forward")]
+use rsauth_core::ForwardService;
 #[cfg(feature = "microsoft")]
 use rsauth_core::MicrosoftService;
 #[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
@@ -167,6 +169,13 @@ impl RsAuth {
     /// `AUTH_PASSWORD_RECOVERY_URL` is set.
     pub fn recovery(&self) -> Option<&Arc<RecoveryService>> {
         self.auth.recovery()
+    }
+
+    #[cfg(feature = "forward")]
+    /// Forward-auth sign-in behind a trusted reverse proxy (ADR-021: the identity the proxy
+    /// asserts exchanged for a session, first-run setup), while `forward` is enabled.
+    pub fn forward(&self) -> Option<&Arc<ForwardService>> {
+        self.auth.forward()
     }
 
     /// Self-signup with administrator approval (ADR-014), while `AUTH_SIGNUP_LINK_URL` is set.
@@ -587,6 +596,12 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
             });
         }
     }
+    if config.enabled(AuthMethod::Forward) && ports.identities.is_none() {
+        return Err(BuildError::MethodUnavailable {
+            method: AuthMethod::Forward.as_str(),
+            missing: "the ports have no identity storage (Ports::identities)",
+        });
+    }
     if config.vault() {
         if ports.vaults.is_none() {
             return Err(BuildError::VaultUnavailable {
@@ -775,6 +790,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     };
     #[cfg(any(
         feature = "apple",
+        feature = "forward",
         feature = "google",
         feature = "microsoft",
         feature = "oidc"
@@ -783,6 +799,7 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
         || config.enabled(AuthMethod::Oidc)
         || config.enabled(AuthMethod::Google)
         || config.enabled(AuthMethod::Apple)
+        || config.enabled(AuthMethod::Forward)
     {
         ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(
             pool,

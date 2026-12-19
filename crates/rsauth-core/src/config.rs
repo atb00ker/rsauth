@@ -6,6 +6,7 @@
 mod apple;
 mod email;
 mod encryption;
+mod forward;
 mod google;
 mod mfa;
 mod microsoft;
@@ -28,6 +29,7 @@ use crate::values::{AuthMethod, IpRange};
 pub use crate::config::apple::APPLE_ISSUER;
 pub use crate::config::email::{EmailBuilder, EmailConfig, Signups};
 pub use crate::config::encryption::EncryptionConfig;
+pub use crate::config::forward::{ForwardBuilder, ForwardConfig};
 pub use crate::config::google::{GOOGLE_ISSUER, GOOGLE_KEYS_URL};
 pub use crate::config::mfa::{DEFAULT_ISSUER, MfaBuilder, MfaConfig};
 pub use crate::config::microsoft::{
@@ -107,6 +109,11 @@ const ORDER: &[&str] = &[
     email::PER_HOUR,
     email::IP_PER_HOUR,
     email::MAX_ATTEMPTS,
+    forward::PROVIDER,
+    forward::PROXIES,
+    forward::USER_HEADER,
+    forward::NAME_HEADER,
+    forward::NEW_ACCOUNTS,
     signup::LINK_URL,
     signup::NOTIFY,
     signup::TTL_DAYS,
@@ -180,6 +187,7 @@ pub struct AuthConfig {
     google: Option<OidcConfig>,
     apple: Option<OidcConfig>,
     email: Option<EmailConfig>,
+    forward: Option<ForwardConfig>,
     signup: Option<SignupConfig>,
     mfa: Option<MfaConfig>,
     encryption: Option<EncryptionConfig>,
@@ -218,6 +226,7 @@ impl Default for AuthConfig {
             google: None,
             apple: None,
             email: None,
+            forward: None,
             signup: None,
             mfa: None,
             encryption: None,
@@ -262,32 +271,7 @@ impl AuthConfig {
         };
         let defaults = Self::default();
         let methods = reader.methods(METHODS, &defaults.methods);
-        // A method that is not enabled has its settings left unread.
-        let microsoft = if methods.contains(&AuthMethod::Microsoft) {
-            MicrosoftConfig::parse(&mut reader)
-        } else {
-            None
-        };
-        let oidc = if methods.contains(&AuthMethod::Oidc) {
-            OidcConfig::parse(&mut reader)
-        } else {
-            None
-        };
-        let google = if methods.contains(&AuthMethod::Google) {
-            google::parse(&mut reader)
-        } else {
-            None
-        };
-        let apple = if methods.contains(&AuthMethod::Apple) {
-            apple::parse(&mut reader)
-        } else {
-            None
-        };
-        let email = if methods.contains(&AuthMethod::Email) {
-            EmailConfig::parse(&mut reader)
-        } else {
-            None
-        };
+        let settings = Settings::parse(&mut reader, &methods);
         let signup = SignupConfig::parse(&mut reader);
         // The OPAQUE setup is read only while password sign-in is enabled (ADR-011).
         let (opaque_setup, enroll_hours) = if methods.contains(&AuthMethod::Password) {
@@ -350,21 +334,7 @@ impl AuthConfig {
         if let Some(previous) = opaque_previous {
             builder = builder.opaque_previous(previous);
         }
-        if let Some(microsoft) = microsoft {
-            builder = builder.microsoft(microsoft);
-        }
-        if let Some(oidc) = oidc {
-            builder = builder.oidc(oidc);
-        }
-        if let Some(google) = google {
-            builder = builder.google(google);
-        }
-        if let Some(apple) = apple {
-            builder = builder.apple(apple);
-        }
-        if let Some(email) = email {
-            builder = builder.email(email);
-        }
+        builder = settings.apply(builder);
         if let Some(signup) = signup {
             builder = builder.signup(signup);
         }
@@ -393,6 +363,8 @@ impl AuthConfig {
                     apple::CLIENT_ID,
                     email::LINK_URL,
                     email::SECRET,
+                    forward::PROVIDER,
+                    forward::PROXIES,
                     opaque::SETUP,
                 ];
                 for field in error.fields {
@@ -480,6 +452,13 @@ impl AuthConfig {
             .filter(|_| self.enabled(AuthMethod::Email))
     }
 
+    /// The forward-auth sign-in settings, while `forward` is enabled (ADR-021).
+    pub fn forward(&self) -> Option<&ForwardConfig> {
+        self.forward
+            .as_ref()
+            .filter(|_| self.enabled(AuthMethod::Forward))
+    }
+
     /// Whether password recovery by email is on: `password` and `email` are enabled and
     /// `AUTH_PASSWORD_RECOVERY_URL` is set (which `build` accepts only while `password` is
     /// enabled: recovery registers the new password with OPAQUE).
@@ -489,7 +468,7 @@ impl AuthConfig {
     }
 
     /// Whether a sign-in method that issues RSAuth sessions (`password`, `oidc`, `google`,
-    /// `apple`, `email`, or `passkey`) is enabled: only then are session tokens looked up and sessions
+    /// `apple`, `email`, `passkey`, or `forward`) is enabled: only then are session tokens looked up and sessions
     /// managed.
     pub fn sessions(&self) -> bool {
         self.enabled(AuthMethod::Password)
@@ -498,6 +477,7 @@ impl AuthConfig {
             || self.enabled(AuthMethod::Apple)
             || self.enabled(AuthMethod::Email)
             || self.enabled(AuthMethod::Passkey)
+            || self.enabled(AuthMethod::Forward)
     }
 
     /// The relying party of passkey sign-in while `passkey` is enabled (ADR-015): the one of
@@ -614,6 +594,7 @@ impl fmt::Debug for AuthConfig {
             .field("google", &self.google())
             .field("apple", &self.apple())
             .field("email", &self.email())
+            .field("forward", &self.forward())
             .field("registration", &self.registration)
             .field("signup", &self.signup)
             .field("vault", &self.vault)
@@ -646,8 +627,9 @@ pub struct AuthConfigBuilder {
 impl AuthConfigBuilder {
     /// The sign-in methods to accept; duplicates are dropped. At least one. With
     /// [`AuthMethod::Microsoft`], [`AuthConfigBuilder::microsoft`] is required, and with
-    /// [`AuthMethod::Oidc`], [`AuthConfigBuilder::oidc`], and with [`AuthMethod::Email`],
-    /// [`AuthConfigBuilder::email`].
+    /// [`AuthMethod::Oidc`], [`AuthConfigBuilder::oidc`], with [`AuthMethod::Email`],
+    /// [`AuthConfigBuilder::email`], and with [`AuthMethod::Forward`],
+    /// [`AuthConfigBuilder::forward`].
     pub fn methods(mut self, methods: Vec<AuthMethod>) -> Self {
         let mut unique = Vec::with_capacity(methods.len());
         for method in methods {
@@ -712,6 +694,12 @@ impl AuthConfigBuilder {
     /// [`AuthMethod::Apple`] is enabled.
     pub fn apple(mut self, apple: OidcConfig) -> Self {
         self.config.apple = Some(apple);
+        self
+    }
+
+    /// The forward-auth sign-in settings, used while [`AuthMethod::Forward`] is enabled.
+    pub fn forward(mut self, forward: ForwardConfig) -> Self {
+        self.config.forward = Some(forward);
         self
     }
 
@@ -833,6 +821,7 @@ impl AuthConfigBuilder {
                 .as_ref()
                 .is_some_and(|apple| apple.provider() == Provider::Apple);
         let email = !config.enabled(AuthMethod::Email) || config.email.is_some();
+        let forward = !config.enabled(AuthMethod::Forward) || config.forward.is_some();
         // Sign-in passkeys are security keys registered for sign-in (ADR-015).
         let passkey = !config.enabled(AuthMethod::Passkey)
             || config
@@ -872,6 +861,8 @@ impl AuthConfigBuilder {
             (google::CLIENT_ID, google),
             (apple::CLIENT_ID, apple),
             (email::LINK_URL, email),
+            (forward::PROVIDER, forward),
+            (forward::PROXIES, forward),
             (webauthn::WEBAUTHN, passkey),
             (
                 email::RECOVERY_URL,
@@ -921,6 +912,65 @@ impl AuthConfigBuilder {
         } else {
             Err(ConfigError { fields })
         }
+    }
+}
+
+/// The settings of the enabled sign-in methods that have their own; a method that is not enabled
+/// has its settings left unread.
+struct Settings {
+    microsoft: Option<MicrosoftConfig>,
+    oidc: Option<OidcConfig>,
+    google: Option<OidcConfig>,
+    apple: Option<OidcConfig>,
+    email: Option<EmailConfig>,
+    forward: Option<ForwardConfig>,
+}
+
+impl Settings {
+    fn parse(reader: &mut Reader<'_>, methods: &[AuthMethod]) -> Self {
+        let on = |method| methods.contains(&method);
+        Self {
+            microsoft: on(AuthMethod::Microsoft)
+                .then(|| MicrosoftConfig::parse(reader))
+                .flatten(),
+            oidc: on(AuthMethod::Oidc)
+                .then(|| OidcConfig::parse(reader))
+                .flatten(),
+            google: on(AuthMethod::Google)
+                .then(|| google::parse(reader))
+                .flatten(),
+            apple: on(AuthMethod::Apple)
+                .then(|| apple::parse(reader))
+                .flatten(),
+            email: on(AuthMethod::Email)
+                .then(|| EmailConfig::parse(reader))
+                .flatten(),
+            forward: on(AuthMethod::Forward)
+                .then(|| ForwardConfig::parse(reader))
+                .flatten(),
+        }
+    }
+
+    fn apply(self, mut builder: AuthConfigBuilder) -> AuthConfigBuilder {
+        if let Some(microsoft) = self.microsoft {
+            builder = builder.microsoft(microsoft);
+        }
+        if let Some(oidc) = self.oidc {
+            builder = builder.oidc(oidc);
+        }
+        if let Some(google) = self.google {
+            builder = builder.google(google);
+        }
+        if let Some(apple) = self.apple {
+            builder = builder.apple(apple);
+        }
+        if let Some(email) = self.email {
+            builder = builder.email(email);
+        }
+        if let Some(forward) = self.forward {
+            builder = builder.forward(forward);
+        }
+        builder
     }
 }
 
@@ -1874,6 +1924,60 @@ mod tests {
             .build()
             .expect("valid");
         assert!(!microsoft.sessions());
+    }
+
+    #[test]
+    fn reads_every_forward_variable() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_METHODS", "forward"),
+            ("AUTH_FORWARD_PROVIDER", "authelia"),
+            ("AUTH_FORWARD_PROXIES", "172.18.0.2, fd00::/64"),
+            ("AUTH_FORWARD_USER_HEADER", "X-Auth-User"),
+            ("AUTH_FORWARD_NAME_HEADER", "X-Auth-Name"),
+            ("AUTH_FORWARD_NEW_ACCOUNTS", "active"),
+        ]))
+        .expect("valid");
+        let forward = config.forward().expect("forward");
+        assert_eq!(forward.provider(), "authelia");
+        assert_eq!(forward.proxies().len(), 2);
+        assert_eq!(forward.user_header(), "x-auth-user");
+        assert_eq!(forward.name_header(), "x-auth-name");
+        assert_eq!(forward.new_accounts(), NewAccounts::Active);
+        assert!(config.sessions());
+        assert!(config.trusted_proxies().is_empty(), "a list of its own");
+    }
+
+    #[test]
+    fn forward_needs_a_provider_and_proxies() {
+        assert_eq!(
+            fields(&[("AUTH_METHODS", "forward")]),
+            ["AUTH_FORWARD_PROVIDER", "AUTH_FORWARD_PROXIES"]
+        );
+        assert_eq!(
+            fields(&[
+                ("AUTH_METHODS", "forward"),
+                ("AUTH_FORWARD_PROVIDER", "authelia"),
+                ("AUTH_FORWARD_PROXIES", "0.0.0.0/0"),
+                ("AUTH_FORWARD_USER_HEADER", "cookie"),
+                ("AUTH_FORWARD_NEW_ACCOUNTS", "maybe"),
+            ]),
+            [
+                "AUTH_FORWARD_PROXIES",
+                "AUTH_FORWARD_USER_HEADER",
+                "AUTH_FORWARD_NEW_ACCOUNTS"
+            ]
+        );
+        let error = AuthConfig::builder()
+            .methods(vec![AuthMethod::Forward])
+            .build()
+            .expect_err("missing settings");
+        assert_eq!(
+            error.fields,
+            ["AUTH_FORWARD_PROVIDER", "AUTH_FORWARD_PROXIES"]
+        );
+        // Off by default, and its settings are not read while it is off.
+        let config = AuthConfig::parse(&env(&[("AUTH_FORWARD_PROXIES", "nonsense")])).expect("off");
+        assert!(config.forward().is_none());
     }
 
     #[test]

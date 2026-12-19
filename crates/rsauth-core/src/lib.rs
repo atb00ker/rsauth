@@ -33,9 +33,9 @@ pub mod values;
 
 pub use crate::config::{
     APPLE_ISSUER, AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig,
-    EncryptionConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder,
-    MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
-    SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
+    EncryptionConfig, ForwardBuilder, ForwardConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, MfaBuilder,
+    MfaConfig, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS,
+    OidcBuilder, OidcConfig, SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
@@ -58,6 +58,8 @@ pub use crate::ports::{
     TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
+#[cfg(feature = "forward")]
+pub use crate::services::ForwardService;
 #[cfg(feature = "microsoft")]
 pub use crate::services::MicrosoftService;
 #[cfg(feature = "id-token")]

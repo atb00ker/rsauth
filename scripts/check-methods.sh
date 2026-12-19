@@ -13,6 +13,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 declare -A crates=(
   [apple]="rsauth-oidc"
   [email]=""
+  [forward]=""
   [google]="rsauth-oidc"
   [microsoft]="rsauth-microsoft"
   [oidc]="rsauth-oidc"
@@ -21,7 +22,7 @@ declare -A crates=(
 )
 
 failed=0
-for method in apple email google microsoft oidc passkey password; do
+for method in apple email forward google microsoft oidc passkey password; do
   features="axum,postgres,$method"
   cargo clippy --locked -p rsauth --no-default-features --features "$features" --quiet \
     -- -D warnings

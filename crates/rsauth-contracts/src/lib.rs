@@ -27,8 +27,8 @@ pub use crate::admin::{
     EnrollmentResponse, InviteUserRequest, ListUsersQuery, OpaqueRecordsResponse, UpdateUserRequest,
 };
 pub use crate::auth::{
-    MicrosoftSetupRequest, OidcProviderResponse, OidcSessionRequest, OidcSetupRequest,
-    SessionResponse, SetupStatusResponse, SignInMethod, SignInResponse, Signups,
+    ForwardSetupRequest, MicrosoftSetupRequest, OidcProviderResponse, OidcSessionRequest,
+    OidcSetupRequest, SessionResponse, SetupStatusResponse, SignInMethod, SignInResponse, Signups,
     UpdateProfileRequest,
 };
 pub use crate::email::{

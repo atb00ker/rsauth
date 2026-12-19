@@ -13,9 +13,10 @@ repository.workspace = true
 # and `AUTH_METHODS` cannot enable it. Inner crates take the core with `default-features = false`
 # (the workspace dependency) and the facade picks the methods; the defaults serve this crate's own
 # tests.
-default = ["apple", "email", "google", "microsoft", "oidc", "passkey", "password"]
+default = ["apple", "email", "forward", "google", "microsoft", "oidc", "passkey", "password"]
 apple = ["id-token"]
 email = []
+forward = []
 google = ["id-token"]
 microsoft = []
 oidc = ["id-token"]

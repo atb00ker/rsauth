@@ -10,8 +10,8 @@ export type SetupStatusResponse = {
 /**
  * No active administrator exists yet: the first one needs the setup token (with
  * `POST /auth/opaque/register/finish`, `POST /auth/microsoft/setup`,
- * `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`, or
- * `POST /auth/email/setup`).
+ * `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`,
+ * `POST /auth/email/setup`, or `POST /auth/forward/setup`).
  */
 needsSetup: boolean, 
 /**

@@ -21,6 +21,10 @@ axum = ["contracts", "dep:rsauth-axum", "dep:utoipa-axum"]
 email = ["rsauth-core/email", "rsauth-axum?/email"]
 # Password sign-in over OPAQUE (ADR-011), with the OPAQUE server of `opaque`.
 password = ["opaque", "rsauth-core/password", "rsauth-axum?/password"]
+# Forward-auth sign-in behind a trusted reverse proxy (ADR-021): the identity a proxy in
+# `AUTH_FORWARD_PROXIES` asserts in a header, exchanged for a session. Off by default; whether it
+# runs is decided at startup (`AUTH_METHODS`).
+forward = ["rsauth-core/forward", "rsauth-axum?/forward"]
 # Usernameless passkey sign-in (ADR-015), with the WebAuthn verifier of `webauthn`.
 passkey = ["webauthn", "rsauth-core/passkey", "rsauth-axum?/passkey"]
 # The request and response DTOs (`rsauth::contracts`), with utoipa schemas.

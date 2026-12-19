@@ -18,6 +18,8 @@ mod auth;
 mod convert;
 #[cfg(feature = "email")]
 mod email;
+#[cfg(feature = "forward")]
+mod forward;
 #[cfg(feature = "google")]
 mod google;
 mod mfa;
@@ -41,7 +43,7 @@ mod webauthn;
 use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use rsauth_core::Role;
+use rsauth_core::{AuthService, Role};
 use utoipa::openapi::OpenApi;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::tag::TagBuilder;
@@ -75,8 +77,8 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/opaque/rekey/finish` (signed in), and for administrators
 ///   `POST /admin/users/invite`, `POST /admin/users/{id}/enroll`,
 ///   `POST /admin/users/{id}/unlock`, and `GET /admin/opaque/records`.
-/// - Password, OpenID Connect, Google, Apple, email, or passkey sign-in (the methods that issue
-///   sessions): `POST /auth/logout`
+/// - Password, OpenID Connect, Google, Apple, email, passkey, or forward sign-in (the methods
+///   that issue sessions): `POST /auth/logout`
 ///   (pending accounts too), `GET /auth/sessions`, `DELETE /auth/sessions/{id}`, and
 ///   `POST /auth/sessions/revoke-others`.
 /// - Microsoft sign-in: `POST /auth/microsoft/setup` (signed in, pending accounts too, rate
@@ -111,6 +113,9 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `GET /auth/mfa/webauthn`, and `PATCH` and `DELETE /auth/mfa/webauthn/{id}` (signed in).
 /// - Passkey sign-in, while `passkey` is enabled: `POST /auth/passkey/begin` and
 ///   `POST /auth/passkey/finish` (public, rate limited).
+/// - Forward-auth sign-in, while `forward` is enabled: `POST /auth/forward/session` (public,
+///   rate limited; it believes the identity headers only from a peer in `AUTH_FORWARD_PROXIES`)
+///   and `POST /auth/forward/setup` (signed in, pending accounts too, rate limited).
 /// - The administrator reset of second factors, while `AUTH_MFA_ADMIN_RESET` is on:
 ///   `DELETE /admin/users/{id}/mfa`.
 ///
@@ -200,21 +205,9 @@ fn optional_routes(
     OpenApiRouter<AuthState>,
 ) {
     let auth = state.auth();
-    let mut public = OpenApiRouter::default();
+    let mut public = session_routes(auth);
     let mut signed_in = OpenApiRouter::default();
     let mut enrollment = OpenApiRouter::default();
-    #[cfg(feature = "oidc")]
-    if auth.oidc().is_some() {
-        public = public.routes(routes!(oidc::session));
-    }
-    #[cfg(feature = "google")]
-    if auth.google().is_some() {
-        public = public.routes(routes!(google::session));
-    }
-    #[cfg(feature = "apple")]
-    if auth.apple().is_some() {
-        public = public.routes(routes!(apple::session));
-    }
     if auth.vault().is_some() {
         signed_in = signed_in.merge(vault_routes());
     }
@@ -223,12 +216,6 @@ fn optional_routes(
         let (start, account) = email_routes();
         public = public.merge(start);
         signed_in = signed_in.merge(account);
-    }
-    #[cfg(feature = "passkey")]
-    if auth.passkey().is_some() {
-        public = public
-            .routes(routes!(passkey::begin))
-            .routes(routes!(passkey::finish));
     }
     #[cfg(all(feature = "email", feature = "password"))]
     if auth.recovery().is_some() {
@@ -256,6 +243,49 @@ fn optional_routes(
             .route_layer(middleware::from_fn_with_state(state.clone(), limit));
     }
     (public, signed_in, enrollment)
+}
+
+/// The public routes that sign in to a session with a provider's token, a passkey, or the
+/// reverse proxy's assertion, each only while its method is enabled.
+#[cfg_attr(
+    not(any(
+        feature = "apple",
+        feature = "forward",
+        feature = "google",
+        feature = "oidc",
+        feature = "passkey"
+    )),
+    expect(
+        unused_variables,
+        unused_mut,
+        reason = "a build without these methods has no session route"
+    )
+)]
+fn session_routes(auth: &AuthService) -> OpenApiRouter<AuthState> {
+    let mut public = OpenApiRouter::default();
+    #[cfg(feature = "oidc")]
+    if auth.oidc().is_some() {
+        public = public.routes(routes!(oidc::session));
+    }
+    #[cfg(feature = "google")]
+    if auth.google().is_some() {
+        public = public.routes(routes!(google::session));
+    }
+    #[cfg(feature = "apple")]
+    if auth.apple().is_some() {
+        public = public.routes(routes!(apple::session));
+    }
+    #[cfg(feature = "passkey")]
+    if auth.passkey().is_some() {
+        public = public
+            .routes(routes!(passkey::begin))
+            .routes(routes!(passkey::finish));
+    }
+    #[cfg(feature = "forward")]
+    if auth.forward().is_some() {
+        public = public.routes(routes!(forward::session));
+    }
+    public
 }
 
 #[cfg(feature = "password")]
@@ -321,7 +351,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID
-/// Connect, Google, Apple, email): signed in (pending accounts too) and rate limited. The rate limit runs
+/// Connect, Google, Apple, email, forward): signed in (pending accounts too) and rate limited. The rate limit runs
 /// before the guard, so a flood never reaches token checks.
 fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     let routes = OpenApiRouter::default();
@@ -348,6 +378,11 @@ fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     #[cfg(feature = "email")]
     let routes = match state.auth().email() {
         Some(_) => routes.routes(routes!(email::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "forward")]
+    let routes = match state.auth().forward() {
+        Some(_) => routes.routes(routes!(forward::setup)),
         None => routes,
     };
     // A route layer needs a route to apply to.

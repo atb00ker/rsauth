@@ -11,9 +11,10 @@ repository.workspace = true
 [features]
 # One feature per sign-in method (see `rsauth-core`): a build without one has none of its routes
 # or handlers. The facade picks them; the defaults serve this crate's own tests.
-default = ["apple", "email", "google", "microsoft", "oidc", "passkey", "password"]
+default = ["apple", "email", "forward", "google", "microsoft", "oidc", "passkey", "password"]
 apple = ["rsauth-core/apple"]
 email = ["rsauth-core/email"]
+forward = ["rsauth-core/forward"]
 google = ["rsauth-core/google"]
 microsoft = ["rsauth-core/microsoft"]
 oidc = ["rsauth-core/oidc"]
