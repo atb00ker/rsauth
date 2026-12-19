@@ -946,6 +946,49 @@ let auth = RsAuth::builder().ports(fakes.ports()).config(config).build().await?;
 
 Against a real database, pass a verifier of your own to `RsAuth::builder().pool(pool).oidc_verifier(...)` (with the `testing` feature, in `[dev-dependencies]` only).
 
+### Forward Auth Behind a Reverse Proxy
+
+For the web app only, when a single sign-on portal such as Authelia already guards it at the reverse proxy ([ADR-021](./adr/021-forward-auth.md)). The proxy asks the portal about every request and passes the signed-in user in `Remote-User`; the web app exchanges that once for an RSAuth session at `POST /auth/forward/session` (`authRoutes.forwardSession`, a `POST` without a body) and then sends the session token like any other. Desktop, mobile, and API clients keep their own sign-in methods.
+
+The facade feature `forward` (opt-in) holds the method: `features = ["axum", "forward", "postgres"]`, and `AUTH_METHODS` must list `forward`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_FORWARD_PROVIDER` | required | The name accounts are linked under, for example `authelia` (lowercase letters, digits, `.`, `_`, `-`); changing it gives everyone new accounts |
+| `AUTH_FORWARD_PROXIES` | required | Addresses or ranges of the reverse proxy that talks to the API (1 to 16, no `/0`); only a connection from one of them may assert a user |
+| `AUTH_FORWARD_USER_HEADER` | `Remote-User` | The header that names the signed-in user, the stable subject accounts are linked by |
+| `AUTH_FORWARD_NAME_HEADER` | `Remote-Name` | The header with the person's display name, which seeds a new account |
+| `AUTH_FORWARD_NEW_ACCOUNTS` | `pending` | `pending`: a first sign-in creates an account that waits for approval; `active`: it can use the application at once |
+
+What the deployment must hold, since RSAuth can check only the connection's peer address:
+
+- The API is reachable only through the proxy (no published port, a private network, or a firewall). `AUTH_FORWARD_PROXIES` names the proxy's own address as the API sees it, not a client range, and is separate from `AUTH_TRUSTED_PROXIES`.
+- The proxy removes `Remote-User` and `Remote-Name` from every incoming request and sets them only from the portal's answer.
+- The server runs with `ConnectInfo` (`into_make_service_with_connect_info::<SocketAddr>()`), or an application on another framework passes the socket's peer address to `ForwardService::sign_in`. Without a peer every exchange fails with `401`.
+
+A Caddy example with Authelia (adapt the names and addresses; Authelia's [proxy integration](https://www.authelia.com/integration/proxies/caddy/) has the portal side):
+
+```caddyfile
+app.example.com {
+ # Never pass identity headers a client wrote.
+ request_header -Remote-User
+ request_header -Remote-Name
+ forward_auth authelia:9091 {
+  uri /api/authz/forward-auth
+  copy_headers Remote-User Remote-Name
+ }
+ reverse_proxy app:3000
+}
+```
+
+```sh
+AUTH_METHODS=forward
+AUTH_FORWARD_PROVIDER=authelia
+AUTH_FORWARD_PROXIES=172.18.0.2   # the Caddy container's address on the API's network
+```
+
+The exchange refuses (`401`, nothing created) a request from any other peer, without exactly one `Remote-User` line, or with a value that is empty, longer than 255 characters, holds a comma or control characters, or has surrounding spaces. The first sign-in creates an account (role `user`) linked to the provider name and the user, pending under the default, and [New People and Pending Accounts](#new-people-and-pending-accounts) applies. While no active administrator exists, the operator signs in this way and calls `POST /auth/forward/setup` (`authRoutes.forwardSetup`) with `{ "setupToken": "..." }`. Groups are not read: roles stay in RSAuth. Signing out of the portal does not end RSAuth sessions; disable the account in RSAuth as well.
+
 ## 13. Email Sign-In
 
 With `email` in `AUTH_METHODS`, people sign in without a password: they enter their email address, and RSAuth mails them one challenge that they redeem in either of two ways, by typing the **code** (`ABCD-EFGH`, on any device) or by opening the **link** (one click, on the device that opens it). Either one ends in a normal RSAuth session, the same as a password sign-in. RSAuth never sends mail itself: the application implements the `Mailer` port with whatever it already uses. The reasons are in [ADR-006](./adr/006-email-sign-in.md).

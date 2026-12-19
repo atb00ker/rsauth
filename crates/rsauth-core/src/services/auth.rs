@@ -17,6 +17,8 @@ use crate::ports::{Clock, Ports, UserRepository};
 use crate::services::email::EmailService;
 #[cfg(all(feature = "email", feature = "password"))]
 use crate::services::email::RecoveryService;
+#[cfg(feature = "forward")]
+use crate::services::forward::ForwardService;
 #[cfg(feature = "password")]
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::{OidcProvider, SetupStatus};
@@ -32,6 +34,7 @@ use crate::services::passkey::PasskeyService;
 use crate::services::sessions::SessionService;
 #[cfg(any(
     feature = "email",
+    feature = "forward",
     feature = "id-token",
     feature = "microsoft",
     feature = "password"
@@ -69,6 +72,8 @@ pub struct AuthService {
     mfa: Option<Arc<MfaService>>,
     #[cfg(feature = "passkey")]
     passkey: Option<Arc<PasskeyService>>,
+    #[cfg(feature = "forward")]
+    forward: Option<Arc<ForwardService>>,
 }
 
 impl AuthService {
@@ -83,12 +88,14 @@ impl AuthService {
     /// [`Ports::digest`], and two-factor authentication (`AUTH_MFA`) [`Ports::mfa`] and
     /// [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
     /// security keys on (`AUTH_MFA_WEBAUTHN`, [`Ports::passkeys`], [`Ports::webauthn`]).
-    /// Sessions are served while password, OpenID Connect, Google, Apple, email, or passkey
-    /// sign-in is enabled. The setup token is hashed (or generated
+    /// Forward-auth sign-in (`forward`) needs [`Ports::identities`].
+    /// Sessions are served while password, OpenID Connect, Google, Apple, email, passkey, or
+    /// forward sign-in is enabled. The setup token is hashed (or generated
     /// and logged once while no active administrator exists; see `rsauth.setup.token-issued`).
     pub async fn new(ports: Ports, config: AuthConfig) -> AuthResult<Self> {
         #[cfg(any(
             feature = "email",
+            feature = "forward",
             feature = "id-token",
             feature = "microsoft",
             feature = "password"
@@ -171,6 +178,16 @@ impl AuthService {
             )?)),
             _ => None,
         };
+        #[cfg(feature = "forward")]
+        let forward = match (config.forward(), &sessions) {
+            (Some(settings), Some(sessions)) => Some(Arc::new(ForwardService::new(
+                &ports,
+                settings,
+                sessions.clone(),
+                setup.clone(),
+            )?)),
+            _ => None,
+        };
         let vault = if config.vault() {
             Some(Arc::new(VaultService::new(&ports, &config)?))
         } else {
@@ -232,6 +249,8 @@ impl AuthService {
             mfa,
             #[cfg(feature = "passkey")]
             passkey,
+            #[cfg(feature = "forward")]
+            forward,
         })
     }
 
@@ -307,8 +326,15 @@ impl AuthService {
         self.passkey.as_ref()
     }
 
-    /// The sessions of password, OpenID Connect, email, and passkey sign-in (verification, the caller's list,
-    /// sign-out, revocation), while either is enabled.
+    #[cfg(feature = "forward")]
+    /// Forward-auth sign-in (ADR-021), while `forward` is enabled.
+    pub fn forward(&self) -> Option<&Arc<ForwardService>> {
+        self.forward.as_ref()
+    }
+
+    /// The sessions of the methods that issue them (password, OpenID Connect, Google, Apple,
+    /// email, passkey, and forward sign-in: verification, the caller's list, sign-out,
+    /// revocation), while one is enabled.
     pub fn session_service(&self) -> Option<&Arc<SessionService>> {
         self.sessions.as_ref()
     }

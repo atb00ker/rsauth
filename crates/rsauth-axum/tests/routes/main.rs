@@ -5,6 +5,7 @@ mod admin;
 mod apple;
 mod auth;
 mod email;
+mod forward;
 mod google;
 mod limits;
 mod merge;

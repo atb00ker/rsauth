@@ -16,21 +16,17 @@ use std::sync::Arc;
 use chrono::{DateTime, TimeDelta, Utc};
 
 use crate::config::{NewAccounts, OidcConfig};
-use crate::entities::{Identity, NewUser, Principal, User};
+use crate::entities::{Identity, Principal, User};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, IdentityRepository, IdentityVerifier, Ports, ReplayRepository, TokenIssuer,
 };
 use crate::services::inputs::SignedIn;
+use crate::services::provision::provision;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
-use crate::values::{AuthMethod, ClientInfo, Role, UserId};
+use crate::values::{AuthMethod, ClientInfo};
 
-/// Numbered username suffixes tried after the derived name (`jane_2` to `jane_5`), before random
-/// ones.
-const NUMBERED: std::ops::RangeInclusive<u32> = 2..=5;
-/// Random username suffixes tried after the numbered ones.
-const RANDOM: usize = 2;
 /// Longest nonce accepted from a client.
 const MAX_NONCE_CHARS: usize = 512;
 /// Longest ID token accepted from a client.
@@ -215,9 +211,18 @@ impl OidcService {
         now: DateTime<Utc>,
         client: &ClientInfo,
     ) -> AuthResult<SignedIn> {
-        let user = match self.identities.find(&identity.key).await? {
-            Some(user) => user,
-            None => self.provision(identity, now).await?,
+        let pending = self.config.new_accounts() == NewAccounts::Pending;
+        let user = if let Some(user) = self.identities.find(&identity.key).await? {
+            user
+        } else {
+            provision(
+                self.identities.as_ref(),
+                identity,
+                self.method,
+                pending,
+                now,
+            )
+            .await?
         };
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
@@ -262,49 +267,6 @@ impl OidcService {
         tracing::info!(user_id = %user.id, "rsauth.setup.claimed");
         Ok(user)
     }
-
-    /// Creates the account of a first sign-in, trying the derived username, then numbered and
-    /// random suffixes while one is taken.
-    async fn provision(&self, identity: &Identity, now: DateTime<Utc>) -> AuthResult<User> {
-        let pending = self.config.new_accounts() == NewAccounts::Pending;
-        let numbered = NUMBERED.map(|number| Some(number.to_string()));
-        let random = (0..RANDOM).map(|_| Some(random_suffix()));
-        for suffix in std::iter::once(None).chain(numbered).chain(random) {
-            let username = identity.username(suffix.as_deref());
-            let user = NewUser {
-                id: UserId::generate(),
-                display_name: identity.display_name(&username),
-                username,
-                role: Role::User,
-                created_at: now,
-            };
-            match self.identities.link(&identity.key, user, pending).await {
-                Ok((user, created)) => {
-                    if created {
-                        tracing::info!(
-                            user_id = %user.id,
-                            method = %self.method,
-                            pending,
-                            "rsauth.oidc.account-created"
-                        );
-                    }
-                    return Ok(user);
-                }
-                Err(AuthError::UsernameTaken) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Err(AuthError::internal(
-            "rsauth.oidc.username-unavailable",
-            "every username tried for a new account was taken",
-        ))
-    }
-}
-
-/// Eight hex digits from the random part of a fresh UUID v7.
-fn random_suffix() -> String {
-    let simple = UserId::generate().as_uuid().simple().to_string();
-    simple[simple.len() - 8..].to_owned()
 }
 
 #[cfg(all(test, feature = "apple"))]

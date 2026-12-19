@@ -10,7 +10,8 @@ use crate::error::AuthError;
 /// access token on every request; `oidc` exchanges an OpenID Connect ID token once for an opaque
 /// session token, `google` a Google ID token, and `apple` an Apple identity token; `email` redeems a code or link mailed to a verified address for an opaque
 /// session token; `passkey` signs in with a discoverable WebAuthn credential that verifies the
-/// user (ADR-015), a session at `aal2` on its own. More come later, so match with a wildcard arm.
+/// user (ADR-015), a session at `aal2` on its own; `forward` exchanges the identity a trusted
+/// reverse proxy asserts in a header for an opaque session token (ADR-021). More come later, so match with a wildcard arm.
 ///
 /// `totp`, `recovery_code`, and `webauthn` are second factors (ADR-008, ADR-009), not sign-in methods
 /// ([`AuthMethod::is_factor`]): they appear only in a session's `methods`, after the method it
@@ -32,6 +33,9 @@ pub enum AuthMethod {
     /// A discoverable security key or passkey that verified the user, without a username
     /// (ADR-015). Not a second factor: it signs in on its own, at `aal2`.
     Passkey,
+    /// The identity a trusted reverse proxy (forward auth) asserts, exchanged for a session
+    /// (ADR-021).
+    Forward,
     /// A code from an authenticator app, as the second step of a sign-in or a step-up.
     Totp,
     /// A single-use recovery code, as the second step of a sign-in or a step-up.
@@ -61,6 +65,7 @@ impl AuthMethod {
             Self::Apple => "apple",
             Self::Email => "email",
             Self::Passkey => "passkey",
+            Self::Forward => "forward",
             Self::Totp => "totp",
             Self::RecoveryCode => "recovery_code",
             Self::WebAuthn => "webauthn",
@@ -78,6 +83,7 @@ impl AuthMethod {
             Self::Apple => cfg!(feature = "apple"),
             Self::Email => cfg!(feature = "email"),
             Self::Passkey => cfg!(feature = "passkey"),
+            Self::Forward => cfg!(feature = "forward"),
             Self::Totp | Self::RecoveryCode | Self::WebAuthn => true,
         }
     }
@@ -106,9 +112,10 @@ impl FromStr for AuthMethod {
             "apple" => Ok(Self::Apple),
             "email" => Ok(Self::Email),
             "passkey" => Ok(Self::Passkey),
+            "forward" => Ok(Self::Forward),
             _ => Err(AuthError::validation(
                 "method",
-                "Sign-in method must be password, microsoft, oidc, google, apple, email, or passkey.",
+                "Sign-in method must be password, microsoft, oidc, google, apple, email, passkey, or forward.",
             )),
         }
     }

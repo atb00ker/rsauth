@@ -8,8 +8,8 @@ use std::str::FromStr;
 use crate::error::AuthError;
 use crate::values::{DisplayName, Username};
 
-/// An identity provider whose tokens RSAuth accepts. Stored as text (`microsoft`, `oidc`,
-/// `google`, `apple`); more
+/// An identity provider whose tokens or assertions RSAuth accepts. Stored as text (`microsoft`,
+/// `oidc`, `google`, `apple`, `forward`); more
 /// providers may come, so match with a wildcard arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
@@ -22,6 +22,9 @@ pub enum Provider {
     Google,
     /// Apple (the issuer `https://appleid.apple.com` is the key's `tenant`).
     Apple,
+    /// A reverse proxy that asserts the signed-in user in a header (forward auth, ADR-021); the
+    /// configured provider name (`AUTH_FORWARD_PROVIDER`) is the key's `tenant`.
+    Forward,
 }
 
 impl Provider {
@@ -31,6 +34,7 @@ impl Provider {
             Self::Oidc => "oidc",
             Self::Google => "google",
             Self::Apple => "apple",
+            Self::Forward => "forward",
         }
     }
 }
@@ -50,9 +54,10 @@ impl FromStr for Provider {
             "oidc" => Ok(Self::Oidc),
             "google" => Ok(Self::Google),
             "apple" => Ok(Self::Apple),
+            "forward" => Ok(Self::Forward),
             _ => Err(AuthError::validation(
                 "provider",
-                "Identity provider must be microsoft, oidc, google, or apple.",
+                "Identity provider must be microsoft, oidc, google, apple, or forward.",
             )),
         }
     }
@@ -61,7 +66,7 @@ impl FromStr for Provider {
 /// Who someone is at a provider, by the provider's stable ids: never by the email or name, which
 /// people and directory administrators can change. For Microsoft these are the tenant id (`tid`)
 /// and the object id (`oid`); for OpenID Connect, Google, and Apple the issuer (`iss`) and the subject
-/// (`sub`).
+/// (`sub`); for forward auth the configured provider name and the user the proxy asserts.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct IdentityKey {
     pub provider: Provider,

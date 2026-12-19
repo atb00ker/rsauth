@@ -13,6 +13,7 @@ import {
   emailVerifyRequestSchema,
   enrollmentBodySchema,
   errorResponseSchema,
+  forwardSetupRequestSchema,
   hasRole,
   inviteUserRequestSchema,
   isMfaChallenge,
@@ -346,6 +347,8 @@ test("routes encode ids", () => {
 test("the Microsoft setup request needs a token", () => {
   assert.equal(microsoftSetupRequestSchema.safeParse({ setupToken: "" }).success, false);
   assert.equal(microsoftSetupRequestSchema.safeParse({ setupToken: "a-token" }).success, true);
+  assert.equal(forwardSetupRequestSchema.safeParse({ setupToken: "" }).success, false);
+  assert.equal(forwardSetupRequestSchema.safeParse({ setupToken: "a-token" }).success, true);
 });
 
 test("the OpenID Connect session request needs a token and a nonce", () => {
@@ -713,6 +716,8 @@ test("passkey sign-in parses its ceremony and refuses an empty token", () => {
   assert.equal(authRoutes.passkeyBegin, "/auth/passkey/begin");
   assert.equal(authRoutes.resetUserMfa("a b"), "/admin/users/a%20b/mfa");
   assert.ok(SIGN_IN_METHODS.includes("passkey"));
+  assert.ok(SIGN_IN_METHODS.includes("forward"));
+  assert.equal(authRoutes.forwardSession, "/auth/forward/session");
   const begin = passkeyBeginBodySchema.parse({
     data: {
       token: "c2VjcmV0LXRva2Vu",

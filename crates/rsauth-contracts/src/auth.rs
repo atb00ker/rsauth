@@ -39,11 +39,14 @@ pub enum SignInMethod {
     /// A discoverable passkey that verifies the user, without a username
     /// (`POST /auth/passkey/finish`), for a session at `aal2`.
     Passkey,
+    /// The user a trusted reverse proxy asserts (forward auth), exchanged for a session
+    /// (`POST /auth/forward/session`). Web clients behind that proxy only.
+    Forward,
 }
 
 impl SignInMethod {
     /// Every method.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Password,
         Self::Microsoft,
         Self::Oidc,
@@ -51,10 +54,11 @@ impl SignInMethod {
         Self::Apple,
         Self::Email,
         Self::Passkey,
+        Self::Forward,
     ];
 
-    /// The wire value: `password`, `microsoft`, `oidc`, `google`, `apple`, `email`, or
-    /// `passkey`.
+    /// The wire value: `password`, `microsoft`, `oidc`, `google`, `apple`, `email`, `passkey`,
+    /// or `forward`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Password => "password",
@@ -64,6 +68,7 @@ impl SignInMethod {
             Self::Apple => "apple",
             Self::Email => "email",
             Self::Passkey => "passkey",
+            Self::Forward => "forward",
         }
     }
 
@@ -83,8 +88,8 @@ impl SignInMethod {
 pub struct SetupStatusResponse {
     /// No active administrator exists yet: the first one needs the setup token (with
     /// `POST /auth/opaque/register/finish`, `POST /auth/microsoft/setup`,
-    /// `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`, or
-    /// `POST /auth/email/setup`).
+    /// `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`,
+    /// `POST /auth/email/setup`, or `POST /auth/forward/setup`).
     pub needs_setup: bool,
     /// Who may sign up with a password once the first account exists: nobody (`off`), anyone
     /// as an account that waits for an administrator's approval (`pending`), or anyone (`open`).
@@ -207,6 +212,25 @@ impl fmt::Debug for MicrosoftSetupRequest {
     }
 }
 
+/// `POST /auth/forward/setup`: the setup token that makes the caller, signed in through the
+/// reverse proxy (forward auth), the first administrator.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::ForwardSetupRequest)]
+pub struct ForwardSetupRequest {
+    pub setup_token: String,
+}
+
+impl fmt::Debug for ForwardSetupRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ForwardSetupRequest")
+            .field("setup_token", &REDACTED)
+            .finish()
+    }
+}
+
 /// A new session after registration or sign-in.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
@@ -310,7 +334,10 @@ mod tests {
         let oidc_setup = OidcSetupRequest {
             setup_token: "secret-setup-token".to_owned(),
         };
-        let printed = format!("{signed:?} {setup:?} {session:?} {oidc_setup:?}");
+        let forward_setup = ForwardSetupRequest {
+            setup_token: "secret-setup-token".to_owned(),
+        };
+        let printed = format!("{signed:?} {setup:?} {session:?} {oidc_setup:?} {forward_setup:?}");
         assert!(!printed.contains("secret"), "{printed}");
         assert!(printed.contains("alice"));
     }

@@ -130,6 +130,10 @@
 mod builder;
 
 pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
+/// Forward-auth sign-in behind a trusted reverse proxy (ADR-021): [`ForwardService`] at
+/// `auth.forward()` while `forward` is enabled (feature `forward`).
+#[cfg(feature = "forward")]
+pub use rsauth_core::ForwardService;
 /// Microsoft sign-in: [`MicrosoftService`] at `auth.microsoft()` while `microsoft` is enabled
 /// (feature `microsoft`).
 #[cfg(feature = "microsoft")]
@@ -151,11 +155,11 @@ pub use rsauth_core::RecoveryService;
 pub use rsauth_core::{
     APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
     AuthResult, AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,
-    EmailConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder,
-    MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
-    OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS, RateLimiter, Role, Session,
-    SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User, UserChanges,
-    UserId, Username, bearer, client_ip,
+    EmailConfig, ForwardBuilder, ForwardConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, IpRange, Lockout,
+    Mail, Mailer, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS,
+    OidcBuilder, OidcConfig, OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS,
+    RateLimiter, Role, Session, SessionId, SessionService, SessionToken, SetupStatus, SignedIn,
+    Signups, User, UserChanges, UserId, Username, bearer, client_ip,
 };
 /// Security keys and passkeys as a second factor (ADR-009), while `AUTH_MFA_WEBAUTHN` is on:
 /// the relying party, the options for the browser, the browser's responses
@@ -226,10 +230,10 @@ pub mod contracts {
     pub use rsauth_contracts::{
         DetailsResponse, EmailConfirmRequest, EmailSetupRequest, EmailStartRequest,
         EmailStartResponse, EmailVerifyRequest, EnrollmentResponse, ErrorResponse,
-        InviteUserRequest, ListResponse, ListUsersQuery, MicrosoftSetupRequest,
-        OidcProviderResponse, OidcSessionRequest, OidcSetupRequest, OpaqueRecordsResponse,
-        SessionResponse, SetupStatusResponse, SignInMethod, SignInResponse, UpdateProfileRequest,
-        UpdateUserRequest, UserResponse, UserRole,
+        ForwardSetupRequest, InviteUserRequest, ListResponse, ListUsersQuery,
+        MicrosoftSetupRequest, OidcProviderResponse, OidcSessionRequest, OidcSetupRequest,
+        OpaqueRecordsResponse, SessionResponse, SetupStatusResponse, SignInMethod, SignInResponse,
+        UpdateProfileRequest, UpdateUserRequest, UserResponse, UserRole,
     };
     pub use rsauth_contracts::{
         MfaChallengeResponse, MfaCodeRequest, MfaFactor, MfaStatus, MfaSummaryResponse,

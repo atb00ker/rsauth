@@ -113,6 +113,8 @@ mod tests {
             AuthMethod::Google,
             AuthMethod::Apple,
             AuthMethod::Email,
+            AuthMethod::Passkey,
+            AuthMethod::Forward,
         ];
         assert_eq!(
             to_factors(&[
@@ -134,7 +136,9 @@ mod tests {
                 SignInMethod::Oidc,
                 SignInMethod::Google,
                 SignInMethod::Apple,
-                SignInMethod::Email
+                SignInMethod::Email,
+                SignInMethod::Passkey,
+                SignInMethod::Forward
             ]
         );
     }

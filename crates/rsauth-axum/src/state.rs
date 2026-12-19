@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 #[cfg(feature = "email")]
 use rsauth_core::EmailService;
+#[cfg(feature = "forward")]
+use rsauth_core::ForwardService;
 #[cfg(feature = "microsoft")]
 use rsauth_core::MicrosoftService;
 #[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
@@ -152,6 +154,14 @@ impl AuthState {
         })
     }
 
+    #[cfg(feature = "forward")]
+    /// Forward-auth sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
+    pub fn forward(&self) -> AuthResult<&Arc<ForwardService>> {
+        self.auth.forward().ok_or(AuthError::MethodDisabled {
+            method: AuthMethod::Forward.as_str(),
+        })
+    }
+
     /// Two-factor authentication; `Forbidden` while it is off (its routes are not mounted then).
     pub fn mfa(&self) -> AuthResult<&Arc<MfaService>> {
         self.auth.mfa().ok_or_else(|| {
@@ -159,8 +169,8 @@ impl AuthState {
         })
     }
 
-    /// The sessions of password, OpenID Connect, and email sign-in; `MethodDisabled` while neither is on
-    /// (their routes are not mounted then).
+    /// The sessions of the methods that issue them; `MethodDisabled` while none is on (their
+    /// routes are not mounted then).
     pub fn sessions(&self) -> AuthResult<&SessionService> {
         self.auth
             .session_service()

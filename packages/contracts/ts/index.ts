@@ -24,6 +24,7 @@ import type { EmailStartResponse } from "#generated/EmailStartResponse";
 import type { EmailVerifyRequest } from "#generated/EmailVerifyRequest";
 import type { EnrollmentResponse } from "#generated/EnrollmentResponse";
 import type { ErrorResponse } from "#generated/ErrorResponse";
+import type { ForwardSetupRequest } from "#generated/ForwardSetupRequest";
 import type { InviteUserRequest } from "#generated/InviteUserRequest";
 import type { ListUsersQuery } from "#generated/ListUsersQuery";
 import type { MfaChallengeResponse } from "#generated/MfaChallengeResponse";
@@ -102,6 +103,7 @@ export type { EmailStartResponse } from "#generated/EmailStartResponse";
 export type { EmailVerifyRequest } from "#generated/EmailVerifyRequest";
 export type { EnrollmentResponse } from "#generated/EnrollmentResponse";
 export type { ErrorResponse } from "#generated/ErrorResponse";
+export type { ForwardSetupRequest } from "#generated/ForwardSetupRequest";
 export type { InviteUserRequest } from "#generated/InviteUserRequest";
 export type { ListResponse } from "#generated/ListResponse";
 export type { ListUsersQuery } from "#generated/ListUsersQuery";
@@ -194,7 +196,8 @@ export const REQUEST_ID_HEADER = "X-Request-Id";
  * `password`.
  * `passkeyBegin` and `passkeyFinish` exist while it enables `passkey` (sign-in passkeys register
  * through `webauthnRegisterBegin` with `passkey: true`), and `resetUserMfa` while
- * `AUTH_MFA_ADMIN_RESET` is on.
+ * `AUTH_MFA_ADMIN_RESET` is on. `forwardSession` (a `POST` without a body, sent through the
+ * reverse proxy that signs the person in) and `forwardSetup` exist while it enables `forward`.
  */
 export const authRoutes = {
   setup: "/auth/setup",
@@ -229,6 +232,8 @@ export const authRoutes = {
   emailChange: "/auth/email/change",
   emailConfirm: "/auth/email/confirm",
   emailSetup: "/auth/email/setup",
+  forwardSession: "/auth/forward/session",
+  forwardSetup: "/auth/forward/setup",
   vault: "/auth/vault",
   rotateVault: "/auth/vault/rotate",
   vaultNext: "/auth/vault/next",
@@ -317,6 +322,7 @@ export const SIGN_IN_METHODS = [
   "apple",
   "email",
   "passkey",
+  "forward",
 ] as const satisfies readonly SignInMethod[];
 
 /** Who may create an account themselves (`AUTH_REGISTRATION`). */
@@ -493,6 +499,10 @@ export const oidcSessionRequestSchema = z.object({
 export const oidcSetupRequestSchema = z.object({
   setupToken: z.string().min(1),
 }) satisfies z.ZodType<OidcSetupRequest>;
+
+export const forwardSetupRequestSchema = z.object({
+  setupToken: z.string().min(1),
+}) satisfies z.ZodType<ForwardSetupRequest>;
 
 /** An email address as the server accepts it: ASCII, at most 254 characters. */
 const emailAddress = z
