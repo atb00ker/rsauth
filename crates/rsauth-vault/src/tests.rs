@@ -500,6 +500,30 @@ fn passphrases_and_parameters_are_bounded() {
 }
 
 #[test]
+fn a_passphrase_slot_keeps_the_callers_parameters() {
+    let mut random = stream(1);
+    let keys = keys();
+    let mut costly = cheap();
+    costly.t = 3;
+    let slot = keys
+        .passphrase_with(&mut random, PASSPHRASE_ID, "", PASSPHRASE, costly.clone())
+        .expect("slot");
+    assert_eq!(slot.kdf, Some(costly));
+    keys.confirm(&slot, &Secret::Passphrase(PASSPHRASE))
+        .expect("opens");
+    assert_eq!(
+        keys.confirm(&slot, &Secret::Passphrase("another passphrase")),
+        Err(VaultError::WrongSecret)
+    );
+    let mut slow = cheap();
+    slow.t = 1000;
+    assert!(
+        keys.passphrase_with(&mut random, PASSPHRASE_ID, "", PASSPHRASE, slow)
+            .is_err()
+    );
+}
+
+#[test]
 fn slot_ids_and_labels_follow_the_server_rules() {
     let id = new_id(&mut stream(0));
     assert_eq!(id, "00010203-0405-4607-8809-0a0b0c0d0e0f");
