@@ -74,11 +74,11 @@ pub enum BuildError {
     #[error("Self-signup is enabled but {missing}")]
     SignupUnavailable { missing: &'static str },
 
-    /// Postgres storage (`pool()`) without the key that seals display names at rest
-    /// (`AUTH_NAME_KEY`, [`AuthConfigBuilder::names`](rsauth_core::AuthConfigBuilder::names),
-    /// ADR-020).
-    #[error("Postgres storage needs AUTH_NAME_KEY, the key that seals display names")]
-    MissingNameKey,
+    /// Postgres storage (`pool()`) without the server key that encrypts data at rest
+    /// (`AUTH_ENCRYPTION_KEY`,
+    /// [`AuthConfigBuilder::encryption`](rsauth_core::AuthConfigBuilder::encryption), ADR-020).
+    #[error("Postgres storage needs AUTH_ENCRYPTION_KEY, the key that encrypts data at rest")]
+    MissingEncryptionKey,
 
     /// The services could not start (for example the database is unreachable).
     #[error(transparent)]
@@ -409,9 +409,10 @@ impl RsAuthBuilder {
             #[cfg(feature = "postgres")]
             Storage::Pool(pool) => {
                 check_schema(&pool).await?;
-                let names = config.names().ok_or(BuildError::MissingNameKey)?;
-                let names =
-                    rsauth_core::Names::new(Arc::new(rsauth_crypto::MfaCipher), names.clone());
+                let encryption = config
+                    .encryption()
+                    .ok_or(BuildError::MissingEncryptionKey)?;
+                let names = rsauth_core::Names::new(Arc::new(rsauth_crypto::MfaCipher), encryption);
                 postgres_ports(pool, &config, &names)
             }
             Storage::Ports(ports) => *ports,

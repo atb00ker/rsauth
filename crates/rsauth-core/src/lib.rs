@@ -33,8 +33,8 @@ pub mod values;
 
 pub use crate::config::{
     APPLE_ISSUER, AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig,
-    GOOGLE_ISSUER, GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder, MicrosoftCloud,
-    MicrosoftConfig, NamesConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
+    EncryptionConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, MfaBuilder, MfaConfig, MicrosoftBuilder,
+    MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
     SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{

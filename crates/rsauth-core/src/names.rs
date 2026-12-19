@@ -4,16 +4,17 @@
 //! version (1 byte) || key id (8 bytes) || nonce and ciphertext of the MfaCrypto port
 //! ```
 //!
-//! Version 1 is the port's XChaCha20-Poly1305 under `AUTH_NAME_KEY`. The key id is the first 8
-//! bytes of `HMAC-SHA256(key, "rsauth.names.key-id")`, so a name sealed under another key is
-//! refused as such. The associated data is the header and a label with the account id, so a name
+//! Version 1 is the port's XChaCha20-Poly1305 under the names key, which is derived from
+//! `AUTH_ENCRYPTION_KEY` for this purpose alone: `HMAC-SHA256(root, "rsauth.encryption.names")`.
+//! The key id is the first 8 bytes of `HMAC-SHA256(names key, "rsauth.names.key-id")`, so a name
+//! sealed under another key is refused as such. The associated data is the header and a label with the account id, so a name
 //! copied to another account, or a header changed, fails to open. An unknown version or key id
 //! is refused, never guessed.
 
 use std::fmt;
 use std::sync::Arc;
 
-use crate::config::NamesConfig;
+use crate::config::EncryptionConfig;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::MfaCrypto;
 use crate::values::{DisplayName, UserId, same};
@@ -24,21 +25,24 @@ const VERSION: u8 = 1;
 const KEY_ID_BYTES: usize = 8;
 /// Bytes of the header: the version and the key id.
 const HEADER_BYTES: usize = 1 + KEY_ID_BYTES;
+/// The purpose the names key is derived from the root key with.
+const PURPOSE: &[u8] = b"rsauth.encryption.names";
 /// The label key ids are derived from.
 const KEY_ID_LABEL: &[u8] = b"rsauth.names.key-id";
 
-/// Seals and opens display names for storage, under the key of [`NamesConfig`].
+/// Seals and opens display names for storage, under a key derived from [`EncryptionConfig`].
 #[derive(Clone)]
 pub struct Names {
     crypto: Arc<dyn MfaCrypto>,
-    config: NamesConfig,
+    key: [u8; 32],
 }
 
 impl Names {
     /// The cipher is the two-factor port ([`MfaCrypto`]: XChaCha20-Poly1305 and HMAC-SHA256),
-    /// with the key of `config`.
-    pub fn new(crypto: Arc<dyn MfaCrypto>, config: NamesConfig) -> Self {
-        Self { crypto, config }
+    /// with the names key derived from the root key of `config`.
+    pub fn new(crypto: Arc<dyn MfaCrypto>, config: &EncryptionConfig) -> Self {
+        let key = crypto.hmac_sha256(config.key().bytes(), PURPOSE);
+        Self { crypto, key }
     }
 
     /// The header every sealed name starts with.
@@ -49,14 +53,12 @@ impl Names {
         header
     }
 
-    /// Seals `name` of `user` under `AUTH_NAME_KEY`.
+    /// Seals `name` of `user` under the names key.
     pub fn seal(&self, user: UserId, name: &DisplayName) -> Vec<u8> {
         let header = self.header();
-        let sealed = self.crypto.seal(
-            self.config.key().bytes(),
-            name.as_str().as_bytes(),
-            &aad(&header, user),
-        );
+        let sealed = self
+            .crypto
+            .seal(&self.key, name.as_str().as_bytes(), &aad(&header, user));
         let mut out = Vec::with_capacity(HEADER_BYTES + sealed.len());
         out.extend_from_slice(&header);
         out.extend_from_slice(&sealed);
@@ -80,11 +82,10 @@ impl Names {
             return Err(refused(
                 user,
                 "rsauth.users.name-key-unknown",
-                "a display name was sealed with another key than AUTH_NAME_KEY",
+                "a display name was sealed with another key than AUTH_ENCRYPTION_KEY",
             ));
         }
-        let key = self.config.key().bytes();
-        let Some(plain) = self.crypto.open(key, sealed, &aad(header, user)) else {
+        let Some(plain) = self.crypto.open(&self.key, sealed, &aad(header, user)) else {
             return Err(refused(
                 user,
                 "rsauth.users.name-unreadable",
@@ -97,9 +98,7 @@ impl Names {
     }
 
     fn key_id(&self) -> [u8; KEY_ID_BYTES] {
-        let mac = self
-            .crypto
-            .hmac_sha256(self.config.key().bytes(), KEY_ID_LABEL);
+        let mac = self.crypto.hmac_sha256(&self.key, KEY_ID_LABEL);
         let mut id = [0u8; KEY_ID_BYTES];
         id.copy_from_slice(&mac[..KEY_ID_BYTES]);
         id
@@ -108,10 +107,7 @@ impl Names {
 
 impl fmt::Debug for Names {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Names")
-            .field("config", &self.config)
-            .finish_non_exhaustive()
+        formatter.debug_struct("Names").finish_non_exhaustive()
     }
 }
 
@@ -138,7 +134,7 @@ mod tests {
     fn names(key: &str) -> Names {
         Names::new(
             Arc::new(FakeTokens::default()),
-            NamesConfig::new(key).expect("valid"),
+            &EncryptionConfig::new(key).expect("valid"),
         )
     }
 
@@ -192,9 +188,25 @@ mod tests {
     }
 
     #[test]
+    fn seals_under_a_key_derived_for_names() {
+        let crypto = FakeTokens::default();
+        let config = EncryptionConfig::new(KEY).expect("valid");
+        let names = Names::new(Arc::new(FakeTokens::default()), &config);
+        assert_ne!(names.key, *config.key().bytes());
+        let user = UserId::generate();
+        let stored = names.seal(user, &jane());
+        let (header, sealed) = stored.split_at(HEADER_BYTES);
+        assert!(
+            crypto
+                .open(config.key().bytes(), sealed, &aad(header, user))
+                .is_none(),
+            "the root key must not open a name"
+        );
+    }
+
+    #[test]
     fn debug_hides_the_key() {
         let text = format!("{:?}", names(KEY));
-        assert!(!text.contains(KEY), "{text}");
-        assert!(text.contains("***"), "{text}");
+        assert_eq!(text, "Names { .. }");
     }
 }

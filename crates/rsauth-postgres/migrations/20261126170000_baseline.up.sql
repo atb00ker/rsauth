@@ -7,8 +7,8 @@
 -- `REFERENCES auth.users (id) ON DELETE CASCADE`. pending_since is set while an account waits for
 -- approval (NULL: approved). email is lowercase; email_verified_at is when its owner proved they
 -- read mail sent there, and only a verified address selects an account for email sign-in.
--- display_name is sealed (ADR-020): XChaCha20-Poly1305 under AUTH_NAME_KEY, which the database
--- never sees, behind a version byte and the key id.
+-- display_name is sealed (ADR-020): XChaCha20-Poly1305 under a key derived from
+-- AUTH_ENCRYPTION_KEY, which the database never sees, behind a version byte and the key id.
 CREATE TABLE auth.users (
   created_at           timestamptz NOT NULL,
   updated_at           timestamptz NOT NULL,

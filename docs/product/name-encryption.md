@@ -38,4 +38,4 @@ Usernames stay in plain text; the admin list would sort by username or creation 
 
 Applications that want a name nobody but the person can read can already store it as their own vault record next to their other encrypted data; that needs no change in RSAuth.
 
-The owner approved the server-side encryption (#82); it is built as [ADR-020](../adr/020-sealed-display-names.md), with the key in `AUTH_NAME_KEY`.
+The owner approved the server-side encryption (#82); it is built as [ADR-020](../adr/020-sealed-display-names.md), with the key derived from `AUTH_ENCRYPTION_KEY`.
