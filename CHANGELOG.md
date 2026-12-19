@@ -11,6 +11,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 ### Changed
 
 - Consolidate shared development guidance in DotMCP and retain the RSAuth-specific security review.
+- Security check ([#97](https://github.com/atb00ker/rsauth/issues/97)): every answer of the axum router carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, so no browser or proxy cache keeps session tokens, recovery codes, or account data; `RESPONSE_HEADERS` lists them for applications on other frameworks. The lock files take `serde_json` 1.0.157 (RUSTSEC-2026-0649, 0650, 0659), replace yanked `serde`, `sha2`, and `pin-project-lite` releases, and take `minimatch` 11.0.13; Dependabot and pnpm wait three days before taking a new release.
 - No compatibility across releases before 1.0 ([#92](https://github.com/atb00ker/rsauth/issues/92)): stored roles, sign-in methods, assurance levels, and email challenge purposes are read strictly (an unknown value fails as a corrupt row instead of reading as `user`, `aal1`, or being skipped), `Role::stored` and `Assurance::stored` are gone, and `rsauth-contracts` and `@rsauth/contracts` refuse a role, factor kind, or sign-in method they do not know. Pin `@rsauth/contracts` to the server's release.
 
 ### Added

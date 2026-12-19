@@ -8,6 +8,8 @@
 //! - [`AuthUser`] and [`OptionalAuthUser`]: extractors for handlers behind the guard.
 //! - [`client_info`]: the client of a request (`ConnectInfo`, `X-Forwarded-For` behind trusted
 //!   proxies, `User-Agent`), resolved with `rsauth_core::client_ip`.
+//! - [`response_headers`]: `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` on
+//!   every answer of the router.
 //! - [`HttpError`]: maps `AuthError` to status codes, `Retry-After`, and the shared
 //!   `ErrorResponse` envelope with the `X-Request-Id` echo.
 //!
@@ -17,6 +19,7 @@
 pub mod error;
 pub mod extract;
 pub mod guard;
+pub mod headers;
 pub mod ip;
 pub mod request_id;
 pub mod routes;
@@ -25,6 +28,7 @@ pub mod state;
 pub use crate::error::HttpError;
 pub use crate::extract::{AuthUser, JsonBody, OptionalAuthUser, QueryParams};
 pub use crate::guard::{Guard, GuardService};
+pub use crate::headers::response_headers;
 pub use crate::ip::client_info;
 pub use crate::request_id::{REQUEST_ID_HEADER, request_id, request_scope};
 pub use crate::routes::{ADMIN_TAG, AUTH_TAG, SECURITY_SCHEME, router};

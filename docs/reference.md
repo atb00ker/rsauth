@@ -217,7 +217,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 
 With Microsoft sign-in, clients send the Microsoft access token as `Authorization: Bearer` on every request; there is no sign-in route. With OpenID Connect, Google, and Apple sign-in, clients exchange the provider's ID token once at `POST /auth/oidc/session`, `POST /auth/google/session`, or `POST /auth/apple/session` and then send the session token. The methods with sessions are `password`, `oidc`, `google`, `apple`, `email`, and `passkey`.
 
-Bodies use the RustInit template envelopes: `{ "data": ... }`, `{ "items": [...], "total": n }`, and on failure `{ "error", "code", "field"?, "details"?, "requestId"? }`. `429` responses carry `Retry-After` (and `details.retryAfterSecs`); `requestId` echoes the `X-Request-Id` request header.
+Bodies use the RustInit template envelopes: `{ "data": ... }`, `{ "items": [...], "total": n }`, and on failure `{ "error", "code", "field"?, "details"?, "requestId"? }`. `429` responses carry `Retry-After` (and `details.retryAfterSecs`); `requestId` echoes the `X-Request-Id` request header. Every answer of the router carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (`RESPONSE_HEADERS`).
 
 ## Configuration
 

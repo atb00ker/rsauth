@@ -1,5 +1,6 @@
 //! What any HTTP framework (or none) needs from a request, on plain strings and addresses: the
-//! bearer token of an `Authorization` header, and the client address behind trusted proxies.
+//! bearer token of an `Authorization` header, the client address behind trusted proxies, and the
+//! headers every answer carries.
 //!
 //! The axum adapter calls these too, so every application reads requests the same way. An
 //! application on another framework passes the header values it reads itself:
@@ -26,6 +27,16 @@ use crate::values::IpRange;
 
 /// Longest bearer token read, in bytes: session tokens have 43, Microsoft access tokens a few KiB.
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
+
+/// Headers every response of the auth routes carries, as lowercase name and value pairs:
+/// answers hold session tokens, recovery codes, account data, and vault records, so no browser
+/// or proxy cache may keep them (`Cache-Control: no-store`), and their JSON is never read as
+/// another type (`X-Content-Type-Options: nosniff`). The axum router sends them; an application
+/// on another framework adds them to the responses of the routes that call the services.
+pub const RESPONSE_HEADERS: [(&str, &str); 2] = [
+    ("cache-control", "no-store"),
+    ("x-content-type-options", "nosniff"),
+];
 
 /// Whether `rsauth.client.peer-unknown` was logged already (once per process).
 static WARNED: AtomicBool = AtomicBool::new(false);
