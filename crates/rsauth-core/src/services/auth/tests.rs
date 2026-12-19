@@ -849,8 +849,8 @@ async fn the_application_approves_pending_accounts() {
     );
     let error = auth.approve(UserId::generate()).await.expect_err("missing");
     assert_eq!(error.code(), "ENTITY_NOT_FOUND");
-    let me = auth.me(&pending).await.expect("found");
-    assert_eq!(me.username, Username::new("alice").expect("valid"));
+    let profile = auth.me(&pending).await.expect("found");
+    assert_eq!(profile.username, Username::new("alice").expect("valid"));
 }
 
 /// Password vault slots (ADR-016) exist only while password sign-in is enabled: with email

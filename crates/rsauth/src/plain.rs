@@ -222,7 +222,7 @@ async fn google_fetches_nothing_until_enabled_and_used() {
         .await
         .expect("built");
     assert!(off.google().is_none());
-    let on = RsAuth::builder()
+    let enabled = RsAuth::builder()
         .ports(bare())
         .config(
             AuthConfig::builder()
@@ -238,7 +238,7 @@ async fn google_fetches_nothing_until_enabled_and_used() {
     assert_eq!(source.0.load(Ordering::SeqCst), 0, "nothing fetched yet");
     let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
     let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln";
-    let error = on
+    let error = enabled
         .google()
         .expect("google")
         .sign_in(token, "nonce-1", &client)
@@ -308,7 +308,7 @@ async fn apple_fetches_nothing_until_enabled_and_used() {
         .await
         .expect("built");
     assert!(off.apple().is_none());
-    let on = RsAuth::builder()
+    let enabled = RsAuth::builder()
         .ports(bare())
         .config(
             AuthConfig::builder()
@@ -324,7 +324,7 @@ async fn apple_fetches_nothing_until_enabled_and_used() {
     assert_eq!(source.0.load(Ordering::SeqCst), 0, "nothing fetched yet");
     let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
     let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln";
-    let error = on
+    let error = enabled
         .apple()
         .expect("apple")
         .sign_in(token, "nonce-1", &client)

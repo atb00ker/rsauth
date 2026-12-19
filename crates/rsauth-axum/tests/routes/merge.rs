@@ -120,8 +120,8 @@ async fn merges_into_a_router_with_another_state() {
     let reply = send(&router, get("/api/widgets").token(&token)).await;
     assert_eq!(reply.status, StatusCode::OK);
     assert_eq!(reply.body, json!("hello root"));
-    let me = send(&router, get("/api/auth/me").token(&token)).await;
-    assert_eq!(me.body["data"]["username"], "root");
+    let profile = send(&router, get("/api/auth/me").token(&token)).await;
+    assert_eq!(profile.body["data"]["username"], "root");
 
     let anonymous = send(&router, get("/api/widgets")).await;
     anonymous.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
@@ -320,9 +320,9 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         json["components"]["securitySchemes"]["bearerAuth"]["scheme"],
         "bearer"
     );
-    let me = &json["paths"]["/api/auth/me"];
-    assert_eq!(me["get"]["security"], json!([{ "bearerAuth": [] }]));
-    assert!(me["patch"].is_object());
+    let profile = &json["paths"]["/api/auth/me"];
+    assert_eq!(profile["get"]["security"], json!([{ "bearerAuth": [] }]));
+    assert!(profile["patch"].is_object());
     let operations: Vec<&str> = json["paths"]
         .as_object()
         .expect("paths")

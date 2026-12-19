@@ -223,9 +223,9 @@ async fn ceremonies_work_once_for_their_own_challenge() {
         .await;
     assert!(matches!(spent, Err(AuthError::InvalidCode)));
     // A step-up ceremony does not answer a sign-in.
-    let up = mfa.step_up_options(&root).await.expect("step-up options");
+    let step_up = mfa.step_up_options(&root).await.expect("step-up options");
     let crossed = mfa
-        .verify(&challenge, &blue.assert(&up.challenge, 1), &client())
+        .verify(&challenge, &blue.assert(&step_up.challenge, 1), &client())
         .await;
     assert!(matches!(crossed, Err(AuthError::InvalidCode)));
     // A new ceremony replaces the earlier one.

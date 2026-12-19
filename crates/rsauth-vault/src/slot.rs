@@ -2,6 +2,7 @@
 //! `rsauth/v1` (ADR-007). [`Slot`] serializes as the server's slot request and reads its slot
 //! response (extra fields such as `lastUsedAt` are ignored).
 
+use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -108,7 +109,7 @@ pub fn new_id(source: &mut dyn Random) -> String {
     let mut bytes: [u8; 16] = random(source);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hex = HEXLOWER.encode(&bytes);
     format!(
         "{}-{}-{}-{}-{}",
         &hex[0..8],
@@ -340,7 +341,7 @@ impl Slot {
     ) -> Result<Self, VaultError> {
         check_id(&self.id)?;
         self.label = label(&self.label)?;
-        self.scheme = SCHEME.to_owned();
+        SCHEME.clone_into(&mut self.scheme);
         let kek = DataKey::new(*self.kek(secret)?);
         let aad = self.aad(kid)?;
         let (nonce, sealed) = kek.seal(source, key.bytes(), &aad)?;

@@ -43,9 +43,9 @@ async fn the_first_registration_needs_the_setup_token_and_becomes_administrator(
     assert_eq!(data["user"]["role"], "administrator");
     assert_eq!(data["user"]["disabled"], false);
 
-    let me = app.send(get("/auth/me").token(&reply.token())).await;
-    assert_eq!(me.status, StatusCode::OK);
-    assert_eq!(me.body["data"]["id"], data["user"]["id"]);
+    let profile = app.send(get("/auth/me").token(&reply.token())).await;
+    assert_eq!(profile.status, StatusCode::OK);
+    assert_eq!(profile.body["data"]["id"], data["user"]["id"]);
 }
 
 #[tokio::test]
@@ -129,8 +129,8 @@ async fn me_reads_and_updates_the_display_name() {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["data"]["displayName"], "The Root");
-    let me = app.send(get("/auth/me").token(&token)).await;
-    assert_eq!(me.body["data"]["displayName"], "The Root");
+    let profile = app.send(get("/auth/me").token(&token)).await;
+    assert_eq!(profile.body["data"]["displayName"], "The Root");
 
     let blank = app
         .send(
@@ -150,8 +150,8 @@ async fn logout_revokes_the_current_session() {
     let reply = app.send(post("/auth/logout").token(&token)).await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     assert_eq!(reply.body, serde_json::Value::Null);
-    let me = app.send(get("/auth/me").token(&token)).await;
-    me.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    let profile = app.send(get("/auth/me").token(&token)).await;
+    profile.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
 }
 
 #[tokio::test]

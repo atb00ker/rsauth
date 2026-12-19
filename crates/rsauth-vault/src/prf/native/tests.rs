@@ -78,7 +78,7 @@ impl FakeKey {
         encode(&mac.finalize().into_bytes())
     }
 
-    fn credential(&self, id: &[u8], prf: Value) -> Value {
+    fn credential(id: &[u8], prf: Value) -> Value {
         json!({
             "id": encode(id),
             "rawId": encode(id),
@@ -107,7 +107,7 @@ impl Authenticator for FakeKey {
             Creation::NoPrf => json!({ "enabled": false }),
         };
         self.created = true;
-        Ok(self.credential(&self.id, prf))
+        Ok(Self::credential(&self.id, prf))
     }
 
     fn get(&mut self, options: &RequestOptions) -> Result<Value, VaultError> {
@@ -123,10 +123,10 @@ impl Authenticator for FakeKey {
             ));
         };
         if self.creation == Creation::NoPrf {
-            return Ok(self.credential(&self.id, json!({})));
+            return Ok(Self::credential(&self.id, json!({})));
         }
         let answer = self.answer_as.clone().unwrap_or_else(|| self.id.clone());
-        Ok(self.credential(
+        Ok(Self::credential(
             &answer,
             json!({ "results": { "first": self.hmac_secret(&salt.first) } }),
         ))

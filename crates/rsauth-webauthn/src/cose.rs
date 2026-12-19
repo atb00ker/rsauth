@@ -120,14 +120,14 @@ mod tests {
 
     #[test]
     fn reads_supported_keys_and_refuses_others() {
-        let ec = map(vec![
+        let p256 = map(vec![
             (KTY, Value::Integer(KTY_EC2)),
             (ALG, Value::Integer(-7)),
             (CRV, Value::Integer(CRV_P256)),
             (X, Value::Bytes(vec![1; 32])),
             (Y, Value::Bytes(vec![2; 32])),
         ]);
-        let key = PublicKey::parse(&ec).expect("ES256");
+        let key = PublicKey::parse(&p256).expect("ES256");
         assert_eq!(key.algorithm(), ES256);
         let okp = map(vec![
             (KTY, Value::Integer(KTY_OKP)),

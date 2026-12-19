@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use chrono::TimeDelta;
 
-use crate::entities::{ChallengeKey, OpaqueEnrollment, Purpose, read_code};
+use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
@@ -184,7 +184,7 @@ impl RecoveryService {
         };
         self.records.offer(&offer).await?;
         self.users.unlock(user.id).await?;
-        user.lockout = Default::default();
+        user.lockout = Lockout::default();
         let revoked = self.sessions.delete_all(user.id, None).await?;
         self.step.revoke(user.id).await?;
         tracing::info!(user_id = %user.id, revoked, protocol = "opaque", "rsauth.password.recovered");

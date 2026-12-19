@@ -104,7 +104,11 @@ fn creation_options_ask_for_prf_with_the_slot_salt() {
     assert_eq!(json["user"]["id"], encode(&user_handle(ACCOUNT)));
     assert_eq!(json["user"]["name"], "alice");
     assert_eq!(json["user"]["displayName"], "alice");
-    let algorithms: Vec<i64> = options.pub_key_cred_params.iter().map(|p| p.alg).collect();
+    let algorithms: Vec<i64> = options
+        .pub_key_cred_params
+        .iter()
+        .map(|param| param.alg)
+        .collect();
     assert_eq!(algorithms, [-7, -8, -257]);
     assert!(json["pubKeyCredParams"][0]["type"] == "public-key");
     assert_eq!(
@@ -505,7 +509,7 @@ fn second_factor_options_gain_prf_inputs() {
     let vault = vault();
     let mut options = json!({
         "challenge": "c2VydmVy",
-        "timeout": 300000,
+        "timeout": 300_000,
         "rpId": RP,
         "allowCredentials": [
             { "type": "public-key", "id": encode(&[1; 48]), "transports": ["usb"] },

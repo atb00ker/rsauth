@@ -98,7 +98,7 @@ impl WebAuthnBuilder {
     /// 1 to 64 characters, no control characters.
     #[must_use]
     pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.config.rp_name = name.into().trim().to_owned();
+        name.into().trim().clone_into(&mut self.config.rp_name);
         self
     }
 

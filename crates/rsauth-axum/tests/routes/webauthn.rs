@@ -183,8 +183,8 @@ async fn while_keys_are_off_there_are_no_routes() {
         assert_eq!(remove.status, StatusCode::NOT_FOUND);
     }
     let token = keys_off.login("root").await;
-    let me = keys_off.send(get("/auth/me").token(&token)).await;
-    assert_eq!(me.body["data"]["mfa"]["factors"], json!([]));
+    let profile = keys_off.send(get("/auth/me").token(&token)).await;
+    assert_eq!(profile.body["data"]["mfa"]["factors"], json!([]));
 }
 
 #[tokio::test]
@@ -245,8 +245,8 @@ async fn a_key_registers_and_signs_in_in_two_steps() {
         )
         .await;
     again.assert_error(StatusCode::UNAUTHORIZED, "INVALID_CODE");
-    let me = app.send(get("/auth/me").token(&token)).await;
-    let factors = me.body["data"]["mfa"]["factors"]
+    let profile = app.send(get("/auth/me").token(&token)).await;
+    let factors = profile.body["data"]["mfa"]["factors"]
         .as_array()
         .expect("factors")
         .clone();
@@ -517,8 +517,8 @@ async fn a_required_role_enrolls_a_key_through_the_challenge() {
         ))
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{}", signed.body);
-    let me = app.send(get("/auth/me").token(&signed.token())).await;
-    assert_eq!(me.body["data"]["mfa"]["required"], true);
+    let profile = app.send(get("/auth/me").token(&signed.token())).await;
+    assert_eq!(profile.body["data"]["mfa"]["required"], true);
     // The challenge is spent.
     let again = app
         .send(post("/auth/mfa/webauthn/register/begin").json(json!({ "challenge": challenge })))

@@ -52,7 +52,7 @@ mod tests {
         let mapped = IpAddr::V6(Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped());
         let client = ClientInfo::new(Some(mapped), "");
         assert_eq!(client.ip(), Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
-        let v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
-        assert_eq!(ClientInfo::new(Some(v6), "").ip(), Some(v6));
+        let ipv6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+        assert_eq!(ClientInfo::new(Some(ipv6), "").ip(), Some(ipv6));
     }
 }

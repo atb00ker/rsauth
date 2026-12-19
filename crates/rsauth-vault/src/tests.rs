@@ -1,3 +1,4 @@
+use data_encoding::HEXLOWER;
 use serde_json::{Value, json};
 
 use crate::encoding::{decode, encode};
@@ -919,8 +920,7 @@ fn the_password_key_is_hkdf_of_the_export_key() {
     // independently of this crate.
     let kek = crate::password::kek(&[0x11; 64], &[0x22; 32]).expect("derived");
     let expected = "eca35004c001f77291e79a02643f2cef6e5168aa4d4c07903222d53dcaddcb63";
-    let hex: String = kek.iter().map(|byte| format!("{byte:02x}")).collect();
-    assert_eq!(hex, expected);
+    assert_eq!(HEXLOWER.encode(&*kek), expected);
     assert_ne!(
         *crate::password::kek(&[0x11; 64], &[0x23; 32]).expect("derived"),
         *kek,

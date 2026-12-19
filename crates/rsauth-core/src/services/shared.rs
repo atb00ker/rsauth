@@ -67,8 +67,8 @@ mod tests {
         let other: IpAddr = "2001:db8:1:3::1".parse().expect("valid");
         assert_eq!(ip_key(first), ip_key(second));
         assert_ne!(ip_key(first), ip_key(other));
-        let v4: IpAddr = "192.0.2.1".parse().expect("valid");
-        assert_eq!(ip_key(v4), v4);
+        let ipv4: IpAddr = "192.0.2.1".parse().expect("valid");
+        assert_eq!(ip_key(ipv4), ipv4);
     }
 
     #[test]

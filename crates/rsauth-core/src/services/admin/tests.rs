@@ -44,8 +44,8 @@ async fn every_operation_requires_an_administrator() {
         assert!(matches!(error, AuthError::Forbidden { .. }), "{error:?}");
     }
     // Nothing changed.
-    let me = harness.auth.me(&root).await.expect("found");
-    assert_eq!(me.role, Role::Administrator);
+    let profile = harness.auth.me(&root).await.expect("found");
+    assert_eq!(profile.role, Role::Administrator);
 }
 
 /// `AuthService::identify` admits pending accounts; such a caller with the administrator role
@@ -250,9 +250,9 @@ async fn the_last_administrator_cannot_be_demoted_disabled_or_deleted() {
     }
     // A refused change revokes nothing.
     assert!(harness.verifies(&session).await);
-    let me = harness.auth.me(&root).await.expect("found");
-    assert_eq!(me.role, Role::Administrator);
-    assert!(!me.is_disabled());
+    let profile = harness.auth.me(&root).await.expect("found");
+    assert_eq!(profile.role, Role::Administrator);
+    assert!(!profile.is_disabled());
 }
 
 #[tokio::test]
