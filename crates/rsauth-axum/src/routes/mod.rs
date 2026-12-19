@@ -49,6 +49,7 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use crate::error::HttpError;
+use crate::headers::response_headers;
 use crate::ip::client_info;
 use crate::request_id::request_scope;
 use crate::state::AuthState;
@@ -166,7 +167,8 @@ where
         .merge(pending.route_layer(state.guard().admit_pending()))
         .merge(signed_in.route_layer(state.guard()))
         .merge(admin.route_layer(state.guard().require(Role::Administrator)))
-        .layer(middleware::from_fn(request_scope));
+        .layer(middleware::from_fn(request_scope))
+        .layer(middleware::from_fn(response_headers));
     document(router.get_openapi_mut());
     router.with_state(state)
 }

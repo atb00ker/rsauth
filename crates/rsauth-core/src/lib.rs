@@ -13,7 +13,7 @@
 //! other rsauth crate (`make boundaries`). See `docs/design/rsauth.md` for the domain model.
 //!
 //! [`bearer`] and [`client_ip`] read a request on plain strings and addresses, and
-//! [`AuthError::status`] and [`AuthError::public_message`] answer one, so applications on any
+//! [`AuthError::status`], [`AuthError::public_message`], and [`RESPONSE_HEADERS`] answer one, so applications on any
 //! HTTP framework (or none) handle requests the way the axum adapter does.
 //!
 //! The `testing` feature adds in-memory fakes of every port ([`testing`]) for unit tests here, in
@@ -57,7 +57,7 @@ pub use crate::ports::{
     PasskeyVerifier, Ports, ReplayRepository, SessionRepository, SignupRepository, SystemClock,
     TokenIssuer, UserRepository, VaultRepository,
 };
-pub use crate::request::{bearer, client_ip};
+pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 #[cfg(feature = "microsoft")]
 pub use crate::services::MicrosoftService;
 #[cfg(feature = "id-token")]

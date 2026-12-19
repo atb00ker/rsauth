@@ -16,8 +16,8 @@
 //! ([`MfaService`] at `auth.mfa()`, while `AUTH_MFA` is on, with security keys while
 //! `AUTH_MFA_WEBAUTHN` is on too), passkey sign-in ([`PasskeyService`] at `auth.passkey()`,
 //! while `passkey` is enabled), and
-//! [`bearer`], [`client_ip`], [`AuthError::status`], and [`AuthError::public_message`] read and
-//! answer requests on plain strings, so any HTTP framework (or none) can use them. The axum
+//! [`bearer`], [`client_ip`], [`AuthError::status`], [`AuthError::public_message`], and
+//! [`RESPONSE_HEADERS`] read and answer requests on plain strings, so any HTTP framework (or none) can use them. The axum
 //! adapter (routes, guard layer, extractors), the Microsoft verifier, the OpenID Connect
 //! verifier, and Google and Apple sign-in are the opt-in `axum`, `microsoft`, `oidc`, `google`,
 //! and `apple` features; see `docs/reference.md` and
@@ -153,9 +153,9 @@ pub use rsauth_core::{
     AuthResult, AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,
     EmailConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder,
     MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
-    OidcProvider, Page, Password, Principal, Purpose, RateLimiter, Role, Session, SessionId,
-    SessionService, SessionToken, SetupStatus, SignedIn, Signups, User, UserChanges, UserId,
-    Username, bearer, client_ip,
+    OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS, RateLimiter, Role, Session,
+    SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User, UserChanges,
+    UserId, Username, bearer, client_ip,
 };
 /// Security keys and passkeys as a second factor (ADR-009), while `AUTH_MFA_WEBAUTHN` is on:
 /// the relying party, the options for the browser, the browser's responses

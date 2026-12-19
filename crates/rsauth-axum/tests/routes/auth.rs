@@ -256,3 +256,29 @@ async fn password_change_checks_the_current_password_and_revokes_other_sessions(
     let new = app.sign_in("root", "a brand new password").await;
     assert_eq!(new.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn responses_are_not_stored_or_sniffed() {
+    let app = App::start().await;
+    let root = app.root().await;
+    let replies = [
+        app.send(get("/auth/setup")).await,
+        app.send(get("/auth/me").token(&root)).await,
+        app.send(get("/auth/me")).await,
+        app.send(get("/admin/users").token(&root)).await,
+        app.sign_in("root", PASSWORD).await,
+    ];
+    for reply in replies {
+        for (name, value) in rsauth_core::RESPONSE_HEADERS {
+            assert_eq!(
+                reply
+                    .headers
+                    .get(name)
+                    .and_then(|header| header.to_str().ok()),
+                Some(value),
+                "{name} on a {} answer",
+                reply.status,
+            );
+        }
+    }
+}
