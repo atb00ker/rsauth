@@ -31,7 +31,7 @@ async fn harness(settings: MfaBuilder) -> (Harness, Arc<MfaService>) {
     (harness, mfa)
 }
 
-async fn on() -> (Harness, Arc<MfaService>) {
+async fn enabled() -> (Harness, Arc<MfaService>) {
     harness(MfaConfig::builder(KEY)).await
 }
 
@@ -99,7 +99,7 @@ fn challenge(outcome: SignIn) -> String {
 
 #[tokio::test]
 async fn enrollment_confirms_with_a_code_raises_the_session_and_revokes_the_others() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let other = harness.login("root", PASSWORD).await.expect("signs in");
     let root = harness.principal(&first).await;
@@ -152,7 +152,7 @@ async fn enrollment_confirms_with_a_code_raises_the_session_and_revokes_the_othe
 
 #[tokio::test]
 async fn sign_in_takes_a_second_step() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     tick(&harness);
@@ -195,7 +195,7 @@ async fn sign_in_takes_a_second_step() {
 
 #[tokio::test]
 async fn a_code_never_works_twice() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     // The code that confirmed the authenticator is spent.
@@ -237,7 +237,7 @@ async fn a_code_never_works_twice() {
 
 #[tokio::test]
 async fn codes_count_within_the_skew_only() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     harness.fakes.clock.advance(TimeDelta::minutes(5));
@@ -298,7 +298,7 @@ async fn no_skew_accepts_the_current_step_only() {
 
 #[tokio::test]
 async fn parallel_requests_with_one_code_pass_once() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     tick(&harness);
@@ -324,7 +324,7 @@ async fn parallel_requests_with_one_code_pass_once() {
 
 #[tokio::test]
 async fn wrong_codes_lock_the_second_step_until_the_lock_ends() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     tick(&harness);
@@ -366,7 +366,7 @@ async fn wrong_codes_lock_the_second_step_until_the_lock_ends() {
 
 #[tokio::test]
 async fn recovery_codes_work_once_and_only_with_an_authenticator() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     let secret = enroll(&harness, &mfa, &root).await;
@@ -382,9 +382,9 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator() {
             .iter()
             .all(|code| code.len() == 11 && code.as_bytes()[5] == b'-')
     );
-    let me = harness.auth.me(&root).await.expect("me");
+    let profile = harness.auth.me(&root).await.expect("me");
     let summary = mfa
-        .summary(&me, AuthMethod::Password)
+        .summary(&profile, AuthMethod::Password)
         .await
         .expect("summary");
     assert_eq!(
@@ -415,7 +415,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator() {
         .await;
     assert!(matches!(again, Err(AuthError::InvalidCode)));
     assert_eq!(
-        mfa.summary(&me, AuthMethod::Password)
+        mfa.summary(&profile, AuthMethod::Password)
             .await
             .expect("summary")
             .recovery_codes,
@@ -428,7 +428,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator() {
         .await
         .expect("removed");
     assert_eq!(
-        harness.fakes.store.factors(me.id).await.expect("read"),
+        harness.fakes.store.factors(profile.id).await.expect("read"),
         Factors::default()
     );
     let hashes: Vec<TokenHash> = Vec::new();
@@ -436,7 +436,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator() {
         !harness
             .fakes
             .store
-            .redeem_code(me.id, &hashes, harness.fakes.clock.now())
+            .redeem_code(profile.id, &hashes, harness.fakes.clock.now())
             .await
             .expect("read")
     );
@@ -448,7 +448,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator() {
 
 #[tokio::test]
 async fn generating_replaces_the_earlier_codes() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     let secret = enroll(&harness, &mfa, &root).await;
@@ -483,9 +483,9 @@ async fn generating_replaces_the_earlier_codes() {
     mfa.clear(&root, &code(&harness, &secret, 0), &client())
         .await
         .expect("cleared");
-    let me = harness.auth.me(&root).await.expect("me");
+    let profile = harness.auth.me(&root).await.expect("me");
     assert_eq!(
-        mfa.summary(&me, AuthMethod::Password)
+        mfa.summary(&profile, AuthMethod::Password)
             .await
             .expect("summary")
             .recovery_codes,
@@ -538,9 +538,9 @@ async fn a_required_role_enrolls_before_it_gets_a_session() {
         .remove(&principal, &code(&harness, &secret, 0), &client())
         .await;
     assert!(matches!(last, Err(AuthError::LastFactor)));
-    let me = harness.auth.me(&principal).await.expect("me");
+    let profile = harness.auth.me(&principal).await.expect("me");
     assert!(
-        mfa.summary(&me, AuthMethod::Password)
+        mfa.summary(&profile, AuthMethod::Password)
             .await
             .expect("summary")
             .required
@@ -549,7 +549,7 @@ async fn a_required_role_enrolls_before_it_gets_a_session() {
 
 #[tokio::test]
 async fn challenges_expire() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     let token = challenge(sign_in(&harness, "root").await);
@@ -564,7 +564,7 @@ async fn challenges_expire() {
 
 #[tokio::test]
 async fn a_password_changed_after_the_challenge_spoils_it() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     let secret = enroll(&harness, &mfa, &root).await;
@@ -590,7 +590,7 @@ async fn a_password_changed_after_the_challenge_spoils_it() {
 
 #[tokio::test]
 async fn sensitive_operations_need_a_recent_step_up() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     let secret = enroll(&harness, &mfa, &root).await;
@@ -646,7 +646,7 @@ async fn sensitive_operations_need_a_recent_step_up() {
 
 #[tokio::test]
 async fn accounts_without_a_factor_need_no_step_up() {
-    let (harness, _mfa) = on().await;
+    let (harness, _mfa) = enabled().await;
     let root = harness.root().await;
     harness.fakes.clock.advance(TimeDelta::hours(1));
     let account = Invitee::new("alice", "alice", Role::User).expect("valid invitee");
@@ -659,7 +659,7 @@ async fn accounts_without_a_factor_need_no_step_up() {
 
 #[tokio::test]
 async fn removing_the_authenticator_revokes_the_other_sessions() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     let secret = enroll(&harness, &mfa, &root).await;
@@ -846,13 +846,15 @@ async fn email_sign_in_takes_the_second_step_too() {
 #[tokio::test]
 async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
     let fakes = Fakes::new();
-    let on = AuthConfig::builder()
+    let enabled = AuthConfig::builder()
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid");
-    let auth = AuthService::new(fakes.ports(), on).await.expect("starts");
+    let auth = AuthService::new(fakes.ports(), enabled)
+        .await
+        .expect("starts");
     let signed =
         crate::services::fixture::register(auth.opaque().expect("password"), "root", PASSWORD)
             .await
@@ -1264,7 +1266,7 @@ async fn finish_consumes_the_challenge_with_the_confirmation() {
 
 #[tokio::test]
 async fn verify_refuses_a_disabled_account_before_the_code() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let alice = harness.create(&root, "alice", Role::User).await;
     let signed = harness.login("alice", PASSWORD).await.expect("signs in");
@@ -1287,7 +1289,7 @@ async fn verify_refuses_a_disabled_account_before_the_code() {
 
 #[tokio::test]
 async fn security_revocations_close_the_open_challenges() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     let secret = enroll(&harness, &mfa, &root).await;
@@ -1396,21 +1398,21 @@ async fn a_required_role_without_a_factor_enrolls_before_sensitive_operations() 
     .await
     .expect("no factor required");
     // The summary says the policy applies only to the methods it covers.
-    let me = harness.auth.me(&root).await.expect("me");
+    let profile = harness.auth.me(&root).await.expect("me");
     assert!(
-        mfa.summary(&me, AuthMethod::Password)
+        mfa.summary(&profile, AuthMethod::Password)
             .await
             .expect("summary")
             .required
     );
     assert!(
-        !mfa.summary(&me, AuthMethod::Oidc)
+        !mfa.summary(&profile, AuthMethod::Oidc)
             .await
             .expect("summary")
             .required
     );
     assert!(
-        !mfa.summary(&me, AuthMethod::Microsoft)
+        !mfa.summary(&profile, AuthMethod::Microsoft)
             .await
             .expect("summary")
             .required
@@ -1470,7 +1472,7 @@ async fn administrator_reads_need_a_session_that_meets_the_policy() {
 
 #[tokio::test]
 async fn administrator_reads_of_a_role_without_the_policy_need_no_factor() {
-    let (harness, _mfa) = on().await;
+    let (harness, _mfa) = enabled().await;
     let root = harness.root().await;
     assert_eq!(root.assurance, Assurance::Aal1);
     harness
@@ -1487,7 +1489,7 @@ async fn administrator_reads_of_a_role_without_the_policy_need_no_factor() {
 
 #[tokio::test]
 async fn consecutive_locks_double_until_a_correct_code() {
-    let (harness, mfa) = on().await;
+    let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     let lock = |round: u8| {

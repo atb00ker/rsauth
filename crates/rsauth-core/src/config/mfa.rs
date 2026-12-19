@@ -282,7 +282,7 @@ impl MfaBuilder {
     /// 1 to 64 characters, without `:` or control characters.
     #[must_use]
     pub fn issuer(mut self, issuer: impl Into<String>) -> Self {
-        self.config.issuer = issuer.into().trim().to_owned();
+        issuer.into().trim().clone_into(&mut self.config.issuer);
         self
     }
 

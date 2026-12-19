@@ -746,8 +746,8 @@ impl AuthConfigBuilder {
     }
 
     /// Turns the end-to-end encryption vault on or off.
-    pub fn vault(mut self, on: bool) -> Self {
-        self.config.vault = on;
+    pub fn vault(mut self, enabled: bool) -> Self {
+        self.config.vault = enabled;
         self
     }
 
@@ -943,7 +943,7 @@ impl Reader<'_> {
         }
     }
 
-    fn text(&mut self, name: &'static str) -> Option<String> {
+    fn text(&self, name: &'static str) -> Option<String> {
         self.get(name).map(str::to_owned)
     }
 
@@ -1243,9 +1243,9 @@ mod tests {
     fn reads_the_name_key() {
         let off = AuthConfig::parse(&env(&[])).expect("valid");
         assert!(off.names().is_none());
-        let on = AuthConfig::parse(&env(&[("AUTH_NAME_KEY", MFA_KEY)])).expect("valid");
-        assert!(on.names().is_some());
-        assert!(!format!("{on:?}").contains(MFA_KEY));
+        let enabled = AuthConfig::parse(&env(&[("AUTH_NAME_KEY", MFA_KEY)])).expect("valid");
+        assert!(enabled.names().is_some());
+        assert!(!format!("{enabled:?}").contains(MFA_KEY));
         assert_eq!(fields(&[("AUTH_NAME_KEY", "short")]), ["AUTH_NAME_KEY"]);
     }
 
@@ -1253,7 +1253,7 @@ mod tests {
     fn reads_the_two_factor_settings_only_while_on() {
         let off = AuthConfig::parse(&env(&[("AUTH_MFA_KEY", "not a key")])).expect("valid");
         assert!(off.mfa().is_none());
-        let on = AuthConfig::parse(&env(&[
+        let enabled = AuthConfig::parse(&env(&[
             ("AUTH_MFA", "true"),
             ("AUTH_MFA_KEY", MFA_KEY),
             ("AUTH_MFA_ISSUER", "Example"),
@@ -1264,7 +1264,7 @@ mod tests {
             ("AUTH_MFA_LOCK_MINUTES", "30"),
         ]))
         .expect("valid");
-        let mfa = on.mfa().expect("on");
+        let mfa = enabled.mfa().expect("on");
         assert_eq!(mfa.issuer(), "Example");
         assert_eq!(
             mfa.required_roles(),
@@ -1322,7 +1322,7 @@ mod tests {
         ]))
         .expect("valid");
         assert!(off.mfa().expect("on").webauthn().is_none());
-        let on = AuthConfig::parse(&env(&[
+        let enabled = AuthConfig::parse(&env(&[
             base[0],
             base[1],
             ("AUTH_MFA_ISSUER", "Example"),
@@ -1334,8 +1334,11 @@ mod tests {
             ),
         ]));
         // http is accepted only for localhost, which is not under example.com.
-        assert_eq!(on.expect_err("localhost").fields, ["AUTH_WEBAUTHN_ORIGINS"]);
-        let on = AuthConfig::parse(&env(&[
+        assert_eq!(
+            enabled.expect_err("localhost").fields,
+            ["AUTH_WEBAUTHN_ORIGINS"]
+        );
+        let enabled = AuthConfig::parse(&env(&[
             base[0],
             base[1],
             ("AUTH_MFA_ISSUER", "Example"),
@@ -1347,7 +1350,10 @@ mod tests {
             ),
         ]))
         .expect("valid");
-        let webauthn = on.mfa().and_then(MfaConfig::webauthn).expect("keys on");
+        let webauthn = enabled
+            .mfa()
+            .and_then(MfaConfig::webauthn)
+            .expect("keys on");
         assert_eq!(webauthn.rp_id(), "example.com");
         assert_eq!(webauthn.rp_name(), "Example");
         assert_eq!(webauthn.origins().len(), 2);

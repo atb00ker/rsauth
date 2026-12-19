@@ -790,7 +790,7 @@ fn apply(
         }
         // A relabel keeps the wrap, which was made against the password the slot is bound to.
         if slot.wrap == stored.wrap {
-            slot.password_record = stored.password_record.clone();
+            slot.password_record.clone_from(&stored.password_record);
         }
         *stored = slot.stamped(stored.last_used_at, stored.created_at, at);
     }

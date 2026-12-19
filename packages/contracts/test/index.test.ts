@@ -437,7 +437,7 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
   const change = { epoch: 1, proof: "AAAA", seal: "BBBB", remove: [slot.id] };
   assert.equal(changeVaultRequestSchema.safeParse(change).success, true);
   assert.equal(changeVaultRequestSchema.safeParse({ ...change, passphrase: "x" }).success, false);
-  const at = "2026-12-06T00:00:00Z";
+  const stamp = "2026-12-06T00:00:00Z";
   const body = {
     data: {
       scheme: "rsauth/v1",
@@ -446,11 +446,11 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
       verifier: "BBBB",
       seal: "CCCC",
       slots: [
-        { ...slot, label: "", stale: false, createdAt: at, updatedAt: at },
-        { ...password, label: "", stale: true, createdAt: at, updatedAt: at },
+        { ...slot, label: "", stale: false, createdAt: stamp, updatedAt: stamp },
+        { ...password, label: "", stale: true, createdAt: stamp, updatedAt: stamp },
       ],
-      createdAt: at,
-      updatedAt: at,
+      createdAt: stamp,
+      updatedAt: stamp,
     },
   };
   assert.equal(vaultBodySchema.parse(body).data.slots[1]?.stale, true);

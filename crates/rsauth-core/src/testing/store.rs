@@ -450,7 +450,7 @@ impl SignupRepository for MemoryStore {
             .filter(|user| user.is_active_administrator())
             .filter_map(|user| user.verified_email().cloned())
             .collect();
-        emails.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        emails.sort_by(|left, right| left.as_str().cmp(right.as_str()));
         Ok(emails)
     }
 }

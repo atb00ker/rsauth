@@ -138,16 +138,16 @@ async fn non_administrators_get_403_on_every_admin_route() {
             "You do not have permission to do this."
         );
     }
-    let me = app.send(get("/auth/me").token(&manager)).await;
-    assert_eq!(me.body["data"]["role"], "manager");
+    let profile = app.send(get("/auth/me").token(&manager)).await;
+    assert_eq!(profile.body["data"]["role"], "manager");
 }
 
 #[tokio::test]
 async fn the_last_administrator_stays() {
     let app = App::start().await;
     let root = app.root().await;
-    let me = app.send(get("/auth/me").token(&root)).await;
-    let id = me.body["data"]["id"].as_str().expect("id").to_owned();
+    let profile = app.send(get("/auth/me").token(&root)).await;
+    let id = profile.body["data"]["id"].as_str().expect("id").to_owned();
     for body in [json!({ "role": "manager" }), json!({ "disabled": true })] {
         let reply = app
             .send(patch(&format!("/admin/users/{id}")).token(&root).json(body))

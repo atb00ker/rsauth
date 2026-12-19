@@ -92,7 +92,10 @@ async fn register(app: &App, token: &str, key: &mut SoftKey) -> Value {
         data["authenticatorSelection"]["userVerification"],
         "required"
     );
-    key.handle = data["user"]["id"].as_str().expect("handle").to_owned();
+    data["user"]["id"]
+        .as_str()
+        .expect("handle")
+        .clone_into(&mut key.handle);
     let attestation = FakeKeys::attestation(&key.id, &key.public, &challenge(data));
     let credential = json!({
         "id": key.credential_id(),
@@ -186,9 +189,9 @@ async fn a_passkey_signs_in_without_a_username() {
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     let session = reply.token();
-    let me = app.send(get("/auth/me").token(&session)).await;
-    assert_eq!(me.status, StatusCode::OK, "{}", me.body);
-    assert_eq!(me.body["data"]["username"], "root");
+    let profile = app.send(get("/auth/me").token(&session)).await;
+    assert_eq!(profile.status, StatusCode::OK, "{}", profile.body);
+    assert_eq!(profile.body["data"]["username"], "root");
     // Replayed: the ceremony is spent.
     let replay = app
         .send(post("/auth/passkey/finish").json(json!({
@@ -307,8 +310,8 @@ async fn an_administrator_resets_second_factors_when_allowed() {
         .send(delete(&format!("/admin/users/{alice}/mfa")).token(&root))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
-    let me = app.send(get("/auth/me").token(&session)).await;
-    me.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    let profile = app.send(get("/auth/me").token(&session)).await;
+    profile.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
     sign_in(&app, &key, 2)
         .await
         .assert_error(StatusCode::UNAUTHORIZED, "PASSKEY_REJECTED");

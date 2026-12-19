@@ -263,7 +263,7 @@ async fn verify_answers_as_before_while_mfa_is_off() {
             .email(email()),
     )
     .await;
-    let on = App::with(
+    let enabled = App::with(
         AuthConfig::builder()
             .methods(vec![AuthMethod::Email])
             .email(email())
@@ -280,7 +280,7 @@ async fn verify_answers_as_before_while_mfa_is_off() {
         body
     };
     let mut answers = Vec::new();
-    for app in [&off, &on] {
+    for app in [&off, &enabled] {
         start(app, JANE).await;
         let mail = mailed(app, 1).await.remove(0);
         let reply = app

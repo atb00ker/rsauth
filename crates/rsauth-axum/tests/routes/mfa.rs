@@ -12,7 +12,7 @@ use crate::support::{App, PASSWORD, delete, get, patch, post};
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
-fn on() -> AuthConfigBuilder {
+fn enabled() -> AuthConfigBuilder {
     AuthConfig::builder().mfa(MfaConfig::builder(KEY).build().expect("valid"))
 }
 
@@ -68,12 +68,12 @@ async fn enroll(app: &App, token: &str) -> Vec<u8> {
 #[tokio::test]
 async fn while_off_there_are_no_routes_and_sign_in_answers_as_before() {
     let off = App::start().await;
-    let on = App::with(on()).await;
-    for app in [&off, &on] {
+    let enabled = App::with(enabled()).await;
+    for app in [&off, &enabled] {
         app.root().await;
     }
     let before = off.sign_in("root", PASSWORD).await;
-    let after = on.sign_in("root", PASSWORD).await;
+    let after = enabled.sign_in("root", PASSWORD).await;
     assert_eq!(before.status, StatusCode::OK);
     // An account without a factor gets the very same answer while MFA is on (but for its
     // random id).
@@ -84,8 +84,12 @@ async fn while_off_there_are_no_routes_and_sign_in_answers_as_before() {
     };
     assert_eq!(after.status, before.status);
     assert_eq!(without_id(&after.body), without_id(&before.body));
-    let me = off.send(get("/auth/me").token(&before.token())).await;
-    assert!(me.body["data"].get("mfa").is_none(), "{}", me.body);
+    let profile = off.send(get("/auth/me").token(&before.token())).await;
+    assert!(
+        profile.body["data"].get("mfa").is_none(),
+        "{}",
+        profile.body
+    );
     for path in [
         "/auth/mfa/verify",
         "/auth/mfa/step-up",
@@ -110,12 +114,12 @@ async fn while_off_there_are_no_routes_and_sign_in_answers_as_before() {
 
 #[tokio::test]
 async fn an_enrolled_account_signs_in_in_two_steps() {
-    let app = App::with(on()).await;
+    let app = App::with(enabled()).await;
     let token = app.root().await;
     let secret = enroll(&app, &token).await;
-    let me = app.send(get("/auth/me").token(&token)).await;
+    let profile = app.send(get("/auth/me").token(&token)).await;
     assert_eq!(
-        me.body["data"]["mfa"],
+        profile.body["data"]["mfa"],
         json!({ "factors": ["totp"], "recoveryCodes": 0, "required": false })
     );
     tick(&app);
@@ -183,8 +187,8 @@ async fn a_required_role_enrolls_through_the_challenge() {
         )
         .await;
     assert_eq!(signed.status, StatusCode::OK, "{}", signed.body);
-    let me = app.send(get("/auth/me").token(&signed.token())).await;
-    assert_eq!(me.body["data"]["mfa"]["required"], true);
+    let profile = app.send(get("/auth/me").token(&signed.token())).await;
+    assert_eq!(profile.body["data"]["mfa"]["required"], true);
     // The only factor of a required role stays.
     tick(&app);
     let last = app
@@ -199,7 +203,7 @@ async fn a_required_role_enrolls_through_the_challenge() {
 
 #[tokio::test]
 async fn sensitive_routes_ask_for_a_step_up() {
-    let app = App::with(on()).await;
+    let app = App::with(enabled()).await;
     let token = app.root().await;
     let secret = enroll(&app, &token).await;
     app.fakes.clock.advance(TimeDelta::minutes(11));
@@ -244,7 +248,7 @@ async fn sensitive_routes_ask_for_a_step_up() {
 
 #[tokio::test]
 async fn wrong_codes_lock_the_second_step() {
-    let app = App::with(on()).await;
+    let app = App::with(enabled()).await;
     let token = app.root().await;
     let secret = enroll(&app, &token).await;
     tick(&app);
@@ -273,7 +277,7 @@ async fn wrong_codes_lock_the_second_step() {
 
 #[tokio::test]
 async fn vault_writes_ask_for_a_step_up() {
-    let app = App::with(on().vault(true)).await;
+    let app = App::with(enabled().vault(true)).await;
     let token = app.root().await;
     enroll(&app, &token).await;
     app.fakes.clock.advance(TimeDelta::minutes(11));

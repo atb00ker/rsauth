@@ -170,7 +170,7 @@ pub(crate) fn derive_username(source: &str, suffix: Option<&str>) -> Username {
     }
     let mut base = base.trim_end_matches('_').to_owned();
     if base.is_empty() {
-        base = FALLBACK_USERNAME.to_owned();
+        FALLBACK_USERNAME.clone_into(&mut base);
     } else if base.len() < Username::MIN_CHARS {
         base = format!("{base}_{FALLBACK_USERNAME}");
     }

@@ -320,8 +320,8 @@ async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
         .await
         .expect("claimed");
     assert_eq!(admin.role, Role::Administrator);
-    let me = auth.me(&jane).await.expect("found");
-    assert_eq!(me.display_name.as_str(), "Jane Doe");
+    let profile = auth.me(&jane).await.expect("found");
+    assert_eq!(profile.display_name.as_str(), "Jane Doe");
     assert!(!auth.setup_status().await.expect("status").needs_setup);
 }
 

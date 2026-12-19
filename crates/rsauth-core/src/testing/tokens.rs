@@ -69,7 +69,7 @@ impl Digest for FakeTokens {
 
 impl FakeTokens {
     /// Four seeded SipHash runs over `parts`, deterministic within a build.
-    fn mix(&self, parts: &[&[u8]]) -> [u8; 32] {
+    fn mix(parts: &[&[u8]]) -> [u8; 32] {
         let mut bytes = [0u8; 32];
         for (seed, chunk) in bytes.as_chunks_mut::<8>().0.iter_mut().enumerate() {
             let mut hasher = DefaultHasher::new();
@@ -87,14 +87,14 @@ impl FakeTokens {
 /// codes the tests compute are those of RFC 6238.
 impl MfaCrypto for FakeTokens {
     fn seal(&self, key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
-        let mut sealed = self.mix(&[b"seal", key, aad, plaintext]).to_vec();
+        let mut sealed = Self::mix(&[b"seal", key, aad, plaintext]).to_vec();
         sealed.extend_from_slice(plaintext);
         sealed
     }
 
     fn open(&self, key: &[u8; 32], sealed: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
         let (tag, plaintext) = sealed.split_at_checked(32)?;
-        (tag == self.mix(&[b"seal", key, aad, plaintext])).then(|| plaintext.to_vec())
+        (tag == Self::mix(&[b"seal", key, aad, plaintext])).then(|| plaintext.to_vec())
     }
 
     fn hmac_sha1(&self, key: &[u8], message: &[u8]) -> [u8; 20] {
@@ -102,12 +102,12 @@ impl MfaCrypto for FakeTokens {
     }
 
     fn hmac_sha256(&self, key: &[u8], message: &[u8]) -> [u8; 32] {
-        self.mix(&[b"hmac", key, message])
+        Self::mix(&[b"hmac", key, message])
     }
 
     fn random(&self) -> [u8; 32] {
         let number = self.drawn.fetch_add(1, Ordering::SeqCst) + 1;
-        self.mix(&[b"random", &number.to_le_bytes()])
+        Self::mix(&[b"random", &number.to_le_bytes()])
     }
 }
 

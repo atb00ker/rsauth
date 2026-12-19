@@ -134,8 +134,8 @@ async fn no_route_takes_a_password() {
 async fn registers_and_signs_in_in_two_round_trips() {
     let app = app().await;
     let token = register(&app, "root", PASSWORD).await;
-    let me = app.send(get("/auth/me").token(&token)).await;
-    assert_eq!(me.body["data"]["role"], "administrator");
+    let profile = app.send(get("/auth/me").token(&token)).await;
+    assert_eq!(profile.body["data"]["role"], "administrator");
     let reply = login(&app, "root", PASSWORD).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert!(reply.body["data"]["token"].is_string());
@@ -335,8 +335,8 @@ async fn an_administrator_resets_a_password_to_an_enrollment() {
 async fn a_new_password_is_only_an_enrollment() {
     let app = app().await;
     let admin = register(&app, "root", PASSWORD).await;
-    let me = app.send(get("/auth/me").token(&admin)).await;
-    let id = me.body["data"]["id"].as_str().expect("id").to_owned();
+    let profile = app.send(get("/auth/me").token(&admin)).await;
+    let id = profile.body["data"]["id"].as_str().expect("id").to_owned();
     // An unknown field of the update is ignored, and the password stays.
     let reply = app
         .send(
@@ -473,8 +473,8 @@ async fn a_rotated_record_signs_in_and_moves_to_the_current_setup() {
     let again = login(&app, "root", PASSWORD).await;
     assert_eq!(again.status, StatusCode::OK, "{}", again.body);
     assert!(again.body["data"].get("rekey").is_none(), "{}", again.body);
-    let me = app.send(get("/auth/me").token(&token)).await;
-    assert_eq!(me.status, StatusCode::OK, "the session stays");
+    let profile = app.send(get("/auth/me").token(&token)).await;
+    assert_eq!(profile.status, StatusCode::OK, "the session stays");
 }
 
 #[tokio::test]
