@@ -16,7 +16,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration, generate_setup};
-use rsauth::{AuthConfig, AuthUser, BuildError, NamesConfig, Role, RsAuth};
+use rsauth::{AuthConfig, AuthUser, BuildError, EncryptionConfig, Role, RsAuth};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -24,18 +24,18 @@ use utoipa_axum::router::OpenApiRouter;
 
 const SETUP: &str = "a-long-enough-setup-token";
 const PASSWORD: &str = "correct horse battery staple";
-const NAME_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
-const OTHER_NAME_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+const ENCRYPTION_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const OTHER_ENCRYPTION_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
 
-fn names() -> NamesConfig {
-    NamesConfig::new(NAME_KEY).expect("valid key")
+fn encryption() -> EncryptionConfig {
+    EncryptionConfig::new(ENCRYPTION_KEY).expect("valid key")
 }
 
 fn config() -> AuthConfig {
     AuthConfig::builder()
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
-        .names(names())
+        .encryption(encryption())
         .lockout_threshold(2)
         .build()
         .expect("valid config")
@@ -506,7 +506,7 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
                 .build()
                 .expect("valid"),
         )
-        .names(names())
+        .encryption(encryption())
         .build()
         .expect("valid config");
     let auth = RsAuth::builder()
@@ -733,34 +733,37 @@ async fn stored_name(pool: &PgPool, username: &str) -> Vec<u8> {
         .expect("stored")
 }
 
-/// Display names are sealed in the database under `AUTH_NAME_KEY` and read back in the clear
+/// Display names are sealed in the database under `AUTH_ENCRYPTION_KEY` and read back in the clear
 /// (ADR-020).
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres: run make test-db"]
 async fn seals_display_names_on_postgres(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     let setup = generate_setup();
-    let config = |names: Option<NamesConfig>| {
+    let config = |encryption: Option<EncryptionConfig>| {
         let builder = AuthConfig::builder()
             .setup_token(SETUP)
             .opaque_setup(setup.clone());
-        match names {
-            Some(names) => builder.names(names),
+        match encryption {
+            Some(encryption) => builder.encryption(encryption),
             None => builder,
         }
         .build()
         .expect("valid config")
     };
-    let start = |names: Option<NamesConfig>| {
+    let start = |encryption: Option<EncryptionConfig>| {
         RsAuth::builder()
             .pool(pool.clone())
-            .config(config(names))
+            .config(config(encryption))
             .build()
     };
-    let missing = start(None).await.expect_err("no name key");
-    assert!(matches!(missing, BuildError::MissingNameKey), "{missing:?}");
+    let missing = start(None).await.expect_err("no encryption key");
+    assert!(
+        matches!(missing, BuildError::MissingEncryptionKey),
+        "{missing:?}"
+    );
 
-    let auth = start(Some(names())).await.expect("built");
+    let auth = start(Some(encryption())).await.expect("built");
     let router = app(&auth);
     let (status, body) = register(&router, "root", Some(SETUP)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -779,7 +782,7 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
     assert_eq!(body["data"]["user"]["displayName"], "root");
 
     // Another key cannot open them.
-    let other = NamesConfig::new(OTHER_NAME_KEY).expect("valid key");
+    let other = EncryptionConfig::new(OTHER_ENCRYPTION_KEY).expect("valid key");
     let auth = start(Some(other)).await.expect("built");
     let (status, _) = login(&app(&auth), "root", PASSWORD)
         .await

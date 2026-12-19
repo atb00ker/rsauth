@@ -67,7 +67,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - Hybrid post-quantum TLS (`X25519MLKEM768`) for the outbound fetches of Microsoft and OpenID Connect sign-in, on rustls with aws-lc-rs ([ADR-010](./docs/adr/010-post-quantum-tls.md)); `AUTH_TLS_HYBRID_ONLY=true` refuses providers without the hybrid group.
 - A written cryptography baseline with algorithm ids on every long-lived format and one constant-time comparison helper ([ADR-018](./docs/adr/018-crypto-baseline.md)).
-- Display names sealed at rest ([ADR-020](./docs/adr/020-sealed-display-names.md)): Postgres storage keeps `auth.users.display_name` as XChaCha20-Poly1305 ciphertext under the new required setting `AUTH_NAME_KEY` (with a format version, a key id, and the account id as associated data), so a dump or backup shows no names. `rsauth::ports::Names` does the same for custom storage. Usernames and email addresses stay in plain text.
+- Display names sealed at rest ([ADR-020](./docs/adr/020-sealed-display-names.md)): Postgres storage keeps `auth.users.display_name` as XChaCha20-Poly1305 ciphertext under a key derived for names from the required setting `AUTH_ENCRYPTION_KEY`, the server key for every value encrypted at rest (with a format version, a key id, and the account id as associated data), so a dump or backup shows no names. `rsauth::ports::Names` does the same for custom storage. Usernames and email addresses stay in plain text.
 
 #### Web Package
 

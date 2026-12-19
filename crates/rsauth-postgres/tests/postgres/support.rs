@@ -7,8 +7,9 @@ use std::time::Duration;
 use chrono::{DateTime, TimeDelta, Utc};
 use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
-    Assurance, AuthMethod, DisplayName, Names, NamesConfig, NewRecord, NewUser, OpaqueEnrollment,
-    OpaqueRepository, Role, Session, SessionId, TokenHash, User, UserId, Username,
+    Assurance, AuthMethod, DisplayName, EncryptionConfig, Names, NewRecord, NewUser,
+    OpaqueEnrollment, OpaqueRepository, Role, Session, SessionId, TokenHash, User, UserId,
+    Username,
 };
 use rsauth_postgres::SqlxOpaqueRepository;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -22,13 +23,13 @@ pub fn at(minutes: i64) -> DateTime<Utc> {
 }
 
 /// The key the tests seal display names with.
-pub const NAME_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+pub const ENCRYPTION_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
-/// Seals display names under [`NAME_KEY`] with the fake cipher.
+/// Seals display names under [`ENCRYPTION_KEY`] with the fake cipher.
 pub fn names() -> Names {
     Names::new(
         Arc::new(FakeTokens::default()),
-        NamesConfig::new(NAME_KEY).expect("valid key"),
+        &EncryptionConfig::new(ENCRYPTION_KEY).expect("valid key"),
     )
 }
 

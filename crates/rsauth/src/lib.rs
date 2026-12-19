@@ -180,9 +180,9 @@ pub use rsauth_core::{Delivery, EmailService};
 pub mod base64url {
     pub use rsauth_core::values::base64::{decode, encode};
 }
-/// Display names sealed at rest (ADR-020): the key (`AUTH_NAME_KEY`), which Postgres storage
-/// needs.
-pub use rsauth_core::NamesConfig;
+/// Encryption at rest (ADR-020): the server key (`AUTH_ENCRYPTION_KEY`) that display names are
+/// sealed under, which Postgres storage needs.
+pub use rsauth_core::EncryptionConfig;
 /// Password sign-in over OPAQUE (ADR-011): [`OpaqueService`] at `auth.opaque()` while `password`
 /// is enabled, what the round trips return (a sign-in's [`OpaqueSignIn`] carries the rekey token
 /// of a rotation, ADR-017), the enrollments administrators hand out ([`AdminService::invite`],

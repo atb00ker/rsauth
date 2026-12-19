@@ -470,7 +470,7 @@ The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-che
 | `lockout_count` | `integer` | not null, default 0 |
 | `id` | `uuid` | primary key |
 | `username` | `text` | not null; unique index on `lower(username)` |
-| `display_name` | `bytea` | not null, `CHECK (octet_length(display_name) > 9)`; sealed ([ADR-020](../adr/020-sealed-display-names.md)): a format version byte (`1`), the 8-byte id of the key that sealed it (`HMAC-SHA256(key, "rsauth.names.key-id")`), then the XChaCha20-Poly1305 nonce and ciphertext under `AUTH_NAME_KEY`, with the header and the account id as associated data. No query sorts or filters by it |
+| `display_name` | `bytea` | not null, `CHECK (octet_length(display_name) > 9)`; sealed ([ADR-020](../adr/020-sealed-display-names.md)): a format version byte (`1`), the 8-byte id of the key that sealed it (`HMAC-SHA256(names key, "rsauth.names.key-id")`), then the XChaCha20-Poly1305 nonce and ciphertext under the names key (`HMAC-SHA256(AUTH_ENCRYPTION_KEY, "rsauth.encryption.names")`), with the header and the account id as associated data. No query sorts or filters by it |
 | `role` | `text` | not null, `CHECK (role IN ('administrator','manager','user'))` |
 | `pending_since` | `timestamptz` | null; set while an account a provider sign-in created waits for approval (added later, so it follows the other columns) |
 | `email_verified_at` | `timestamptz` | null; when the owner proved they read mail sent to `email` (added later) |
@@ -908,7 +908,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_WEBAUTHN_ORIGINS` | required for `AUTH_MFA_WEBAUTHN` | Comma-separated origins the browser may answer from (at most 16): `https://` on the relying party id or a subdomain, or `http://localhost` with an optional port; no path and no default port (`:443`, `:80`), which browsers leave out of the origin |
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration |
-| `AUTH_NAME_KEY` | required with Postgres storage | 32 random bytes, base64url (with or without padding): seals display names at rest ([ADR-020](../adr/020-sealed-display-names.md)); the same on every instance. Without it `build()` on a pool fails with `BuildError::MissingNameKey` |
+| `AUTH_ENCRYPTION_KEY` | required with Postgres storage | 32 random bytes, base64url (with or without padding): the server key for encryption at rest; each use derives its own key from it, today the one that seals display names ([ADR-020](../adr/020-sealed-display-names.md)); the same on every instance. Without it `build()` on a pool fails with `BuildError::MissingEncryptionKey` |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
