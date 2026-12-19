@@ -64,6 +64,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - Off unless `AUTH_VAULT=true` ([ADR-007](./docs/adr/007-e2ee-vault.md)): clients wrap a data key they made into slots, the server stores only opaque wraps under a sealed header with a scheme (`rsauth/v1`), and applications encrypt their own records.
 - Slot kinds: passphrase, recovery key, security key through the WebAuthn PRF extension ([ADR-012](./docs/adr/012-vault-security-keys.md)), and the OPAQUE password through its export key ([ADR-016](./docs/adr/016-vault-password-slots.md)).
 - The client crate `rsauth-vault` (`rsauth::vault`, feature `vault`) and the npm package `@rsauth/vault` (WebAssembly with a typed wrapper).
+- Passphrase slots take the library's default Argon2id cost (`Keys::passphrase`) or the caller's within its bounds (`Keys::passphrase_with`), for native clients that calibrate the cost to the machine.
 
 #### Cryptography
 

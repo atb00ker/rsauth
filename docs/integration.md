@@ -1234,7 +1234,7 @@ let body = serde_json::to_string(&request)?;
 let exported = keys.export(); // Keys::import(&text) reads it back
 ```
 
-A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
+A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. Encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
 
 ### Unlock It
 

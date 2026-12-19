@@ -206,14 +206,30 @@ impl Keys {
         label: &str,
         passphrase: &str,
     ) -> Result<Slot, VaultError> {
+        let kdf = KdfParams::generate(source);
+        self.passphrase_with(source, id, label, passphrase, kdf)
+    }
+
+    /// A passphrase slot with the caller's Argon2id parameters, for clients that calibrate the
+    /// cost to the machine. Refuses parameters outside the library's bounds and passphrases under
+    /// 12 characters. Give every slot a fresh salt ([`KdfParams::generate`], then change the cost).
+    pub fn passphrase_with(
+        &self,
+        source: &mut dyn Random,
+        id: &str,
+        label: &str,
+        passphrase: &str,
+        kdf: KdfParams,
+    ) -> Result<Slot, VaultError> {
         check_passphrase(passphrase)?;
+        kdf.check()?;
         let slot = Slot {
             id: id.to_owned(),
             kind: SlotKind::Passphrase,
             scheme: SCHEME.to_owned(),
             label: label.to_owned(),
             wrap: String::new(),
-            kdf: Some(KdfParams::generate(source)),
+            kdf: Some(kdf),
             prf_salt: None,
             credential_id: None,
             rp_id: None,
