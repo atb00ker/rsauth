@@ -1,0 +1,41 @@
+# Dependency policy for `cargo deny` (`make audit`, the Security workflow).
+
+[advisories]
+# Vulnerabilities and unsound crates always fail. An unmaintained crate fails only as a direct
+# dependency: transitive ones wait on their parent crate.
+unmaintained = "workspace"
+yanked = "deny"
+# Each entry needs a reason and a review date: { id = "RUSTSEC-0000-0000", reason = "..." }.
+# Both come through opaque-ke 4 and voprf 0.5, whose version requirements allow no fixed release;
+# the fixed crates arrive with opaque-ke 5 (pre-release on 2026-12-20, issue #134).
+ignore = [
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 through elliptic-curve 0.13: the OPAQUE suite is ristretto255 on curve25519-dalek, so no secret goes through crypto-bigint arithmetic. Review 2027-03-20 or when opaque-ke 5 is stable" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 uses the AVX-512 backend only when built with nightly; RSAuth builds on stable, which selects serial or AVX2. Review 2027-03-20 or when opaque-ke 5 is stable" },
+]
+
+[licenses]
+confidence-threshold = 0.9
+# Permissive licenses only, plus the CA bundle's data license (CDLA).
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# The workspace crates carry the project's own license (MIT) and are checked like any other.
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []

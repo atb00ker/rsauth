@@ -77,11 +77,9 @@ jobs:
         with:
           persist-credentials: false
 
+      # rustup ships with the runner, so no third-party action sets up Rust.
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
+        run: rustup toolchain install stable --profile minimal --no-self-update --component clippy,rustfmt
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -133,10 +131,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
+        run: rustup toolchain install stable --profile minimal --no-self-update --target wasm32-unknown-unknown
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
