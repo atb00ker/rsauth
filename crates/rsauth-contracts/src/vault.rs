@@ -144,7 +144,7 @@ pub struct VaultResponse {
     pub updated_at: DateTime<Utc>,
 }
 
-/// `POST /auth/vault`: a new vault, sealed for its start epoch (`epoch`, 1 when absent).
+/// `POST /auth/vault`: a new vault, sealed for its start epoch (`epoch`).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -156,10 +156,9 @@ pub struct CreateVaultRequest {
     pub verifier: String,
     pub seal: String,
     pub slots: Vec<VaultSlotRequest>,
-    /// The epoch the vault starts at and is sealed for (`GET /auth/vault/next`); 1 when absent.
-    /// Must be above the epoch of the account's last disabled vault.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub epoch: Option<i64>,
+    /// The epoch the vault starts at and is sealed for (`GET /auth/vault/next`). Must be above
+    /// the epoch of the account's last disabled vault.
+    pub epoch: i64,
 }
 
 /// `GET /auth/vault/next`: the epoch a new vault of the caller starts at.

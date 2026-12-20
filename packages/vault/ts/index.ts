@@ -76,8 +76,7 @@ export type NewVault = {
   verifier: string;
   seal: string;
   slots: Slot[];
-  /** Left out when 1. */
-  epoch?: number;
+  epoch: number;
 };
 
 /** The `PATCH /auth/vault` body. Holds the proof of key possession: keep it out of logs. */

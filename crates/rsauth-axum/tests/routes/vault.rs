@@ -24,6 +24,7 @@ fn proof(byte: u8) -> String {
 fn body(app: &App) -> Value {
     json!({
         "scheme": "rsauth/v1",
+        "epoch": 1,
         "kid": encode(&[1; 16]),
         "verifier": encode(&app.fakes.tokens.sha256(&[1; 32])),
         "seal": encode(&[5; 32]),

@@ -499,8 +499,11 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     verifier: "BBBB",
     seal: "CCCC",
     slots: [slot],
+    epoch: 1,
   };
   assert.equal(createVaultRequestSchema.safeParse(created).success, true);
+  const { epoch: _epoch, ...unnumbered } = created;
+  assert.equal(createVaultRequestSchema.safeParse(unnumbered).success, false, "epoch");
   for (const scheme of ["rsauth/v2", "", undefined]) {
     assert.equal(createVaultRequestSchema.safeParse({ ...created, scheme }).success, false, scheme);
   }

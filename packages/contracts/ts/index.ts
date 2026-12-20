@@ -1226,7 +1226,7 @@ export const createVaultRequestSchema = z.strictObject({
   verifier: base64url,
   seal: base64url,
   slots: z.array(vaultSlotRequestSchema).min(1).max(24),
-  epoch: z.number().int().min(1).optional(),
+  epoch: z.number().int().min(1),
 }) satisfies z.ZodType<CreateVaultRequest>;
 
 /** `PATCH /auth/vault` */

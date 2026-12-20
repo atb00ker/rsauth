@@ -167,16 +167,14 @@ pub(crate) async fn create(
     user: AuthUser,
     JsonBody(body): JsonBody<CreateVaultRequest>,
 ) -> Result<(StatusCode, Json<DetailsResponse<VaultResponse>>), HttpError> {
-    let mut input = NewVault::new(
+    let input = NewVault::new(
         body.scheme,
         body.kid,
         body.verifier,
         body.seal,
         body.slots.into_iter().map(to_input).collect(),
-    );
-    if let Some(epoch) = body.epoch {
-        input = input.epoch(epoch);
-    }
+    )
+    .epoch(body.epoch);
     let vault = state.vault()?.create(&user, input).await?;
     Ok((StatusCode::CREATED, Json(to_vault(&vault)?)))
 }
