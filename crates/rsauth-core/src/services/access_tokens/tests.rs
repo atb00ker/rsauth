@@ -1,0 +1,292 @@
+use chrono::TimeDelta;
+
+use super::*;
+use crate::config::AuthConfig;
+use crate::services::UserChanges;
+use crate::services::fixture::{Harness, PASSWORD};
+use crate::values::{AuthMethod, Role};
+
+struct Setup {
+    harness: Harness,
+    tokens: Arc<AccessTokenService>,
+    root: Principal,
+}
+
+async fn setup() -> Setup {
+    let harness = Harness::with(AuthConfig::builder().access_tokens(true)).await;
+    let tokens = harness
+        .auth
+        .access_tokens()
+        .expect("access tokens on")
+        .clone();
+    let root = harness.root().await;
+    Setup {
+        harness,
+        tokens,
+        root,
+    }
+}
+
+fn read(days: u32) -> NewAccessToken {
+    NewAccessToken::new("MCP client", vec![Scope::Read], days)
+}
+
+#[tokio::test]
+async fn off_by_default() {
+    let harness = Harness::start().await;
+    assert!(harness.auth.access_tokens().is_none());
+}
+
+#[tokio::test]
+async fn a_token_verifies_only_for_its_scopes() {
+    let setup = setup().await;
+    let created = setup
+        .tokens
+        .create(
+            &setup.root,
+            NewAccessToken::new(" MCP client ", vec![Scope::Read, Scope::Read], 30),
+        )
+        .await
+        .expect("created");
+    let secret = created.token.expose();
+    assert!(secret.starts_with(ACCESS_TOKEN_PREFIX));
+    assert_eq!(created.access_token.name, "MCP client");
+    assert_eq!(created.access_token.scopes, vec![Scope::Read]);
+    assert_ne!(
+        created.access_token.token_hash,
+        setup
+            .harness
+            .fakes
+            .tokens
+            .hash(secret.trim_start_matches(ACCESS_TOKEN_PREFIX)),
+        "the whole token is hashed"
+    );
+
+    let caller = setup
+        .tokens
+        .verify(secret, Scope::Read)
+        .await
+        .expect("read");
+    assert_eq!(caller.user_id, setup.root.user_id);
+    assert_eq!(caller.role, Role::Administrator);
+    assert_eq!(caller.method, AuthMethod::AccessToken);
+    assert_eq!(caller.session_id, None);
+    assert_eq!(
+        caller.access.as_ref().map(|access| access.token_id),
+        Some(created.access_token.id)
+    );
+    let error = setup
+        .tokens
+        .verify(secret, Scope::Write)
+        .await
+        .expect_err("no write scope");
+    assert_eq!(error.code(), "FORBIDDEN");
+
+    let listed = setup.tokens.list(&setup.root).await.expect("listed");
+    assert!(listed[0].last_used_at.is_some(), "use is recorded");
+}
+
+#[tokio::test]
+async fn sessions_and_tokens_stay_apart() {
+    let setup = setup().await;
+    let created = setup
+        .tokens
+        .create(&setup.root, read(30))
+        .await
+        .expect("created");
+    let secret = created.token.expose();
+    // A token never reaches the session lookup, so it signs in nowhere else.
+    assert!(matches!(
+        setup.harness.auth.verify(secret).await,
+        Err(AuthError::Unauthorized)
+    ));
+    // A session never satisfies a scoped route.
+    let signed = setup
+        .harness
+        .login("root", PASSWORD)
+        .await
+        .expect("signed in");
+    assert!(matches!(
+        setup
+            .tokens
+            .verify(signed.token.expose(), Scope::Read)
+            .await,
+        Err(AuthError::Unauthorized)
+    ));
+    // A token manages no tokens.
+    let caller = setup
+        .tokens
+        .verify(secret, Scope::Read)
+        .await
+        .expect("read");
+    assert_eq!(
+        setup
+            .tokens
+            .create(&caller, read(30))
+            .await
+            .err()
+            .map(|error| error.code()),
+        Some("FORBIDDEN")
+    );
+    assert!(setup.tokens.list(&caller).await.is_err());
+    assert!(
+        setup
+            .tokens
+            .revoke(&caller, created.access_token.id)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn creation_needs_a_recent_sign_in_and_valid_input() {
+    let setup = setup().await;
+    let bad = [
+        NewAccessToken::new("", vec![Scope::Read], 30),
+        NewAccessToken::new("x".repeat(65), vec![Scope::Read], 30),
+        NewAccessToken::new("tab\there", vec![Scope::Read], 30),
+        NewAccessToken::new("none", Vec::new(), 30),
+        NewAccessToken::new("zero", vec![Scope::Read], 0),
+        NewAccessToken::new("long", vec![Scope::Read], 366),
+    ];
+    for input in bad {
+        let error = setup
+            .tokens
+            .create(&setup.root, input.clone())
+            .await
+            .expect_err("invalid");
+        assert_eq!(error.code(), "VALIDATION_ERROR", "{input:?}");
+    }
+    setup
+        .tokens
+        .create(&setup.root, read(365))
+        .await
+        .expect("the longest allowed");
+
+    setup.harness.fakes.clock.advance(TimeDelta::minutes(11));
+    assert!(matches!(
+        setup.tokens.create(&setup.root, read(30)).await,
+        Err(AuthError::ReauthRequired)
+    ));
+}
+
+#[tokio::test]
+async fn an_account_holds_at_most_fifty_tokens() {
+    let setup = setup().await;
+    for _ in 0..MAX_ACCESS_TOKENS {
+        setup
+            .tokens
+            .create(&setup.root, read(30))
+            .await
+            .expect("created");
+    }
+    let error = setup
+        .tokens
+        .create(&setup.root, read(30))
+        .await
+        .expect_err("too many");
+    assert_eq!(error.code(), "VALIDATION_ERROR");
+}
+
+#[tokio::test]
+async fn expiry_revocation_and_account_state_end_a_token() {
+    let setup = setup().await;
+    let user = setup.harness.create(&setup.root, "jane", Role::User).await;
+    let signed = setup
+        .harness
+        .login("jane", PASSWORD)
+        .await
+        .expect("signed in");
+    let jane = setup.harness.principal(&signed).await;
+    let first = setup.tokens.create(&jane, read(1)).await.expect("created");
+    let second = setup.tokens.create(&jane, read(30)).await.expect("created");
+
+    // Someone else cannot revoke it.
+    assert_eq!(
+        setup
+            .tokens
+            .revoke(&setup.root, first.access_token.id)
+            .await
+            .err()
+            .map(|error| error.code()),
+        Some("ENTITY_NOT_FOUND")
+    );
+
+    setup.harness.fakes.clock.advance(TimeDelta::days(1));
+    assert!(matches!(
+        setup.tokens.verify(first.token.expose(), Scope::Read).await,
+        Err(AuthError::Unauthorized)
+    ));
+    assert_eq!(setup.tokens.list(&jane).await.expect("listed").len(), 1);
+    assert_eq!(setup.tokens.purge().await.expect("purged"), 1);
+
+    setup
+        .harness
+        .admin
+        .update(&setup.root, user.id, UserChanges::new().disabled(true))
+        .await
+        .expect("disabled");
+    assert!(matches!(
+        setup
+            .tokens
+            .verify(second.token.expose(), Scope::Read)
+            .await,
+        Err(AuthError::Unauthorized)
+    ));
+    setup
+        .harness
+        .admin
+        .update(&setup.root, user.id, UserChanges::new().disabled(false))
+        .await
+        .expect("enabled");
+    setup
+        .tokens
+        .verify(second.token.expose(), Scope::Read)
+        .await
+        .expect("works again");
+
+    setup
+        .harness
+        .admin
+        .update(&setup.root, user.id, UserChanges::new().role(Role::Manager))
+        .await
+        .expect("promoted");
+    let caller = setup
+        .tokens
+        .verify(second.token.expose(), Scope::Read)
+        .await
+        .expect("read");
+    assert_eq!(caller.role, Role::Manager, "the current role");
+
+    // The owner revokes it from a new session.
+    let signed = setup
+        .harness
+        .login("jane", PASSWORD)
+        .await
+        .expect("signed in");
+    let jane = setup.harness.principal(&signed).await;
+    setup
+        .tokens
+        .revoke(&jane, second.access_token.id)
+        .await
+        .expect("revoked");
+    assert!(matches!(
+        setup
+            .tokens
+            .verify(second.token.expose(), Scope::Read)
+            .await,
+        Err(AuthError::Unauthorized)
+    ));
+
+    let third = setup.tokens.create(&jane, read(30)).await.expect("created");
+    setup
+        .harness
+        .admin
+        .delete(&setup.root, user.id)
+        .await
+        .expect("deleted");
+    assert!(matches!(
+        setup.tokens.verify(third.token.expose(), Scope::Read).await,
+        Err(AuthError::Unauthorized)
+    ));
+}

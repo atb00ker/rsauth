@@ -1,5 +1,5 @@
-//! Identifiers: `UserId`, `SessionId`, `ChallengeId`, and `PasskeyId`, UUID v7 generated in
-//! Rust.
+//! Identifiers: `UserId`, `SessionId`, `ChallengeId`, `PasskeyId`, and `AccessTokenId`, UUID v7
+//! generated in Rust.
 
 use std::fmt;
 
@@ -62,6 +62,11 @@ identifier! {
     /// Identifies a registered security key or passkey. Not secret, and not the WebAuthn
     /// credential id (which the authenticator chose).
     PasskeyId
+}
+
+identifier! {
+    /// Identifies a personal access token. Not secret: the token is.
+    AccessTokenId
 }
 
 #[cfg(test)]

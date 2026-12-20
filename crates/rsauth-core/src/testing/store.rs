@@ -11,19 +11,21 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::entities::{
-    Added, Attempt, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Factors, IdentityKey,
-    Lockout, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord,
-    OpaqueState, Passkey, PasskeyChallenge, Purpose, RegisterPolicy, Removal, Reservation, Session,
-    SignupRequest, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus, Verdict,
+    AccessToken, Added, Attempt, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Factors,
+    IdentityKey, Lockout, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
+    OpaqueRecord, OpaqueState, Passkey, PasskeyChallenge, Purpose, RegisterPolicy, Removal,
+    Reservation, Session, SignupRequest, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
+    Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
-    EmailRepository, IdentityRepository, OpaqueRepository, PasskeyRepository, ReplayRepository,
-    SessionRepository, SignupRepository, UserRepository, VaultRepository,
+    AccessTokenRepository, EmailRepository, IdentityRepository, OpaqueRepository,
+    PasskeyRepository, ReplayRepository, SessionRepository, SignupRepository, UserRepository,
+    VaultRepository,
 };
 use crate::values::{
-    Assurance, AuthMethod, ChallengeId, Email, Page, PasskeyId, Role, SessionId, SlotId, TokenHash,
-    UserId, Username,
+    AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, Page, PasskeyId, Role, SessionId,
+    SlotId, TokenHash, UserId, Username,
 };
 
 #[derive(Debug, Default)]
@@ -64,6 +66,8 @@ struct State {
     enrollments: HashMap<UserId, OpaqueEnrollment>,
     /// Requests of pending accounts for approval, by account.
     signups: HashMap<UserId, SignupRequest>,
+    /// Personal access tokens.
+    access_tokens: HashMap<AccessTokenId, AccessToken>,
 }
 
 impl State {
@@ -291,6 +295,7 @@ impl UserRepository for MemoryStore {
         user.ensure_admin_remains(None, others)?;
         state.users.remove(&id);
         state.sessions.retain(|_, session| session.user_id != id);
+        state.access_tokens.retain(|_, token| token.user_id != id);
         state.identities.retain(|_, user| *user != id);
         state.vaults.remove(&id);
         state.retired.remove(&id);
@@ -643,6 +648,85 @@ impl OpaqueRepository for MemoryStore {
             .enrollments
             .retain(|_, enrollment| enrollment.expires_at >= before);
         Ok((count - state.opaque_states.len() - state.enrollments.len()) as u64)
+    }
+}
+
+#[async_trait]
+impl AccessTokenRepository for MemoryStore {
+    async fn insert(&self, token: &AccessToken, max: usize) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let held = state
+            .access_tokens
+            .values()
+            .filter(|existing| existing.user_id == token.user_id)
+            .count();
+        if held >= max {
+            return Ok(false);
+        }
+        if state
+            .access_tokens
+            .values()
+            .any(|existing| existing.token_hash == token.token_hash)
+        {
+            return Err(AuthError::internal(
+                "rsauth.access-tokens.insert.failed",
+                "duplicate token hash",
+            ));
+        }
+        state.access_tokens.insert(token.id, token.clone());
+        Ok(true)
+    }
+
+    async fn find(&self, hash: &TokenHash) -> AuthResult<Option<(AccessToken, User)>> {
+        let state = self.open()?;
+        Ok(state
+            .access_tokens
+            .values()
+            .find(|token| token.token_hash == *hash)
+            .and_then(|token| {
+                state
+                    .users
+                    .get(&token.user_id)
+                    .map(|user| (token.clone(), user.clone()))
+            }))
+    }
+
+    async fn touch(&self, id: AccessTokenId, at: DateTime<Utc>) -> AuthResult<()> {
+        if let Some(token) = self.open()?.access_tokens.get_mut(&id) {
+            token.last_used_at = Some(at);
+        }
+        Ok(())
+    }
+
+    async fn list(&self, user: UserId) -> AuthResult<Vec<AccessToken>> {
+        let state = self.open()?;
+        Ok(state
+            .access_tokens
+            .values()
+            .filter(|token| token.user_id == user)
+            .cloned()
+            .collect())
+    }
+
+    async fn delete(&self, user: UserId, id: AccessTokenId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let owned = state
+            .access_tokens
+            .get(&id)
+            .is_some_and(|token| token.user_id == user);
+        if owned {
+            state.access_tokens.remove(&id);
+        }
+        Ok(owned)
+    }
+
+    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+        let mut state = self.open()?;
+        let count = state.access_tokens.len();
+        state
+            .access_tokens
+            .retain(|_, token| token.expires_at > before);
+        Ok((count - state.access_tokens.len()) as u64)
     }
 }
 

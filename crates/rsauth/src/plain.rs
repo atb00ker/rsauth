@@ -505,6 +505,34 @@ async fn the_vault_runs_only_while_it_is_on() {
     assert!(matches!(error, crate::BuildError::VaultUnavailable { .. }));
 }
 
+#[tokio::test]
+async fn access_tokens_run_only_while_they_are_on() {
+    let auth = build().await;
+    assert!(auth.access_tokens().is_none(), "off by default");
+    let config = AuthConfig::builder()
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .access_tokens(true)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(config.clone())
+        .build()
+        .await
+        .expect("built");
+    assert!(auth.access_tokens().is_some());
+    let mut ports = Fakes::new().ports();
+    ports.access_tokens = None;
+    let error = RsAuth::builder()
+        .ports(ports)
+        .config(config)
+        .build()
+        .await
+        .expect_err("no storage");
+    assert!(matches!(error, crate::BuildError::AccessTokensUnavailable));
+}
+
 /// Two-factor sign-in by hand: the outcome of the first factor tells the application what to
 /// answer, and the second step finishes it.
 #[tokio::test]

@@ -5,6 +5,7 @@
 //! Every async method returns `AuthResult<_>`; traits are `Send + Sync` and used as
 //! `Arc<dyn Trait>`. Infrastructure failures surface as `AuthError::internal("rsauth.<area>...")`.
 
+mod access_tokens;
 mod clock;
 mod emails;
 mod identities;
@@ -22,6 +23,7 @@ mod vaults;
 
 use std::sync::Arc;
 
+pub use crate::ports::access_tokens::AccessTokenRepository;
 pub use crate::ports::clock::{Clock, SystemClock};
 pub use crate::ports::emails::EmailRepository;
 pub use crate::ports::identities::{IdentityRepository, IdentityVerifier};
@@ -44,7 +46,7 @@ pub use crate::ports::vaults::{Digest, VaultRepository};
 /// optional and set with their own methods ([`Ports::identities`], [`Ports::microsoft`],
 /// [`Ports::oidc`], [`Ports::replays`], [`Ports::emails`], [`Ports::mailer`], [`Ports::keyed`], [`Ports::vaults`], [`Ports::digest`], [`Ports::mfa`],
 /// [`Ports::mfa_crypto`], [`Ports::passkeys`], [`Ports::webauthn`], [`Ports::opaque_records`],
-/// [`Ports::opaque`], [`Ports::signups`]),
+/// [`Ports::opaque`], [`Ports::signups`], [`Ports::access_tokens`]),
 /// so code
 /// that builds it keeps compiling. A service is only built for an enabled method, and only that
 /// service receives the method's ports.
@@ -102,6 +104,8 @@ pub struct Ports {
     /// The requests of pending accounts for approval; needed while self-signup is on
     /// (`AUTH_SIGNUP_LINK_URL`, ADR-014), together with [`Ports::mailer`].
     pub signups: Option<Arc<dyn SignupRepository>>,
+    /// Personal access tokens; needed while they are on (`AUTH_ACCESS_TOKENS`, ADR-022).
+    pub access_tokens: Option<Arc<dyn AccessTokenRepository>>,
 }
 
 impl Ports {
@@ -134,7 +138,15 @@ impl Ports {
             opaque_records: None,
             opaque: None,
             signups: None,
+            access_tokens: None,
         }
+    }
+
+    /// Personal access tokens, while they are on.
+    #[must_use]
+    pub fn access_tokens(mut self, tokens: Arc<dyn AccessTokenRepository>) -> Self {
+        self.access_tokens = Some(tokens);
+        self
     }
 
     /// The requests of pending accounts for approval, for self-signup.

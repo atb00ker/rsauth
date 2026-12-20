@@ -171,11 +171,13 @@ struct Principal {
     assurance: Assurance, method: AuthMethod, pending: bool,
     signed_in_at: Option<DateTime<Utc>>, // the session's creation; None without a session
     stepped_up_at: Option<DateTime<Utc>>, // the session's last step-up, while MFA is on
+    access: Option<Access>,              // the personal access token and its scopes (ADR-022)
 }
 impl Principal {
     fn signed_in_within(&self, window: TimeDelta, now) -> bool; // signed in or stepped up within; false without a sign-in time
     fn has_role(&self, minimum: Role) -> bool;   // role >= minimum
     fn require(&self, minimum: Role) -> Result<(), AuthError>; // Forbidden otherwise
+    fn require_scope(&self, scope: Scope) -> Result<(), AuthError>; // Unauthorized without a token, Forbidden without the scope
 }
 ```
 
@@ -349,6 +351,7 @@ The rules the repositories apply inside their transactions are defined in core s
 | `MicrosoftService` | Built only while `microsoft` is enabled: `verify(token)` (the verifier checks the token; the linked account is loaded, or created on the first sign-in; a disabled account is refused), `setup(principal, setup_token)` (first administrator) |
 | `OidcService` | One instance per ID token method, each built only while its method is enabled: `oidc`, `google`, and `apple` (the same rules with Google's or Apple's settings, their own verifier ports `Ports::google` and `Ports::apple`, and sessions with `methods` `{google}` or `{apple}`): `sign_in(id_token, nonce, client)` (the verifier checks the ID token; its `nonce` must equal the one given; the token's hash is recorded in `ReplayRepository`, refused if already there; the linked account is loaded, or created on the first sign-in; a disabled account is refused; then a session with `methods` `{oidc}`; a failed exchange releases the record), `setup(principal, setup_token)` (first administrator, for callers signed in with `oidc`), `purge` (records of exchanged tokens past their lifetime), `config()` |
 | `EmailService` | Built only while `email` is enabled: `start(email, client)` and `change(principal, email, client)` (validate and check the per-IP start limit, then return a `Delivery` whose `send()` stores the challenge and calls the `Mailer` after the client got its answer; `change` also needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES`, `REAUTH_REQUIRED` otherwise, and an approved account), `verify_code(email, code, client)` and `verify_token(token, client)` (redeem a sign-in challenge; the account with the verified address, or a new one by `AUTH_EMAIL_NEW_ACCOUNTS`; then a session with `methods` `{email}`), `confirm(principal, code, client)` (the address becomes the caller's verified email), `setup(principal, setup_token)` (first administrator), `purge` |
+| `AccessTokenService` | Built only while `AUTH_ACCESS_TOKENS` is on ([ADR-022](../adr/022-personal-access-tokens.md)); needs `Ports::access_tokens`: `create(principal, input)` (a session of an approved account, signed in within `AUTH_RECENT_SIGNIN_MINUTES`, `REAUTH_REQUIRED` otherwise, past the step-up check; a name, at least one scope, and 1 to `AUTH_ACCESS_TOKEN_MAX_DAYS` days; at most 50 per account; the token once), `list(principal)` and `revoke(principal, id)` (sessions only), `verify(bearer, scope)` (only `rsauth_pat_` tokens; unknown, expired, revoked, or of a disabled or deleted account is `UNAUTHORIZED`, pending `ACCOUNT_PENDING`, without the scope `FORBIDDEN`; `last_used_at` at most hourly), `purge` |
 | `VaultService` | Built only while `AUTH_VAULT` is on ([Key Vault](#key-vault)): `status(user)` (key id and epoch, for application servers), `get(principal)`, `create(principal, input)` (needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES`, `REAUTH_REQUIRED` otherwise), `change(principal, change)` (adds, replaces, removes slots), `rotate(principal, rotation)`, `disable(principal, epoch, proof)`, `used(principal, id)`; every write but `used` checks the proof, then the epoch; pending accounts are refused |
 | `RecoveryService` | Built only while `password` and `email` are enabled, `AUTH_PASSWORD_RECOVERY_URL` is set ([Sign-In Methods](#sign-in-methods)): `forgot(email, client)` (validates, counts the start against the client IP, returns a `Delivery` that mails a `recover` challenge only to an enabled account with a password whose verified address it is), `reset_token(token, client)` and `reset_code(email, code, client)` (redeem the challenge once and offer the account an OPAQUE enrollment, keeping the old password until the enrollment replaces it; the answer is an `Enrollment`), reached through `RsAuth::recovery()` and `AuthService::recovery()` |
 | `MfaService` | Built only while `AUTH_MFA` is on ([Two-Factor Authentication](#two-factor-authentication)): `verify(challenge, code, client)` (second step of a sign-in: a session with `aal2`), `step_up(principal, code, client)`, `begin(principal)` and `confirm(principal, code, client)` (enroll an authenticator), `enroll(challenge)` and `finish(challenge, code, client)` (enrollment a required role must do before its session), `remove(principal, code, client)`, `generate(principal, code, client)` and `clear(principal, code, client)` (recovery codes), `summary(user)`, `purge`; while `AUTH_MFA_WEBAUTHN` is on also `sign_in_options(challenge, client)`, `step_up_options(principal)`, `register_options(principal, passkey)` and `register(principal, attestation, label, passkey)` (with `passkey`, a discoverable key that verifies the user, stored as a sign-in passkey; `METHOD_DISABLED` while `passkey` is off), `enroll_options(challenge, client)` and `enroll_key(challenge, attestation, label, client)`, `passkeys(principal)`, `rename(principal, id, label)`, and `remove_key(principal, id, proof, client)`, and while `AUTH_MFA_ADMIN_RESET` is on `reset(actor, id)` (an administrator with step-up clears another account's second factors and revokes its sessions), and `verify`, `step_up`, and the changes take a code or an assertion (`impl Into<MfaProof>`); `OpaqueService::login_finish` and `EmailService::redeem_code` / `redeem_token` return the `SignIn` outcome (`Session`, `MfaRequired`, `EnrollmentRequired`) |
@@ -541,6 +544,21 @@ The OpenID Connect ID tokens already exchanged for a session, shared by every in
 | `ip` | `inet` | null |
 | `user_agent` | `text` | not null, default `''` |
 | `methods` | `text[]` | not null; for example `{password}`, `{oidc}`, or `{email}` |
+
+### `auth.access_tokens`
+
+Personal access tokens of service clients ([ADR-022](../adr/022-personal-access-tokens.md)); the tables exist whether or not `AUTH_ACCESS_TOKENS` is on.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `created_at` | `timestamptz` | not null |
+| `expires_at` | `timestamptz` | not null, fixed at creation; index for purging |
+| `last_used_at` | `timestamptz` | null before first use; written at most once per hour |
+| `id` | `uuid` | primary key |
+| `user_id` | `uuid` | not null, references `auth.users` on delete cascade; index |
+| `token_hash` | `bytea` | not null, unique; SHA-256 of the whole token (`rsauth_pat_` and 32 random bytes) |
+| `name` | `text` | not null, 1 to 64 characters |
+| `scopes` | `text[]` | not null, at least one, each `read` or `write` |
 
 ### `auth.totp_factors`
 
@@ -773,7 +791,7 @@ async fn handler(user: AuthUser) -> ... { user.require(Role::Administrator)?; ..
 
 Relative to where the application mounts the router (for example `/api`):
 
-Only the routes of the enabled methods are mounted (the Method column; `any` is always mounted; `vault` means `AUTH_VAULT=true`, `mfa` means `AUTH_MFA=true`, `webauthn` means `AUTH_MFA_WEBAUTHN=true` as well, `passkey` means `passkey` in `AUTH_METHODS` (which needs `webauthn`), `mfa-reset` means `AUTH_MFA_ADMIN_RESET=true` as well, `recovery` means password recovery is on, `signup` means self-signup is on, and `password` is password sign-in, always over OPAQUE). There is no route that takes a password: the OPAQUE routes carry only protocol messages.
+Only the routes of the enabled methods are mounted (the Method column; `any` is always mounted; `vault` means `AUTH_VAULT=true`, `tokens` means `AUTH_ACCESS_TOKENS=true`, `mfa` means `AUTH_MFA=true`, `webauthn` means `AUTH_MFA_WEBAUTHN=true` as well, `passkey` means `passkey` in `AUTH_METHODS` (which needs `webauthn`), `mfa-reset` means `AUTH_MFA_ADMIN_RESET=true` as well, `recovery` means password recovery is on, `signup` means self-signup is on, and `password` is password sign-in, always over OPAQUE). There is no route that takes a password: the OPAQUE routes carry only protocol messages.
 
 | Route | Method | Auth | Purpose |
 | --- | --- | --- | --- |
@@ -824,6 +842,9 @@ Only the routes of the enabled methods are mounted (the Method column; `any` is 
 | `POST /auth/vault/rotate` | vault | user, proof | `epoch`, `proof`, new `scheme`, `kid`, `verifier`, `seal`, `slots`; returns the vault under the new key |
 | `POST /auth/vault/disable` | vault | user, proof | `epoch`, `proof`; deletes the vault; `204` |
 | `POST /auth/vault/slots/{id}/used` | vault | user | sets the slot's `last_used_at`; `204`; no proof |
+| `GET /auth/tokens` | tokens | user, session | the caller's unexpired personal access tokens, without the secret |
+| `POST /auth/tokens` | tokens | user, session, recent sign-in | `name`, `scopes`, `expiresInDays`; `201` with the token once |
+| `DELETE /auth/tokens/{id}` | tokens | user, session | revoke one; `204` |
 | `POST /auth/mfa/verify` | mfa | public; rate limited | `challenge`, `code` (authenticator or recovery code); returns token, expiry, and user like login |
 | `POST /auth/mfa/step-up` | mfa | user | `code` (or `credential` with keys on); raises the current session to `aal2`; `204` |
 | `POST /auth/mfa/totp/begin` | mfa | user, or public with `challenge`; rate limited | `{}` or `{ challenge }`; `{ secret, uri }` |
@@ -892,6 +913,8 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_EMAIL_PER_HOUR` | `5` | Challenges per mailbox (plus-addressed variants together) per hour, and address changes and recoveries per account per hour (each its own budget), 1 to 100 |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Starts per client IP per hour |
 | `AUTH_VAULT` | `false` | Turns on the end-to-end encryption key vault ([Key Vault](#key-vault)): `VaultService`, the `/auth/vault` routes, and storage access. Off means none of them exist |
+| `AUTH_ACCESS_TOKENS` | `false` | Turns on personal access tokens for service clients ([ADR-022](../adr/022-personal-access-tokens.md)): `AccessTokenService`, the `/auth/tokens` routes, and storage access. Off means none of them exist and a presented token is refused unread |
+| `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | 1 to 3650; the longest lifetime a new personal access token may ask for |
 | `AUTH_MFA` | `false` | Turns on two-factor authentication ([Two-Factor Authentication](#two-factor-authentication)): `MfaService`, the `/auth/mfa` routes, the second sign-in step, step-up, and storage access. Off means none of them exist |
 | `AUTH_MFA_KEY` | required for `AUTH_MFA` | 32 random bytes, base64url (with or without padding): encrypts authenticator secrets and keys recovery code hashes; the same on every instance |
 | `AUTH_MFA_KEY_PREVIOUS` | empty | The key before a rotation: still opens secrets and verifies recovery codes; different from `AUTH_MFA_KEY` |

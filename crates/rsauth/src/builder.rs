@@ -20,8 +20,8 @@ use rsauth_core::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AdminService, AuthConfig, AuthError, AuthMethod, AuthService, Mailer, MfaService, Ports,
-    RateLimiter, SessionService, SignupService, VaultService,
+    AccessTokenService, AdminService, AuthConfig, AuthError, AuthMethod, AuthService, Mailer,
+    MfaService, Ports, RateLimiter, SessionService, SignupService, VaultService,
 };
 
 /// Why [`RsAuthBuilder::build`] failed.
@@ -58,6 +58,13 @@ pub enum BuildError {
     /// `crypto` feature) no digest.
     #[error("The vault is enabled but {missing}")]
     VaultUnavailable { missing: &'static str },
+
+    /// Personal access tokens are on (`AUTH_ACCESS_TOKENS`) but custom ports have no storage
+    /// for them.
+    #[error(
+        "Access tokens are enabled but the ports have no access token storage (Ports::access_tokens)"
+    )]
+    AccessTokensUnavailable,
 
     /// Two-factor authentication is on (`AUTH_MFA`) but custom ports have no storage for it,
     /// or (without the `crypto` feature) no cipher; or security keys are on
@@ -186,6 +193,11 @@ impl RsAuth {
     /// The end-to-end encryption vault (ADR-007), while `AUTH_VAULT` is on.
     pub fn vault(&self) -> Option<&Arc<VaultService>> {
         self.auth.vault()
+    }
+
+    /// Personal access tokens for service clients (ADR-022), while `AUTH_ACCESS_TOKENS` is on.
+    pub fn access_tokens(&self) -> Option<&Arc<AccessTokenService>> {
+        self.auth.access_tokens()
     }
 
     /// Two-factor authentication (ADR-008), while `AUTH_MFA` is on.
@@ -602,6 +614,9 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
             missing: "the ports have no identity storage (Ports::identities)",
         });
     }
+    if config.access_tokens() && ports.access_tokens.is_none() {
+        return Err(BuildError::AccessTokensUnavailable);
+    }
     if config.vault() {
         if ports.vaults.is_none() {
             return Err(BuildError::VaultUnavailable {
@@ -742,6 +757,14 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     let ports = if config.vault() {
         ports.vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
             pool.clone(),
+        )))
+    } else {
+        ports
+    };
+    let ports = if config.access_tokens() {
+        ports.access_tokens(Arc::new(rsauth_postgres::SqlxAccessTokenRepository::new(
+            pool.clone(),
+            names.clone(),
         )))
     } else {
         ports

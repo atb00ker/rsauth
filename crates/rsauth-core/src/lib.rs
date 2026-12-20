@@ -38,6 +38,9 @@ pub use crate::config::{
     OidcBuilder, OidcConfig, SignupBuilder, SignupConfig, Signups, WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
+    ACCESS_TOKEN_PREFIX, Access, AccessToken, MAX_ACCESS_TOKENS, MAX_TOKEN_NAME_CHARS,
+};
+pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
     ES256, Expectation, KeyDescriptor, MAX_PASSKEYS, NewCredential, PUBLIC_KEY, Passkey,
     PasskeyChallenge, RS256, Rejection, Removal, RequestOptions, Verified, check_credential,
@@ -52,10 +55,10 @@ pub use crate::entities::{
 pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
 pub use crate::ports::{
-    Clock, Digest, EmailRepository, IdentityRepository, IdentityVerifier, KeyedHasher, Mail,
-    Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository,
-    PasskeyVerifier, Ports, ReplayRepository, SessionRepository, SignupRepository, SystemClock,
-    TokenIssuer, UserRepository, VaultRepository,
+    AccessTokenRepository, Clock, Digest, EmailRepository, IdentityRepository, IdentityVerifier,
+    KeyedHasher, Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer,
+    PasskeyRepository, PasskeyVerifier, Ports, ReplayRepository, SessionRepository,
+    SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 #[cfg(feature = "forward")]
@@ -71,17 +74,17 @@ pub use crate::services::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::RecoveryService;
 pub use crate::services::{
-    AdminService, AuthService, Decided, Enrollment, Invitee, KdfInput, LoginGuard, MfaProof,
-    MfaService, MfaStep, MfaSummary, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn,
-    OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation, SessionService,
-    SetupStatus, SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput, TotpSetup,
-    UserChanges, VaultChange, VaultService,
+    AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided, Enrollment,
+    Invitee, KdfInput, LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken,
+    NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart,
+    RateLimiter, RecordCounts, Review, Rotation, SessionService, SetupStatus, SignIn, SignedIn,
+    SignupInput, SignupService, Slot, SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};
 pub use crate::values::{
-    Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName, Email, FactorKind,
-    IpRange, KdfParams, Kid, Label, Page, PasskeyId, Password, PrfSalt, Proof, Role, RpId, Salt,
-    Scheme, Seal, SessionId, SessionToken, SlotId, SlotKind, TokenHash, UserId, Username,
-    VaultScheme, Verifier, Wrap,
+    AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName,
+    Email, FactorKind, IpRange, KdfParams, Kid, Label, Page, PasskeyId, Password, PrfSalt, Proof,
+    Role, RpId, Salt, Scheme, Scope, Seal, SessionId, SessionToken, SlotId, SlotKind, TokenHash,
+    UserId, Username, VaultScheme, Verifier, Wrap,
 };

@@ -10,9 +10,10 @@
 use std::sync::Arc;
 
 use crate::config::{AuthConfig, Signups};
-use crate::entities::{Principal, User, UserPatch};
+use crate::entities::{ACCESS_TOKEN_PREFIX, Principal, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, Ports, UserRepository};
+use crate::services::access_tokens::AccessTokenService;
 #[cfg(feature = "email")]
 use crate::services::email::EmailService;
 #[cfg(all(feature = "email", feature = "password"))]
@@ -69,6 +70,7 @@ pub struct AuthService {
     recovery: Option<Arc<RecoveryService>>,
     signup: Option<Arc<SignupService>>,
     vault: Option<Arc<VaultService>>,
+    access_tokens: Option<Arc<AccessTokenService>>,
     mfa: Option<Arc<MfaService>>,
     #[cfg(feature = "passkey")]
     passkey: Option<Arc<PasskeyService>>,
@@ -193,6 +195,11 @@ impl AuthService {
         } else {
             None
         };
+        let access_tokens = if config.access_tokens() {
+            Some(Arc::new(AccessTokenService::new(&ports, &config)?))
+        } else {
+            None
+        };
         #[cfg(feature = "password")]
         let opaque = match &sessions {
             Some(sessions) if config.enabled(AuthMethod::Password) => {
@@ -246,6 +253,7 @@ impl AuthService {
             recovery,
             signup,
             vault,
+            access_tokens,
             mfa,
             #[cfg(feature = "passkey")]
             passkey,
@@ -313,6 +321,12 @@ impl AuthService {
         self.vault.as_ref()
     }
 
+    /// Personal access tokens for service clients, while they are on (`AUTH_ACCESS_TOKENS`,
+    /// ADR-022).
+    pub fn access_tokens(&self) -> Option<&Arc<AccessTokenService>> {
+        self.access_tokens.as_ref()
+    }
+
     /// Two-factor authentication, while it is on (`AUTH_MFA`, ADR-008) and a method that issues
     /// sessions is enabled.
     pub fn mfa(&self) -> Option<&Arc<MfaService>> {
@@ -378,6 +392,11 @@ impl AuthService {
     /// method it was established with is enabled.
     pub async fn identify(&self, bearer: &str) -> AuthResult<Principal> {
         if bearer.is_empty() {
+            return Err(AuthError::Unauthorized);
+        }
+        // Personal access tokens answer only routes that name a scope
+        // (`AccessTokenService::verify`), never the session lookup.
+        if bearer.starts_with(ACCESS_TOKEN_PREFIX) {
             return Err(AuthError::Unauthorized);
         }
         if bearer.contains('.') {
@@ -512,6 +531,9 @@ impl AuthService {
         #[cfg(feature = "passkey")]
         if let Some(passkey) = &self.passkey {
             purged += passkey.purge().await?;
+        }
+        if let Some(access_tokens) = &self.access_tokens {
+            purged += access_tokens.purge().await?;
         }
         Ok(purged)
     }

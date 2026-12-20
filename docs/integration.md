@@ -148,6 +148,8 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_VAULT` | `false` | Turns on the end-to-end encryption key vault: `auth.vault()`, the `/auth/vault` routes, and storage access ([Encrypting Application Data](#14-encrypting-application-data)) |
+| `AUTH_ACCESS_TOKENS` | `false` | Turns on personal access tokens for service clients: `auth.access_tokens()`, the `/auth/tokens` routes, and storage access ([Personal Access Tokens](#personal-access-tokens)) |
+| `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | Longest lifetime a new access token may ask for (1 to 3650 days) |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
@@ -420,6 +422,25 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
 ```
 
 `AuthUser`, `OptionalAuthUser`, and therefore `Caller` answer `500` and log `rsauth.guard.missing` on a route without a guard in front, so a wiring mistake shows at once instead of exposing the route.
+
+### Personal Access Tokens
+
+Service clients (an MCP client, a script) use personal access tokens instead of sessions ([ADR-022](./adr/022-personal-access-tokens.md)). Set `AUTH_ACCESS_TOKENS=true`; a person then creates a token from a signed-in session with `POST /auth/tokens` (`authRoutes.accessTokens`), with a name, the scopes `read` and `write`, and `expiresInDays` (1 to `AUTH_ACCESS_TOKEN_MAX_DAYS`). The answer shows the token once; it starts with `rsauth_pat_`. Creating one needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`). `GET /auth/tokens` lists them without the secret and `DELETE /auth/tokens/{id}` revokes one; both need a session.
+
+Mount the routes for service clients behind a guard that names a scope:
+
+```rust
+let mcp = OpenApiRouter::new()
+    .routes(routes!(list_widgets_for_clients))
+    .layer(auth.guard().scope(Scope::Read));   // only access tokens holding `read`
+let mcp_writes = OpenApiRouter::new()
+    .routes(routes!(create_widget_for_clients))
+    .layer(auth.guard().scope(Scope::Write));
+```
+
+A scoped guard admits only access tokens: a browser session gets `401` there, and a token without the scope `403`. Every other guard, and every RSAuth route, refuses access tokens. The token and its account are loaded on every request, so revocation, expiry, and a disabled or deleted account take effect at once, and `user.role` is the account's current role. `user.access` names the token (`token_id`) and its `scopes`; which projects or records the account may reach stays the application's rule. Without axum, call `auth.access_tokens()?.verify(token, Scope::Read)` for those routes.
+
+Revoking sessions (a password change, an administrator's change) does not revoke tokens; disabling or deleting the account does.
 
 ## 9. Test the Application
 
@@ -1782,6 +1803,7 @@ A start fails with `400 VALIDATION_ERROR` on `rekey` for an unknown, expired, or
 - [ ] With email sign-in: a `Mailer` that sends real mail (never the example's `LogMailer`, never `AUTH_SMTP_LOG` outside development), either the `smtp` feature with `AUTH_SMTP_URL` over TLS or STARTTLS, `AUTH_SMTP_FROM`, and `AUTH_SMTP_CHECK=true`, or your own; a random `AUTH_EMAIL_SECRET` from the secret store, the same on every instance; the web app handles `REAUTH_REQUIRED` on address changes; `AUTH_EMAIL_LINK_URL` pointing at a page that redeems the token only when a button is pressed, with `Referrer-Policy: no-referrer`; the sign-in screen says the same thing for every address.
 - [ ] With password recovery (`AUTH_PASSWORD_RECOVERY_URL`): OPAQUE on, a recovery page that reads the token from the fragment, removes it from the address bar, and registers the new password with the enrollment; a way back for vault users (a recovery key or another slot).
 - [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state`, sends the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
+- [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
 - [ ] With the key vault (`AUTH_VAULT=true`): clients use `rsauth::vault` (feature `vault`), remember the highest epoch seen per account and call `Keys::current`, and urge two slots of different kinds; the application's server refuses plaintext and other key ids while `auth.vault().status` is `Some`; `VAULT_CONFLICT`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
 - [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.

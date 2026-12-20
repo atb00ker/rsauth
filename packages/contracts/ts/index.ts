@@ -14,7 +14,11 @@
 // required field. Unknown fields are dropped.
 
 import { z } from "zod";
+import type { AccessTokenResponse } from "#generated/AccessTokenResponse";
+import type { AccessTokenScope } from "#generated/AccessTokenScope";
 import type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
+import type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
+import type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 import type { CreateVaultRequest } from "#generated/CreateVaultRequest";
 import type { DisableVaultRequest } from "#generated/DisableVaultRequest";
 import type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
@@ -92,7 +96,11 @@ import type { WebAuthnRequestOptions } from "#generated/WebAuthnRequestOptions";
 import type { WebAuthnStepUpRequest } from "#generated/WebAuthnStepUpRequest";
 import type { WebAuthnVerifyRequest } from "#generated/WebAuthnVerifyRequest";
 
+export type { AccessTokenResponse } from "#generated/AccessTokenResponse";
+export type { AccessTokenScope } from "#generated/AccessTokenScope";
 export type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
+export type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
+export type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 export type { CreateVaultRequest } from "#generated/CreateVaultRequest";
 export type { DetailsResponse } from "#generated/DetailsResponse";
 export type { DisableVaultRequest } from "#generated/DisableVaultRequest";
@@ -211,6 +219,8 @@ export const authRoutes = {
   sessions: "/auth/sessions",
   session: (id: string) => `/auth/sessions/${encodeURIComponent(id)}`,
   revokeOtherSessions: "/auth/sessions/revoke-others",
+  accessTokens: "/auth/tokens",
+  accessToken: (id: string) => `/auth/tokens/${encodeURIComponent(id)}`,
   users: "/admin/users",
   user: (id: string) => `/admin/users/${encodeURIComponent(id)}`,
   unlockUser: (id: string) => `/admin/users/${encodeURIComponent(id)}/unlock`,
@@ -324,6 +334,9 @@ export const SIGN_IN_METHODS = [
   "passkey",
   "forward",
 ] as const satisfies readonly SignInMethod[];
+
+/** Every scope of a personal access token. */
+export const ACCESS_TOKEN_SCOPES = ["read", "write"] as const satisfies readonly AccessTokenScope[];
 
 /** Who may create an account themselves (`AUTH_REGISTRATION`). */
 export const SIGNUPS = ["off", "pending", "open"] as const satisfies readonly Signups[];
@@ -1017,6 +1030,36 @@ export const sessionResponseSchema = z.object({
   ip: z.string().optional(),
 }) satisfies z.ZodType<SessionResponse>;
 
+export const accessTokenScopeSchema = z.enum(
+  ACCESS_TOKEN_SCOPES
+) satisfies z.ZodType<AccessTokenScope>;
+
+/** `POST /auth/tokens`: a personal access token for a service client (ADR-022). */
+export const createAccessTokenRequestSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  scopes: z.array(accessTokenScopeSchema).min(1),
+  expiresInDays: z.number().int().min(1),
+}) satisfies z.ZodType<CreateAccessTokenRequest>;
+
+/** One token of `GET /auth/tokens`; the token itself is never listed. */
+export const accessTokenResponseSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  scopes: z.array(accessTokenScopeSchema),
+  createdAt: timestamp,
+  expiresAt: timestamp,
+  lastUsedAt: timestamp.optional(),
+}) satisfies z.ZodType<AccessTokenResponse>;
+
+/**
+ * The answer to `POST /auth/tokens`: `token` is shown only now. Store it in the service client;
+ * it starts with `rsauth_pat_` and goes in `Authorization: Bearer`.
+ */
+export const createdAccessTokenResponseSchema = z.object({
+  token: z.string().startsWith("rsauth_pat_"),
+  accessToken: accessTokenResponseSchema,
+}) satisfies z.ZodType<CreatedAccessTokenResponse>;
+
 export const listUsersQuerySchema = z.object({
   offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().min(1).max(100).optional(),
@@ -1255,6 +1298,10 @@ export const signupDecisionBodySchema = detailsResponseSchema(signupDecisionResp
 export const emailStartBodySchema = detailsResponseSchema(emailStartResponseSchema);
 /** `GET /auth/sessions` */
 export const sessionListBodySchema = listResponseSchema(sessionResponseSchema);
+/** `GET /auth/tokens` */
+export const accessTokenListBodySchema = listResponseSchema(accessTokenResponseSchema);
+/** `POST /auth/tokens` (`201`) */
+export const createdAccessTokenBodySchema = detailsResponseSchema(createdAccessTokenResponseSchema);
 /** `GET /admin/users` */
 export const userListBodySchema = listResponseSchema(userResponseSchema);
 /** `GET`, `POST`, and `PATCH /auth/vault`, and `POST /auth/vault/rotate` */
