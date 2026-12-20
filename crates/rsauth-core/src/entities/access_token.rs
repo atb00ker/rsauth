@@ -1,6 +1,6 @@
 //! `AccessToken`: a personal access token of a service client (ADR-022).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::values::{AccessTokenId, Scope, TokenHash, UserId};
 
@@ -26,16 +26,16 @@ pub struct AccessToken {
     pub name: String,
     /// At least one, each once, sorted.
     pub scopes: Vec<Scope>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Fixed at creation; the token never slides.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Written at most once per touch interval (an hour by default); `None` before first use.
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<Timestamp>,
 }
 
 impl AccessToken {
     /// Whether the token still verifies at `now`.
-    pub fn is_active(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_active(&self, now: Timestamp) -> bool {
         now < self.expires_at
     }
 

@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -55,7 +55,7 @@ pub struct EnrollmentResponse {
     pub enrollment: String,
     /// When `enrollment` stops working (`AUTH_OPAQUE_ENROLL_HOURS`, default 72 hours; after a
     /// password recovery, `AUTH_EMAIL_TTL_MINUTES`).
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for EnrollmentResponse {
@@ -128,7 +128,7 @@ mod tests {
         }))
         .expect("valid body");
         assert_eq!(request.role, UserRole::User);
-        let at = DateTime::UNIX_EPOCH;
+        let at = Timestamp::UNIX_EPOCH;
         let response = EnrollmentResponse {
             user: UserResponse {
                 id: uuid::Uuid::nil(),

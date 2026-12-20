@@ -1,7 +1,7 @@
 //! `Lockout`: the failed sign-in state of an account or of a username without one, the
 //! [`Subject`] it belongs to, and the [`Reservation`] a password check starts with.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::values::{UserId, Username};
 
@@ -20,19 +20,19 @@ pub struct Lockout {
     pub failed_count: u32,
     /// Consecutive lockouts since the last successful sign-in; each one doubles the next duration.
     pub lockouts: u32,
-    pub last_failed_at: Option<DateTime<Utc>>,
+    pub last_failed_at: Option<Timestamp>,
     /// Sign-in is refused until this time, even with the correct password.
-    pub locked_until: Option<DateTime<Utc>>,
+    pub locked_until: Option<Timestamp>,
 }
 
 impl Lockout {
     /// The end of the lock, if the account is locked at `now`.
-    pub fn locked(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn locked(&self, now: Timestamp) -> Option<Timestamp> {
         self.locked_until.filter(|until| *until > now)
     }
 
     /// Failures that still count at the start of the window, `since`.
-    pub fn failures(&self, since: DateTime<Utc>) -> u32 {
+    pub fn failures(&self, since: Timestamp) -> u32 {
         match self.last_failed_at {
             Some(last) if last >= since => self.failed_count,
             _ => 0,
@@ -44,7 +44,7 @@ impl Lockout {
     /// failure ([`Lockout::fail`]) until the password proves right. Taking this step atomically
     /// is what keeps concurrent attempts from getting around the threshold.
     #[must_use]
-    pub fn reserve(self, at: DateTime<Utc>, since: DateTime<Utc>, threshold: u32) -> Reservation {
+    pub fn reserve(self, at: Timestamp, since: Timestamp, threshold: u32) -> Reservation {
         if self.locked(at).is_some() || self.failures(since) >= threshold {
             Reservation::Refused(self)
         } else {
@@ -55,7 +55,7 @@ impl Lockout {
     /// Records one wrong password at `at`. A previous failure before `since` (the start of the
     /// failure window) no longer counts, so the count starts again at one.
     #[must_use]
-    pub fn fail(self, at: DateTime<Utc>, since: DateTime<Utc>) -> Self {
+    pub fn fail(self, at: Timestamp, since: Timestamp) -> Self {
         Self {
             failed_count: self.failures(since).saturating_add(1),
             last_failed_at: Some(at),
@@ -65,7 +65,7 @@ impl Lockout {
 
     /// Locks until `until`: the failure count starts over and the lockout counter goes up.
     #[must_use]
-    pub fn lock(self, until: DateTime<Utc>) -> Self {
+    pub fn lock(self, until: Timestamp) -> Self {
         Self {
             failed_count: 0,
             lockouts: self.lockouts.saturating_add(1),
@@ -85,7 +85,7 @@ impl Lockout {
     /// Whether the state no longer matters at the window start `since`: never locked and no
     /// failure inside the window, so it behaves exactly like no state at all. Stores delete such
     /// states of usernames without an account.
-    pub fn is_stale(&self, since: DateTime<Utc>) -> bool {
+    pub fn is_stale(&self, since: Timestamp) -> bool {
         self.lockouts == 0 && self.locked_until.is_none() && self.failures(since) == 0
     }
 
@@ -119,12 +119,12 @@ pub enum Reservation {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use jiff::SignedDuration;
 
     use super::*;
 
-    fn at(minutes: i64) -> DateTime<Utc> {
-        DateTime::UNIX_EPOCH + TimeDelta::minutes(minutes)
+    fn at(minutes: i64) -> Timestamp {
+        Timestamp::UNIX_EPOCH + SignedDuration::from_mins(minutes)
     }
 
     #[test]

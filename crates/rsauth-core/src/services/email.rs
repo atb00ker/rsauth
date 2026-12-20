@@ -24,7 +24,7 @@ mod recovery;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{
@@ -52,7 +52,7 @@ use crate::values::{
 pub use crate::services::email::recovery::RecoveryService;
 
 /// The window the per-address limit counts challenges in.
-const WINDOW: TimeDelta = TimeDelta::hours(1);
+const WINDOW: SignedDuration = SignedDuration::from_hours(1);
 /// Numbered username suffixes tried after the derived name, before random ones.
 const NUMBERED: std::ops::RangeInclusive<u32> = 2..=5;
 /// Random username suffixes tried after the numbered ones.
@@ -77,7 +77,7 @@ pub struct EmailService {
     /// The first-run setup token, shared with the other sign-in methods.
     setup: Arc<Setup>,
     /// How recent the sign-in of a caller who changes their address must be.
-    recent: TimeDelta,
+    recent: SignedDuration,
     /// Failed redemptions per client IP (shared limit with wrong passwords, own counts).
     guard: LoginGuard,
     /// Starts per client IP.
@@ -141,7 +141,7 @@ impl EmailService {
             starts: RateLimiter::per(
                 ports.clock.clone(),
                 settings.ip_per_hour(),
-                TimeDelta::hours(1),
+                SignedDuration::from_hours(1),
             ),
             deliveries: Arc::new(AtomicUsize::new(0)),
             mfa,
@@ -553,7 +553,7 @@ impl Drop for Slot {
 
 impl Delivery {
     /// How long the code (and link) will work, for the answer (`expiresInSecs`).
-    pub fn lifetime(&self) -> TimeDelta {
+    pub fn lifetime(&self) -> SignedDuration {
         self.service.config.ttl()
     }
 

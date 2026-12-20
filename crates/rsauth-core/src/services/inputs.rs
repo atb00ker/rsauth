@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::config::{OidcConfig, Signups};
 use crate::entities::{Assertion, RequestOptions, Session, User, UserPatch};
@@ -156,7 +156,7 @@ pub struct OpaqueStep {
     pub token: SessionToken,
     /// A credential response (sign-in) or a registration response (registration, enrollment).
     pub response: Vec<u8>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// An enrollment's: the account's username, so the client can show whose password it sets
     /// and sign in with it afterwards. `None` for the other operations.
     pub username: Option<Username>,
@@ -171,7 +171,7 @@ pub struct OpaqueStep {
 pub struct Enrollment {
     pub user: User,
     pub token: SessionToken,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// The server's answer to the start of an OPAQUE password change: the state's token, the
@@ -183,7 +183,7 @@ pub struct OpaqueChange {
     pub token: SessionToken,
     pub credential_response: Vec<u8>,
     pub registration_response: Vec<u8>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// A pending second step: the challenge token (shown to the client once; only its hash is
@@ -194,7 +194,7 @@ pub struct MfaStep {
     pub challenge: SessionToken,
     /// Empty for an enrollment challenge.
     pub factors: Vec<FactorKind>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// The start of a passkey sign-in (ADR-015): the token that names the ceremony (shown to the
@@ -206,7 +206,7 @@ pub struct MfaStep {
 pub struct PasskeyStart {
     pub token: SessionToken,
     pub options: RequestOptions,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// A new authenticator secret, shown once: the base32 secret to type in and the `otpauth://`

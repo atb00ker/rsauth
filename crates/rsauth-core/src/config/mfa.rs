@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::webauthn::WEBAUTHN;
 use crate::config::{ConfigError, Reader, WebAuthnConfig};
@@ -74,10 +74,10 @@ pub struct MfaConfig {
     invalid_previous: bool,
     issuer: String,
     required_roles: Vec<Role>,
-    challenge_ttl: TimeDelta,
+    challenge_ttl: SignedDuration,
     skew: u32,
     max_failures: u32,
-    lock: TimeDelta,
+    lock: SignedDuration,
     /// Security keys and passkeys as a second factor (`AUTH_MFA_WEBAUTHN`), with their relying
     /// party; `None` while they are off.
     webauthn: Option<WebAuthnConfig>,
@@ -100,10 +100,10 @@ impl MfaConfig {
                 invalid_previous: false,
                 issuer: DEFAULT_ISSUER.to_owned(),
                 required_roles: Vec::new(),
-                challenge_ttl: TimeDelta::minutes(DEFAULT_CHALLENGE_MINUTES.into()),
+                challenge_ttl: SignedDuration::from_mins(DEFAULT_CHALLENGE_MINUTES.into()),
                 skew: DEFAULT_SKEW,
                 max_failures: DEFAULT_MAX_FAILURES,
-                lock: TimeDelta::minutes(DEFAULT_LOCK_MINUTES.into()),
+                lock: SignedDuration::from_mins(DEFAULT_LOCK_MINUTES.into()),
                 webauthn: None,
                 admin_reset: false,
             },
@@ -157,7 +157,7 @@ impl MfaConfig {
     }
 
     /// How long a sign-in challenge works (`AUTH_MFA_CHALLENGE_MINUTES`). Default 5 minutes.
-    pub fn challenge_ttl(&self) -> TimeDelta {
+    pub fn challenge_ttl(&self) -> SignedDuration {
         self.challenge_ttl
     }
 
@@ -174,7 +174,7 @@ impl MfaConfig {
 
     /// How long the second step stays locked the first time (`AUTH_MFA_LOCK_MINUTES`). Default
     /// 15 minutes; each consecutive lock doubles it ([`MfaConfig::lock_length`]).
-    pub fn lock(&self) -> TimeDelta {
+    pub fn lock(&self) -> SignedDuration {
         self.lock
     }
 
@@ -186,8 +186,8 @@ impl MfaConfig {
 
     /// Length of the lock that follows `lockouts` earlier consecutive ones (since the last
     /// correct second factor): [`MfaConfig::lock`], doubled each time, capped at one day.
-    pub fn lock_length(&self, lockouts: u32) -> TimeDelta {
-        let longest = TimeDelta::minutes(MAX_LOCK_MINUTES.into());
+    pub fn lock_length(&self, lockouts: u32) -> SignedDuration {
+        let longest = SignedDuration::from_mins(MAX_LOCK_MINUTES.into());
         let factor = 1i32 << lockouts.min(30);
         self.lock
             .checked_mul(factor)
@@ -225,10 +225,10 @@ impl MfaConfig {
             .then(|| WebAuthnConfig::parse(reader, issuer.as_deref()));
         let mut builder = Self::builder(key?)
             .required_roles(required)
-            .challenge_ttl(TimeDelta::minutes(challenge.into()))
+            .challenge_ttl(SignedDuration::from_mins(challenge.into()))
             .skew(skew)
             .max_failures(failures)
-            .lock(TimeDelta::minutes(lock.into()))
+            .lock(SignedDuration::from_mins(lock.into()))
             .admin_reset(admin_reset);
         if let Some(previous) = previous {
             builder = builder.previous_key(previous);
@@ -301,7 +301,7 @@ impl MfaBuilder {
 
     /// 1 to 30 minutes.
     #[must_use]
-    pub fn challenge_ttl(mut self, ttl: TimeDelta) -> Self {
+    pub fn challenge_ttl(mut self, ttl: SignedDuration) -> Self {
         self.config.challenge_ttl = ttl;
         self
     }
@@ -322,7 +322,7 @@ impl MfaBuilder {
 
     /// 5 minutes to 1 day: the first lock; consecutive ones double it up to a day.
     #[must_use]
-    pub fn lock(mut self, lock: TimeDelta) -> Self {
+    pub fn lock(mut self, lock: SignedDuration) -> Self {
         self.config.lock = lock;
         self
     }
@@ -343,8 +343,9 @@ impl MfaBuilder {
 
     pub fn build(self) -> Result<MfaConfig, ConfigError> {
         let config = self.config;
-        let minutes = |value: TimeDelta, min: u32, max: u32| {
-            value >= TimeDelta::minutes(min.into()) && value <= TimeDelta::minutes(max.into())
+        let minutes = |value: SignedDuration, min: u32, max: u32| {
+            value >= SignedDuration::from_mins(min.into())
+                && value <= SignedDuration::from_mins(max.into())
         };
         let checks = [
             (KEY, !config.invalid_key && config.key.is_some()),
@@ -403,10 +404,10 @@ mod tests {
         let config = MfaConfig::builder(KEY_TEXT).build().expect("valid");
         assert_eq!(config.issuer(), "RSAuth");
         assert!(config.required_roles().is_empty());
-        assert_eq!(config.challenge_ttl(), TimeDelta::minutes(5));
+        assert_eq!(config.challenge_ttl(), SignedDuration::from_mins(5));
         assert_eq!(config.skew(), 1);
         assert_eq!(config.max_failures(), 5);
-        assert_eq!(config.lock(), TimeDelta::minutes(15));
+        assert_eq!(config.lock(), SignedDuration::from_mins(15));
         assert_eq!(config.key().bytes()[31], 31);
         assert_eq!(config.keys().count(), 1);
         assert!(config.covers(AuthMethod::Password));
@@ -431,10 +432,10 @@ mod tests {
     fn checks_every_setting() {
         let error = MfaConfig::builder(KEY_TEXT)
             .issuer("Example: App")
-            .challenge_ttl(TimeDelta::minutes(31))
+            .challenge_ttl(SignedDuration::from_mins(31))
             .skew(6)
             .max_failures(0)
-            .lock(TimeDelta::minutes(1441))
+            .lock(SignedDuration::from_mins(1441))
             .build()
             .expect_err("invalid");
         assert_eq!(
@@ -456,7 +457,7 @@ mod tests {
             (MfaConfig::builder(KEY_TEXT).max_failures(2), MAX_FAILURES),
             (MfaConfig::builder(KEY_TEXT).max_failures(11), MAX_FAILURES),
             (
-                MfaConfig::builder(KEY_TEXT).lock(TimeDelta::minutes(4)),
+                MfaConfig::builder(KEY_TEXT).lock(SignedDuration::from_mins(4)),
                 LOCK_MINUTES,
             ),
         ] {
@@ -465,7 +466,7 @@ mod tests {
         let edges = MfaConfig::builder(KEY_TEXT)
             .skew(2)
             .max_failures(3)
-            .lock(TimeDelta::minutes(5))
+            .lock(SignedDuration::from_mins(5))
             .build();
         assert!(edges.is_ok());
         assert!(
@@ -480,12 +481,12 @@ mod tests {
     #[test]
     fn each_consecutive_lock_doubles_up_to_a_day() {
         let config = MfaConfig::builder(KEY_TEXT).build().expect("valid");
-        assert_eq!(config.lock_length(0), TimeDelta::minutes(15));
-        assert_eq!(config.lock_length(1), TimeDelta::minutes(30));
-        assert_eq!(config.lock_length(2), TimeDelta::minutes(60));
-        assert_eq!(config.lock_length(6), TimeDelta::minutes(960));
-        assert_eq!(config.lock_length(7), TimeDelta::days(1));
-        assert_eq!(config.lock_length(u32::MAX), TimeDelta::days(1));
+        assert_eq!(config.lock_length(0), SignedDuration::from_mins(15));
+        assert_eq!(config.lock_length(1), SignedDuration::from_mins(30));
+        assert_eq!(config.lock_length(2), SignedDuration::from_mins(60));
+        assert_eq!(config.lock_length(6), SignedDuration::from_mins(960));
+        assert_eq!(config.lock_length(7), SignedDuration::from_hours(24));
+        assert_eq!(config.lock_length(u32::MAX), SignedDuration::from_hours(24));
     }
 
     #[test]

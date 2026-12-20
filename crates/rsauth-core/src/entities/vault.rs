@@ -1,7 +1,7 @@
 //! The end-to-end encryption vault of an account (ADR-007): its header and key slots. Every
 //! value is opaque to the server; only clients that hold the data key can check the seal.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::values::{
     CredentialId, KdfParams, Kid, Label, PrfSalt, RpId, Salt, Scheme, Seal, SlotId, SlotKind,
@@ -43,9 +43,9 @@ pub struct KeySlot {
     pub stale: bool,
     pub wrap: Wrap,
     /// When a client last reported unlocking with this slot.
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub last_used_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl KeySlot {
@@ -58,7 +58,7 @@ impl KeySlot {
         scheme: Scheme,
         label: Label,
         wrap: Wrap,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Self {
         Self {
             id,
@@ -114,9 +114,9 @@ impl KeySlot {
     #[must_use]
     pub fn stamped(
         mut self,
-        last_used_at: Option<DateTime<Utc>>,
-        created_at: DateTime<Utc>,
-        updated_at: DateTime<Utc>,
+        last_used_at: Option<Timestamp>,
+        created_at: Timestamp,
+        updated_at: Timestamp,
     ) -> Self {
         self.last_used_at = last_used_at;
         self.created_at = created_at;
@@ -139,8 +139,8 @@ pub struct Vault {
     pub verifier: Verifier,
     pub seal: Seal,
     pub slots: Vec<KeySlot>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl Vault {
@@ -153,7 +153,7 @@ impl Vault {
         verifier: Verifier,
         seal: Seal,
         mut slots: Vec<KeySlot>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Self {
         slots.sort_by_key(|slot| slot.id);
         Self {
@@ -171,12 +171,7 @@ impl Vault {
 
     /// The same vault with a stored epoch and timestamps.
     #[must_use]
-    pub fn stamped(
-        mut self,
-        epoch: i64,
-        created_at: DateTime<Utc>,
-        updated_at: DateTime<Utc>,
-    ) -> Self {
+    pub fn stamped(mut self, epoch: i64, created_at: Timestamp, updated_at: Timestamp) -> Self {
         self.epoch = epoch;
         self.created_at = created_at;
         self.updated_at = updated_at;

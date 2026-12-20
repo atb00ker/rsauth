@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -63,11 +63,11 @@ pub struct AccessTokenResponse {
     pub id: Uuid,
     pub name: String,
     pub scopes: Vec<AccessTokenScope>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     /// Updated at most once an hour; absent before the first use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// A token just created (`POST /auth/tokens`): `token` is shown only now; the server keeps
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn debug_hides_the_token() {
-        let at = DateTime::UNIX_EPOCH;
+        let at = Timestamp::UNIX_EPOCH;
         let created = CreatedAccessTokenResponse {
             token: "rsauth_pat_secret".to_owned(),
             access_token: AccessTokenResponse {

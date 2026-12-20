@@ -4,7 +4,7 @@
 //! password sign-in is enabled (ADR-011).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{
     NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, RegisterPolicy,
@@ -136,7 +136,7 @@ pub trait OpaqueRepository: Send + Sync {
     async fn enrollment(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>>;
 
     /// Spends the account's enrollment stored under `hash` (unexpired at `record.at`) and stores
@@ -153,9 +153,9 @@ pub trait OpaqueRepository: Send + Sync {
         &self,
         hash: &TokenHash,
         purpose: OpaquePurpose,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<OpaqueState>>;
 
     /// Deletes states and enrollments that expired before `before`; returns how many.
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64>;
 }

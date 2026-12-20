@@ -5,7 +5,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::AuthError;
 use crate::values::{TokenHash, UserId, Username};
@@ -26,8 +26,8 @@ pub struct OpaqueRecord {
     pub identifier: Vec<u8>,
     /// The serialized record (`ServerRegistration` in opaque-ke).
     pub record: Vec<u8>,
-    pub created_at: DateTime<Utc>,
-    pub changed_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub changed_at: Timestamp,
 }
 
 impl fmt::Debug for OpaqueRecord {
@@ -52,7 +52,7 @@ pub struct NewRecord {
     pub server_key: String,
     pub identifier: Vec<u8>,
     pub record: Vec<u8>,
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl fmt::Debug for NewRecord {
@@ -145,15 +145,15 @@ pub struct OpaqueState {
     pub failures: u32,
     /// The lock this sign-in's reservation set when it reached the threshold, lifted again
     /// when it proves the password.
-    pub locked_until: Option<DateTime<Utc>>,
+    pub locked_until: Option<Timestamp>,
     /// An enrollment's: the hash of the enrollment token it runs under, spent at the finish.
     pub enrollment: Option<TokenHash>,
     /// The client IP key the start counted a failure against (a sign-in or a password change),
     /// with the start of that failure window, so a proven password gives back exactly that
     /// slot. `None` when the client's IP was unknown.
-    pub ip: Option<(IpAddr, DateTime<Utc>)>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub ip: Option<(IpAddr, Timestamp)>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for OpaqueState {
@@ -177,8 +177,8 @@ impl fmt::Debug for OpaqueState {
 pub struct OpaqueEnrollment {
     pub user_id: UserId,
     pub token_hash: TokenHash,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for OpaqueEnrollment {

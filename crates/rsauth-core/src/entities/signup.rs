@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::values::{AuthMethod, Email, TokenHash, UserId};
 
@@ -26,10 +26,10 @@ pub struct SignupRequest {
     pub note: Option<String>,
     pub approve_hash: TokenHash,
     pub reject_hash: TokenHash,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     /// When the approval links stop working.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for SignupRequest {

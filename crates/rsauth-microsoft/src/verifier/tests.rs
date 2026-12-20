@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::DateTime;
+use jiff::Timestamp;
 use rsauth_core::{AuthError, IdentityVerifier, MicrosoftConfig, Provider};
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ async fn verify(token: &str) -> Result<Identity, AuthError> {
 }
 
 async fn verify_at(token: &str, now: i64) -> Result<Identity, AuthError> {
-    let now = DateTime::from_timestamp(now, 0).expect("valid time");
+    let now = Timestamp::from_second(now).expect("valid time");
     verifier().verify(token, now).await
 }
 
@@ -174,7 +174,7 @@ async fn only_listed_client_apps_get_in_when_a_list_is_set() {
         .build()
         .expect("valid");
     let verifier = MicrosoftVerifier::with_source(&config, fixed());
-    let now = DateTime::from_timestamp(NOW, 0).expect("valid time");
+    let now = Timestamp::from_second(NOW).expect("valid time");
     let allowed = changed(|claims| claims["azp"] = web.to_uppercase().into());
     assert!(verifier.verify(&allowed, now).await.is_ok());
     for azp in [
@@ -237,7 +237,7 @@ async fn keys_that_cannot_be_fetched_are_an_internal_error() {
         .build()
         .expect("valid");
     let verifier = MicrosoftVerifier::with_source(&config, Arc::new(Down));
-    let now = DateTime::from_timestamp(NOW, 0).expect("valid time");
+    let now = Timestamp::from_second(NOW).expect("valid time");
     let error = verifier
         .verify(&token(&claims(NOW)), now)
         .await

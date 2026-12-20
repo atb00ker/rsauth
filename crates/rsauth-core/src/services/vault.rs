@@ -16,7 +16,7 @@ mod tests;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{KeySlot, MAX_SLOTS, Principal, Vault, VaultStatus};
@@ -137,7 +137,7 @@ impl SlotInput {
 
     /// Checks every field (`field` prefixes the names in errors, for example `slots[0]`) and
     /// the fields its kind requires and refuses. A password slot is bound to `record`.
-    fn parse(&self, field: &str, at: DateTime<Utc>, record: &Record) -> AuthResult<KeySlot> {
+    fn parse(&self, field: &str, at: Timestamp, record: &Record) -> AuthResult<KeySlot> {
         let name = |part: &str| format!("{field}.{part}");
         let kind = SlotKind::parse(&self.kind, &name("kind"))?;
         let mut slot = KeySlot::new(
@@ -451,7 +451,7 @@ pub struct VaultService {
     passwords: Option<Passwords>,
     clock: Arc<dyn Clock>,
     /// How recent the sign-in of a caller who creates a vault must be.
-    recent: TimeDelta,
+    recent: SignedDuration,
     /// The step-up check of vault writes while `AUTH_MFA` is on.
     step: StepUp,
 }
@@ -730,7 +730,7 @@ fn build(
     user: UserId,
     input: &NewVault,
     prefix: &str,
-    at: DateTime<Utc>,
+    at: Timestamp,
     record: &Record,
 ) -> AuthResult<Vault> {
     let scheme = VaultScheme::parse(&input.scheme, &format!("{prefix}scheme"))?;
@@ -759,7 +759,7 @@ fn build(
 fn apply(
     current: &[KeySlot],
     change: &VaultChange,
-    at: DateTime<Utc>,
+    at: Timestamp,
     record: &Record,
 ) -> AuthResult<Vec<KeySlot>> {
     if change.add.is_empty() && change.replace.is_empty() && change.remove.is_empty() {

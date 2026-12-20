@@ -5,7 +5,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::oidc::url;
 use crate::config::{ConfigError, Reader};
@@ -147,7 +147,7 @@ pub struct EmailConfig {
     product: Option<String>,
     recovery_url: Option<String>,
     new_accounts: Signups,
-    ttl: TimeDelta,
+    ttl: SignedDuration,
     per_hour: u32,
     ip_per_hour: u32,
     max_attempts: u32,
@@ -174,7 +174,7 @@ impl EmailConfig {
                 product: None,
                 recovery_url: None,
                 new_accounts: Signups::default(),
-                ttl: TimeDelta::minutes(DEFAULT_TTL_MINUTES.into()),
+                ttl: SignedDuration::from_mins(DEFAULT_TTL_MINUTES.into()),
                 per_hour: DEFAULT_PER_HOUR,
                 ip_per_hour: DEFAULT_IP_PER_HOUR,
                 max_attempts: DEFAULT_MAX_ATTEMPTS,
@@ -236,7 +236,7 @@ impl EmailConfig {
     }
 
     /// How long a code and its link work. Default 15 minutes.
-    pub fn ttl(&self) -> TimeDelta {
+    pub fn ttl(&self) -> SignedDuration {
         self.ttl
     }
 
@@ -275,7 +275,7 @@ impl EmailConfig {
         let ip_per_hour = reader.number(IP_PER_HOUR, DEFAULT_IP_PER_HOUR, u32::MAX);
         let mut builder = Self::builder(link_url?, secret?)
             .new_accounts(new_accounts)
-            .ttl(TimeDelta::minutes(ttl.into()))
+            .ttl(SignedDuration::from_mins(ttl.into()))
             .per_hour(per_hour)
             .ip_per_hour(ip_per_hour);
         if let Some(product) = product {
@@ -344,7 +344,7 @@ impl EmailBuilder {
 
     /// How long a code and its link work: 1 to 60 minutes.
     #[must_use]
-    pub fn ttl(mut self, ttl: TimeDelta) -> Self {
+    pub fn ttl(mut self, ttl: SignedDuration) -> Self {
         self.config.ttl = ttl;
         self
     }
@@ -396,8 +396,8 @@ impl EmailBuilder {
             ),
             (
                 TTL_MINUTES,
-                config.ttl >= TimeDelta::minutes(1)
-                    && config.ttl <= TimeDelta::minutes(MAX_TTL_MINUTES.into()),
+                config.ttl >= SignedDuration::from_mins(1)
+                    && config.ttl <= SignedDuration::from_mins(MAX_TTL_MINUTES.into()),
             ),
             (PER_HOUR, (1..=MAX_PER_HOUR).contains(&config.per_hour)),
             (IP_PER_HOUR, config.ip_per_hour >= 1),
@@ -484,7 +484,7 @@ mod tests {
     fn validates_limits_and_names() {
         let error = EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
             .product("")
-            .ttl(TimeDelta::minutes(61))
+            .ttl(SignedDuration::from_mins(61))
             .per_hour(0)
             .ip_per_hour(0)
             .max_attempts(11)

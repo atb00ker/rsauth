@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::AuthConfig;
 use crate::entities::{
@@ -53,9 +53,9 @@ pub struct AccessTokenService {
     issuer: Arc<dyn TokenIssuer>,
     clock: Arc<dyn Clock>,
     step: StepUp,
-    max: TimeDelta,
-    recent: TimeDelta,
-    touch: TimeDelta,
+    max: SignedDuration,
+    recent: SignedDuration,
+    touch: SignedDuration,
 }
 
 impl AccessTokenService {
@@ -107,11 +107,11 @@ impl AccessTokenService {
                 "Choose at least one scope.",
             ));
         }
-        let days = TimeDelta::days(input.expires_in_days.into());
+        let days = SignedDuration::from_hours(24 * i64::from(input.expires_in_days));
         if input.expires_in_days == 0 || days > self.max {
             return Err(AuthError::validation(
                 "expiresInDays",
-                format!("Must be between 1 and {} days.", self.max.num_days()),
+                format!("Must be between 1 and {} days.", self.max.as_hours() / 24),
             ));
         }
         let (secret, _) = self.issuer.issue();
@@ -194,7 +194,7 @@ impl AccessTokenService {
         }
         if token
             .last_used_at
-            .is_none_or(|at| now - at >= self.touch)
+            .is_none_or(|at| now.duration_since(at) >= self.touch)
             // A failed touch only delays the record; the request itself is valid.
             && let Err(error) = self.tokens.touch(token.id, now).await
         {

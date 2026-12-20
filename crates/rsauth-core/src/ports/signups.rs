@@ -1,7 +1,7 @@
 //! `SignupRepository`: the requests of pending accounts for approval (ADR-014).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{SignupRequest, Verdict};
 use crate::error::AuthResult;
@@ -21,7 +21,7 @@ pub trait SignupRepository: Send + Sync {
     async fn find(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(SignupRequest, Verdict)>>;
 
     /// Deletes the account's request; `false` when there was none. Taking it this way is what

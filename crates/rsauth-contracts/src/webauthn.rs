@@ -19,7 +19,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::values::base64;
 use rsauth_core::{
     Assertion, Attestation, AuthError, AuthResult, CreationOptions, KeyDescriptor, Passkey,
@@ -469,7 +469,7 @@ pub struct PasskeyBeginResponse {
     /// Single use; shown once.
     pub token: String,
     pub options: WebAuthnRequestOptions,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for PasskeyBeginResponse {
@@ -535,9 +535,9 @@ pub struct PasskeyResponse {
     pub discoverable: Option<bool>,
     /// Whether the key signs in on its own (a sign-in passkey, ADR-015).
     pub sign_in: bool,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// The JSON of a key the browser may use or must not create again.
@@ -861,7 +861,7 @@ mod tests {
             backup_state: false,
             discoverable: None,
             sign_in: true,
-            created_at: DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
             last_used_at: None,
         };
         let json = serde_json::to_value(&key).expect("serializes");
@@ -891,7 +891,7 @@ mod tests {
                 allow_credentials: Vec::new(),
                 user_verification: "required".to_owned(),
             },
-            expires_at: DateTime::UNIX_EPOCH,
+            expires_at: Timestamp::UNIX_EPOCH,
         };
         let json = serde_json::to_value(&begin).expect("serializes");
         assert_eq!(json["options"]["userVerification"], "required");

@@ -21,7 +21,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{
@@ -803,7 +803,7 @@ impl OpaqueService {
             enrollment: None,
             ip: None,
             created_at: now,
-            expires_at: now + TimeDelta::seconds(STATE_TTL_SECS),
+            expires_at: now + SignedDuration::from_secs(STATE_TTL_SECS),
         };
         (token, state)
     }
@@ -832,7 +832,7 @@ fn unknown(username: &Username) -> Vec<u8> {
 
 /// Whether `principal` is a password session of the sign-in that started at `at` (or a later
 /// one): a rekey belongs to the sign-in that proved the password.
-fn bound(principal: &Principal, at: DateTime<Utc>) -> bool {
+fn bound(principal: &Principal, at: Timestamp) -> bool {
     principal.method == AuthMethod::Password
         && principal.signed_in_at.is_some_and(|signed| signed >= at)
 }
@@ -848,7 +848,7 @@ fn subject(state: &OpaqueState) -> AuthResult<Subject> {
 
 /// The answer to an unproven attempt: `AccountLocked` while the lock its reservation set
 /// holds, `error` otherwise.
-fn refusal(state: &OpaqueState, now: DateTime<Utc>, error: AuthError) -> AuthError {
+fn refusal(state: &OpaqueState, now: Timestamp, error: AuthError) -> AuthError {
     match state.locked_until {
         Some(until) if until > now => AuthError::AccountLocked {
             retry_after_secs: seconds_until(now, until),

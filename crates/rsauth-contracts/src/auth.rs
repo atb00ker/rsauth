@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -241,7 +241,7 @@ pub struct SignInResponse {
     pub token: String,
     /// When the session ends unless it is used; each use (at most hourly) moves this forward,
     /// up to the absolute session lifetime.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub user: UserResponse,
     /// Only from `POST /auth/opaque/login/finish`, while the account's password record was made
     /// under the previous server setup (ADR-017): register the same password again under the
@@ -287,10 +287,10 @@ pub struct SessionResponse {
     pub methods: Vec<String>,
     /// Authenticator assurance level, for example `aal1`. More levels may appear.
     pub assurance: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Updated at most once an hour.
-    pub last_used_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub last_used_at: Timestamp,
+    pub expires_at: Timestamp,
     /// The first 256 characters of the `User-Agent` header at sign-in.
     pub user_agent: String,
     /// The client address at sign-in, when known.
@@ -305,7 +305,7 @@ mod tests {
 
     #[test]
     fn debug_hides_tokens() {
-        let at = DateTime::UNIX_EPOCH;
+        let at = Timestamp::UNIX_EPOCH;
         let signed = SignInResponse {
             token: "secret-token".to_owned(),
             expires_at: at,
@@ -405,7 +405,7 @@ mod tests {
 
     #[test]
     fn sessions_omit_an_unknown_ip() {
-        let at = DateTime::UNIX_EPOCH;
+        let at = Timestamp::UNIX_EPOCH;
         let session = SessionResponse {
             id: Uuid::nil(),
             current: true,

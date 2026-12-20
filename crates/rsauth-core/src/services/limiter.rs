@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::error::{AuthError, AuthResult};
 use crate::ports::Clock;
@@ -15,13 +15,13 @@ use crate::services::shared::{MAX_ENTRIES, OVERFLOW, ip_key, lock};
 #[derive(Clone, Copy, Debug)]
 struct Bucket {
     tokens: f64,
-    updated: DateTime<Utc>,
+    updated: Timestamp,
 }
 
 impl Bucket {
     /// Tokens at `now`, refilled at `rate` per second up to `capacity`.
-    fn level(&self, now: DateTime<Utc>, rate: f64, capacity: f64) -> f64 {
-        let elapsed = (now - self.updated).num_milliseconds().max(0) as f64 / 1000.0;
+    fn level(&self, now: Timestamp, rate: f64, capacity: f64) -> f64 {
+        let elapsed = now.duration_since(self.updated).as_secs_f64().max(0.0);
         (self.tokens + elapsed * rate).min(capacity)
     }
 }
@@ -39,16 +39,16 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     pub fn new(clock: Arc<dyn Clock>, per_minute: u32) -> Self {
-        Self::per(clock, per_minute, TimeDelta::minutes(1))
+        Self::per(clock, per_minute, SignedDuration::from_mins(1))
     }
 
     /// Allows `count` requests per client IP per `period` (at least a second), with bursts up
     /// to `count`; for example the starts of email sign-in per hour.
-    pub fn per(clock: Arc<dyn Clock>, count: u32, period: TimeDelta) -> Self {
+    pub fn per(clock: Arc<dyn Clock>, count: u32, period: SignedDuration) -> Self {
         Self {
             clock,
             capacity: f64::from(count.max(1)),
-            period: period.num_seconds().max(1) as f64,
+            period: period.as_secs().max(1) as f64,
             buckets: Mutex::new(HashMap::new()),
         }
     }
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn counts_over_a_longer_period() {
         let clock = Arc::new(FakeClock::default());
-        let limiter = RateLimiter::per(clock.clone(), 3, TimeDelta::hours(1));
+        let limiter = RateLimiter::per(clock.clone(), 3, SignedDuration::from_hours(1));
         for _ in 0..3 {
             limiter.check(ip("192.0.2.1")).expect("within the limit");
         }
@@ -135,7 +135,7 @@ mod tests {
                 retry_after_secs: 1200
             }
         ));
-        clock.advance(TimeDelta::minutes(20));
+        clock.advance(SignedDuration::from_mins(20));
         limiter.check(ip("192.0.2.1")).expect("one refilled");
     }
 
@@ -147,10 +147,10 @@ mod tests {
         }
         let error = limiter.check(ip("192.0.2.1")).expect_err("empty");
         assert_eq!(error.retry_after_secs(), Some(10));
-        clock.advance(TimeDelta::seconds(10));
+        clock.advance(SignedDuration::from_secs(10));
         limiter.check(ip("192.0.2.1")).expect("one token refilled");
         assert!(limiter.check(ip("192.0.2.1")).is_err());
-        clock.advance(TimeDelta::minutes(5));
+        clock.advance(SignedDuration::from_mins(5));
         for _ in 0..6 {
             limiter
                 .check(ip("192.0.2.1"))
@@ -191,7 +191,7 @@ mod tests {
                 .expect("fresh bucket");
         }
         assert_eq!(lock(&limiter.buckets).len(), MAX_ENTRIES);
-        clock.advance(TimeDelta::minutes(1));
+        clock.advance(SignedDuration::from_mins(1));
         limiter.check(ip("198.51.100.1")).expect("fresh bucket");
         assert_eq!(lock(&limiter.buckets).len(), 1);
     }

@@ -5,7 +5,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::challenge::CODE_ALPHABET;
 use crate::error::AuthError;
@@ -24,9 +24,9 @@ pub struct TotpFactor {
     pub secret: Vec<u8>,
     /// The newest time step accepted; a code of this step or an older one is refused.
     pub last_step: i64,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Set when a code confirmed the enrollment.
-    pub confirmed_at: Option<DateTime<Utc>>,
+    pub confirmed_at: Option<Timestamp>,
 }
 
 impl fmt::Debug for TotpFactor {
@@ -90,13 +90,13 @@ pub struct MfaChallenge {
     pub purpose: MfaPurpose,
     /// The first factor the sign-in used (`password` or `email`).
     pub method: AuthMethod,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl MfaChallenge {
     /// Whether the challenge still works at `now`.
-    pub fn is_open(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_open(&self, now: Timestamp) -> bool {
         now < self.expires_at
     }
 }
@@ -269,7 +269,7 @@ mod tests {
             user_id: UserId::generate(),
             secret: vec![7; 40],
             last_step: 0,
-            created_at: DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
             confirmed_at: None,
         };
         assert!(format!("{factor:?}").contains("***"));

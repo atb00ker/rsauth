@@ -2,31 +2,31 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::ports::Clock;
 
 #[derive(Debug)]
 pub struct FakeClock {
-    now: Mutex<DateTime<Utc>>,
+    now: Mutex<Timestamp>,
 }
 
 impl FakeClock {
     /// The default start: 2026-01-01T00:00:00Z.
-    pub const START: DateTime<Utc> = DateTime::from_timestamp_nanos(1_767_225_600_000_000_000);
+    pub const START: Timestamp = Timestamp::constant(1_767_225_600, 0);
 
-    pub fn new(start: DateTime<Utc>) -> Self {
+    pub fn new(start: Timestamp) -> Self {
         Self {
             now: Mutex::new(start),
         }
     }
 
-    pub fn advance(&self, by: TimeDelta) {
+    pub fn advance(&self, by: SignedDuration) {
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         *now += by;
     }
 
-    pub fn set(&self, at: DateTime<Utc>) {
+    pub fn set(&self, at: Timestamp) {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner) = at;
     }
 }
@@ -38,7 +38,7 @@ impl Default for FakeClock {
 }
 
 impl Clock for FakeClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         *self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -50,9 +50,12 @@ mod tests {
     #[test]
     fn moves_only_when_told() {
         let clock = FakeClock::default();
-        assert_eq!(clock.now().to_rfc3339(), "2026-01-01T00:00:00+00:00");
-        clock.advance(TimeDelta::minutes(90));
-        assert_eq!(clock.now(), FakeClock::START + TimeDelta::minutes(90));
+        assert_eq!(clock.now().to_string(), "2026-01-01T00:00:00Z");
+        clock.advance(SignedDuration::from_mins(90));
+        assert_eq!(
+            clock.now(),
+            FakeClock::START + SignedDuration::from_mins(90)
+        );
         clock.set(FakeClock::START);
         assert_eq!(clock.now(), FakeClock::START);
     }

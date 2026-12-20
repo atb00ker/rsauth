@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{
     AccessToken, Added, Attempt, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Factors,
@@ -39,7 +39,7 @@ struct State {
     /// Email challenges.
     challenges: HashMap<ChallengeId, Challenge>,
     /// Exchanged OpenID Connect ID tokens, by hash, with the end of their record.
-    replays: HashMap<TokenHash, DateTime<Utc>>,
+    replays: HashMap<TokenHash, Timestamp>,
     /// End-to-end encryption vaults, by account.
     vaults: HashMap<UserId, Vault>,
     /// The epoch of each account's last deleted vault.
@@ -47,7 +47,7 @@ struct State {
     /// Authenticators, by account.
     totp: HashMap<UserId, TotpFactor>,
     /// Recovery codes: account, hash, and when it was used.
-    codes: Vec<(UserId, TokenHash, Option<DateTime<Utc>>)>,
+    codes: Vec<(UserId, TokenHash, Option<Timestamp>)>,
     /// Second-step challenges, by hash.
     mfa_challenges: HashMap<TokenHash, MfaChallenge>,
     /// Second-step lockout state, by account.
@@ -276,7 +276,7 @@ impl UserRepository for MemoryStore {
         Ok((items, total))
     }
 
-    async fn update(&self, id: UserId, patch: &UserPatch, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn update(&self, id: UserId, patch: &UserPatch, at: Timestamp) -> AuthResult<User> {
         let mut state = self.open()?;
         let others = state.other_admins(id);
         let user = state.user(id)?;
@@ -329,8 +329,8 @@ impl UserRepository for MemoryStore {
     async fn reserve(
         &self,
         subject: &Subject,
-        at: DateTime<Utc>,
-        since: DateTime<Utc>,
+        at: Timestamp,
+        since: Timestamp,
         threshold: u32,
     ) -> AuthResult<Reservation> {
         let mut state = self.open()?;
@@ -345,12 +345,7 @@ impl UserRepository for MemoryStore {
         Ok(reservation)
     }
 
-    async fn lock(
-        &self,
-        subject: &Subject,
-        seen: Lockout,
-        until: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn lock(&self, subject: &Subject, seen: Lockout, until: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         let Some(lockout) = state.lockout(subject).filter(|stored| stored.holds(&seen)) else {
             return Ok(false);
@@ -359,7 +354,7 @@ impl UserRepository for MemoryStore {
         Ok(true)
     }
 
-    async fn clear(&self, subject: &Subject, at: DateTime<Utc>) -> AuthResult<Option<Lockout>> {
+    async fn clear(&self, subject: &Subject, at: Timestamp) -> AuthResult<Option<Lockout>> {
         let mut state = self.open()?;
         if let Subject::User(id) = subject {
             state.user(*id)?;
@@ -383,7 +378,7 @@ impl UserRepository for MemoryStore {
         Ok(())
     }
 
-    async fn prune(&self, since: DateTime<Utc>) -> AuthResult<u64> {
+    async fn prune(&self, since: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let before = state.names.len();
         state.names.retain(|_, lockout| !lockout.is_stale(since));
@@ -391,7 +386,7 @@ impl UserRepository for MemoryStore {
     }
 }
 
-fn to_record(user: UserId, record: NewRecord, created_at: DateTime<Utc>) -> OpaqueRecord {
+fn to_record(user: UserId, record: NewRecord, created_at: Timestamp) -> OpaqueRecord {
     OpaqueRecord {
         user_id: user,
         suite: record.suite,
@@ -425,7 +420,7 @@ impl SignupRepository for MemoryStore {
     async fn find(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(SignupRequest, Verdict)>> {
         let state = self.open()?;
         Ok(state
@@ -577,7 +572,7 @@ impl OpaqueRepository for MemoryStore {
     async fn enrollment(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         let state = self.open()?;
         Ok(state
@@ -624,7 +619,7 @@ impl OpaqueRepository for MemoryStore {
         &self,
         hash: &TokenHash,
         purpose: OpaquePurpose,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<OpaqueState>> {
         let mut state = self.open()?;
         let open = state
@@ -638,7 +633,7 @@ impl OpaqueRepository for MemoryStore {
         })
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let count = state.opaque_states.len() + state.enrollments.len();
         state
@@ -693,7 +688,7 @@ impl AccessTokenRepository for MemoryStore {
             }))
     }
 
-    async fn touch(&self, id: AccessTokenId, at: DateTime<Utc>) -> AuthResult<()> {
+    async fn touch(&self, id: AccessTokenId, at: Timestamp) -> AuthResult<()> {
         if let Some(token) = self.open()?.access_tokens.get_mut(&id) {
             token.last_used_at = Some(at);
         }
@@ -729,7 +724,7 @@ impl AccessTokenRepository for MemoryStore {
         Ok(owned)
     }
 
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let count = state.access_tokens.len();
         state
@@ -774,8 +769,8 @@ impl SessionRepository for MemoryStore {
     async fn touch(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> AuthResult<()> {
         let mut state = self.open()?;
         if let Some(session) = state.sessions.get_mut(&id) {
@@ -816,7 +811,7 @@ impl SessionRepository for MemoryStore {
         Ok((before - state.sessions.len()) as u64)
     }
 
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let count = state.sessions.len();
         state
@@ -853,7 +848,7 @@ impl IdentityRepository for MemoryStore {
         Ok((user, true))
     }
 
-    async fn claim(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
         let mut state = self.open()?;
         if state.administrators() > 0 {
             return Err(AuthError::forbidden("Setup is already complete."));
@@ -890,12 +885,7 @@ impl EmailRepository for MemoryStore {
         Ok(self.open()?.verified(email).cloned())
     }
 
-    async fn issue(
-        &self,
-        challenge: &Challenge,
-        since: DateTime<Utc>,
-        limit: u32,
-    ) -> AuthResult<bool> {
+    async fn issue(&self, challenge: &Challenge, since: Timestamp, limit: u32) -> AuthResult<bool> {
         let mut state = self.open()?;
         let mailbox = challenge.email.mailbox();
         let recent = state
@@ -938,7 +928,7 @@ impl EmailRepository for MemoryStore {
         &self,
         key: &ChallengeKey,
         code_hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
         max_attempts: u32,
     ) -> AuthResult<Option<Challenge>> {
         let mut state = self.open()?;
@@ -962,7 +952,7 @@ impl EmailRepository for MemoryStore {
         &self,
         purpose: Purpose,
         token_hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Challenge>> {
         let mut state = self.open()?;
         let Some(challenge) = state.challenges.values_mut().find(|challenge| {
@@ -997,7 +987,7 @@ impl EmailRepository for MemoryStore {
         Ok((stored.clone(), true))
     }
 
-    async fn verify(&self, user: UserId, email: &Email, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn verify(&self, user: UserId, email: &Email, at: Timestamp) -> AuthResult<User> {
         let mut state = self.open()?;
         if state.verified(email).is_some_and(|other| other.id != user) {
             return Err(AuthError::EmailTaken);
@@ -1009,11 +999,11 @@ impl EmailRepository for MemoryStore {
         Ok(stored.clone())
     }
 
-    async fn promote(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
         IdentityRepository::claim(self, user, at).await
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let count = state.challenges.len();
         state
@@ -1025,12 +1015,7 @@ impl EmailRepository for MemoryStore {
 
 #[async_trait]
 impl ReplayRepository for MemoryStore {
-    async fn take(
-        &self,
-        hash: &TokenHash,
-        until: DateTime<Utc>,
-        now: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn take(&self, hash: &TokenHash, until: Timestamp, now: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         match state.replays.get(hash) {
             Some(held) if *held > now => Ok(false),
@@ -1046,7 +1031,7 @@ impl ReplayRepository for MemoryStore {
         Ok(())
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let count = state.replays.len();
         state.replays.retain(|_, until| *until >= before);
@@ -1086,12 +1071,7 @@ impl VaultRepository for MemoryStore {
         }
     }
 
-    async fn delete(
-        &self,
-        user: UserId,
-        epoch: i64,
-        created_at: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn delete(&self, user: UserId, epoch: i64, created_at: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         if state
             .vaults
@@ -1111,7 +1091,7 @@ impl VaultRepository for MemoryStore {
         Ok(self.open()?.retired.get(&user).copied().unwrap_or(0))
     }
 
-    async fn touch(&self, user: UserId, slot: SlotId, at: DateTime<Utc>) -> AuthResult<bool> {
+    async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         let found = state
             .vaults
@@ -1183,7 +1163,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
-        at: DateTime<Utc>,
+        at: Timestamp,
         challenge: Option<&TokenHash>,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
@@ -1261,7 +1241,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         &self,
         user: UserId,
         hashes: &[TokenHash],
-        _at: DateTime<Utc>,
+        _at: Timestamp,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
         if !state.primary(user) {
@@ -1278,7 +1258,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         &self,
         user: UserId,
         hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
         if !state.primary(user) {
@@ -1313,11 +1293,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         Ok(())
     }
 
-    async fn challenge(
-        &self,
-        hash: &TokenHash,
-        at: DateTime<Utc>,
-    ) -> AuthResult<Option<MfaChallenge>> {
+    async fn challenge(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<Option<MfaChallenge>> {
         Ok(self
             .open()?
             .mfa_challenges
@@ -1326,7 +1302,7 @@ impl crate::ports::MfaRepository for MemoryStore {
             .cloned())
     }
 
-    async fn consume(&self, hash: &TokenHash, at: DateTime<Utc>) -> AuthResult<bool> {
+    async fn consume(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         match state.mfa_challenges.get(hash) {
             Some(challenge) if challenge.is_open(at) => {
@@ -1351,8 +1327,8 @@ impl crate::ports::MfaRepository for MemoryStore {
     async fn reserve(
         &self,
         user: UserId,
-        at: DateTime<Utc>,
-        since: DateTime<Utc>,
+        at: Timestamp,
+        since: Timestamp,
         threshold: u32,
     ) -> AuthResult<Reservation> {
         let mut state = self.open()?;
@@ -1364,7 +1340,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         Ok(reservation)
     }
 
-    async fn lock(&self, user: UserId, seen: Lockout, until: DateTime<Utc>) -> AuthResult<bool> {
+    async fn lock(&self, user: UserId, seen: Lockout, until: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         match state.mfa_failures.get_mut(&user) {
             Some(lockout) if lockout.holds(&seen) => {
@@ -1375,7 +1351,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         }
     }
 
-    async fn clear(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<Option<Lockout>> {
+    async fn clear(&self, user: UserId, at: Timestamp) -> AuthResult<Option<Lockout>> {
         let mut state = self.open()?;
         match state.mfa_failures.get(&user) {
             Some(lockout) if lockout.locked(at).is_some() => Ok(Some(*lockout)),
@@ -1391,7 +1367,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         user: UserId,
         session: SessionId,
         method: AuthMethod,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
         match state.sessions.get_mut(&session) {
@@ -1407,7 +1383,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         }
     }
 
-    async fn purge(&self, expired: DateTime<Utc>, stale: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let before = state.mfa_challenges.len() + state.totp.len() + state.mfa_failures.len();
         state
@@ -1533,7 +1509,7 @@ impl PasskeyRepository for MemoryStore {
         seen: &Passkey,
         sign_count: u32,
         backup_state: bool,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
         match state
@@ -1565,7 +1541,7 @@ impl PasskeyRepository for MemoryStore {
         user: UserId,
         purpose: CeremonyPurpose,
         binding: &[u8],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Ceremony>> {
         let mut state = self.open()?;
         let matches = state
@@ -1598,7 +1574,7 @@ impl PasskeyRepository for MemoryStore {
     async fn redeem(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<PasskeyChallenge>> {
         let mut state = self.open()?;
         Ok(state
@@ -1607,7 +1583,7 @@ impl PasskeyRepository for MemoryStore {
             .filter(|challenge| challenge.is_open(at)))
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let count = state.passkey_challenges.len();
         state
@@ -1629,7 +1605,7 @@ mod tests {
             username: Username::new(username).expect("valid"),
             display_name: DisplayName::new(username).expect("valid"),
             role: Role::Manager,
-            created_at: DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
         }
     }
 
@@ -1639,7 +1615,7 @@ mod tests {
             server_key: "key".to_owned(),
             identifier: b"identifier".to_vec(),
             record: b"record".to_vec(),
-            at: DateTime::UNIX_EPOCH,
+            at: Timestamp::UNIX_EPOCH,
         }
     }
 
@@ -1649,8 +1625,8 @@ mod tests {
         OpaqueEnrollment {
             user_id: user,
             token_hash: TokenHash::new(hash),
-            created_at: DateTime::UNIX_EPOCH,
-            expires_at: DateTime::UNIX_EPOCH + chrono::TimeDelta::hours(1),
+            created_at: Timestamp::UNIX_EPOCH,
+            expires_at: Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(1),
         }
     }
 
@@ -1712,8 +1688,8 @@ mod tests {
         let store = MemoryStore::new();
         let user = create(&store, "alice").await.expect("created");
         let subject = Subject::User(user.id);
-        let at = DateTime::UNIX_EPOCH;
-        let since = at - chrono::TimeDelta::minutes(15);
+        let at = Timestamp::UNIX_EPOCH;
+        let since = at - jiff::SignedDuration::from_mins(15);
         let Reservation::Granted(seen) = store.reserve(&subject, at, since, 1).await.expect("ok")
         else {
             panic!("the first check is granted");
@@ -1723,7 +1699,7 @@ mod tests {
             store.reserve(&subject, at, since, 1).await.expect("ok"),
             Reservation::Refused(_)
         ));
-        let until = at + chrono::TimeDelta::minutes(15);
+        let until = at + jiff::SignedDuration::from_mins(15);
         assert!(store.lock(&subject, seen, until).await.expect("locked"));
         // A second failure that saw the same state does not lock again.
         assert!(!store.lock(&subject, seen, until).await.expect("not locked"));
@@ -1740,8 +1716,8 @@ mod tests {
     #[tokio::test]
     async fn tracks_usernames_without_an_account_by_lowercase_name() {
         let store = MemoryStore::new();
-        let at = DateTime::UNIX_EPOCH;
-        let since = at - chrono::TimeDelta::minutes(15);
+        let at = Timestamp::UNIX_EPOCH;
+        let since = at - jiff::SignedDuration::from_mins(15);
         let lower = Subject::Name(Username::new("ghost").expect("valid"));
         let upper = Subject::Name(Username::new("GHOST").expect("valid"));
         store.reserve(&lower, at, since, 5).await.expect("ok");
@@ -1757,7 +1733,7 @@ mod tests {
         assert_eq!(store.prune(since).await.expect("pruned"), 0);
         assert_eq!(
             store
-                .prune(at + chrono::TimeDelta::seconds(1))
+                .prune(at + jiff::SignedDuration::from_secs(1))
                 .await
                 .expect("pruned"),
             1

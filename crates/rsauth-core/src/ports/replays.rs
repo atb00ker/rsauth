@@ -2,7 +2,7 @@
 //! instance, so each token mints one session in the whole deployment.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::AuthResult;
 use crate::values::TokenHash;
@@ -14,16 +14,11 @@ pub trait ReplayRepository: Send + Sync {
     /// Records `hash` as exchanged until `until`, atomically: `true` when it was not recorded
     /// (or its record ended at or before `now`), `false` when another exchange holds it. Of
     /// concurrent calls with one hash, on any instance, exactly one gets `true`.
-    async fn take(
-        &self,
-        hash: &TokenHash,
-        until: DateTime<Utc>,
-        now: DateTime<Utc>,
-    ) -> AuthResult<bool>;
+    async fn take(&self, hash: &TokenHash, until: Timestamp, now: Timestamp) -> AuthResult<bool>;
 
     /// Forgets `hash`, after an exchange that failed, so the token may be tried again.
     async fn release(&self, hash: &TokenHash) -> AuthResult<()>;
 
     /// Deletes records that ended before `before`; returns how many.
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64>;
 }

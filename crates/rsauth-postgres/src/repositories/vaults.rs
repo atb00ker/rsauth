@@ -6,7 +6,7 @@
 //! slot set and would delete it.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RpId, Salt,
     Scheme, Seal, SlotId, SlotKind, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
@@ -16,6 +16,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::shared::internal;
+use crate::repositories::shared::{FromSql, ToSql};
 
 /// [`VaultRepository`] on Postgres, with runtime-checked queries.
 #[derive(Clone, Debug)]
@@ -37,8 +38,8 @@ struct VaultRow {
     epoch: i64,
     verifier: String,
     seal: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: jiff_sqlx::Timestamp,
+    updated_at: jiff_sqlx::Timestamp,
 }
 
 #[derive(sqlx::FromRow)]
@@ -58,9 +59,9 @@ struct SlotRow {
     salt: Option<String>,
     password_record: Option<Vec<u8>>,
     wrap: String,
-    last_used_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    last_used_at: Option<jiff_sqlx::Timestamp>,
+    created_at: jiff_sqlx::Timestamp,
+    updated_at: jiff_sqlx::Timestamp,
 }
 
 const DECODE: &str = "rsauth.vaults.decode.failed";
@@ -85,9 +86,13 @@ impl TryFrom<SlotRow> for KeySlot {
             Scheme::parse(&row.scheme, "scheme").map_err(decode)?,
             Label::parse(&row.label, "label").map_err(decode)?,
             Wrap::parse(&row.wrap, "wrap").map_err(decode)?,
-            row.created_at,
+            row.created_at.jiff(),
         )
-        .stamped(row.last_used_at, row.created_at, row.updated_at);
+        .stamped(
+            row.last_used_at.jiff(),
+            row.created_at.jiff(),
+            row.updated_at.jiff(),
+        );
         if let (Some(alg), Some(salt)) = (&row.kdf_alg, &row.kdf_salt) {
             let kdf = KdfParams::parse(
                 alg,
@@ -128,9 +133,9 @@ fn vault(row: VaultRow, slots: Vec<SlotRow>) -> AuthResult<Vault> {
         Verifier::parse(&row.verifier, "verifier").map_err(decode)?,
         Seal::parse(&row.seal, "seal").map_err(decode)?,
         slots,
-        row.created_at,
+        row.created_at.jiff(),
     )
-    .stamped(row.epoch, row.created_at, row.updated_at))
+    .stamped(row.epoch, row.created_at.jiff(), row.updated_at.jiff()))
 }
 
 fn integer(value: u32) -> i32 {
@@ -148,9 +153,9 @@ async fn insert_slots(conn: &mut PgConnection, vault: &Vault, key: &'static str)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, \
              $18, $19)",
         )
-        .bind(slot.created_at)
-        .bind(slot.updated_at)
-        .bind(slot.last_used_at)
+        .bind(slot.created_at.sql())
+        .bind(slot.updated_at.sql())
+        .bind(slot.last_used_at.sql())
         .bind(kdf.map(|kdf| integer(kdf.memory)))
         .bind(kdf.map(|kdf| integer(kdf.passes)))
         .bind(kdf.map(|kdf| integer(kdf.lanes)))
@@ -232,8 +237,8 @@ impl VaultRepository for SqlxVaultRepository {
              (created_at, updated_at, epoch, user_id, kid, verifier, seal, scheme) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (user_id) DO NOTHING",
         )
-        .bind(vault.created_at)
-        .bind(vault.updated_at)
+        .bind(vault.created_at.sql())
+        .bind(vault.updated_at.sql())
         .bind(vault.epoch)
         .bind(vault.user_id.as_uuid())
         .bind(vault.kid.as_str())
@@ -267,8 +272,8 @@ impl VaultRepository for SqlxVaultRepository {
         .bind(vault.epoch)
         .bind(vault.verifier.as_str())
         .bind(vault.seal.as_str())
-        .bind(vault.updated_at)
-        .bind(vault.created_at)
+        .bind(vault.updated_at.sql())
+        .bind(vault.created_at.sql())
         .bind(vault.scheme.as_str())
         .execute(&mut *tx)
         .await
@@ -287,12 +292,7 @@ impl VaultRepository for SqlxVaultRepository {
         Ok(true)
     }
 
-    async fn delete(
-        &self,
-        user: UserId,
-        epoch: i64,
-        created_at: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn delete(&self, user: UserId, epoch: i64, created_at: Timestamp) -> AuthResult<bool> {
         let mut tx = self
             .pool
             .begin()
@@ -303,7 +303,7 @@ impl VaultRepository for SqlxVaultRepository {
         )
         .bind(user.as_uuid())
         .bind(epoch)
-        .bind(created_at)
+        .bind(created_at.sql())
         .execute(&mut *tx)
         .await
         .map_err(internal("rsauth.vaults.delete.failed"))?
@@ -338,13 +338,13 @@ impl VaultRepository for SqlxVaultRepository {
         Ok(epoch.unwrap_or(0))
     }
 
-    async fn touch(&self, user: UserId, slot: SlotId, at: DateTime<Utc>) -> AuthResult<bool> {
+    async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {
         let touched = sqlx::query(
             "UPDATE auth.vault_slots SET last_used_at = $3 WHERE user_id = $1 AND id = $2",
         )
         .bind(user.as_uuid())
         .bind(slot.as_uuid())
-        .bind(at)
+        .bind(at.sql())
         .execute(&self.pool)
         .await
         .map_err(internal("rsauth.vaults.touch.failed"))?

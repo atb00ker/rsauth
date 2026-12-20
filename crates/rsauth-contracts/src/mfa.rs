@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -80,7 +80,7 @@ pub struct MfaChallengeResponse {
     /// The kinds the account can verify with (empty for enrollment).
     #[serde(default)]
     pub factors: Vec<MfaFactor>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Only from `POST /auth/opaque/login/finish`, while the account's password record was made
     /// under the previous server setup (ADR-017): keep it (and the password) through the second
     /// step, then use it as `SignInResponse::rekey` with the session that step answers.
@@ -261,7 +261,7 @@ mod tests {
                 MfaFactor::WebAuthn,
                 MfaFactor::RecoveryCode,
             ],
-            expires_at: DateTime::UNIX_EPOCH,
+            expires_at: Timestamp::UNIX_EPOCH,
             rekey: None,
         };
         let json = serde_json::to_value(&response).expect("serializes");

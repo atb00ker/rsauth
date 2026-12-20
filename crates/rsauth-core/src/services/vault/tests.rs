@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::AuthConfig;
@@ -144,7 +144,11 @@ async fn creates_a_vault_at_epoch_one() {
 #[tokio::test]
 async fn creating_needs_a_recent_sign_in() {
     let setup = setup().await;
-    setup.harness.fakes.clock.advance(TimeDelta::minutes(11));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_mins(11));
     let error = setup
         .vault
         .create(&setup.caller, new_vault())
@@ -522,7 +526,11 @@ async fn changes_add_replace_and_remove_at_once() {
         .await
         .expect("used");
     let before = setup.vault.get(&setup.caller).await.expect("stored");
-    setup.harness.fakes.clock.advance(TimeDelta::minutes(30));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_mins(30));
     let change = VaultChange::new(1, proof(1), seal(5))
         .remove(RECOVERY_SLOT)
         .replace(passphrase(PASSPHRASE_SLOT, 7))
@@ -786,7 +794,7 @@ async fn epochs_keep_rising_after_a_vault_is_disabled() {
 #[tokio::test]
 async fn used_slots_record_the_time() {
     let setup = created().await;
-    let now: DateTime<Utc> = setup.harness.fakes.clock.now();
+    let now: Timestamp = setup.harness.fakes.clock.now();
     setup
         .vault
         .used(&setup.caller, RECOVERY_SLOT)
@@ -938,7 +946,11 @@ async fn password_slots_are_bound_to_the_current_password() {
 #[tokio::test]
 async fn a_password_change_makes_the_slot_stale_until_it_is_rewrapped() {
     let setup = with_password().await;
-    setup.harness.fakes.clock.advance(TimeDelta::minutes(1));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_mins(1));
     crate::services::fixture::change(
         &setup.harness.opaque,
         &setup.caller,
@@ -1116,7 +1128,11 @@ async fn a_password_reset_makes_the_slot_stale() {
 
     // An administrator's reset deletes the record: the slot is stale, and no new password
     // slot can be made until the person enrolls again.
-    setup.harness.fakes.clock.advance(TimeDelta::minutes(1));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_mins(1));
     let enrollment = setup
         .harness
         .admin
@@ -1245,7 +1261,11 @@ async fn password_slots_keep_their_rules() {
 #[tokio::test]
 async fn rotation_binds_the_new_password_wrap() {
     let setup = with_password().await;
-    setup.harness.fakes.clock.advance(TimeDelta::minutes(1));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_mins(1));
     crate::services::fixture::change(
         &setup.harness.opaque,
         &setup.caller,
@@ -1291,13 +1311,13 @@ impl VaultRepository for Sealed {
     async fn save(&self, _: &Vault, _: i64) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
-    async fn delete(&self, _: UserId, _: i64, _: DateTime<Utc>) -> AuthResult<bool> {
+    async fn delete(&self, _: UserId, _: i64, _: Timestamp) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
     async fn retired(&self, _: UserId) -> AuthResult<i64> {
         panic!("the vault storage was called while the vault is off")
     }
-    async fn touch(&self, _: UserId, _: SlotId, _: DateTime<Utc>) -> AuthResult<bool> {
+    async fn touch(&self, _: UserId, _: SlotId, _: Timestamp) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
 }

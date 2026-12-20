@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfigBuilder, MfaConfig, Signups};
@@ -281,7 +281,7 @@ async fn a_ceremony_works_once_and_expires() {
     assert!(matches!(error, AuthError::PasskeyRejected), "{error:?}");
     // Expired after five minutes, and purged.
     let start = passkey.begin(&client()).await.expect("begins");
-    harness.fakes.clock.advance(TimeDelta::minutes(5));
+    harness.fakes.clock.advance(SignedDuration::from_mins(5));
     let late = blue.assert(&start.options.challenge, 3);
     let error = passkey
         .finish(start.token.expose(), &late, &client())
@@ -289,7 +289,7 @@ async fn a_ceremony_works_once_and_expires() {
         .expect_err("expired");
     assert!(matches!(error, AuthError::PasskeyRejected), "{error:?}");
     passkey.begin(&client()).await.expect("begins");
-    harness.fakes.clock.advance(TimeDelta::minutes(6));
+    harness.fakes.clock.advance(SignedDuration::from_mins(6));
     assert_eq!(passkey.purge().await.expect("purges"), 1);
     // An assertion of another ceremony's challenge does not answer this one.
     let start = passkey.begin(&client()).await.expect("begins");
@@ -525,7 +525,7 @@ async fn plant(store: &MemoryStore, user: UserId, key: &SoftKey) {
         discoverable: Some(true),
         user_handle: key.handle.clone(),
         sign_in: true,
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
         last_used_at: None,
     };
     let added = PasskeyRepository::add(store, &planted, MAX_PASSKEYS, None)
@@ -615,7 +615,7 @@ impl PasskeyRepository for SealedSignIn {
         seen: &Passkey,
         sign_count: u32,
         backup_state: bool,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         PasskeyRepository::used(self.0.as_ref(), seen, sign_count, backup_state, at).await
     }
@@ -627,7 +627,7 @@ impl PasskeyRepository for SealedSignIn {
         user: UserId,
         purpose: CeremonyPurpose,
         binding: &[u8],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Ceremony>> {
         PasskeyRepository::take(self.0.as_ref(), user, purpose, binding, at).await
     }
@@ -637,14 +637,10 @@ impl PasskeyRepository for SealedSignIn {
     async fn issue(&self, _: &PasskeyChallenge) -> AuthResult<()> {
         panic!("{SEALED}")
     }
-    async fn redeem(
-        &self,
-        _: &TokenHash,
-        _: DateTime<Utc>,
-    ) -> AuthResult<Option<PasskeyChallenge>> {
+    async fn redeem(&self, _: &TokenHash, _: Timestamp) -> AuthResult<Option<PasskeyChallenge>> {
         panic!("{SEALED}")
     }
-    async fn purge(&self, _: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _: Timestamp) -> AuthResult<u64> {
         panic!("{SEALED}")
     }
 }
@@ -809,7 +805,7 @@ async fn the_reset_needs_the_setting_and_a_step_up() {
     enroll(&mfa, &root, &mut blue).await;
     // The registration stepped the session up; once that is not recent, the reset needs a
     // step-up.
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&signed).await;
     let error = mfa.reset(&root, alice.id).await.expect_err("stale");
     assert!(matches!(error, AuthError::StepUpRequired), "{error:?}");
@@ -852,8 +848,8 @@ impl SessionRepository for Resetting {
     async fn touch(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> AuthResult<()> {
         self.store.touch(id, last_used_at, expires_at).await
     }
@@ -866,7 +862,7 @@ impl SessionRepository for Resetting {
     async fn delete_all(&self, user: UserId, except: Option<SessionId>) -> AuthResult<u64> {
         SessionRepository::delete_all(self.store.as_ref(), user, except).await
     }
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         self.store.purge_expired(before).await
     }
 }

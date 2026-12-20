@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Identity, IdentityKey, IdentityVerifier, OidcConfig, Provider,
 };
@@ -82,8 +82,8 @@ impl OidcVerifier {
             domains: config.domains().to_vec(),
             clients: config.clients().to_vec(),
             algorithms: config.algorithms().to_vec(),
-            skew: config.clock_skew().num_seconds(),
-            max_age: config.max_age().num_seconds(),
+            skew: config.clock_skew().as_secs(),
+            max_age: config.max_age().as_secs(),
         }
     }
 
@@ -158,7 +158,7 @@ impl OidcVerifier {
 
 #[async_trait]
 impl IdentityVerifier for OidcVerifier {
-    async fn verify(&self, token: &str, now: DateTime<Utc>) -> AuthResult<Identity> {
+    async fn verify(&self, token: &str, now: Timestamp) -> AuthResult<Identity> {
         let parts = token::split(token, &self.algorithms).map_err(reject)?;
         let Some(key) = self.keys.get(&parts.kid).await? else {
             return Err(reject("unknown signing key"));
@@ -167,7 +167,7 @@ impl IdentityVerifier for OidcVerifier {
             return Err(reject("bad signature"));
         }
         let claims = token::claims(parts.payload).map_err(reject)?;
-        self.check(claims, now.timestamp()).map_err(reject)
+        self.check(claims, now.as_second()).map_err(reject)
     }
 }
 

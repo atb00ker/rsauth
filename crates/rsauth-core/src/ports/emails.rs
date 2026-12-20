@@ -2,7 +2,7 @@
 //! `EmailService` and `RecoveryService` use it, and only while `email` is enabled.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Challenge, ChallengeKey, NewUser, Purpose, User};
 use crate::error::AuthResult;
@@ -21,12 +21,7 @@ pub trait EmailRepository: Send + Sync {
     /// Stores nothing and returns `false` when `limit` challenges were created after `since` for
     /// the address's mailbox ([`Email::mailbox`], so plus-addressed variants count together),
     /// or, for a challenge of an account, `limit` challenges for the account.
-    async fn issue(
-        &self,
-        challenge: &Challenge,
-        since: DateTime<Utc>,
-        limit: u32,
-    ) -> AuthResult<bool>;
+    async fn issue(&self, challenge: &Challenge, since: Timestamp, limit: u32) -> AuthResult<bool>;
 
     /// Presents a code (its hashes under each accepted secret, `code_hashes`) to the newest
     /// open challenge of `key`, in one transaction that locks it and applies
@@ -36,7 +31,7 @@ pub trait EmailRepository: Send + Sync {
         &self,
         key: &ChallengeKey,
         code_hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
         max_attempts: u32,
     ) -> AuthResult<Option<Challenge>>;
 
@@ -48,7 +43,7 @@ pub trait EmailRepository: Send + Sync {
         &self,
         purpose: Purpose,
         token_hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Challenge>>;
 
     /// The account of a first email sign-in: under a lock per address, an account that has
@@ -60,12 +55,12 @@ pub trait EmailRepository: Send + Sync {
 
     /// Sets the account's email, verified at `at`. `EmailTaken` when another account has
     /// verified it; `NotFound` when the account is gone.
-    async fn verify(&self, user: UserId, email: &Email, at: DateTime<Utc>) -> AuthResult<User>;
+    async fn verify(&self, user: UserId, email: &Email, at: Timestamp) -> AuthResult<User>;
 
     /// First-run setup by email: under the `register` lock, while no active administrator
     /// exists, the account becomes an approved administrator; `Forbidden` otherwise.
-    async fn promote(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User>;
+    async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User>;
 
     /// Deletes challenges that expired before `before`; returns how many.
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64>;
 }

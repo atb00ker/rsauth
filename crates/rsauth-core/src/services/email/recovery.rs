@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
 use crate::error::{AuthError, AuthResult};
@@ -46,7 +46,7 @@ pub struct RecoveryService {
     revoker: TokenRevoker,
     /// How long the enrollment of a reset works: the mail's lifetime, since the person is on
     /// the recovery page already.
-    lifetime: TimeDelta,
+    lifetime: SignedDuration,
 }
 
 impl RecoveryService {

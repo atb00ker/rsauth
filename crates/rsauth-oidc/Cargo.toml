@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 # RSA, ECDSA, and Ed25519 signature checks.
 ring = { workspace = true }
 rsauth-core = { workspace = true }

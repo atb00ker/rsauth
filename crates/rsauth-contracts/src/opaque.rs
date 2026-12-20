@@ -14,7 +14,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::values::base64;
 use rsauth_core::{AuthError, AuthResult, OpaqueChange, OpaqueStep};
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ pub struct OpaqueLoginStartResponse {
     /// The server's credential response (`loginResponse` for `client.finishLogin`), base64url.
     pub credential_response: String,
     /// When `login` stops working (about a minute).
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl From<&OpaqueStep> for OpaqueLoginStartResponse {
@@ -147,7 +147,7 @@ pub struct OpaqueRegisterStartResponse {
     /// `client.finishRegistration`), base64url.
     pub registration_response: String,
     /// When `registration` stops working (about a minute).
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl From<&OpaqueStep> for OpaqueRegisterStartResponse {
@@ -238,7 +238,7 @@ pub struct OpaquePasswordStartResponse {
     pub credential_response: String,
     /// For `client.finishRegistration` with the new password, base64url.
     pub registration_response: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl From<&OpaqueChange> for OpaquePasswordStartResponse {
@@ -327,7 +327,7 @@ pub struct OpaqueEnrollStartResponse {
     pub registration_response: String,
     pub username: String,
     /// When `registration` stops working (about a minute, never after the enrollment).
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 impl From<&OpaqueStep> for OpaqueEnrollStartResponse {

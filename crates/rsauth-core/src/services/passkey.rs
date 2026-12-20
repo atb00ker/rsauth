@@ -21,7 +21,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, WebAuthnConfig};
 use crate::entities::{Assertion, PasskeyChallenge, RequestOptions, User};
@@ -34,7 +34,7 @@ use crate::services::sessions::SessionService;
 use crate::values::{Assurance, AuthMethod, ClientInfo};
 
 /// How long a ceremony stays open; also the `timeout` the browser gets.
-const CEREMONY: TimeDelta = TimeDelta::minutes(5);
+const CEREMONY: SignedDuration = SignedDuration::from_mins(5);
 /// Longest token accepted from a client (issued tokens are 43 characters).
 const MAX_TOKEN_CHARS: usize = 128;
 
@@ -107,7 +107,7 @@ impl PasskeyService {
             rp_id: self.config.rp_id().to_owned(),
             allow: Vec::new(),
             user_verification: true,
-            timeout_ms: u32::try_from(CEREMONY.num_milliseconds()).unwrap_or(u32::MAX),
+            timeout_ms: u32::try_from(CEREMONY.as_millis()).unwrap_or(u32::MAX),
         };
         Ok(PasskeyStart {
             token,

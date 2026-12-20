@@ -14,8 +14,8 @@ repository.workspace = true
 ts = ["dep:ts-rs"]
 
 [dependencies]
-# Timestamps on the wire are RFC 3339 strings (`DateTime<Utc>`), ids are UUID strings.
-chrono = { workspace = true }
+# Timestamps on the wire are RFC 3339 strings (`jiff::Timestamp`), ids are UUID strings.
+jiff = { workspace = true }
 # The WebAuthn conversions (`From<&CreationOptions>`, `TryFrom<&WebAuthnRegistration>`, ...), so
 # every framework sends the core's options policy and runs its shape checks.
 rsauth-core = { workspace = true }
@@ -24,12 +24,12 @@ serde_json = { workspace = true }
 # `no-serde-warnings`: ts-rs does not read `deserialize_with` (the lenient `methods` reader),
 # which changes nothing in the generated type.
 ts-rs = { workspace = true, optional = true, features = [
-  "chrono-impl",
+  "jiff-impl",
   "no-serde-warnings",
   "serde-json-impl",
   "uuid-impl",
 ] }
-utoipa = { workspace = true, features = ["chrono", "uuid"] }
+utoipa = { workspace = true, features = ["jiff_0_2", "uuid"] }
 uuid = { workspace = true, features = ["serde"] }
 
 [lints]

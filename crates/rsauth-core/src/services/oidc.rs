@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{NewAccounts, OidcConfig};
 use crate::entities::{Identity, Principal, User};
@@ -145,7 +145,7 @@ impl OidcService {
         &self,
         id_token: &str,
         identity: &Identity,
-        now: DateTime<Utc>,
+        now: Timestamp,
         client: &ClientInfo,
     ) -> AuthResult<SignedIn> {
         // A signed token (`header.claims.signature`) is keyed by its signed part, not the whole
@@ -208,7 +208,7 @@ impl OidcService {
     async fn start(
         &self,
         identity: &Identity,
-        now: DateTime<Utc>,
+        now: Timestamp,
         client: &ClientInfo,
     ) -> AuthResult<SignedIn> {
         let pending = self.config.new_accounts() == NewAccounts::Pending;
@@ -232,7 +232,7 @@ impl OidcService {
 
     /// How long an exchanged ID token is remembered: as long as the verifier could still accept
     /// it (`iat` up to the clock skew ahead, and `max_age` plus the skew old).
-    fn retention(&self) -> TimeDelta {
+    fn retention(&self) -> SignedDuration {
         self.config.max_age() + self.config.clock_skew() + self.config.clock_skew()
     }
 

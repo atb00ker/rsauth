@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig};
@@ -69,7 +69,7 @@ fn other_code(code: &str) -> String {
 
 /// Moves to the next time step, so a new code is due.
 fn tick(harness: &Harness) {
-    harness.fakes.clock.advance(TimeDelta::seconds(30));
+    harness.fakes.clock.advance(SignedDuration::from_secs(30));
 }
 
 /// Enrolls an authenticator for the caller and returns its secret.
@@ -163,7 +163,7 @@ async fn sign_in_takes_a_second_step() {
     assert_eq!(step.factors, vec![FactorKind::Totp]);
     assert_eq!(
         step.expires_at,
-        harness.fakes.clock.now() + TimeDelta::minutes(5)
+        harness.fakes.clock.now() + SignedDuration::from_mins(5)
     );
     assert_eq!(
         harness.fakes.store.all_sessions().len(),
@@ -240,7 +240,7 @@ async fn codes_count_within_the_skew_only() {
     let (harness, mfa) = enabled().await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
-    harness.fakes.clock.advance(TimeDelta::minutes(5));
+    harness.fakes.clock.advance(SignedDuration::from_mins(5));
     let outside = mfa
         .verify(
             &challenge(sign_in(&harness, "root").await),
@@ -278,7 +278,7 @@ async fn no_skew_accepts_the_current_step_only() {
     let (harness, mfa) = harness(MfaConfig::builder(KEY).skew(0)).await;
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
-    harness.fakes.clock.advance(TimeDelta::minutes(1));
+    harness.fakes.clock.advance(SignedDuration::from_mins(1));
     let behind = mfa
         .verify(
             &challenge(sign_in(&harness, "root").await),
@@ -357,7 +357,7 @@ async fn wrong_codes_lock_the_second_step_until_the_lock_ends() {
         sign_in(&harness, "root").await,
         SignIn::MfaRequired(_)
     ));
-    harness.fakes.clock.advance(TimeDelta::minutes(15));
+    harness.fakes.clock.advance(SignedDuration::from_mins(15));
     let token = challenge(sign_in(&harness, "root").await);
     mfa.verify(&token, &code(&harness, &secret, 0), &client())
         .await
@@ -553,7 +553,7 @@ async fn challenges_expire() {
     let root = harness.root().await;
     let secret = enroll(&harness, &mfa, &root).await;
     let token = challenge(sign_in(&harness, "root").await);
-    harness.fakes.clock.advance(TimeDelta::minutes(5));
+    harness.fakes.clock.advance(SignedDuration::from_mins(5));
     let expired = mfa
         .verify(&token, &code(&harness, &secret, 0), &client())
         .await;
@@ -571,7 +571,7 @@ async fn a_password_changed_after_the_challenge_spoils_it() {
     let root = harness.principal(&first).await;
     tick(&harness);
     let token = challenge(sign_in(&harness, "root").await);
-    harness.fakes.clock.advance(TimeDelta::seconds(1));
+    harness.fakes.clock.advance(SignedDuration::from_secs(1));
     crate::services::fixture::change(
         &harness.opaque,
         &root,
@@ -603,7 +603,7 @@ async fn sensitive_operations_need_a_recent_step_up() {
         .await
         .expect("recent step-up");
     // Ten minutes later it is not recent any more.
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&first).await;
     let stale = harness.admin.invite(&root, account("bob")).await;
     assert!(matches!(stale, Err(AuthError::StepUpRequired)));
@@ -648,7 +648,7 @@ async fn sensitive_operations_need_a_recent_step_up() {
 async fn accounts_without_a_factor_need_no_step_up() {
     let (harness, _mfa) = enabled().await;
     let root = harness.root().await;
-    harness.fakes.clock.advance(TimeDelta::hours(1));
+    harness.fakes.clock.advance(SignedDuration::from_hours(1));
     let account = Invitee::new("alice", "alice", Role::User).expect("valid invitee");
     harness
         .admin
@@ -728,7 +728,7 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
     .await
     .expect("starts");
     let mfa = rotated.mfa().expect("on").clone();
-    fakes.clock.advance(TimeDelta::seconds(30));
+    fakes.clock.advance(SignedDuration::from_secs(30));
     let outcome = crate::services::fixture::sign_in(
         rotated.opaque().expect("password"),
         "root",
@@ -754,7 +754,7 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
     let current = AuthService::new(fakes.ports(), config(MfaConfig::builder(KEY)))
         .await
         .expect("starts");
-    fakes.clock.advance(TimeDelta::seconds(30));
+    fakes.clock.advance(SignedDuration::from_secs(30));
     let outcome = crate::services::fixture::sign_in(
         current.opaque().expect("password"),
         "root",
@@ -822,7 +822,7 @@ async fn email_sign_in_takes_the_second_step_too() {
     mfa.confirm(&jane, &at(0), &client())
         .await
         .expect("confirms");
-    fakes.clock.advance(TimeDelta::seconds(30));
+    fakes.clock.advance(SignedDuration::from_secs(30));
     let code_text = redeem().await;
     let refused = email
         .verify_code("jane@example.com", &code_text, &client())
@@ -910,7 +910,7 @@ impl MfaRepository for Sealed {
         _: &TotpFactor,
         _: i64,
         _: Option<&[u8]>,
-        _: DateTime<Utc>,
+        _: Timestamp,
         _: Option<&TokenHash>,
     ) -> AuthResult<bool> {
         panic!("{SEALED}")
@@ -921,15 +921,10 @@ impl MfaRepository for Sealed {
     async fn remove(&self, _: UserId, _: bool, _: bool) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
-    async fn replace_codes(
-        &self,
-        _: UserId,
-        _: &[TokenHash],
-        _: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn replace_codes(&self, _: UserId, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn redeem_code(&self, _: UserId, _: &[TokenHash], _: DateTime<Utc>) -> AuthResult<bool> {
+    async fn redeem_code(&self, _: UserId, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
     async fn delete_codes(&self, _: UserId) -> AuthResult<u64> {
@@ -938,10 +933,10 @@ impl MfaRepository for Sealed {
     async fn issue(&self, _: &MfaChallenge) -> AuthResult<()> {
         panic!("{SEALED}")
     }
-    async fn challenge(&self, _: &TokenHash, _: DateTime<Utc>) -> AuthResult<Option<MfaChallenge>> {
+    async fn challenge(&self, _: &TokenHash, _: Timestamp) -> AuthResult<Option<MfaChallenge>> {
         panic!("{SEALED}")
     }
-    async fn consume(&self, _: &TokenHash, _: DateTime<Utc>) -> AuthResult<bool> {
+    async fn consume(&self, _: &TokenHash, _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
     async fn revoke_challenges(&self, _: UserId) -> AuthResult<u64> {
@@ -950,16 +945,16 @@ impl MfaRepository for Sealed {
     async fn reserve(
         &self,
         _: UserId,
-        _: DateTime<Utc>,
-        _: DateTime<Utc>,
+        _: Timestamp,
+        _: Timestamp,
         _: u32,
     ) -> AuthResult<Reservation> {
         panic!("{SEALED}")
     }
-    async fn lock(&self, _: UserId, _: Lockout, _: DateTime<Utc>) -> AuthResult<bool> {
+    async fn lock(&self, _: UserId, _: Lockout, _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn clear(&self, _: UserId, _: DateTime<Utc>) -> AuthResult<Option<Lockout>> {
+    async fn clear(&self, _: UserId, _: Timestamp) -> AuthResult<Option<Lockout>> {
         panic!("{SEALED}")
     }
     async fn step_up(
@@ -967,11 +962,11 @@ impl MfaRepository for Sealed {
         _: UserId,
         _: SessionId,
         _: AuthMethod,
-        _: DateTime<Utc>,
+        _: Timestamp,
     ) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn purge(&self, _: DateTime<Utc>, _: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _: Timestamp, _: Timestamp) -> AuthResult<u64> {
         panic!("{SEALED}")
     }
     async fn reset(&self, _: UserId) -> AuthResult<u64> {
@@ -1027,7 +1022,7 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
     assert!(matches!(outcome, SignIn::Session(_)));
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     assert_eq!(root.assurance, Assurance::Aal1);
-    fakes.clock.advance(TimeDelta::hours(1));
+    fakes.clock.advance(SignedDuration::from_hours(1));
     let account = Invitee::new("alice", "alice", Role::User).expect("valid invitee");
     let invited = admin.invite(&root, account).await.expect("no step-up");
     crate::services::fixture::enroll(&password, invited.token.expose(), PASSWORD)
@@ -1212,7 +1207,7 @@ async fn finish_confirms_no_factor_once_the_sign_in_no_longer_stands() {
     // A password replaced without revoking the challenge is caught before the code.
     let (harness, mfa, _, mgr) = manager().await;
     let (token, secret) = enrollment(&harness, &mfa, "mgr").await;
-    harness.fakes.clock.advance(TimeDelta::seconds(1));
+    harness.fakes.clock.advance(SignedDuration::from_secs(1));
     replace_password(&harness, mgr.id).await;
     let changed = mfa
         .finish(&token, &code(&harness, &secret, 0), &client())
@@ -1381,7 +1376,7 @@ async fn a_required_role_without_a_factor_enrolls_before_sensitive_operations() 
         .await
         .expect("enrolled");
     // With a factor, a stale session needs a step-up as before.
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&first).await;
     let stale = harness.admin.invite(&root, account("bob")).await;
     assert!(matches!(stale, Err(AuthError::StepUpRequired)));
@@ -1445,7 +1440,7 @@ async fn administrator_reads_need_a_session_that_meets_the_policy() {
         .list(&root, Page::default())
         .await
         .expect("enrolled");
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&first).await;
     harness
         .admin
@@ -1510,11 +1505,11 @@ async fn consecutive_locks_double_until_a_correct_code() {
         }
     };
     assert_eq!(lock(1).await, 900);
-    harness.fakes.clock.advance(TimeDelta::minutes(15));
+    harness.fakes.clock.advance(SignedDuration::from_mins(15));
     assert_eq!(lock(2).await, 1800);
-    harness.fakes.clock.advance(TimeDelta::minutes(30));
+    harness.fakes.clock.advance(SignedDuration::from_mins(30));
     assert_eq!(lock(3).await, 3600);
-    harness.fakes.clock.advance(TimeDelta::minutes(60));
+    harness.fakes.clock.advance(SignedDuration::from_mins(60));
     // A correct code ends the run: the next lock is the first length again.
     tick(&harness);
     mfa.verify(
@@ -1526,7 +1521,10 @@ async fn consecutive_locks_double_until_a_correct_code() {
     .expect("unlocked");
     assert_eq!(lock(4).await, 900);
     // Purging keeps the count of a record that locked.
-    harness.fakes.clock.advance(TimeDelta::days(2));
+    harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(2 * 24));
     mfa.purge().await.expect("purged");
     assert_eq!(lock(5).await, 1800);
 }
@@ -1564,7 +1562,7 @@ async fn an_unreadable_secret_is_an_internal_error_that_counts_no_failure() {
     let dropped = AuthService::new(fakes.ports(), config(MfaConfig::builder(KEY)))
         .await
         .expect("starts");
-    fakes.clock.advance(TimeDelta::seconds(30));
+    fakes.clock.advance(SignedDuration::from_secs(30));
     let outcome = crate::services::fixture::sign_in(
         dropped.opaque().expect("password"),
         "root",
@@ -1622,7 +1620,7 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
     fresh.assurance = Assurance::Aal1;
     fresh.stepped_up_at = None;
     // A session whose step-up is no longer recent.
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let stale = harness.principal(&first).await;
     fresh.signed_in_at = Some(harness.fakes.clock.now());
     let step_up = |result: AuthResult<()>, what: &str| {

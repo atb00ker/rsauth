@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Identity, IdentityKey, Provider};
 use crate::error::{AuthError, AuthResult};
@@ -111,7 +111,7 @@ impl FakeVerifier {
 
 #[async_trait]
 impl IdentityVerifier for FakeVerifier {
-    async fn verify(&self, token: &str, _now: DateTime<Utc>) -> AuthResult<Identity> {
+    async fn verify(&self, token: &str, _now: Timestamp) -> AuthResult<Identity> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.tokens
             .lock()

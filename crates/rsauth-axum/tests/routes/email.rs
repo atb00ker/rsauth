@@ -207,7 +207,7 @@ async fn adds_an_address_to_a_password_account() {
 async fn an_address_change_needs_a_recent_sign_in() {
     let app = app(&[AuthMethod::Password, AuthMethod::Email], Signups::Off).await;
     let root = app.root().await;
-    app.fakes.clock.advance(chrono::TimeDelta::minutes(11));
+    app.fakes.clock.advance(jiff::SignedDuration::from_mins(11));
     let reply = app
         .send(
             post("/auth/email/change")

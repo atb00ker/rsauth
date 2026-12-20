@@ -3,7 +3,7 @@
 //! while their method is enabled.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Identity, IdentityKey, NewUser, User};
 use crate::error::AuthResult;
@@ -17,7 +17,7 @@ pub trait IdentityVerifier: Send + Sync {
     /// an unknown key, expired, or meant for another tenant, audience, or scope fails with
     /// `AuthError::Unauthorized`; only infrastructure failures (the provider's signing keys
     /// cannot be fetched) fail with `AuthError::Internal`.
-    async fn verify(&self, token: &str, now: DateTime<Utc>) -> AuthResult<Identity>;
+    async fn verify(&self, token: &str, now: Timestamp) -> AuthResult<Identity>;
 }
 
 /// Storage for the links between provider identities and accounts (`auth.identities`).
@@ -41,5 +41,5 @@ pub trait IdentityRepository: Send + Sync {
     /// transaction that takes the same lock as `UserRepository::register` and checks that no
     /// active administrator ([`User::is_active_administrator`]) exists yet. Fails with
     /// `AuthError::Forbidden` when one does, and `NotFound` when the user is missing.
-    async fn claim(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User>;
+    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User>;
 }

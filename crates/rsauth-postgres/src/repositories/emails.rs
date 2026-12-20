@@ -2,7 +2,7 @@
 //! verified address of accounts in `auth.users.email`.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     Attempt, AuthError, AuthResult, Challenge, ChallengeKey, Email, EmailRepository, Names,
     NewUser, Purpose, TokenHash, User, UserId,
@@ -10,6 +10,7 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{ChallengeRow, UserRow, challenge_columns, user_columns};
+use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{count, internal, violates};
 use crate::repositories::users::SqlxUserRepository;
 
@@ -94,12 +95,7 @@ impl EmailRepository for SqlxEmailRepository {
         .await
     }
 
-    async fn issue(
-        &self,
-        challenge: &Challenge,
-        since: DateTime<Utc>,
-        limit: u32,
-    ) -> AuthResult<bool> {
+    async fn issue(&self, challenge: &Challenge, since: Timestamp, limit: u32) -> AuthResult<bool> {
         const KEY: &str = "rsauth.email-challenges.insert.failed";
         let mailbox = challenge.email.mailbox();
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -113,7 +109,7 @@ impl EmailRepository for SqlxEmailRepository {
             "WHERE mailbox = $1 AND created_at > $2"
         ))
         .bind(&mailbox)
-        .bind(since)
+        .bind(since.sql())
         .fetch_one(&mut *tx)
         .await
         .map_err(internal(KEY))?;
@@ -122,7 +118,7 @@ impl EmailRepository for SqlxEmailRepository {
                 "SELECT count(*) FROM auth.email_challenges WHERE user_id = $1 AND purpose = $3 AND created_at > $2",
             )
             .bind(user.as_uuid())
-            .bind(since)
+            .bind(since.sql())
             .bind(challenge.purpose.as_str())
             .fetch_one(&mut *tx)
             .await
@@ -141,7 +137,7 @@ impl EmailRepository for SqlxEmailRepository {
             "AND CASE WHEN $3::uuid IS NULL THEN email = $4 AND user_id IS NULL ",
             "ELSE user_id = $3 END"
         ))
-        .bind(challenge.created_at)
+        .bind(challenge.created_at.sql())
         .bind(challenge.purpose.as_str())
         .bind(challenge.user_id.map(|id| id.as_uuid()))
         .bind(challenge.email.as_str())
@@ -153,8 +149,8 @@ impl EmailRepository for SqlxEmailRepository {
             "id, user_id, code_hash, token_hash, purpose, email, mailbox) ",
             "VALUES ($1, $2, NULL, 0, $3, $4, $5, $6, $7, $8, $9)"
         ))
-        .bind(challenge.created_at)
-        .bind(challenge.expires_at)
+        .bind(challenge.created_at.sql())
+        .bind(challenge.expires_at.sql())
         .bind(challenge.id.as_uuid())
         .bind(challenge.user_id.map(|id| id.as_uuid()))
         .bind(challenge.code_hash.as_bytes().as_slice())
@@ -173,7 +169,7 @@ impl EmailRepository for SqlxEmailRepository {
         &self,
         key: &ChallengeKey,
         code_hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
         max_attempts: u32,
     ) -> AuthResult<Option<Challenge>> {
         const KEY: &str = "rsauth.email-challenges.redeem.failed";
@@ -208,7 +204,7 @@ impl EmailRepository for SqlxEmailRepository {
             Attempt::Redeemed => {
                 sqlx::query("UPDATE auth.email_challenges SET consumed_at = $2 WHERE id = $1")
                     .bind(challenge.id.as_uuid())
-                    .bind(at)
+                    .bind(at.sql())
                     .execute(&mut *tx)
                     .await
                     .map_err(internal(KEY))?;
@@ -237,7 +233,7 @@ impl EmailRepository for SqlxEmailRepository {
         &self,
         purpose: Purpose,
         token_hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Challenge>> {
         let hashes: Vec<&[u8]> = token_hashes
             .iter()
@@ -252,7 +248,7 @@ impl EmailRepository for SqlxEmailRepository {
             challenge_columns!()
         ))
         .bind(hashes)
-        .bind(at)
+        .bind(at.sql())
         .bind(purpose.as_str())
         .fetch_optional(&self.pool)
         .await
@@ -283,7 +279,7 @@ impl EmailRepository for SqlxEmailRepository {
         ))
         .bind(created.id.as_uuid())
         .bind(email.as_str())
-        .bind(created_at)
+        .bind(created_at.sql())
         .fetch_one(&mut *tx)
         .await
         .map_err(email_error(KEY))?;
@@ -291,7 +287,7 @@ impl EmailRepository for SqlxEmailRepository {
         Ok((row.decode(&self.names)?, true))
     }
 
-    async fn verify(&self, user: UserId, email: &Email, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn verify(&self, user: UserId, email: &Email, at: Timestamp) -> AuthResult<User> {
         const KEY: &str = "rsauth.users.verify-email.failed";
         let row: Option<UserRow> = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET email = $2, email_verified_at = $3, updated_at = $3 ",
@@ -300,7 +296,7 @@ impl EmailRepository for SqlxEmailRepository {
         ))
         .bind(user.as_uuid())
         .bind(email.as_str())
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(email_error(KEY))?;
@@ -309,7 +305,7 @@ impl EmailRepository for SqlxEmailRepository {
             .ok_or(AuthError::not_found("User"))
     }
 
-    async fn promote(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
         SqlxUserRepository::claim(
             &self.pool,
             &self.names,
@@ -320,9 +316,9 @@ impl EmailRepository for SqlxEmailRepository {
         .await
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let result = sqlx::query("DELETE FROM auth.email_challenges WHERE expires_at < $1")
-            .bind(before)
+            .bind(before.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.email-challenges.purge.failed"))?;

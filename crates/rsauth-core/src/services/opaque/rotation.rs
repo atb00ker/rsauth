@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, AuthConfigBuilder, MfaConfig, Signups};
 use crate::entities::{
@@ -199,7 +199,7 @@ async fn a_rekey_token_belongs_to_its_sign_in() {
         .await
         .expect("registers");
     register(&opaque, "bob", PASSWORD).await.expect("registers");
-    fakes.clock.advance(TimeDelta::minutes(1));
+    fakes.clock.advance(SignedDuration::from_mins(1));
     let harness = after(&fakes, config).await;
     let opaque = &harness.opaque;
 
@@ -241,7 +241,7 @@ async fn a_rekey_token_belongs_to_its_sign_in() {
     let token = proven.rekey.clone().expect("a rekey");
     let signed = proven.session().expect("a session");
     let principal = harness.principal(&signed).await;
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let error = rekey(opaque, &principal, token.expose(), PASSWORD)
         .await
         .expect_err("expired");
@@ -406,7 +406,7 @@ async fn a_second_step_keeps_the_rekey_token() {
     mfa.confirm(&principal, &code(&harness, &secret), &client())
         .await
         .expect("confirms");
-    harness.fakes.clock.advance(TimeDelta::seconds(30));
+    harness.fakes.clock.advance(SignedDuration::from_secs(30));
 
     let proven = sign_in(&harness.opaque, "root", PASSWORD)
         .await
@@ -602,7 +602,7 @@ impl OpaqueRepository for NoGrants {
     async fn enrollment(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         self.0.enrollment(hash, at).await
     }
@@ -619,11 +619,11 @@ impl OpaqueRepository for NoGrants {
         &self,
         hash: &TokenHash,
         purpose: OpaquePurpose,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<OpaqueState>> {
         self.0.take(hash, purpose, at).await
     }
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         OpaqueRepository::purge(self.0.as_ref(), before).await
     }
 }
