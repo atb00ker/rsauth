@@ -18,6 +18,7 @@ Run these yourself from the repo root to verify work:
 | `make boundaries` | Crate dependency rules in `boundaries.config.mjs`, and no HTTP or OpenAPI crate under the facade's default features (`scripts/check-defaults.sh`) |
 | `make contracts` | Regenerates `packages/contracts/ts/generated/` after contract changes |
 | `make vault` | Builds `@rsauth/vault` (`packages/vault/pkg`); `make type-check` and `make test` run it first |
+| `make audit` | `cargo deny --all-features check` (advisories, licenses, sources by `deny.toml`) + `pnpm audit --prod`; needs `cargo-deny` and the network |
 | `make package` | Installs `@rsauth/contracts` from git (the committed HEAD) into a scratch app and type-checks it |
 | `make check` | format + lint + type-check + test + boundaries |
 | `make ci` | lint + type-check + test + boundaries + contract drift + package check, without writes |

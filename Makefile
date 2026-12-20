@@ -1,4 +1,4 @@
-.PHONY: help install update lint format type-check test vault test-db boundaries contracts package check ci example clean
+.PHONY: help install update audit lint format type-check test vault test-db boundaries contracts package check ci example clean
 
 .DEFAULT_GOAL := help
 
@@ -23,6 +23,7 @@ help:
 	@echo "  boundaries  Enforce crate dependency rules"
 	@echo "  contracts   Regenerate TypeScript bindings from the Rust contracts"
 	@echo "  package     Install @rsauth/contracts from git (HEAD) into a scratch app and type-check it"
+	@echo "  audit       Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
 	@echo "  check       format + lint + type-check + test + boundaries"
 	@echo "  ci          check without writes, plus contract drift and the package check"
 	@echo "  example     Run the example server (uses EXAMPLE_DATABASE_URL)"
@@ -75,6 +76,11 @@ contracts:
 
 package:
 	bash scripts/check-package.sh
+
+audit:
+	@command -v cargo-deny >/dev/null || (echo "Install cargo-deny first: cargo install --locked cargo-deny" && false)
+	cargo deny --all-features check
+	pnpm audit --prod
 
 check: format lint type-check test boundaries
 

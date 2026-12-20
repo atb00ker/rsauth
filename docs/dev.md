@@ -33,6 +33,7 @@ pnpm db:start        # local Postgres 18 on port 5433
 make test-db         # tests that need Postgres, one throwaway database each (DATABASE_URL overrides)
 make contracts       # regenerate TypeScript bindings after changing a contract
 make package         # install @rsauth/contracts from git (HEAD) into a scratch app and type-check it
+make audit           # cargo deny (advisories, licenses, sources) and pnpm audit --prod; needs cargo-deny
 ```
 
 `make help` lists every target. [CLAUDE.md](../CLAUDE.md) holds the project rules for people and Claude Code.
@@ -48,6 +49,10 @@ RSAuth follows the [DotMCP dependency review](https://github.com/atb00ker/dotmcp
 | Cargo (by hand) | Cargo has no stable setting, so check the publication date on crates.io before running `cargo update` and merge only versions at least seven days old |
 
 A verified Critical CVE that affects a version RSAuth uses is the only exception. Take the smallest update that fixes it, on its own: Dependabot security updates do not wait for the cooldown, and for pnpm add only that package to `minimumReleaseAgeExclude` in the same pull request and remove it once the version is seven days old. The pull request links the official advisory, names the affected and fixed versions, and says how the affected code was verified (`cargo tree -i <crate>` or `pnpm why <package>`, and the tests that cover the affected code). Other updates stay on the routine schedule.
+
+## Dependency Audits
+
+`make audit` runs `cargo deny --all-features check` with the rules in [`deny.toml`](../deny.toml) and `pnpm audit --prod`. The Security workflow runs the same checks plus [zizmor](https://docs.zizmor.sh/) on the workflows, on every pull request, every push to `main`, and weekly, so an advisory published after a merge still shows up. Vulnerabilities and unsound crates fail; an unmaintained crate fails only as a direct dependency. An advisory that cannot be fixed yet goes into `ignore` in `deny.toml` with the reason it does not apply and a review date.
 
 ## Shared Template
 
