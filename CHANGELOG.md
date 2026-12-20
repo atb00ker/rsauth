@@ -11,7 +11,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 ### Changed
 
 - Consolidate shared development guidance in DotMCP and retain the RSAuth-specific security review.
-- Security check ([#97](https://github.com/atb00ker/rsauth/issues/97)): every answer of the axum router carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, so no browser or proxy cache keeps session tokens, recovery codes, or account data; `RESPONSE_HEADERS` lists them for applications on other frameworks. The lock files take `serde_json` 1.0.157 (RUSTSEC-2026-0649, 0650, 0659), replace yanked `serde`, `sha2`, and `pin-project-lite` releases, and take `minimatch` 11.0.13; Dependabot and pnpm wait three days before taking a new release.
+- Security check ([#97](https://github.com/atb00ker/rsauth/issues/97)): every answer of the axum router carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, so no browser or proxy cache keeps session tokens, recovery codes, or account data; `RESPONSE_HEADERS` lists them for applications on other frameworks. The lock files take `serde_json` 1.0.157 (RUSTSEC-2026-0649, 0650, 0659), replace yanked `serde`, `sha2`, and `pin-project-lite` releases, and take `minimatch` 11.0.13; Dependabot and pnpm wait seven days before taking a new release ([#120](https://github.com/atb00ker/rsauth/issues/120), [dependency updates](./docs/dev.md#dependency-updates)); a verified Critical CVE fix is the only exception.
 - No compatibility across releases before 1.0 ([#92](https://github.com/atb00ker/rsauth/issues/92)): stored roles, sign-in methods, assurance levels, and email challenge purposes are read strictly (an unknown value fails as a corrupt row instead of reading as `user`, `aal1`, or being skipped), `Role::stored` and `Assurance::stored` are gone, and `rsauth-contracts` and `@rsauth/contracts` refuse a role, factor kind, or sign-in method they do not know. Pin `@rsauth/contracts` to the server's release.
 
 ### Added
@@ -65,6 +65,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - Slot kinds: passphrase, recovery key, security key through the WebAuthn PRF extension ([ADR-012](./docs/adr/012-vault-security-keys.md)), and the OPAQUE password through its export key ([ADR-016](./docs/adr/016-vault-password-slots.md)).
 - The client crate `rsauth-vault` (`rsauth::vault`, feature `vault`) and the npm package `@rsauth/vault` (WebAssembly with a typed wrapper).
 - Passphrase slots take the library's default Argon2id cost (`Keys::passphrase`) or the caller's within its bounds (`Keys::passphrase_with`), for native clients that calibrate the cost to the machine.
+- `Keys::rotate` returns the header the server will store beside the request, like `Changes::finish`, and `rotate` of `@rsauth/vault` returns `{ rotation, header }`, so holders that keep the vault themselves with no server never apply the epoch rule by hand ([#118](https://github.com/atb00ker/rsauth/issues/118)).
 
 #### Cryptography
 
@@ -95,6 +96,10 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - First release; there is no earlier release to upgrade from. Pin `rsauth = { git = "https://github.com/atb00ker/rsauth", rev = "<commit>" }` (a `tag` once one is on GitHub) and `@rsauth/contracts` at the same ref, and follow the [integration guide](./docs/integration.md).
 - Schema: creates the `auth` schema with the embedded migrations.
-- Schema: one baseline migration; earlier commits of `main` had more. A database made by an earlier commit is not upgraded: drop the `auth` schema and run the migrate step again.
+- Schema: one baseline migration, edited in place until `1.0.0`; earlier commits of `main` had more or a different baseline. There is no upgrade path from an earlier commit ([#116](https://github.com/atb00ker/rsauth/issues/116)): accounts, sessions, second factors, and vaults are not carried over. `rsauth::migrate` fails on the changed baseline and `RsAuth::build()` refuses to start ("Auth schema does not match this version of rsauth"). To move an installation to this release:
+  1. Stop the application.
+  2. Set `AUTH_ENCRYPTION_KEY` (32 random bytes as base64url, from the secret store) and the other settings this release requires; `RsAuth::build()` names a missing one.
+  3. Drop the `auth` schema (`DROP SCHEMA auth CASCADE`), or recreate the whole database. `CASCADE` also drops the foreign keys of application tables that reference `auth.users`, so recreate those tables (or the database) with the application's own migrations, or delete their rows: the accounts they point to are gone.
+  4. Run the migrate step, start the application, and create the first administrator again with `AUTH_SETUP_TOKEN`; people sign up or are invited again.
 
 [Unreleased]: https://github.com/atb00ker/rsauth/commits/main

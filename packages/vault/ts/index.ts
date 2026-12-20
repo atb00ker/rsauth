@@ -578,14 +578,17 @@ export function change(
   return wasm.change(keys, header, edit, seen ?? undefined);
 }
 
-/** Replaces `current`'s vault with `next` and `slots` made with `next` (`seen` as for `open`). */
+/**
+ * Replaces `current`'s vault with `next` and `slots` made with `next` (`seen` as for `open`), and
+ * the header the server will store (one epoch above `header`).
+ */
 export function rotate(
   next: Keys,
   current: Keys,
   header: Header,
   slots: Slot[],
   seen: number | null
-): Rotation {
+): { rotation: Rotation; header: Header } {
   return wasm.rotate(next, current, header, slots, seen ?? undefined);
 }
 

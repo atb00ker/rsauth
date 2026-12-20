@@ -465,7 +465,14 @@ pub fn change(
     write(&Edited { change, header })
 }
 
-/// The `POST /auth/vault/rotate` body: `next` replaces `current` with `slots` (made with `next`).
+#[derive(Serialize)]
+struct Rotated {
+    rotation: rsauth_vault::Rotation,
+    header: Header,
+}
+
+/// The `POST /auth/vault/rotate` body (`rotation`): `next` replaces `current` with `slots` (made
+/// with `next`), and the header the server will store (`header`).
 #[wasm_bindgen]
 pub fn rotate(
     next: &str,
@@ -477,10 +484,10 @@ pub fn rotate(
     let seen = epochs(seen)?;
     let header: Header = read(header)?;
     let slots: Vec<Slot> = read(slots)?;
-    let rotation = keys(next)?
+    let (rotation, header) = keys(next)?
         .rotate(&keys(current)?, &header, slots, seen)
         .map_err(thrown)?;
-    write(&rotation)
+    write(&Rotated { rotation, header })
 }
 
 /// The `POST /auth/vault/disable` body.

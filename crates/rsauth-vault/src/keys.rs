@@ -459,14 +459,16 @@ impl Keys {
         })
     }
 
-    /// The request that replaces `old`'s vault (`header`) with this key and `slots`.
+    /// The request that replaces `old`'s vault (`header`) with this key and `slots`, and the
+    /// header the server will store when it accepts it (one epoch above `header`). A holder that
+    /// keeps the vault itself, with no server in between, stores that header and its epoch.
     pub fn rotate(
         &self,
         old: &Self,
         header: &Header,
         slots: Vec<Slot>,
         seen: Option<i64>,
-    ) -> Result<Rotation, VaultError> {
+    ) -> Result<(Rotation, Header), VaultError> {
         old.verify(header, seen)?;
         let slots = check_set(slots)?;
         if self.kid == old.kid {
@@ -475,15 +477,25 @@ impl Keys {
         let epoch = next(header.epoch)?;
         let verifier = self.verifier();
         let seal = self.seal(epoch, &verifier, &slots)?;
-        Ok(Rotation {
-            epoch: header.epoch,
-            proof: old.proof(),
+        let slots = sorted(slots);
+        let next = Header {
             scheme: VAULT_SCHEME.to_owned(),
             kid: self.kid.to_string(),
+            epoch,
+            verifier: verifier.clone(),
+            seal: seal.clone(),
+            slots: slots.clone(),
+        };
+        let rotation = Rotation {
+            epoch: header.epoch,
+            proof: old.proof(),
+            scheme: next.scheme.clone(),
+            kid: next.kid.clone(),
             verifier,
             seal,
-            slots: sorted(slots),
-        })
+            slots,
+        };
+        Ok((rotation, next))
     }
 
     /// Encrypts application data under the data key. The associated data is the algorithm id and `label` (chosen by

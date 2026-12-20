@@ -71,6 +71,10 @@ Clients fail closed on a slot kind they do not know (`SlotKind` is `#[non_exhaus
 - **Status** (`VaultService::status`): `{ kid, epoch }` or none. Application servers use it to refuse plaintext while a vault exists and envelopes of any other `kid`.
 - Account deletion cascades to the vault. Administrators can neither read nor reset a vault: a password reset restores sign-in, never data, and leaves a password slot stale.
 
+### Offline Holders
+
+The client side also works with no server in between: a holder that keeps the vault itself (a local file with the header and its sealed records) uses the same library. `Keys::create` gives the first header (`NewVault::header`), and `Changes::finish` and `Keys::rotate` return the next header beside their request, so the holder never applies the epoch rule by hand. The `verifier` and the `proof` go unused, since nobody else checks a write. The holder still remembers the highest epoch it has seen and passes it as `seen`, so a restored older copy of the file fails with `VaultError::Rollback`.
+
 ### Isolation
 
 `AUTH_VAULT=true` turns the vault on (off by default). While it is off, `RsAuth::vault()` is `None`, the axum router has no vault routes, and the vault ports are never called (a sealed-port test keeps it so). The tables exist either way, since migrations do not depend on configuration.

@@ -198,15 +198,19 @@ describe("a vault's life", () => {
     check(keys, edited.header, 2);
 
     const next = generateKeys();
-    const rotation = rotate(
+    const rotated = rotate(
       next,
       keys,
       edited.header,
       [recoverySlot(next, newSlotId(), "Recovery key", newRecoveryKey())],
       2
     );
-    assert.equal(rotation.kid, keyId(next));
-    assert.equal(rotation.scheme, "rsauth/v1");
+    assert.equal(rotated.rotation.kid, keyId(next));
+    assert.equal(rotated.rotation.scheme, "rsauth/v1");
+    assert.equal(rotated.rotation.epoch, 2);
+    assert.equal(rotated.header.epoch, 3);
+    assert.equal(rotated.header.seal, rotated.rotation.seal);
+    check(next, rotated.header, 2);
 
     const message = new TextEncoder().encode("a widget");
     const sealed = encrypt(keys, "my-app/widget/v1", ["w1"], message);

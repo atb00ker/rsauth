@@ -1288,8 +1288,10 @@ Rotation makes a new data key and key id, and wraps it into a full new slot set,
 let fresh = Keys::generate(&mut random);
 let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
-let rotation = fresh.rotate(&keys, &header, vec![slot], seen)?; // body of POST /auth/vault/rotate
+let (rotation, next) = fresh.rotate(&keys, &header, vec![slot], seen)?; // body of POST /auth/vault/rotate
 ```
+
+`next` is the header the server stores when it accepts the rotation, one epoch above `header`.
 
 Then the application re-encrypts its records under `fresh` and drops the old key. To turn encryption off, `keys.disable(&header, seen)?` builds the body of `POST /auth/vault/disable`; usually the client rewrites its records in plaintext first.
 
