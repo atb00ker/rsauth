@@ -415,6 +415,7 @@ impl AuthService {
 
     /// The caller's account.
     pub async fn me(&self, principal: &Principal) -> AuthResult<User> {
+        principal.require_sign_in()?;
         self.users
             .get(principal.user_id)
             .await?
@@ -440,6 +441,7 @@ impl AuthService {
         principal: &Principal,
         display_name: DisplayName,
     ) -> AuthResult<User> {
+        principal.require_sign_in()?;
         let patch = UserPatch {
             display_name: Some(display_name),
             ..UserPatch::default()

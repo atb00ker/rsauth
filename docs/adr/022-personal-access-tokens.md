@@ -37,6 +37,7 @@ The forces:
 - `AccessTokenService::verify(bearer, scope)` hashes the token, loads it with its account, and refuses (`401`) anything that is not a live access token or belongs to a disabled or deleted account; a pending account gets `ACCOUNT_PENDING`, and a token without the scope `403`. The role in the `Principal` is the account's current one.
 - With axum, `auth.guard().scope(Scope::Read)` puts that check in front of the application's service routes. A guard with a scope admits only access tokens; a guard without one refuses them, also when an outer guard verified the request first. So a session never satisfies a scoped route and a token never reaches a session route, including every RSAuth route.
 - Without axum, the application calls `auth.access_tokens()?.verify(token, scope)` for its service routes and `auth.verify(token)` for the others. `Principal::require_scope` checks a caller it already holds.
+- The core keeps the two apart too, not only the guard: every RSAuth operation on a caller (its account, sessions, password, second factors, vault, identity links, administration) starts with `Principal::require_sign_in` and answers a token caller with `401`. A service route that hands its token caller to an RSAuth service by mistake reaches nothing, also for an administrator's token and also while `AUTH_MFA` is on, whose step-up does not cover tokens.
 
 ## Consequences
 

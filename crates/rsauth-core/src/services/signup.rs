@@ -172,6 +172,7 @@ impl SignupService {
         input: SignupInput,
         client: &ClientInfo,
     ) -> AuthResult<Notice> {
+        principal.require_sign_in()?;
         if !principal.pending {
             return Err(not_pending());
         }
@@ -358,6 +359,7 @@ impl SignupService {
     fn authorize(caller: Option<&Principal>) -> AuthResult<()> {
         match caller {
             None => Err(AuthError::Unauthorized),
+            Some(caller) if caller.require_sign_in().is_err() => Err(AuthError::Unauthorized),
             Some(caller) if caller.role == Role::Administrator && !caller.pending => Ok(()),
             Some(_) => Err(AuthError::forbidden(
                 "Only an administrator can decide on account requests.",

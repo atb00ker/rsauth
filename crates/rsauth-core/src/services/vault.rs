@@ -488,6 +488,7 @@ impl VaultService {
     /// The caller's vault, with each password slot marked stale when it no longer opens with
     /// the account's password ([`KeySlot::stale`]). `VaultMissing` when there is none.
     pub async fn get(&self, principal: &Principal) -> AuthResult<Vault> {
+        principal.require_sign_in()?;
         approved(principal)?;
         let vault = self
             .vaults
@@ -501,6 +502,7 @@ impl VaultService {
     /// above the last disabled vault's, so the epoch never goes back for the life of the
     /// account and clients keep their rollback check across a new vault.
     pub async fn next(&self, principal: &Principal) -> AuthResult<i64> {
+        principal.require_sign_in()?;
         approved(principal)?;
         let current = self.vaults.status(principal.user_id).await?;
         let retired = self.vaults.retired(principal.user_id).await?;
@@ -512,6 +514,7 @@ impl VaultService {
     /// `VaultExists` when the caller has one; `VaultConflict` when the epoch is not above the
     /// last disabled vault's ([`VaultService::next`]); `Validation` for a bad value or slot set.
     pub async fn create(&self, principal: &Principal, input: NewVault) -> AuthResult<Vault> {
+        principal.require_sign_in()?;
         approved(principal)?;
         let now = self.clock.now();
         if !principal.signed_in_within(self.recent, now) {
@@ -548,6 +551,7 @@ impl VaultService {
     /// that would be the only one. A password slot with a new wrap is bound to the account's
     /// current OPAQUE record; one that keeps its wrap keeps its binding.
     pub async fn change(&self, principal: &Principal, change: VaultChange) -> AuthResult<Vault> {
+        principal.require_sign_in()?;
         approved(principal)?;
         self.step.check(principal).await?;
         let current = self
@@ -577,6 +581,7 @@ impl VaultService {
     /// Replaces the data key: a new key id, verifier, and slot set, proven with the old key.
     /// Errors as for [`VaultService::change`]; a key id equal to the old one is `Validation`.
     pub async fn rotate(&self, principal: &Principal, rotation: Rotation) -> AuthResult<Vault> {
+        principal.require_sign_in()?;
         approved(principal)?;
         self.step.check(principal).await?;
         let current = self
@@ -602,6 +607,7 @@ impl VaultService {
     /// Deletes the caller's vault, proven with the data key. Errors as for
     /// [`VaultService::change`].
     pub async fn disable(&self, principal: &Principal, epoch: i64, proof: &str) -> AuthResult<()> {
+        principal.require_sign_in()?;
         approved(principal)?;
         self.step.check(principal).await?;
         let current = self.unlocked(principal, proof, epoch).await?;
@@ -619,6 +625,7 @@ impl VaultService {
     /// Records that the caller unlocked with slot `id` (its `last_used_at`). `NotFound`
     /// (`Slot`) when the caller has no such slot.
     pub async fn used(&self, principal: &Principal, id: &str) -> AuthResult<()> {
+        principal.require_sign_in()?;
         approved(principal)?;
         let id = SlotId::parse(id, "id")?;
         if self

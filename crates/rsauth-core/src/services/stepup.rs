@@ -73,6 +73,8 @@ impl StepUp {
 
     /// [`StepUp::check`] (`recent` set) and [`StepUp::assure`].
     async fn gate(&self, principal: &Principal, recent: bool) -> AuthResult<()> {
+        // A personal access token is no sign-in, and MFA does not cover its method.
+        principal.require_sign_in()?;
         let Some(mfa) = self.repo()? else {
             return Ok(());
         };

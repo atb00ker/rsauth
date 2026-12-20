@@ -301,6 +301,7 @@ impl EmailService {
         email: &str,
         client: &ClientInfo,
     ) -> AuthResult<Delivery> {
+        principal.require_sign_in()?;
         if principal.pending {
             return Err(AuthError::AccountPending);
         }
@@ -322,6 +323,7 @@ impl EmailService {
         code: &str,
         client: &ClientInfo,
     ) -> AuthResult<User> {
+        principal.require_sign_in()?;
         let slot = self.guard.admit(client)?;
         let key = ChallengeKey::Change(principal.user_id);
         let now = self.clock.now();
@@ -384,6 +386,7 @@ impl EmailService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
+        principal.require_sign_in()?;
         if principal.method != AuthMethod::Email {
             return Err(AuthError::forbidden(
                 "Setup on this route needs an email sign-in.",

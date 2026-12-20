@@ -89,6 +89,7 @@ impl MicrosoftService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
+        principal.require_sign_in()?;
         if principal.method != AuthMethod::Microsoft {
             return Err(AuthError::forbidden(
                 "Setup on this route needs a Microsoft sign-in.",
