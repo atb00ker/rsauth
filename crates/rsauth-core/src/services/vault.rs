@@ -25,8 +25,8 @@ use crate::ports::{Clock, Digest, OpaqueRepository, Ports, VaultRepository};
 use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
 use crate::values::{
-    AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RpId, STRONG_MEMORY, Salt,
-    Scheme, Seal, SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
+    AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RpId, Salt, Scheme, Seal,
+    SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
 };
 
 /// Argon2id parameters of a passphrase slot, as the client sends them.
@@ -152,16 +152,14 @@ impl SlotInput {
         let needs_key = kind == SlotKind::SecurityKey;
         match (&self.kdf, needs_kdf) {
             (Some(kdf), true) => {
-                let params =
-                    KdfParams::parse(&kdf.alg, kdf.m, kdf.t, kdf.p, &kdf.salt, &name("kdf"))?;
-                // Every slot the server parses is a new wrap, so its parameters must be strong.
-                if !params.strong() {
-                    return Err(AuthError::validation(
-                        name("kdf.t"),
-                        format!("Must be at least 2 when m is under {STRONG_MEMORY} KiB."),
-                    ));
-                }
-                slot = slot.kdf(params);
+                slot = slot.kdf(KdfParams::parse(
+                    &kdf.alg,
+                    kdf.m,
+                    kdf.t,
+                    kdf.p,
+                    &kdf.salt,
+                    &name("kdf"),
+                )?);
             }
             (None, true) => {
                 return Err(AuthError::validation(

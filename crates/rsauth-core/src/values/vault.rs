@@ -36,9 +36,8 @@ pub const MIN_MEMORY: u32 = 19 * 1024;
 /// Most Argon2id memory accepted, in KiB (128 MiB), so a client (a phone) is never told to
 /// exhaust its memory.
 pub const MAX_MEMORY: u32 = 128 * 1024;
-/// Memory at which a single pass is enough for a new `rsauth/v1` slot, in KiB (46 MiB); below
-/// it a new slot needs at least two passes, OWASP's weakest Argon2id settings. Stored slots
-/// keep opening with the wider bounds.
+/// Memory at which a single pass is enough, in KiB (46 MiB); below it a passphrase slot needs
+/// at least two passes, OWASP's weakest Argon2id settings.
 pub const STRONG_MEMORY: u32 = 46 * 1024;
 /// Most Argon2id passes accepted.
 pub const MAX_PASSES: u32 = 16;
@@ -364,13 +363,8 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    /// At least OWASP's weakest Argon2id settings: two passes, or one pass with
-    /// [`STRONG_MEMORY`]. New `rsauth/v1` slots must be strong.
-    pub fn strong(&self) -> bool {
-        self.passes >= 2 || self.memory >= STRONG_MEMORY
-    }
-
-    /// Checks every parameter; `field` prefixes the name of the failing one (`field.m`).
+    /// Checks every parameter, including OWASP's weakest Argon2id settings (two passes, or one
+    /// pass with [`STRONG_MEMORY`]); `field` prefixes the name of the failing one (`field.m`).
     pub fn parse(
         alg: &str,
         memory: u32,
@@ -395,6 +389,12 @@ impl KdfParams {
             return Err(AuthError::validation(
                 format!("{field}.t"),
                 format!("Must be 1 to {MAX_PASSES}."),
+            ));
+        }
+        if passes < 2 && memory < STRONG_MEMORY {
+            return Err(AuthError::validation(
+                format!("{field}.t"),
+                format!("Must be at least 2 when m is under {STRONG_MEMORY} KiB."),
             ));
         }
         if !(1..=MAX_LANES).contains(&lanes) {
@@ -524,8 +524,12 @@ mod tests {
     #[test]
     fn kdf_parameters_are_bounded() {
         let salt = base64::encode(&[3; 16]);
-        assert!(KdfParams::parse("argon2id", 65536, 10, 1, &salt, "kdf").is_ok());
+        for (memory, passes) in [(65536, 10), (MIN_MEMORY, 2), (STRONG_MEMORY, 1)] {
+            assert!(KdfParams::parse("argon2id", memory, passes, 1, &salt, "kdf").is_ok());
+        }
         let cases = [
+            ("argon2id", STRONG_MEMORY - 1, 1, 1, "kdf.t"),
+            ("argon2id", MIN_MEMORY, 1, 1, "kdf.t"),
             ("argon2i", 65536, 10, 1, "kdf.alg"),
             ("argon2id", MIN_MEMORY - 1, 10, 1, "kdf.m"),
             ("argon2id", MAX_MEMORY + 1, 10, 1, "kdf.m"),
