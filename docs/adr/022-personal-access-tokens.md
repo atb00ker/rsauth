@@ -30,6 +30,7 @@ The forces:
 - **Storage.** `auth.access_tokens` keeps the SHA-256 of the whole token, its name (1 to 64 characters), its scopes (`text[]`, at least one, `read` and `write` only), `created_at`, `expires_at`, and `last_used_at` (written at most once per touch interval, an hour). Deleting the account deletes its tokens.
 - **Scopes.** `read` and `write`, typed as `Scope` (`#[non_exhaustive]`). `write` does not include `read`; a token that needs both holds both. An application maps them to its own operations.
 - **Creation.** `POST /auth/tokens` with a name, scopes, and `expiresInDays`; the answer holds the token once. Only a signed-in session may create one, of an approved account, signed in or stepped up within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), past the step-up check while `AUTH_MFA` is on. An account holds at most 50 tokens, counted under a lock on its row.
+- **Revocation with the account's credentials.** A password change or recovery, an administrator's password reset or change of the account, and an administrator's reset of its second factors delete the account's tokens in the same step that revokes its sessions. Deleting the account deletes them too.
 - **Listing and revocation.** `GET /auth/tokens` lists the caller's unexpired tokens without the secret; `DELETE /auth/tokens/{id}` revokes one. Both need a session, so a leaked token cannot list, extend, or replace itself. `AuthService::purge` deletes expired tokens.
 
 ### Routes That Require a Scope
@@ -49,7 +50,7 @@ The forces:
 ### Negative
 
 - Tokens do not inherit a second factor: a token made by an account with two-factor authentication is a single bearer secret until it expires or is revoked. Creation needs a recent sign-in and the step-up check, and the lifetime is capped.
-- Revoking an account's sessions (a password change, an administrator's changes) does not revoke its tokens; disabling or deleting the account does. The owner revokes tokens from the token list.
+- A reset of the account's credentials ends its tokens with its sessions: a password change or recovery, an administrator's password reset, any administrator's change of the account (display name, role, disabled state), and an administrator's reset of its second factors. A token made by someone who held the old password must not outlive the reset, and a disabled account's tokens do not come back when it is enabled again. Signing out, revoking one session, and revoking the other sessions leave tokens alone: the token list revokes those.
 
 ### Neutral
 

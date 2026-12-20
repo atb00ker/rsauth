@@ -708,6 +708,13 @@ impl AccessTokenRepository for MemoryStore {
             .collect())
     }
 
+    async fn delete_all(&self, user: UserId) -> AuthResult<u64> {
+        let mut state = self.open()?;
+        let before = state.access_tokens.len();
+        state.access_tokens.retain(|_, token| token.user_id != user);
+        Ok((before - state.access_tokens.len()) as u64)
+    }
+
     async fn delete(&self, user: UserId, id: AccessTokenId) -> AuthResult<bool> {
         let mut state = self.open()?;
         let owned = state

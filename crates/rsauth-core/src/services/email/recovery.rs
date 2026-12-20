@@ -27,6 +27,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
 };
+use crate::services::access_tokens::TokenRevoker;
 use crate::services::email::{Delivery, EmailService, Kind, valid_token};
 use crate::services::inputs::Enrollment;
 use crate::services::stepup::StepUp;
@@ -41,6 +42,8 @@ pub struct RecoveryService {
     clock: Arc<dyn Clock>,
     /// Ends the account's open second-step challenges after a reset.
     step: StepUp,
+    /// Ends the account's access tokens after a reset.
+    revoker: TokenRevoker,
     /// How long the enrollment of a reset works: the mail's lifetime, since the person is on
     /// the recovery page already.
     lifetime: TimeDelta,
@@ -48,7 +51,12 @@ pub struct RecoveryService {
 
 impl RecoveryService {
     /// Needs [`Ports::opaque_records`].
-    pub(crate) fn new(ports: &Ports, email: Arc<EmailService>, step: StepUp) -> AuthResult<Self> {
+    pub(crate) fn new(
+        ports: &Ports,
+        email: Arc<EmailService>,
+        step: StepUp,
+        revoker: TokenRevoker,
+    ) -> AuthResult<Self> {
         let Some(records) = ports.opaque_records.clone() else {
             return Err(AuthError::internal(
                 "rsauth.recovery.ports-missing",
@@ -64,6 +72,7 @@ impl RecoveryService {
             sessions: ports.sessions.clone(),
             clock: ports.clock.clone(),
             step,
+            revoker,
             lifetime,
         })
     }
@@ -187,6 +196,7 @@ impl RecoveryService {
         user.lockout = Lockout::default();
         let revoked = self.sessions.delete_all(user.id, None).await?;
         self.step.revoke(user.id).await?;
+        self.revoker.revoke(user.id).await?;
         tracing::info!(user_id = %user.id, revoked, protocol = "opaque", "rsauth.password.recovered");
         Ok(Enrollment {
             user,

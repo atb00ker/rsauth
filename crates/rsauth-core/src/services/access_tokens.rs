@@ -17,7 +17,7 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{AccessTokenRepository, Clock, Ports, TokenIssuer};
 use crate::services::stepup::StepUp;
-use crate::values::{AccessTokenId, Scope, SessionToken};
+use crate::values::{AccessTokenId, Scope, SessionToken, UserId};
 
 /// What a person asks for when creating a personal access token.
 #[derive(Clone, Debug)]
@@ -209,6 +209,41 @@ impl AccessTokenService {
     /// Deletes expired tokens; returns how many.
     pub async fn purge(&self) -> AuthResult<u64> {
         self.tokens.purge_expired(self.clock.now()).await
+    }
+}
+
+/// Ends an account's personal access tokens when its credentials are reset for security
+/// reasons: a password change or recovery, an administrator's password reset or change of the
+/// account, and an administrator's reset of its second factors. A token made by someone who
+/// held the old password must not outlive the reset. Does nothing while `AUTH_ACCESS_TOKENS`
+/// is off. Revoking sessions from the session list does not call it; the token list revokes
+/// tokens.
+#[derive(Clone)]
+pub(crate) struct TokenRevoker {
+    tokens: Option<Arc<dyn AccessTokenRepository>>,
+}
+
+impl TokenRevoker {
+    pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> Self {
+        Self {
+            tokens: if config.access_tokens() {
+                ports.access_tokens.clone()
+            } else {
+                None
+            },
+        }
+    }
+
+    /// Deletes every token of `user`; returns how many.
+    pub(crate) async fn revoke(&self, user: UserId) -> AuthResult<u64> {
+        let Some(tokens) = &self.tokens else {
+            return Ok(0);
+        };
+        let revoked = tokens.delete_all(user).await?;
+        if revoked > 0 {
+            tracing::info!(user_id = %user, revoked, "rsauth.access-token.revoked-all");
+        }
+        Ok(revoked)
     }
 }
 

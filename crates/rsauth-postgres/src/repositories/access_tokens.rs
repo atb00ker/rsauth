@@ -183,6 +183,15 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
         Ok(done.rows_affected() > 0)
     }
 
+    async fn delete_all(&self, user: UserId) -> AuthResult<u64> {
+        let done = sqlx::query("DELETE FROM auth.access_tokens WHERE user_id = $1")
+            .bind(user.as_uuid())
+            .execute(&self.pool)
+            .await
+            .map_err(internal("rsauth.access-tokens.delete-all.failed"))?;
+        Ok(done.rows_affected())
+    }
+
     async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
         let done = sqlx::query("DELETE FROM auth.access_tokens WHERE expires_at <= $1")
             .bind(before)

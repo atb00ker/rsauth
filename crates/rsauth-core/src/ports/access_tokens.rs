@@ -27,6 +27,9 @@ pub trait AccessTokenRepository: Send + Sync {
     /// else.
     async fn delete(&self, user: UserId, id: AccessTokenId) -> AuthResult<bool>;
 
+    /// Deletes every token of the account; returns how many.
+    async fn delete_all(&self, user: UserId) -> AuthResult<u64>;
+
     /// Deletes tokens whose `expires_at` is at or before `before`; returns how many.
     async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64>;
 }

@@ -221,13 +221,15 @@ impl AuthService {
         };
         // Password recovery needs both methods: `email` mails, `password` is what it resets.
         #[cfg(all(feature = "email", feature = "password"))]
-        let recovery =
-            match (&email, &opaque) {
-                (Some(email), Some(_)) if config.recovery() => Some(Arc::new(
-                    RecoveryService::new(&ports, email.clone(), StepUp::new(&ports, &config))?,
-                )),
-                _ => None,
-            };
+        let recovery = match (&email, &opaque) {
+            (Some(email), Some(_)) if config.recovery() => Some(Arc::new(RecoveryService::new(
+                &ports,
+                email.clone(),
+                StepUp::new(&ports, &config),
+                crate::services::access_tokens::TokenRevoker::new(&ports, &config),
+            )?)),
+            _ => None,
+        };
         let signup = match config.signup() {
             Some(settings) => Some(Arc::new(SignupService::new(&ports, settings)?)),
             None => None,
