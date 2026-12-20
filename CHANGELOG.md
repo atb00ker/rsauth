@@ -10,6 +10,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security check: expired personal access tokens no longer count against the limit of 50 per account, so an account that let tokens expire is not locked out of new ones until `purge` runs.
 - Security check: `rsauth-vault` refuses Argon2id parameters under OWASP's weakest settings (one pass needs at least 46 MiB, otherwise two passes) when it builds or opens a passphrase slot, as the server already did for uploaded slots, so `Keys::passphrase_with` cannot make a weak slot for an offline client.
 - Security check: a password change or recovery, an administrator's password reset or change of an account, and an administrator's reset of its second factors now revoke the account's personal access tokens with its sessions, so a token made with a stolen password does not outlive the reset and a disabled account's tokens do not come back when it is enabled again. `AccessTokenRepository` gains `delete_all`; custom implementations of the port add it.
 - Security check: every RSAuth service operation on a caller refuses a personal access token caller with `401` (`Principal::require_sign_in`), so code that hands a token's `Principal` from a service route to `AdminService`, `VaultService`, `SessionService`, `MfaService`, `OpaqueService`, or another RSAuth service gets nothing, as the axum guard already ensured for RSAuth's routes. Before, an administrator's `read` token passed that way could administer accounts, and two-factor step-up did not apply to it.

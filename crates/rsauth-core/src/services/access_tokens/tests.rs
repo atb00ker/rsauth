@@ -192,6 +192,30 @@ async fn an_account_holds_at_most_fifty_tokens() {
 }
 
 #[tokio::test]
+async fn expired_tokens_do_not_count_against_the_limit() {
+    let setup = setup().await;
+    for _ in 0..MAX_ACCESS_TOKENS {
+        setup
+            .tokens
+            .create(&setup.root, read(1))
+            .await
+            .expect("created");
+    }
+    setup.harness.fakes.clock.advance(TimeDelta::days(1));
+    let signed = setup
+        .harness
+        .login("root", PASSWORD)
+        .await
+        .expect("signed in");
+    let root = setup.harness.principal(&signed).await;
+    setup
+        .tokens
+        .create(&root, read(30))
+        .await
+        .expect("expired tokens are not held");
+}
+
+#[tokio::test]
 async fn expiry_revocation_and_account_state_end_a_token() {
     let setup = setup().await;
     let user = setup.harness.create(&setup.root, "jane", Role::User).await;
