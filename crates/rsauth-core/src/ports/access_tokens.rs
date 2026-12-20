@@ -9,8 +9,9 @@ use crate::values::{AccessTokenId, TokenHash, UserId};
 
 #[async_trait]
 pub trait AccessTokenRepository: Send + Sync {
-    /// Stores the token unless its account already holds `max` tokens (counted in the same
-    /// transaction, under a lock on the account); `false` when it holds that many.
+    /// Stores the token unless its account already holds `max` unexpired tokens at the token's
+    /// `created_at` (counted in the same transaction, under a lock on the account); `false` when
+    /// it holds that many.
     async fn insert(&self, token: &AccessToken, max: usize) -> AuthResult<bool>;
 
     /// The token with this hash and its account (one joined query, on every request that

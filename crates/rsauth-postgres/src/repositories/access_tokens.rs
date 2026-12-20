@@ -92,12 +92,14 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
             .execute(&mut *tx)
             .await
             .map_err(internal(key))?;
-        let held: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM auth.access_tokens WHERE user_id = $1")
-                .bind(token.user_id.as_uuid())
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(internal(key))?;
+        let held: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM auth.access_tokens WHERE user_id = $1 AND expires_at > $2",
+        )
+        .bind(token.user_id.as_uuid())
+        .bind(token.created_at)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(key))?;
         if usize::try_from(held).unwrap_or(usize::MAX) >= max {
             return Ok(false);
         }

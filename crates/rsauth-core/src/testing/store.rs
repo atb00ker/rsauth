@@ -658,7 +658,9 @@ impl AccessTokenRepository for MemoryStore {
         let held = state
             .access_tokens
             .values()
-            .filter(|existing| existing.user_id == token.user_id)
+            .filter(|existing| {
+                existing.user_id == token.user_id && existing.is_active(token.created_at)
+            })
             .count();
         if held >= max {
             return Ok(false);
