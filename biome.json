@@ -15,6 +15,10 @@
       "!docs/brand"
     ]
   },
+  "markdown": {
+    "formatter": { "enabled": false },
+    "linter": { "enabled": false }
+  },
   "formatter": {
     "enabled": true,
     "useEditorconfig": true,

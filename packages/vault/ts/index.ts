@@ -208,9 +208,7 @@ export type CredentialInput = CredentialJson | CredentialObject;
  * a `PublicKeyCredential`, or its JSON. `null` or a credential of another type throws `NoPrf`.
  */
 export type CredentialSource =
-  | CredentialInput
-  | { readonly id: string; readonly type: string }
-  | null;
+  CredentialInput | { readonly id: string; readonly type: string } | null;
 
 /** What `splitCredential` gives: the body for the server and what the client keeps. */
 export type SplitCredential = {
