@@ -165,6 +165,9 @@ impl AuthError {
     /// The message every service uses when a role check fails.
     pub const FORBIDDEN: &'static str = "You do not have permission to do this.";
 
+    /// The message when a personal access token lacks the scope a route needs (ADR-022).
+    pub const SCOPE_MISSING: &'static str = "This access token does not allow this.";
+
     /// What clients see instead of a server error's key and source.
     pub const INTERNAL_MESSAGE: &'static str = "An unexpected error occurred.";
 

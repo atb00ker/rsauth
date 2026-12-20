@@ -59,6 +59,11 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - Password recovery by email as an OPAQUE re-registration, while `password` and `email` are on and `AUTH_PASSWORD_RECOVERY_URL` is set.
 - Self-signup with administrator approval by email for every sign-in method ([ADR-014](./docs/adr/014-self-signup.md)).
 
+#### Personal Access Tokens
+
+- Off unless `AUTH_ACCESS_TOKENS=true` ([#117](https://github.com/atb00ker/rsauth/issues/117), [ADR-022](./docs/adr/022-personal-access-tokens.md)): a person creates a token for a service client from a recent session (`POST /auth/tokens`), names its scopes (`read`, `write`) and its expiry (up to `AUTH_ACCESS_TOKEN_MAX_DAYS`, default 365), and sees it once; RSAuth stores its SHA-256 in `auth.access_tokens`. `GET /auth/tokens` lists and `DELETE /auth/tokens/{id}` revokes; both need a session.
+- `auth.guard().scope(Scope::Read)` (or `AccessTokenService::verify` without axum) admits only access tokens holding the scope, with the account's current state and role on every request; browser sessions never pass it, and every other guard and RSAuth route refuses access tokens. `Principal::access` names the token and its scopes.
+
 #### End-to-End Encryption Key Vault
 
 - Off unless `AUTH_VAULT=true` ([ADR-007](./docs/adr/007-e2ee-vault.md)): clients wrap a data key they made into slots, the server stores only opaque wraps under a sealed header with a scheme (`rsauth/v1`), and applications encrypt their own records.

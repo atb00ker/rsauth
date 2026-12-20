@@ -3,7 +3,9 @@
 use chrono::{DateTime, Utc};
 
 use crate::error::{AuthError, AuthResult};
-use crate::values::{Assurance, AuthMethod, Role, SessionId, UserId, Username};
+use crate::values::{
+    AccessTokenId, Assurance, AuthMethod, Role, Scope, SessionId, UserId, Username,
+};
 
 /// What a verified request carries. `AuthService::verify` builds it from the database on every
 /// request (never from a cached claim), so a role change or a disabled account takes effect at
@@ -36,6 +38,16 @@ pub struct Principal {
     /// When the session last stepped up to `aal2` with a second factor (ADR-008); `None`
     /// before any step-up. A step-up counts as a recent sign-in.
     pub stepped_up_at: Option<DateTime<Utc>>,
+    /// The personal access token the request used (ADR-022), with its scopes; `None` for a
+    /// session or an identity provider's token.
+    pub access: Option<Access>,
+}
+
+/// The personal access token a caller presented and what it may do.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Access {
+    pub token_id: AccessTokenId,
+    pub scopes: Vec<Scope>,
 }
 
 impl Principal {
@@ -52,6 +64,7 @@ impl Principal {
             pending: false,
             signed_in_at: None,
             stepped_up_at: None,
+            access: None,
         }
     }
 
@@ -68,6 +81,22 @@ impl Principal {
             pending: false,
             signed_in_at: None,
             stepped_up_at: None,
+            access: None,
+        }
+    }
+
+    /// A caller that presented the personal access token `token_id` holding `scopes`, without a
+    /// session or a sign-in time ([`AuthMethod::AccessToken`]).
+    pub fn access_token(
+        user_id: UserId,
+        username: Username,
+        role: Role,
+        token_id: AccessTokenId,
+        scopes: Vec<Scope>,
+    ) -> Self {
+        Self {
+            access: Some(Access { token_id, scopes }),
+            ..Self::external(user_id, username, role, AuthMethod::AccessToken)
         }
     }
 
@@ -126,6 +155,25 @@ impl Principal {
             Ok(())
         } else {
             Err(AuthError::forbidden(AuthError::FORBIDDEN))
+        }
+    }
+
+    /// Whether the caller presented a personal access token that holds `scope`. A session never
+    /// has a scope, so a browser cannot use a route meant for service clients.
+    pub fn has_scope(&self, scope: Scope) -> bool {
+        self.access
+            .as_ref()
+            .is_some_and(|access| access.scopes.contains(&scope))
+    }
+
+    /// Fails unless the caller presented a personal access token that holds `scope`:
+    /// [`AuthError::Unauthorized`] for any other credential, [`AuthError::Forbidden`] for a
+    /// token without the scope.
+    pub fn require_scope(&self, scope: Scope) -> AuthResult<()> {
+        match &self.access {
+            None => Err(AuthError::Unauthorized),
+            Some(access) if access.scopes.contains(&scope) => Ok(()),
+            Some(_) => Err(AuthError::forbidden(AuthError::SCOPE_MISSING)),
         }
     }
 }
@@ -199,6 +247,31 @@ mod tests {
         assert!(manager.has_role(Role::Manager));
         assert!(!manager.has_role(Role::Administrator));
         assert!(principal(Role::Administrator).has_role(Role::Manager));
+    }
+
+    #[test]
+    fn only_access_tokens_have_scopes() {
+        let session = principal(Role::Administrator);
+        assert!(!session.has_scope(Scope::Read));
+        assert!(matches!(
+            session.require_scope(Scope::Read),
+            Err(AuthError::Unauthorized)
+        ));
+        let token = Principal::access_token(
+            UserId::generate(),
+            Username::new("alice").expect("valid"),
+            Role::User,
+            AccessTokenId::generate(),
+            vec![Scope::Read],
+        );
+        assert_eq!(token.method, AuthMethod::AccessToken);
+        assert_eq!(token.session_id, None);
+        assert_eq!(token.signed_in_at, None);
+        assert!(token.has_scope(Scope::Read));
+        token.require_scope(Scope::Read).expect("read");
+        let error = token.require_scope(Scope::Write).expect_err("no write");
+        assert_eq!(error.code(), "FORBIDDEN");
+        assert_eq!(error.to_string(), AuthError::SCOPE_MISSING);
     }
 
     #[test]

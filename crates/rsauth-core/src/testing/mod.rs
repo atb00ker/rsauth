@@ -87,7 +87,8 @@ impl Fakes {
     /// proofs `tokens` hashes (used only while the vault is on), and second factors, whose
     /// cipher and MACs `tokens` fakes (used only while `AUTH_MFA` is on), and security keys,
     /// whose responses `keys` checks (used only while `AUTH_MFA_WEBAUTHN` is on), and OPAQUE records,
-    /// whose protocol `opaque` fakes (used only while password sign-in is enabled).
+    /// whose protocol `opaque` fakes (used only while password sign-in is enabled), and personal
+    /// access tokens (used only while `AUTH_ACCESS_TOKENS` is on).
     pub fn ports(&self) -> Ports {
         Ports::new(
             self.store.clone(),
@@ -113,5 +114,6 @@ impl Fakes {
         .opaque_records(self.store.clone())
         .opaque(self.opaque.clone())
         .signups(self.store.clone())
+        .access_tokens(self.store.clone())
     }
 }

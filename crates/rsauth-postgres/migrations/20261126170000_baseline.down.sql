@@ -18,5 +18,6 @@ DROP TABLE auth.email_challenges;
 DROP TABLE auth.oidc_exchanges;
 DROP TABLE auth.identities;
 DROP TABLE auth.login_failures;
+DROP TABLE auth.access_tokens;
 DROP TABLE auth.sessions;
 DROP TABLE auth.users;

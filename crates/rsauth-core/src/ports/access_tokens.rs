@@ -1,0 +1,32 @@
+//! `AccessTokenRepository`: personal access tokens, looked up by token hash (ADR-022).
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+
+use crate::entities::{AccessToken, User};
+use crate::error::AuthResult;
+use crate::values::{AccessTokenId, TokenHash, UserId};
+
+#[async_trait]
+pub trait AccessTokenRepository: Send + Sync {
+    /// Stores the token unless its account already holds `max` tokens (counted in the same
+    /// transaction, under a lock on the account); `false` when it holds that many.
+    async fn insert(&self, token: &AccessToken, max: usize) -> AuthResult<bool>;
+
+    /// The token with this hash and its account (one joined query, on every request that
+    /// presents a token). `None` when either is missing.
+    async fn find(&self, hash: &TokenHash) -> AuthResult<Option<(AccessToken, User)>>;
+
+    /// Sets `last_used_at`.
+    async fn touch(&self, id: AccessTokenId, at: DateTime<Utc>) -> AuthResult<()>;
+
+    /// Every stored token of the account, expired ones included.
+    async fn list(&self, user: UserId) -> AuthResult<Vec<AccessToken>>;
+
+    /// Deletes one token of the account; `false` when it does not exist or belongs to someone
+    /// else.
+    async fn delete(&self, user: UserId, id: AccessTokenId) -> AuthResult<bool>;
+
+    /// Deletes tokens whose `expires_at` is at or before `before`; returns how many.
+    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+}

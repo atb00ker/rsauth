@@ -37,6 +37,7 @@ mod passkey;
 mod recovery;
 mod sessions;
 mod signup;
+mod tokens;
 mod vault;
 mod webauthn;
 
@@ -101,6 +102,9 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - The vault, while `AUTH_VAULT` is on (signed in): `GET`, `POST`, and `PATCH /auth/vault`,
 ///   `POST /auth/vault/rotate`, `POST /auth/vault/disable`, and
 ///   `POST /auth/vault/slots/{id}/used`.
+/// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
+///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
+///   routes admit the tokens with `auth.guard().scope(...)`.
 /// - Two-factor authentication, while `AUTH_MFA` is on: `POST /auth/mfa/verify` (public, rate
 ///   limited), `POST /auth/mfa/totp/begin` and `POST /auth/mfa/totp/confirm` (signed in, or
 ///   public with an enrollment challenge; rate limited), and `POST /auth/mfa/step-up`,
@@ -210,6 +214,11 @@ fn optional_routes(
     let mut enrollment = OpenApiRouter::default();
     if auth.vault().is_some() {
         signed_in = signed_in.merge(vault_routes());
+    }
+    if auth.access_tokens().is_some() {
+        signed_in = signed_in
+            .routes(routes!(tokens::list, tokens::create))
+            .routes(routes!(tokens::revoke));
     }
     #[cfg(feature = "email")]
     if auth.email().is_some() {

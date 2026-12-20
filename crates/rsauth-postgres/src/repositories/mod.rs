@@ -1,4 +1,5 @@
-//! sqlx implementations of `UserRepository`, `SessionRepository`, `IdentityRepository`,
+//! sqlx implementations of `UserRepository`, `SessionRepository`, `AccessTokenRepository`,
+//! `IdentityRepository`,
 //! `EmailRepository`, `VaultRepository`, `MfaRepository`, `PasskeyRepository`, and
 //! `OpaqueRepository`.
 //!
@@ -6,6 +7,7 @@
 //! errors become `AuthError::internal("rsauth.<table>.<operation>.failed", error)`; a duplicate
 //! username becomes `AuthError::UsernameTaken`.
 
+mod access_tokens;
 mod emails;
 mod identities;
 mod mfa;
@@ -19,6 +21,7 @@ mod signups;
 mod users;
 mod vaults;
 
+pub use crate::repositories::access_tokens::SqlxAccessTokenRepository;
 pub use crate::repositories::emails::SqlxEmailRepository;
 pub use crate::repositories::identities::SqlxIdentityRepository;
 pub use crate::repositories::mfa::SqlxMfaRepository;

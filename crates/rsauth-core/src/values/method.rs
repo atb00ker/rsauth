@@ -13,6 +13,10 @@ use crate::error::AuthError;
 /// user (ADR-015), a session at `aal2` on its own; `forward` exchanges the identity a trusted
 /// reverse proxy asserts in a header for an opaque session token (ADR-021). More come later, so match with a wildcard arm.
 ///
+/// `access_token` marks a caller that presented a personal access token (ADR-022). It is no
+/// sign-in method either: it appears only in [`crate::Principal::method`], and `AUTH_METHODS`
+/// never accepts it.
+///
 /// `totp`, `recovery_code`, and `webauthn` are second factors (ADR-008, ADR-009), not sign-in methods
 /// ([`AuthMethod::is_factor`]): they appear only in a session's `methods`, after the method it
 /// signed in with, and `AUTH_METHODS` never accepts them.
@@ -42,6 +46,8 @@ pub enum AuthMethod {
     RecoveryCode,
     /// A security key or passkey (WebAuthn), as the second step of a sign-in or a step-up.
     WebAuthn,
+    /// A personal access token of a service client (ADR-022), on every request.
+    AccessToken,
 }
 
 impl AuthMethod {
@@ -69,6 +75,7 @@ impl AuthMethod {
             Self::Totp => "totp",
             Self::RecoveryCode => "recovery_code",
             Self::WebAuthn => "webauthn",
+            Self::AccessToken => "access_token",
         }
     }
 
@@ -84,7 +91,7 @@ impl AuthMethod {
             Self::Email => cfg!(feature = "email"),
             Self::Passkey => cfg!(feature = "passkey"),
             Self::Forward => cfg!(feature = "forward"),
-            Self::Totp | Self::RecoveryCode | Self::WebAuthn => true,
+            Self::Totp | Self::RecoveryCode | Self::WebAuthn | Self::AccessToken => true,
         }
     }
 

@@ -17,8 +17,8 @@ use rsauth_core::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AdminService, AuthError, AuthMethod, AuthResult, AuthService, IpRange, MfaService, RateLimiter,
-    SessionService, SignupService, VaultService,
+    AccessTokenService, AdminService, AuthError, AuthMethod, AuthResult, AuthService, IpRange,
+    MfaService, RateLimiter, SessionService, SignupService, VaultService,
 };
 
 use crate::guard::Guard;
@@ -136,6 +136,14 @@ impl AuthState {
         self.auth
             .recovery()
             .ok_or_else(|| AuthError::forbidden("Password recovery is not enabled on this server."))
+    }
+
+    /// Personal access tokens; `Forbidden` while they are off (their routes are not mounted
+    /// then).
+    pub fn access_tokens(&self) -> AuthResult<&Arc<AccessTokenService>> {
+        self.auth
+            .access_tokens()
+            .ok_or_else(|| AuthError::forbidden("Access tokens are not enabled on this server."))
     }
 
     /// The end-to-end encryption vault; `Forbidden` while it is off (its routes are not mounted

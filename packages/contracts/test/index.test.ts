@@ -6,8 +6,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   AUTH_ERROR_CODES,
+  accessTokenListBodySchema,
   authRoutes,
   changeVaultRequestSchema,
+  createAccessTokenRequestSchema,
+  createdAccessTokenBodySchema,
   createVaultRequestSchema,
   emailStartRequestSchema,
   emailVerifyRequestSchema,
@@ -185,6 +188,38 @@ describe("responses", () => {
       total: 1,
     });
     assert.equal(body.items[0]?.current, true);
+  });
+
+  test("personal access tokens", () => {
+    const created = createdAccessTokenBodySchema.parse({
+      data: {
+        token: "rsauth_pat_DJfZzvbsFkdvtMYcOqM0Kf7g5wZ_Reu6TLwhsF8RKDY",
+        accessToken: {
+          id: "01a21911-ec18-76f6-861e-f709a14da804",
+          name: "MCP client",
+          scopes: ["read", "write"],
+          createdAt: "2026-11-26T18:15:34.680729Z",
+          expiresAt: "2026-12-26T18:15:34.680729Z",
+        },
+      },
+    });
+    assert.deepEqual(created.data.accessToken.scopes, ["read", "write"]);
+    const list = accessTokenListBodySchema.parse({
+      items: [{ ...created.data.accessToken, lastUsedAt: "2026-11-27T18:15:34.680729334Z" }],
+      total: 1,
+    });
+    assert.equal(list.items[0]?.name, "MCP client");
+    assert.equal(authRoutes.accessToken("a/b"), "/auth/tokens/a%2Fb");
+    assert.equal(
+      createAccessTokenRequestSchema.safeParse({ name: "x", scopes: [], expiresInDays: 30 })
+        .success,
+      false
+    );
+    assert.equal(
+      createAccessTokenRequestSchema.safeParse({ name: "x", scopes: ["admin"], expiresInDays: 30 })
+        .success,
+      false
+    );
   });
 
   test("users list with a locked account", () => {

@@ -1132,6 +1132,7 @@ async fn disabled_password_sign_in_seals_the_opaque_ports() {
         pending: false,
         signed_in_at: Some(fakes.clock.now()),
         stepped_up_at: None,
+        access: None,
     };
     let invited = admin
         .invite(

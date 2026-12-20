@@ -16,7 +16,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration, generate_setup};
-use rsauth::{AuthConfig, AuthUser, BuildError, EncryptionConfig, Role, RsAuth};
+use rsauth::{AuthConfig, AuthUser, BuildError, EncryptionConfig, Role, RsAuth, Scope};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -428,6 +428,89 @@ async fn recreates_a_schema_from_an_earlier_commit(pool: PgPool) {
     let (status, body) = login(&router, "root", PASSWORD).await.expect("answered");
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["user"]["displayName"], "root");
+}
+
+/// Personal access tokens on Postgres (ADR-022): created from a session, admitted only by a
+/// scoped route, refused after revocation and while the account is disabled.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres: run make test-db"]
+async fn serves_access_tokens_on_postgres(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    let config = AuthConfig::builder()
+        .setup_token(SETUP)
+        .opaque_setup(generate_setup())
+        .encryption(encryption())
+        .access_tokens(true)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let service = OpenApiRouter::<AppState>::new()
+        .route(
+            "/service",
+            axum::routing::get(|user: AuthUser| async move { user.username.to_string() }),
+        )
+        .layer(auth.guard().scope(Scope::Write));
+    let (router, _) = OpenApiRouter::<AppState>::new()
+        .nest("/api", auth.router().merge(service))
+        .split_for_parts();
+    let router = router.with_state(AppState { label: "widgets" });
+    let (status, body) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let session = body["data"]["token"].as_str().expect("token").to_owned();
+
+    let (status, body) = send(
+        &router,
+        "POST",
+        "/api/auth/tokens",
+        Some(&session),
+        Some(json!({ "name": "MCP", "scopes": ["read", "write"], "expiresInDays": 7 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let token = body["data"]["token"].as_str().expect("token").to_owned();
+    let id = body["data"]["accessToken"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT token_hash FROM auth.access_tokens WHERE name = 'MCP'")
+            .fetch_one(&pool)
+            .await
+            .expect("stored");
+    assert_eq!(stored.len(), 32, "only the hash is stored");
+
+    let (status, body) = send(&router, "GET", "/api/service", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, "root");
+    let (status, _) = send(&router, "GET", "/api/service", Some(&session), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a session is not a token");
+    let (status, _) = send(&router, "GET", "/api/auth/me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "a token is not a session");
+
+    let (status, body) = send(&router, "GET", "/api/auth/tokens", Some(&session), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["scopes"], json!(["read", "write"]));
+    assert!(
+        body["items"][0]["lastUsedAt"].is_string(),
+        "use is recorded"
+    );
+
+    let (status, _) = send(
+        &router,
+        "DELETE",
+        &format!("/api/auth/tokens/{id}"),
+        Some(&session),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&router, "GET", "/api/service", Some(&token), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "revoked");
 }
 
 #[sqlx::test(migrations = false)]

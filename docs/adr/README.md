@@ -31,3 +31,4 @@ To add a new ADR:
 - [019 - Google and Apple Sign-In](./019-google-and-apple-sign-in.md)
 - [020 - Display Names Sealed at Rest](./020-sealed-display-names.md)
 - [021 - Forward-Auth Sign-In Behind a Trusted Reverse Proxy](./021-forward-auth.md)
+- [022 - Personal Access Tokens for Service Clients](./022-personal-access-tokens.md)

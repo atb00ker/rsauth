@@ -43,6 +43,8 @@ pub use crate::config::webauthn::{WebAuthnBuilder, WebAuthnConfig};
 const METHODS: &str = "AUTH_METHODS";
 const REGISTRATION: &str = "AUTH_REGISTRATION";
 const VAULT: &str = "AUTH_VAULT";
+const ACCESS_TOKENS: &str = "AUTH_ACCESS_TOKENS";
+const ACCESS_TOKEN_MAX_DAYS: &str = "AUTH_ACCESS_TOKEN_MAX_DAYS";
 const SETUP_TOKEN: &str = "AUTH_SETUP_TOKEN";
 const SESSION_TTL_DAYS: &str = "AUTH_SESSION_TTL_DAYS";
 const SESSION_MAX_DAYS: &str = "AUTH_SESSION_MAX_DAYS";
@@ -64,6 +66,8 @@ const ORDER: &[&str] = &[
     opaque::ENROLL_HOURS,
     REGISTRATION,
     VAULT,
+    ACCESS_TOKENS,
+    ACCESS_TOKEN_MAX_DAYS,
     SETUP_TOKEN,
     SESSION_TTL_DAYS,
     SESSION_MAX_DAYS,
@@ -155,6 +159,8 @@ const ORDER: &[&str] = &[
 
 /// Longest session lifetimes accepted (about ten years), which keeps date arithmetic in range.
 const MAX_SESSION_DAYS: u32 = 3650;
+/// The default longest lifetime of a personal access token (a year).
+const DEFAULT_ACCESS_TOKEN_DAYS: u32 = 365;
 /// Longest lockout and window accepted (one year).
 const MAX_LOCKOUT_MINUTES: u32 = 525_600;
 /// Setup tokens shorter than this are too easy to guess.
@@ -193,6 +199,8 @@ pub struct AuthConfig {
     encryption: Option<EncryptionConfig>,
     registration: Signups,
     vault: bool,
+    access_tokens: bool,
+    access_token_max: TimeDelta,
     setup_token: Option<String>,
     session_ttl: TimeDelta,
     session_max: TimeDelta,
@@ -232,6 +240,8 @@ impl Default for AuthConfig {
             encryption: None,
             registration: Signups::Off,
             vault: false,
+            access_tokens: false,
+            access_token_max: TimeDelta::days(DEFAULT_ACCESS_TOKEN_DAYS.into()),
             setup_token: None,
             session_ttl: TimeDelta::days(30),
             session_max: TimeDelta::days(90),
@@ -293,6 +303,12 @@ impl AuthConfig {
         let opaque_previous = reader.text(opaque::SETUP_PREVIOUS);
         let registration = reader.choice(REGISTRATION, defaults.registration);
         let vault = reader.flag(VAULT, defaults.vault);
+        let access_tokens = reader.flag(ACCESS_TOKENS, defaults.access_tokens);
+        let access_token_days = reader.number(
+            ACCESS_TOKEN_MAX_DAYS,
+            DEFAULT_ACCESS_TOKEN_DAYS,
+            MAX_SESSION_DAYS,
+        );
         // Two-factor settings are read only while it is on.
         let mfa = if reader.flag(mfa::MFA, false) {
             MfaConfig::parse(&mut reader)
@@ -316,6 +332,8 @@ impl AuthConfig {
             .opaque_enrollment(TimeDelta::hours(enroll_hours.into()))
             .registration(registration)
             .vault(vault)
+            .access_tokens(access_tokens)
+            .access_token_max(TimeDelta::days(access_token_days.into()))
             .session_ttl(TimeDelta::days(session_ttl.into()))
             .session_max(TimeDelta::days(session_max.into()))
             .trusted_proxies(trusted_proxies)
@@ -503,6 +521,19 @@ impl AuthConfig {
         self.vault
     }
 
+    /// Whether personal access tokens for service clients are on (`AUTH_ACCESS_TOKENS`,
+    /// ADR-022). Default `false`: no token service, routes, or storage access, and a presented
+    /// token is refused without being read.
+    pub fn access_tokens(&self) -> bool {
+        self.access_tokens
+    }
+
+    /// The longest lifetime a new personal access token may ask for
+    /// (`AUTH_ACCESS_TOKEN_MAX_DAYS`, 1 to 3650 days, default 365).
+    pub fn access_token_max(&self) -> TimeDelta {
+        self.access_token_max
+    }
+
     /// The two-factor settings while two-factor authentication is on (`AUTH_MFA`, ADR-008).
     /// `None` (the default): no MFA service, routes, second sign-in step, step-up, or storage
     /// access.
@@ -598,6 +629,8 @@ impl fmt::Debug for AuthConfig {
             .field("registration", &self.registration)
             .field("signup", &self.signup)
             .field("vault", &self.vault)
+            .field("access_tokens", &self.access_tokens)
+            .field("access_token_max", &self.access_token_max)
             .field("mfa", &self.mfa)
             .field("encryption", &self.encryption)
             .field("setup_token", &self.setup_token.as_ref().map(|_| "***"))
@@ -736,6 +769,18 @@ impl AuthConfigBuilder {
     /// Turns the end-to-end encryption vault on or off.
     pub fn vault(mut self, enabled: bool) -> Self {
         self.config.vault = enabled;
+        self
+    }
+
+    /// Turns personal access tokens on or off.
+    pub fn access_tokens(mut self, enabled: bool) -> Self {
+        self.config.access_tokens = enabled;
+        self
+    }
+
+    /// The longest lifetime a new personal access token may ask for (1 to 3650 days).
+    pub fn access_token_max(mut self, max: TimeDelta) -> Self {
+        self.config.access_token_max = max;
         self
     }
 
@@ -880,6 +925,10 @@ impl AuthConfigBuilder {
                 }),
             ),
             (SESSION_TTL_DAYS, within(config.session_ttl, sessions)),
+            (
+                ACCESS_TOKEN_MAX_DAYS,
+                within(config.access_token_max, sessions),
+            ),
             (
                 SESSION_MAX_DAYS,
                 within(config.session_max, sessions) && config.session_max >= config.session_ttl,
@@ -1134,6 +1183,8 @@ mod tests {
         assert!(config.microsoft().is_none());
         assert_eq!(config.registration(), Signups::Off);
         assert!(!config.vault());
+        assert!(!config.access_tokens());
+        assert_eq!(config.access_token_max(), TimeDelta::days(365));
         assert_eq!(config.setup_token(), None);
         assert_eq!(config.session_ttl(), TimeDelta::days(30));
         assert_eq!(config.session_max(), TimeDelta::days(90));
@@ -1153,6 +1204,8 @@ mod tests {
         let config = AuthConfig::parse(&env(&[
             ("AUTH_REGISTRATION", "PENDING"),
             ("AUTH_VAULT", "true"),
+            ("AUTH_ACCESS_TOKENS", "true"),
+            ("AUTH_ACCESS_TOKEN_MAX_DAYS", "90"),
             ("AUTH_SETUP_TOKEN", "a-long-enough-setup-token"),
             ("AUTH_SESSION_TTL_DAYS", "7"),
             ("AUTH_SESSION_MAX_DAYS", "14"),
@@ -1167,6 +1220,8 @@ mod tests {
         .expect("valid");
         assert_eq!(config.registration(), Signups::Pending);
         assert!(config.vault());
+        assert!(config.access_tokens());
+        assert_eq!(config.access_token_max(), TimeDelta::days(90));
         assert_eq!(config.setup_token(), Some("a-long-enough-setup-token"));
         assert_eq!(config.session_ttl(), TimeDelta::days(7));
         assert_eq!(config.session_max(), TimeDelta::days(14));
@@ -1464,6 +1519,8 @@ mod tests {
         assert_eq!(
             fields(&[
                 ("AUTH_REGISTRATION", "yes"),
+                ("AUTH_ACCESS_TOKENS", "maybe"),
+                ("AUTH_ACCESS_TOKEN_MAX_DAYS", "3651"),
                 ("AUTH_SESSION_TTL_DAYS", "0"),
                 ("AUTH_TRUSTED_PROXIES", "10.0.0.0/8,proxy.local"),
                 ("AUTH_LOCKOUT_THRESHOLD", "-1"),
@@ -1473,6 +1530,8 @@ mod tests {
             ]),
             [
                 "AUTH_REGISTRATION",
+                "AUTH_ACCESS_TOKENS",
+                "AUTH_ACCESS_TOKEN_MAX_DAYS",
                 "AUTH_SESSION_TTL_DAYS",
                 "AUTH_TRUSTED_PROXIES",
                 "AUTH_LOCKOUT_THRESHOLD",

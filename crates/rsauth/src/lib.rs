@@ -152,6 +152,13 @@ pub use rsauth_core::PasskeyStart;
 /// `password`).
 #[cfg(all(feature = "email", feature = "password"))]
 pub use rsauth_core::RecoveryService;
+/// Personal access tokens for service clients (ADR-022): [`AccessTokenService`] at
+/// `auth.access_tokens()` while `AUTH_ACCESS_TOKENS` is on, its input, what it returns, and the
+/// scopes a service route requires.
+pub use rsauth_core::{
+    ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenId, AccessTokenService,
+    CreatedAccessToken, MAX_ACCESS_TOKENS, MAX_TOKEN_NAME_CHARS, NewAccessToken, Scope,
+};
 pub use rsauth_core::{
     APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
     AuthResult, AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,

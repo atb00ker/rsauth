@@ -13,7 +13,7 @@ use axum::extract::Request;
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::response::{IntoResponse, Response};
-use rsauth_core::{AuthError, AuthResult, AuthService, Role, bearer};
+use rsauth_core::{AuthError, AuthResult, AuthService, Role, Scope, bearer};
 use tower::{Layer, Service};
 
 use crate::error::HttpError;
@@ -32,6 +32,9 @@ use crate::request_id::{request_id, within};
 /// let feed = OpenApiRouter::new()
 ///     .routes(routes!(feed))
 ///     .layer(auth.guard().optional());                      // anyone; `OptionalAuthUser` tells
+/// let mcp = OpenApiRouter::new()
+///     .routes(routes!(list_widgets_for_clients))
+///     .layer(auth.guard().scope(Scope::Read));              // access tokens with `read` only
 /// ```
 ///
 /// - Without a valid token the guard answers `401` (`UNAUTHORIZED`), and with a role below
@@ -41,6 +44,10 @@ use crate::request_id::{request_id, within};
 ///   application's own registration or "waiting for approval" routes behind such a guard.
 /// - The session and user are loaded on every request, so a disabled user or a revoked session
 ///   loses access at once. A request an outer guard already verified is not verified again.
+/// - Sessions and personal access tokens (ADR-022) never share a route: a guard without
+///   [`Guard::scope`] refuses access tokens, and one with it admits only access tokens that
+///   hold the scope (`401` for a session or any other credential, `403` for a token without
+///   the scope).
 /// - Handlers read the caller with the [`AuthUser`] or `OptionalAuthUser` extractor, and their
 ///   [`HttpError`] responses echo the `X-Request-Id` header as `requestId`.
 #[derive(Clone)]
@@ -49,6 +56,7 @@ pub struct Guard {
     optional: bool,
     pending: bool,
     minimum: Role,
+    scope: Option<Scope>,
 }
 
 impl Guard {
@@ -59,6 +67,7 @@ impl Guard {
             optional: false,
             pending: false,
             minimum: Role::User,
+            scope: None,
         }
     }
 
@@ -89,6 +98,16 @@ impl Guard {
         self
     }
 
+    /// Makes this a route for service clients: admits only personal access tokens that hold
+    /// `scope` (`AUTH_ACCESS_TOKENS`), never a session. The application still decides which of
+    /// the account's projects or records the token may reach; `AuthUser::access` names the
+    /// token and its scopes.
+    #[must_use]
+    pub fn scope(mut self, scope: Scope) -> Self {
+        self.scope = Some(scope);
+        self
+    }
+
     /// The caller of a request, `None` for an anonymous request the guard lets through.
     /// `verified` is the caller an outer guard found already.
     async fn check(
@@ -110,6 +129,11 @@ impl Guard {
             other => other,
         };
         if let Some(user) = &user {
+            match self.scope {
+                Some(scope) => user.require_scope(scope)?,
+                None if user.access.is_some() => return Err(AuthError::Unauthorized),
+                None => {}
+            }
             user.require(self.minimum)?;
         }
         Ok(user)
@@ -123,7 +147,14 @@ impl Guard {
                 Err(AuthError::Unauthorized)
             };
         };
-        match self.auth.identify(token).await {
+        let verified = match self.scope {
+            Some(scope) => match self.auth.access_tokens() {
+                Some(tokens) => tokens.verify(token, scope).await,
+                None => Err(AuthError::Unauthorized),
+            },
+            None => self.auth.identify(token).await,
+        };
+        match verified {
             Ok(principal) => Ok(Some(AuthUser::new(principal))),
             // An invalid token, or the token of a disabled account (Microsoft sign-in).
             Err(AuthError::Unauthorized | AuthError::Forbidden { .. }) if self.optional => Ok(None),
@@ -139,6 +170,7 @@ impl fmt::Debug for Guard {
             .field("optional", &self.optional)
             .field("pending", &self.pending)
             .field("minimum", &self.minimum)
+            .field("scope", &self.scope)
             .finish_non_exhaustive()
     }
 }

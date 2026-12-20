@@ -17,5 +17,6 @@ mod passkey;
 mod recovery;
 mod signup;
 mod support;
+mod tokens;
 mod vault;
 mod webauthn;

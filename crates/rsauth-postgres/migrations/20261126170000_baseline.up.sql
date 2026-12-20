@@ -53,6 +53,23 @@ CREATE TABLE auth.sessions (
 CREATE INDEX sessions_user_id_idx ON auth.sessions (user_id);
 CREATE INDEX sessions_expires_at_idx ON auth.sessions (expires_at);
 
+-- Personal access tokens of service clients (ADR-022): the SHA-256 of the token, never the
+-- token, with fixed scopes and a fixed expiry.
+CREATE TABLE auth.access_tokens (
+  created_at   timestamptz NOT NULL,
+  expires_at   timestamptz NOT NULL,
+  last_used_at timestamptz,
+  id           uuid        PRIMARY KEY,
+  user_id      uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  token_hash   bytea       NOT NULL UNIQUE,
+  name         text        NOT NULL CHECK (char_length(name) BETWEEN 1 AND 64),
+  scopes       text[]      NOT NULL
+    CHECK (cardinality(scopes) >= 1 AND scopes <@ ARRAY['read', 'write']::text[])
+);
+
+CREATE INDEX access_tokens_user_id_idx ON auth.access_tokens (user_id);
+CREATE INDEX access_tokens_expires_at_idx ON auth.access_tokens (expires_at);
+
 -- The failed sign-in state of usernames that have no account. Accounts keep this state on
 -- auth.users. A username without one keeps the same columns here, keyed by its lowercase form, so
 -- it locks exactly like a real account on every instance and across restarts, and lockout cannot

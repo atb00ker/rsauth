@@ -9,8 +9,11 @@
 //! `RateLimiter` limits the public routes. `VaultService` keeps end-to-end encryption keys while
 //! `AUTH_VAULT` is on, and `MfaService` the second factors while `AUTH_MFA` is on.
 //! `PasskeyService` signs in with a discoverable passkey while `passkey` is enabled, and
-//! `ForwardService` with the identity a trusted reverse proxy asserts while `forward` is.
+//! `ForwardService` with the identity a trusted reverse proxy asserts while `forward` is, and
+//! `AccessTokenService` keeps personal access tokens for service clients while
+//! `AUTH_ACCESS_TOKENS` is on.
 
+mod access_tokens;
 mod admin;
 mod auth;
 #[cfg(feature = "email")]
@@ -48,6 +51,7 @@ mod signup;
 mod stepup;
 mod vault;
 
+pub use crate::services::access_tokens::{AccessTokenService, CreatedAccessToken, NewAccessToken};
 pub use crate::services::admin::AdminService;
 pub use crate::services::auth::AuthService;
 #[cfg(all(feature = "email", feature = "password"))]
