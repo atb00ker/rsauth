@@ -395,6 +395,41 @@ async fn refuses_a_changed_migration(pool: PgPool) {
     );
 }
 
+/// The upgrade notes' reset of a schema made by an earlier commit: the server refuses the changed
+/// baseline, then dropping the `auth` schema and migrating again gives a schema that seals
+/// display names and signs people in.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres: run make test-db"]
+async fn recreates_a_schema_from_an_earlier_commit(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    sqlx::query("UPDATE auth._sqlx_migrations SET checksum = '\\x01'")
+        .execute(&pool)
+        .await
+        .expect("changed checksums");
+    rsauth::migrate(&pool)
+        .await
+        .expect_err("a changed baseline does not migrate");
+
+    sqlx::query("DROP SCHEMA auth CASCADE")
+        .execute(&pool)
+        .await
+        .expect("dropped the schema");
+    rsauth::migrate(&pool).await.expect("migrated again");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config())
+        .build()
+        .await
+        .expect("built");
+    let router = app(&auth);
+    let (status, body) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(stored_name(&pool, "root").await[0], 1, "sealed");
+    let (status, body) = login(&router, "root", PASSWORD).await.expect("answered");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["user"]["displayName"], "root");
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres: run make test-db"]
 async fn deleting_a_referenced_account_answers_409(pool: PgPool) {

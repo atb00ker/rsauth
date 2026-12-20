@@ -37,6 +37,18 @@ make package         # install @rsauth/contracts from git (HEAD) into a scratch 
 
 `make help` lists every target. [CLAUDE.md](../CLAUDE.md) holds the project rules for people and Claude Code.
 
+## Dependency Updates
+
+RSAuth follows the [DotMCP dependency review](https://github.com/atb00ker/dotmcp/blob/main/development/skills/dependency-updates/SKILL.md): a routine update waits at least seven full days after the exact version was published upstream. For a grouped update, count from the newest version it adds, including versions that appear only in a lock file. The date a pull request was opened says nothing about a release's age.
+
+| Ecosystem | Cooldown |
+| --- | --- |
+| npm (pnpm) | `minimumReleaseAge: 10080` (minutes) in `pnpm-workspace.yaml`: pnpm does not resolve a newer version until it is seven days old |
+| npm, Cargo, GitHub Actions (Dependabot) | `cooldown.default-days: 7` in `.github/dependabot.yml` for version updates |
+| Cargo (by hand) | Cargo has no stable setting, so check the publication date on crates.io before running `cargo update` and merge only versions at least seven days old |
+
+A verified Critical CVE that affects a version RSAuth uses is the only exception. Take the smallest update that fixes it, on its own: Dependabot security updates do not wait for the cooldown, and for pnpm add only that package to `minimumReleaseAgeExclude` in the same pull request and remove it once the version is seven days old. The pull request links the official advisory, names the affected and fixed versions, and says how the affected code was verified (`cargo tree -i <crate>` or `pnpm why <package>`, and the tests that cover the affected code). Other updates stay on the routine schedule.
+
 ## Shared Template
 
 RSAuth follows the conventions of [template-rust-init](https://github.com/atb00ker/template-rust-init) where they fit a library: the toolchain, `rustfmt.toml`, `.editorconfig`, `.nvmrc`, Biome and markdownlint settings, the Rust import and boundary scripts, Dependabot, the husky pre-commit hook with lint-staged, the VS Code settings, and the Claude Code rules, skills, and settings.

@@ -391,7 +391,7 @@ fn rotation_moves_to_a_new_key() {
     let slot = fresh
         .recovery(&mut random, RECOVERY_ID, "", &vault.recovery)
         .expect("slot");
-    let rotation = fresh
+    let (rotation, header) = fresh
         .rotate(&vault.keys, &vault.header, vec![slot.clone()], Some(1))
         .expect("rotation");
     assert_eq!(
@@ -399,14 +399,34 @@ fn rotation_moves_to_a_new_key() {
         vault.keys.proof(),
         "proven with the old key"
     );
-    let header = Header {
-        scheme: rotation.scheme.clone(),
-        kid: rotation.kid.clone(),
-        epoch: 2,
-        verifier: rotation.verifier.clone(),
-        seal: rotation.seal.clone(),
-        slots: rotation.slots,
-    };
+    assert_eq!(rotation.epoch, 1, "the request names the current epoch");
+    assert_eq!(
+        header,
+        Header {
+            scheme: rotation.scheme.clone(),
+            kid: rotation.kid.clone(),
+            epoch: 2,
+            verifier: rotation.verifier.clone(),
+            seal: rotation.seal.clone(),
+            slots: rotation.slots.clone(),
+        },
+        "the header the server stores"
+    );
+    fresh
+        .verify(&header, Some(1))
+        .expect("the old epoch passes");
+    fresh
+        .verify(&header, Some(2))
+        .expect("the new epoch passes");
+    assert_eq!(
+        fresh.verify(&header, Some(3)).err(),
+        Some(VaultError::Rollback)
+    );
+    assert_eq!(
+        vault.keys.verify(&header, Some(1)).err(),
+        Some(VaultError::Seal),
+        "the old key does not check the new header"
+    );
     let opened = unlock(
         &header,
         RECOVERY_ID,
