@@ -12,9 +12,9 @@ use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{Principal, UserPatch};
 use crate::ports::{EmailRepository, Mail, UserRepository};
 use crate::services::fixture::{PASSWORD, SETUP, WRONG, client, client_at};
-use crate::services::{AuthService, OpaqueService, SignIn, SignedIn};
+use crate::services::{AuthService, NewAccessToken, OpaqueService, SignIn, SignedIn};
 use crate::testing::{FakeMailer, FakeOpaque, Fakes};
-use crate::values::AuthMethod;
+use crate::values::{AuthMethod, Scope};
 
 const JANE: &str = "jane@example.com";
 const NEW: &str = "a brand new passphrase";
@@ -39,6 +39,7 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod], recovery: bool) -> AuthSer
         .opaque_setup(Fakes::setup(5))
         .email(settings(recovery))
         .registration(Signups::Open)
+        .access_tokens(true)
         .setup_token(SETUP)
         .build()
         .expect("valid");
@@ -152,6 +153,11 @@ async fn a_link_resets_to_an_enrollment_once_and_revokes_every_session() {
     let fakes = Fakes::new();
     let (auth, recovery) = both(&fakes).await;
     let (jane, session) = account(&fakes, &auth, "root", JANE).await;
+    let tokens = auth.access_tokens().expect("on").clone();
+    let script = tokens
+        .create(&jane, NewAccessToken::new("script", vec![Scope::Read], 30))
+        .await
+        .expect("created");
     forgot(&recovery, JANE).await;
     let mail = last(&fakes, JANE);
     assert_eq!(mail.purpose(), Purpose::Recover);
@@ -169,8 +175,15 @@ async fn a_link_resets_to_an_enrollment_once_and_revokes_every_session() {
         enrollment.expires_at,
         Clock::now(fakes.clock.as_ref()) + TimeDelta::minutes(15)
     );
-    // Every session is gone; the old password works until the new one is registered.
+    // Every session and access token is gone; the old password works until the new one is
+    // registered.
     assert!(auth.verify(&session).await.is_err());
+    assert!(
+        tokens
+            .verify(script.token.expose(), Scope::Read)
+            .await
+            .is_err()
+    );
     login(&auth, "root", PASSWORD, &client())
         .await
         .expect("old password until the enrollment is used");

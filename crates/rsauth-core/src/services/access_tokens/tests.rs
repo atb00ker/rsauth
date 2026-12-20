@@ -2,8 +2,8 @@ use chrono::TimeDelta;
 
 use super::*;
 use crate::config::AuthConfig;
-use crate::services::fixture::client;
 use crate::services::fixture::{Harness, PASSWORD};
+use crate::services::fixture::{change, client, enroll};
 use crate::services::{Invitee, UserChanges};
 use crate::testing::FakeOpaque;
 use crate::values::Page;
@@ -242,32 +242,24 @@ async fn expiry_revocation_and_account_state_end_a_token() {
         .update(&setup.root, user.id, UserChanges::new().disabled(false))
         .await
         .expect("enabled");
-    setup
-        .tokens
-        .verify(second.token.expose(), Scope::Read)
-        .await
-        .expect("works again");
-
-    setup
-        .harness
-        .admin
-        .update(&setup.root, user.id, UserChanges::new().role(Role::Manager))
-        .await
-        .expect("promoted");
-    let caller = setup
-        .tokens
-        .verify(second.token.expose(), Scope::Read)
-        .await
-        .expect("read");
-    assert_eq!(caller.role, Role::Manager, "the current role");
-
-    // The owner revokes it from a new session.
+    // An administrator's change ends the tokens with the sessions: enabling the account again
+    // does not bring them back.
+    assert!(matches!(
+        setup
+            .tokens
+            .verify(second.token.expose(), Scope::Read)
+            .await,
+        Err(AuthError::Unauthorized)
+    ));
     let signed = setup
         .harness
         .login("jane", PASSWORD)
         .await
         .expect("signed in");
     let jane = setup.harness.principal(&signed).await;
+    let second = setup.tokens.create(&jane, read(30)).await.expect("created");
+
+    // The owner revokes it from a session.
     setup
         .tokens
         .revoke(&jane, second.access_token.id)
@@ -360,4 +352,97 @@ async fn a_token_caller_reaches_no_rsauth_operation() {
         .expect("read")
         .expect("kept");
     assert_eq!(alice.role, Role::User, "nothing changed");
+}
+
+/// A reset of the account's credentials ends its tokens: a token someone made while holding
+/// the old password must not outlive the reset. Revoking other sessions does not.
+#[tokio::test]
+async fn credential_resets_end_the_tokens() {
+    let setup = setup().await;
+    let user = setup.harness.create(&setup.root, "jane", Role::User).await;
+    let live = |token: &CreatedAccessToken| {
+        let tokens = setup.tokens.clone();
+        let secret = token.token.expose().to_owned();
+        async move { tokens.verify(&secret, Scope::Read).await.is_ok() }
+    };
+    let jane = async || {
+        let signed = setup
+            .harness
+            .login("jane", PASSWORD)
+            .await
+            .expect("signed in");
+        setup.harness.principal(&signed).await
+    };
+
+    let caller = jane().await;
+    let token = setup
+        .tokens
+        .create(&caller, read(30))
+        .await
+        .expect("created");
+    let sessions = setup.harness.auth.session_service().expect("sessions");
+    sessions.revoke_others(&caller).await.expect("revoked");
+    assert!(live(&token).await, "session management keeps tokens");
+
+    change(
+        &setup.harness.opaque,
+        &caller,
+        PASSWORD,
+        "another horse battery",
+        &client(),
+    )
+    .await
+    .expect("changed");
+    assert!(!live(&token).await, "a password change ends tokens");
+    change(
+        &setup.harness.opaque,
+        &caller,
+        "another horse battery",
+        PASSWORD,
+        &client(),
+    )
+    .await
+    .expect("changed back");
+
+    let caller = jane().await;
+    let token = setup
+        .tokens
+        .create(&caller, read(30))
+        .await
+        .expect("created");
+    setup
+        .harness
+        .admin
+        .update(&setup.root, user.id, UserChanges::new().role(Role::Manager))
+        .await
+        .expect("promoted");
+    assert!(!live(&token).await, "an administrator's change ends tokens");
+
+    let caller = jane().await;
+    let token = setup
+        .tokens
+        .create(&caller, read(30))
+        .await
+        .expect("created");
+    let enrollment = setup
+        .harness
+        .admin
+        .enroll(&setup.root, user.id)
+        .await
+        .expect("reset");
+    assert!(
+        !live(&token).await,
+        "an administrator's password reset ends tokens"
+    );
+    assert!(
+        setup
+            .tokens
+            .list(&setup.root)
+            .await
+            .expect("listed")
+            .is_empty()
+    );
+    enroll(&setup.harness.opaque, enrollment.token.expose(), PASSWORD)
+        .await
+        .expect("enrolled");
 }

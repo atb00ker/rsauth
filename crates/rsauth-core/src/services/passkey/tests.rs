@@ -15,9 +15,9 @@ use crate::entities::{
 };
 use crate::ports::{MfaRepository, PasskeyVerifier, SessionRepository};
 use crate::services::fixture::{Harness, PASSWORD, client, client_at};
-use crate::services::{AuthService, SignIn, UserChanges};
+use crate::services::{AuthService, NewAccessToken, SignIn, UserChanges};
 use crate::testing::{FAKE_PRESENT, FakeKeys, Fakes, MemoryStore};
-use crate::values::{FactorKind, PasskeyId, Role, SessionId, TokenHash, UserId};
+use crate::values::{FactorKind, PasskeyId, Role, Scope, SessionId, TokenHash, UserId};
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 /// Flags of an assertion whose authenticator verified the user.
@@ -726,11 +726,19 @@ async fn while_passkey_is_off_there_is_no_service_and_no_port_is_touched() {
 
 #[tokio::test]
 async fn an_administrator_resets_another_accounts_factors() {
-    let (harness, passkey, mfa) = started(Harness::with(settings(true)).await);
+    let (harness, passkey, mfa) = started(Harness::with(settings(true).access_tokens(true)).await);
     let root = root(&harness).await;
     let alice = harness.create(&root, "alice", Role::User).await;
     let other = harness.login("alice", PASSWORD).await.expect("signs in");
     let principal = harness.principal(&other).await;
+    let tokens = harness.auth.access_tokens().expect("on").clone();
+    let token = tokens
+        .create(
+            &principal,
+            NewAccessToken::new("script", vec![Scope::Read], 30),
+        )
+        .await
+        .expect("created");
     let mut blue = SoftKey::new("blue");
     enroll(&mfa, &principal, &mut blue).await;
     let codes = mfa
@@ -772,6 +780,13 @@ async fn an_administrator_resets_another_accounts_factors() {
     assert_eq!(factors.recovery_codes, 0);
     assert!(!harness.verifies(&signed).await, "sessions revoked");
     assert!(!harness.verifies(&other).await, "sessions revoked");
+    assert!(
+        tokens
+            .verify(token.token.expose(), Scope::Read)
+            .await
+            .is_err(),
+        "access tokens revoked"
+    );
     let error = sign_in(&passkey, &blue, 3).await.expect_err("key gone");
     assert!(matches!(error, AuthError::PasskeyRejected), "{error:?}");
     // The password signs in on its own again.

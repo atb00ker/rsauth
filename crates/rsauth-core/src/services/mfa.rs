@@ -30,6 +30,7 @@ use crate::ports::{
     Clock, MfaCrypto, MfaRepository, OpaqueRepository, PasskeyRepository, PasskeyVerifier, Ports,
     SessionRepository, TokenIssuer, UserRepository,
 };
+use crate::services::access_tokens::TokenRevoker;
 use crate::services::guard::{LoginGuard, Slot};
 use crate::services::inputs::{MfaProof, MfaSummary, SignedIn, TotpSetup};
 #[cfg(any(feature = "email", feature = "password"))]
@@ -127,6 +128,8 @@ pub struct MfaService {
     sessions: Arc<SessionService>,
     /// Failed code checks per client IP (shared limit with wrong passwords, own counts).
     guard: LoginGuard,
+    /// Ends the account's access tokens after an administrator's reset.
+    revoker: TokenRevoker,
     step: StepUp,
     /// How recent the sign-in of a caller who starts enrollment must be.
     recent: TimeDelta,
@@ -185,6 +188,7 @@ impl MfaService {
             sessions,
             guard: LoginGuard::new(ports.users.clone(), ports.clock.clone(), config),
             step: StepUp::new(ports, config),
+            revoker: TokenRevoker::new(ports, config),
             recent: config.recent_sign_in(),
             window: config.failure_window(),
             config: settings.clone(),
@@ -598,6 +602,7 @@ impl MfaService {
                 return Err(error);
             }
         };
+        self.revoker.revoke(user.id).await?;
         tracing::warn!(
             actor_id = %actor.user_id,
             user_id = %user.id,

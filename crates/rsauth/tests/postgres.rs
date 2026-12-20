@@ -16,7 +16,9 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rsauth::base64url::{decode, encode};
 use rsauth::opaque::{ClientError, Login, Registration, generate_setup};
-use rsauth::{AuthConfig, AuthUser, BuildError, EncryptionConfig, Role, RsAuth, Scope};
+use rsauth::{
+    AuthConfig, AuthUser, BuildError, EncryptionConfig, Role, RsAuth, Scope, UserChanges,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -511,6 +513,38 @@ async fn serves_access_tokens_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = send(&router, "GET", "/api/service", Some(&token), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "revoked");
+
+    // An administrator's change of the account ends its tokens with its sessions.
+    let (status, body) = send(
+        &router,
+        "POST",
+        "/api/auth/tokens",
+        Some(&session),
+        Some(json!({ "name": "Script", "scopes": ["write"], "expiresInDays": 7 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let token = body["data"]["token"].as_str().expect("token").to_owned();
+    let root = auth.service().verify(&session).await.expect("session");
+    auth.admin()
+        .update(
+            &root,
+            root.user_id,
+            UserChanges::new().role(Role::Administrator),
+        )
+        .await
+        .expect("updated");
+    let (status, _) = send(&router, "GET", "/api/service", Some(&token), None).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "revoked with the sessions"
+    );
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.access_tokens")
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+    assert_eq!(left, 0);
 }
 
 #[sqlx::test(migrations = false)]
