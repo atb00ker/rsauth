@@ -2,8 +2,11 @@ use chrono::TimeDelta;
 
 use super::*;
 use crate::config::AuthConfig;
-use crate::services::UserChanges;
+use crate::services::fixture::client;
 use crate::services::fixture::{Harness, PASSWORD};
+use crate::services::{Invitee, UserChanges};
+use crate::testing::FakeOpaque;
+use crate::values::Page;
 use crate::values::{AuthMethod, Role};
 
 struct Setup {
@@ -289,4 +292,72 @@ async fn expiry_revocation_and_account_state_end_a_token() {
         setup.tokens.verify(third.token.expose(), Scope::Read).await,
         Err(AuthError::Unauthorized)
     ));
+}
+
+/// An application that verifies a token for its own route and hands the caller on to an RSAuth
+/// service gets `Unauthorized` everywhere: a token of an administrator neither administers nor
+/// manages its own account, with or without two-factor authentication (whose step-up does not
+/// cover tokens).
+#[tokio::test]
+async fn a_token_caller_reaches_no_rsauth_operation() {
+    let harness = Harness::with(AuthConfig::builder().access_tokens(true).vault(true)).await;
+    let tokens = harness.auth.access_tokens().expect("on").clone();
+    let root = harness.root().await;
+    let alice = harness.create(&root, "alice", Role::User).await;
+    let created = tokens.create(&root, read(30)).await.expect("created");
+    let caller = tokens
+        .verify(created.token.expose(), Scope::Read)
+        .await
+        .expect("verified");
+    assert_eq!(caller.role, Role::Administrator);
+    let refused = |result: AuthResult<()>| matches!(result, Err(AuthError::Unauthorized));
+
+    let admin = &harness.admin;
+    assert!(refused(
+        admin.list(&caller, Page::default()).await.map(drop)
+    ));
+    assert!(refused(admin.get(&caller, alice.id).await.map(drop)));
+    assert!(refused(
+        admin
+            .update(
+                &caller,
+                alice.id,
+                UserChanges::new().role(Role::Administrator)
+            )
+            .await
+            .map(drop)
+    ));
+    let invitee = Invitee::new("mallory", "Mallory", Role::Administrator).expect("valid");
+    assert!(refused(admin.invite(&caller, invitee).await.map(drop)));
+    assert!(refused(admin.enroll(&caller, alice.id).await.map(drop)));
+    assert!(refused(admin.unlock(&caller, alice.id).await));
+    assert!(refused(admin.delete(&caller, alice.id).await));
+
+    assert!(refused(harness.auth.me(&caller).await.map(drop)));
+    let sessions = harness.auth.session_service().expect("sessions");
+    assert!(refused(sessions.list(&caller).await.map(drop)));
+    assert!(refused(sessions.revoke_others(&caller).await.map(drop)));
+    assert!(refused(sessions.logout(&caller).await));
+    let vault = harness.auth.vault().expect("vault on");
+    assert!(refused(vault.get(&caller).await.map(drop)));
+    assert!(refused(vault.next(&caller).await.map(drop)));
+    assert!(refused(
+        harness
+            .opaque
+            .change_start(
+                &caller,
+                &FakeOpaque::request(),
+                &FakeOpaque::request(),
+                &client(),
+            )
+            .await
+            .map(drop)
+    ));
+    let alice = harness
+        .auth
+        .user(alice.id)
+        .await
+        .expect("read")
+        .expect("kept");
+    assert_eq!(alice.role, Role::User, "nothing changed");
 }

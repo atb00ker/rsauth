@@ -438,7 +438,7 @@ let mcp_writes = OpenApiRouter::new()
     .layer(auth.guard().scope(Scope::Write));
 ```
 
-A scoped guard admits only access tokens: a browser session gets `401` there, and a token without the scope `403`. Every other guard, and every RSAuth route, refuses access tokens. The token and its account are loaded on every request, so revocation, expiry, and a disabled or deleted account take effect at once, and `user.role` is the account's current role. `user.access` names the token (`token_id`) and its `scopes`; which projects or records the account may reach stays the application's rule. Without axum, call `auth.access_tokens()?.verify(token, Scope::Read)` for those routes.
+A scoped guard admits only access tokens: a browser session gets `401` there, and a token without the scope `403`. Every other guard, and every RSAuth route, refuses access tokens. The token and its account are loaded on every request, so revocation, expiry, and a disabled or deleted account take effect at once, and `user.role` is the account's current role. `user.access` names the token (`token_id`) and its `scopes`; which projects or records the account may reach stays the application's rule. Without axum, call `auth.access_tokens()?.verify(token, Scope::Read)` for those routes. RSAuth's own services refuse a token caller (`401`) whichever route hands it on, so a service route cannot administer accounts or touch the vault, sessions, password, or factors with it; `Principal::require_sign_in` gives the application's own session-only code the same check.
 
 Revoking sessions (a password change, an administrator's change) does not revoke tokens; disabling or deleting the account does.
 

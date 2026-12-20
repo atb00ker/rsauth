@@ -292,6 +292,7 @@ impl OpaqueService {
         rekey: &str,
         request: &[u8],
     ) -> AuthResult<OpaqueStep> {
+        principal.require_sign_in()?;
         self.step.check(principal).await?;
         let grant = self
             .take(rekey, OpaquePurpose::RekeyGrant, Some(principal.user_id))
@@ -352,6 +353,7 @@ impl OpaqueService {
         rekey: &str,
         upload: &[u8],
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         self.step.check(principal).await?;
         let record = self
             .server
@@ -492,6 +494,7 @@ impl OpaqueService {
         registration_request: &[u8],
         client: &ClientInfo,
     ) -> AuthResult<OpaqueChange> {
+        principal.require_sign_in()?;
         self.step.check(principal).await?;
         let Some((user, record)) = self.caller(principal).await? else {
             return Err(AuthError::Unauthorized);
@@ -556,6 +559,7 @@ impl OpaqueService {
         upload: &[u8],
         client: &ClientInfo,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         self.step.check(principal).await?;
         let record = self
             .server

@@ -167,6 +167,7 @@ impl SessionService {
     /// Revokes the caller's current session. A caller verified by an identity provider's token
     /// on every request has none: `Forbidden`.
     pub async fn logout(&self, principal: &Principal) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let Some(session_id) = principal.session_id else {
             return Err(AuthError::forbidden(
                 "This sign-in has no session to end. Sign out with your identity provider.",
@@ -185,6 +186,7 @@ impl SessionService {
     /// `principal.session_id` to flag the current one (a caller verified by an identity
     /// provider's token on every request has none).
     pub async fn list(&self, principal: &Principal) -> AuthResult<Vec<Session>> {
+        principal.require_sign_in()?;
         let now = self.clock.now();
         let max = self.config.session_max();
         let mut sessions: Vec<Session> = self
@@ -200,6 +202,7 @@ impl SessionService {
 
     /// Revokes one of the caller's sessions (`NotFound` if it is not theirs).
     pub async fn revoke(&self, principal: &Principal, id: SessionId) -> AuthResult<()> {
+        principal.require_sign_in()?;
         if !self.sessions.delete(principal.user_id, id).await? {
             return Err(AuthError::not_found("Session"));
         }
@@ -211,6 +214,7 @@ impl SessionService {
     /// without a session) and, while `AUTH_MFA` is on, the account's open second-step
     /// challenges; returns how many sessions.
     pub async fn revoke_others(&self, principal: &Principal) -> AuthResult<u64> {
+        principal.require_sign_in()?;
         let revoked = self
             .sessions
             .delete_all(principal.user_id, principal.session_id)

@@ -158,6 +158,18 @@ impl Principal {
         }
     }
 
+    /// Fails with [`AuthError::Unauthorized`] for a caller that presented a personal access
+    /// token (ADR-022). Every RSAuth operation on a caller (its account, sessions, password,
+    /// second factors, vault, identity links, administration) runs this first, so a token
+    /// verified for an application's service route never manages the account, whatever code
+    /// hands it on. Applications call it on their own routes that need a person's sign-in.
+    pub fn require_sign_in(&self) -> AuthResult<()> {
+        if self.access.is_some() || self.method == AuthMethod::AccessToken {
+            return Err(AuthError::Unauthorized);
+        }
+        Ok(())
+    }
+
     /// Whether the caller presented a personal access token that holds `scope`. A session never
     /// has a scope, so a browser cannot use a route meant for service clients.
     pub fn has_scope(&self, scope: Scope) -> bool {

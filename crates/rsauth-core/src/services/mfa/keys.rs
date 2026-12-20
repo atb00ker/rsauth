@@ -76,6 +76,7 @@ impl MfaService {
     /// [`MfaService::clear`], or [`MfaService::remove_key`]. `Forbidden` without a session of a
     /// covered method, `NotFound` (`Security key`) without a key.
     pub async fn step_up_options(&self, principal: &Principal) -> AuthResult<RequestOptions> {
+        principal.require_sign_in()?;
         let keys = self.keys()?;
         let session = self.own(principal)?;
         self.request(
@@ -103,6 +104,7 @@ impl MfaService {
         principal: &Principal,
         passkey: bool,
     ) -> AuthResult<CreationOptions> {
+        principal.require_sign_in()?;
         let keys = self.keys()?;
         self.sign_in_allowed(passkey)?;
         let session = self.own(principal)?;
@@ -126,6 +128,7 @@ impl MfaService {
         label: Option<&str>,
         passkey: bool,
     ) -> AuthResult<Passkey> {
+        principal.require_sign_in()?;
         let keys = self.keys()?;
         self.sign_in_allowed(passkey)?;
         let session = self.own(principal)?;
@@ -245,6 +248,7 @@ impl MfaService {
     /// The caller's security keys, oldest first. `Forbidden` without a session of a covered
     /// method.
     pub async fn passkeys(&self, principal: &Principal) -> AuthResult<Vec<Passkey>> {
+        principal.require_sign_in()?;
         let keys = self.keys()?;
         self.own(principal)?;
         keys.repo.list(principal.user_id).await
@@ -258,6 +262,7 @@ impl MfaService {
         id: PasskeyId,
         label: &str,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let keys = self.keys()?;
         self.own(principal)?;
         self.step.check(principal).await?;
@@ -281,6 +286,7 @@ impl MfaService {
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let keys = self.keys()?;
         let (user, session) = self.change(principal).await?;
         let held = keys.repo.list(user.id).await?;

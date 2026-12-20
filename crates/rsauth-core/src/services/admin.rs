@@ -75,6 +75,7 @@ impl AdminService {
     /// factor whose role requires one enrolls first (`MfaEnrollmentRequired`); unlike writes, an
     /// `aal2` session of any age passes.
     pub async fn list(&self, actor: &Principal, page: Page) -> AuthResult<(Vec<User>, u64)> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.assure(actor).await?;
         self.users.list(page).await
@@ -82,6 +83,7 @@ impl AdminService {
 
     /// One account; the administrator's session is checked as for [`AdminService::list`].
     pub async fn get(&self, actor: &Principal, id: UserId) -> AuthResult<User> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.assure(actor).await?;
         self.fetch(id).await
@@ -98,6 +100,7 @@ impl AdminService {
         id: UserId,
         changes: UserChanges,
     ) -> AuthResult<User> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         if changes.is_empty() {
@@ -125,6 +128,7 @@ impl AdminService {
     /// ([`crate::OpaqueService::enroll_start`]). Hand the token to the person, never to logs.
     /// `MethodDisabled` while password sign-in is off.
     pub async fn invite(&self, actor: &Principal, invitee: Invitee) -> AuthResult<Enrollment> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         let records = self.records()?;
@@ -163,6 +167,7 @@ impl AdminService {
     /// password with the token ([`crate::OpaqueService::enroll_start`]). `MethodDisabled` while
     /// password sign-in is off.
     pub async fn enroll(&self, actor: &Principal, id: UserId) -> AuthResult<Enrollment> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         let records = self.records()?;
@@ -220,6 +225,7 @@ impl AdminService {
     /// session is checked as for [`AdminService::list`]. `MethodDisabled` while password sign-in
     /// is off.
     pub async fn opaque_records(&self, actor: &Principal) -> AuthResult<RecordCounts> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.assure(actor).await?;
         let records = self.records()?;
@@ -242,6 +248,7 @@ impl AdminService {
     /// Clears the account's lockout so the user can sign in again at once. `MethodDisabled`
     /// while password sign-in (whose brute-force protection locks accounts) is off.
     pub async fn unlock(&self, actor: &Principal, id: UserId) -> AuthResult<()> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         if !self.password {
@@ -258,6 +265,7 @@ impl AdminService {
     /// Approves a pending account, so it can use the application. An account that is not
     /// pending is returned unchanged.
     pub async fn approve(&self, actor: &Principal, id: UserId) -> AuthResult<User> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         let user = self.fetch(id).await?;
@@ -276,6 +284,7 @@ impl AdminService {
     /// Deletes the account with its credential and sessions. Refuses to delete the last enabled
     /// administrator (`LastAdministrator`).
     pub async fn delete(&self, actor: &Principal, id: UserId) -> AuthResult<()> {
+        actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         if !self.users.delete(id).await? {

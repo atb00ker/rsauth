@@ -161,6 +161,7 @@ impl ForwardService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
+        principal.require_sign_in()?;
         if principal.method != AuthMethod::Forward {
             return Err(AuthError::forbidden(
                 "Setup on this route needs a sign-in through the reverse proxy.",

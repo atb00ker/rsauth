@@ -251,6 +251,7 @@ impl OidcService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
+        principal.require_sign_in()?;
         if principal.method != self.method {
             return Err(AuthError::forbidden(format!(
                 "Setup on this route needs a sign-in with {}.",

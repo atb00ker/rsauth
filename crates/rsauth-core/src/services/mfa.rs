@@ -387,6 +387,7 @@ impl MfaService {
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let session = self.own(principal)?;
         self.require_factor(principal.user_id).await?;
         let slot = self.guard.admit(client)?;
@@ -418,6 +419,7 @@ impl MfaService {
     /// `AccountPending` for a pending account; `FactorExists` while an authenticator is
     /// confirmed.
     pub async fn begin(&self, principal: &Principal) -> AuthResult<TotpSetup> {
+        principal.require_sign_in()?;
         self.own(principal)?;
         let user = self.admit(principal).await?;
         self.create(&user).await
@@ -434,6 +436,7 @@ impl MfaService {
         code: &str,
         client: &ClientInfo,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let session = self.own(principal)?;
         let Some(pending) = self.pending(principal.user_id).await? else {
             return Err(AuthError::not_found("Authenticator"));
@@ -472,6 +475,7 @@ impl MfaService {
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let (user, session) = self.change(principal).await?;
         let factors = self.repo.factors(user.id).await?;
         if !factors.totp {
@@ -504,6 +508,7 @@ impl MfaService {
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
     ) -> AuthResult<Vec<String>> {
+        principal.require_sign_in()?;
         let (user, session) = self.change(principal).await?;
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
@@ -535,6 +540,7 @@ impl MfaService {
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
     ) -> AuthResult<()> {
+        principal.require_sign_in()?;
         let (user, session) = self.change(principal).await?;
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
@@ -556,6 +562,7 @@ impl MfaService {
     /// and for the administrator's own account, which changes its factors itself; `NotFound`
     /// (`User`) for an unknown account.
     pub async fn reset(&self, actor: &Principal, id: UserId) -> AuthResult<u64> {
+        actor.require_sign_in()?;
         if actor.pending {
             return Err(AuthError::AccountPending);
         }
