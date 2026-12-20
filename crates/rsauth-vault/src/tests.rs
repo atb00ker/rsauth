@@ -2,7 +2,7 @@ use data_encoding::HEXLOWER;
 use serde_json::{Value, json};
 
 use crate::encoding::{decode, encode};
-use crate::kdf::{KdfParams, MIN_MEMORY};
+use crate::kdf::{KdfParams, MIN_MEMORY, STRONG_MEMORY};
 use crate::key::{NONCE_BYTES, TAG_BYTES};
 use crate::keys::record_aad;
 use crate::slot::SCHEME;
@@ -36,7 +36,7 @@ fn cheap() -> KdfParams {
     KdfParams {
         alg: "argon2id".to_owned(),
         m: MIN_MEMORY,
-        t: 1,
+        t: 2,
         p: 1,
         salt: encode(&[3; 16]),
     }
@@ -509,6 +509,15 @@ fn passphrases_and_parameters_are_bounded() {
     let mut huge = cheap();
     huge.m = 1 << 30;
     assert!(huge.derive(PASSPHRASE).is_err(), "too much memory");
+    // Under OWASP's weakest settings: one pass needs 46 MiB, as the server requires.
+    let mut weak = cheap();
+    weak.t = 1;
+    assert!(
+        keys.passphrase_with(&mut random, PASSPHRASE_ID, "", PASSPHRASE, weak.clone())
+            .is_err()
+    );
+    weak.m = STRONG_MEMORY;
+    assert!(weak.check().is_ok());
     let mut slow = cheap();
     slow.t = 1000;
     assert!(slow.check().is_err());

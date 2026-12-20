@@ -24,6 +24,9 @@ pub const LANES: u32 = 1;
 pub const MIN_MEMORY: u32 = 19 * 1024;
 /// Most memory accepted, in KiB (128 MiB, which phones still handle).
 pub const MAX_MEMORY: u32 = 128 * 1024;
+/// Memory at which one pass is enough, in KiB (46 MiB); below it at least two passes, OWASP's
+/// weakest Argon2id settings. The server refuses weaker slots too.
+pub const STRONG_MEMORY: u32 = 46 * 1024;
 /// Most passes accepted: with the most memory, about six times the default work.
 pub const MAX_PASSES: u32 = 16;
 pub const MAX_LANES: u32 = 4;
@@ -74,6 +77,11 @@ impl KdfParams {
         if !(1..=MAX_PASSES).contains(&self.t) {
             return Err(VaultError::invalid(format!(
                 "kdf.t must be 1 to {MAX_PASSES}"
+            )));
+        }
+        if self.t < 2 && self.m < STRONG_MEMORY {
+            return Err(VaultError::invalid(format!(
+                "kdf.t must be at least 2 when kdf.m is under {STRONG_MEMORY} KiB"
             )));
         }
         if !(1..=MAX_LANES).contains(&self.p) {
