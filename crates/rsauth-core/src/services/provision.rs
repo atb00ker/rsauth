@@ -2,7 +2,7 @@
 //! Apple, or forward auth): created with a username derived from the identity, linked to its
 //! provider-scoped key in one step.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Identity, NewUser, User};
 use crate::error::{AuthError, AuthResult};
@@ -24,7 +24,7 @@ pub(crate) async fn provision(
     identity: &Identity,
     method: AuthMethod,
     pending: bool,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> AuthResult<User> {
     let numbered = NUMBERED.map(|number| Some(number.to_string()));
     let random = (0..RANDOM).map(|_| Some(random_suffix()));

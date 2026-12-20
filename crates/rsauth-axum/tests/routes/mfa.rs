@@ -4,7 +4,7 @@
 //! wrong codes lock the second step.
 
 use axum::http::StatusCode;
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use rsauth_core::{AuthConfig, AuthConfigBuilder, Clock, MfaConfig, Role, totp};
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ fn code(app: &App, secret: &[u8]) -> String {
 }
 
 fn tick(app: &App) {
-    app.fakes.clock.advance(TimeDelta::seconds(30));
+    app.fakes.clock.advance(SignedDuration::from_secs(30));
 }
 
 /// Enrolls an authenticator for the caller with `token`; returns the secret.
@@ -206,7 +206,7 @@ async fn sensitive_routes_ask_for_a_step_up() {
     let app = App::with(enabled()).await;
     let token = app.root().await;
     let secret = enroll(&app, &token).await;
-    app.fakes.clock.advance(TimeDelta::minutes(11));
+    app.fakes.clock.advance(SignedDuration::from_mins(11));
     let refused = app.change(&token, PASSWORD, "a brand new password").await;
     refused.assert_error(StatusCode::UNAUTHORIZED, "STEP_UP_REQUIRED");
     let stepped = app
@@ -280,7 +280,7 @@ async fn vault_writes_ask_for_a_step_up() {
     let app = App::with(enabled().vault(true)).await;
     let token = app.root().await;
     enroll(&app, &token).await;
-    app.fakes.clock.advance(TimeDelta::minutes(11));
+    app.fakes.clock.advance(SignedDuration::from_mins(11));
     let proof = rsauth_core::values::base64::encode(&[1; 32]);
     let seal = rsauth_core::values::base64::encode(&[2; 32]);
     let change = json!({ "epoch": 1, "proof": proof, "seal": seal, "remove": [] });

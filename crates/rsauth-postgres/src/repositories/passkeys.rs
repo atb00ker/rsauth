@@ -3,7 +3,7 @@
 //! `auth.passkey_challenges` (ADR-015).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     Added, AuthError, AuthResult, BoxError, Ceremony, CeremonyPurpose, Passkey, PasskeyChallenge,
     PasskeyId, PasskeyRepository, Removal, TokenHash, UserId,
@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::mfa::{HAS_PRIMARY, lock_factors};
+use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{count, internal, orphaned, violates};
 
 /// The account `$1`'s keys as [`PasskeyRow`]s, oldest first.
@@ -43,8 +44,8 @@ impl SqlxPasskeyRepository {
 /// One `auth.passkeys` row.
 #[derive(sqlx::FromRow)]
 struct PasskeyRow {
-    created_at: DateTime<Utc>,
-    last_used_at: Option<DateTime<Utc>>,
+    created_at: jiff_sqlx::Timestamp,
+    last_used_at: Option<jiff_sqlx::Timestamp>,
     sign_count: i64,
     id: Uuid,
     user_id: Uuid,
@@ -80,8 +81,8 @@ impl TryFrom<PasskeyRow> for Passkey {
             discoverable: row.discoverable,
             user_handle: row.user_handle,
             sign_in: row.sign_in,
-            created_at: row.created_at,
-            last_used_at: row.last_used_at,
+            created_at: row.created_at.jiff(),
+            last_used_at: row.last_used_at.jiff(),
         })
     }
 }
@@ -89,8 +90,8 @@ impl TryFrom<PasskeyRow> for Passkey {
 /// One `auth.webauthn_challenges` row.
 #[derive(sqlx::FromRow)]
 struct CeremonyRow {
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
     user_id: Uuid,
     purpose: String,
     binding: Vec<u8>,
@@ -113,8 +114,8 @@ impl TryFrom<CeremonyRow> for Ceremony {
                 .map_err(ceremony_error)?,
             binding: row.binding,
             challenge: row.challenge,
-            created_at: row.created_at,
-            expires_at: row.expires_at,
+            created_at: row.created_at.jiff(),
+            expires_at: row.expires_at.jiff(),
         })
     }
 }
@@ -150,7 +151,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
             ))
             .bind(hash.as_bytes().as_slice())
             .bind(user)
-            .bind(key.created_at)
+            .bind(key.created_at.sql())
             .execute(&mut *tx)
             .await
             .map_err(internal(KEY))?
@@ -181,8 +182,8 @@ impl PasskeyRepository for SqlxPasskeyRepository {
             "aaguid, user_handle, label, transports) ",
             "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
         ))
-        .bind(key.created_at)
-        .bind(key.last_used_at)
+        .bind(key.created_at.sql())
+        .bind(key.last_used_at.sql())
         .bind(i64::from(key.sign_count))
         .bind(key.id.as_uuid())
         .bind(user)
@@ -262,7 +263,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         seen: &Passkey,
         sign_count: u32,
         backup_state: bool,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         let done = sqlx::query(concat!(
             "UPDATE auth.passkeys SET sign_count = $3, backup_state = $4, last_used_at = $5 ",
@@ -272,7 +273,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         .bind(seen.user_id.as_uuid())
         .bind(i64::from(sign_count))
         .bind(backup_state)
-        .bind(at)
+        .bind(at.sql())
         .bind(i64::from(seen.sign_count))
         .execute(&self.pool)
         .await
@@ -289,8 +290,8 @@ impl PasskeyRepository for SqlxPasskeyRepository {
             "created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at, ",
             "binding = EXCLUDED.binding, challenge = EXCLUDED.challenge"
         ))
-        .bind(ceremony.created_at)
-        .bind(ceremony.expires_at)
+        .bind(ceremony.created_at.sql())
+        .bind(ceremony.expires_at.sql())
         .bind(ceremony.user_id.as_uuid())
         .bind(ceremony.purpose.as_str())
         .bind(ceremony.binding.as_slice())
@@ -313,7 +314,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         user: UserId,
         purpose: CeremonyPurpose,
         binding: &[u8],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Ceremony>> {
         let row: Option<CeremonyRow> = sqlx::query_as(concat!(
             "DELETE FROM auth.webauthn_challenges WHERE user_id = $1 AND purpose = $2 ",
@@ -323,7 +324,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         .bind(user.as_uuid())
         .bind(purpose.as_str())
         .bind(binding)
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.webauthn-challenges.take.failed"))?;
@@ -344,8 +345,8 @@ impl PasskeyRepository for SqlxPasskeyRepository {
             "INSERT INTO auth.passkey_challenges (created_at, expires_at, token_hash, challenge) ",
             "VALUES ($1, $2, $3, $4)"
         ))
-        .bind(challenge.created_at)
-        .bind(challenge.expires_at)
+        .bind(challenge.created_at.sql())
+        .bind(challenge.expires_at.sql())
         .bind(challenge.token_hash.as_bytes().as_slice())
         .bind(challenge.challenge.as_slice())
         .execute(&self.pool)
@@ -358,30 +359,31 @@ impl PasskeyRepository for SqlxPasskeyRepository {
     async fn redeem(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<PasskeyChallenge>> {
-        let row: Option<(DateTime<Utc>, DateTime<Utc>, Vec<u8>)> = sqlx::query_as(concat!(
-            "DELETE FROM auth.passkey_challenges WHERE token_hash = $1 AND expires_at > $2 ",
-            "RETURNING created_at, expires_at, challenge"
-        ))
-        .bind(hash.as_bytes().as_slice())
-        .bind(at)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(internal("rsauth.passkey-challenges.redeem.failed"))?;
+        let row: Option<(jiff_sqlx::Timestamp, jiff_sqlx::Timestamp, Vec<u8>)> =
+            sqlx::query_as(concat!(
+                "DELETE FROM auth.passkey_challenges WHERE token_hash = $1 AND expires_at > $2 ",
+                "RETURNING created_at, expires_at, challenge"
+            ))
+            .bind(hash.as_bytes().as_slice())
+            .bind(at.sql())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(internal("rsauth.passkey-challenges.redeem.failed"))?;
         Ok(
             row.map(|(created_at, expires_at, challenge)| PasskeyChallenge {
                 token_hash: *hash,
                 challenge,
-                created_at,
-                expires_at,
+                created_at: created_at.jiff(),
+                expires_at: expires_at.jiff(),
             }),
         )
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let done = sqlx::query("DELETE FROM auth.passkey_challenges WHERE expires_at <= $1")
-            .bind(before)
+            .bind(before.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.passkey-challenges.purge.failed"))?;

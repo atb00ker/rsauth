@@ -1,9 +1,9 @@
 //! `Clock`: the current time, injectable so tests control expiry and lockout windows.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 /// The system clock.
@@ -11,7 +11,7 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }

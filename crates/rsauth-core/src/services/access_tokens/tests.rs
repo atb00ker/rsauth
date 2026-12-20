@@ -1,4 +1,4 @@
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use super::*;
 use crate::config::AuthConfig;
@@ -166,7 +166,11 @@ async fn creation_needs_a_recent_sign_in_and_valid_input() {
         .await
         .expect("the longest allowed");
 
-    setup.harness.fakes.clock.advance(TimeDelta::minutes(11));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_mins(11));
     assert!(matches!(
         setup.tokens.create(&setup.root, read(30)).await,
         Err(AuthError::ReauthRequired)
@@ -201,7 +205,11 @@ async fn expired_tokens_do_not_count_against_the_limit() {
             .await
             .expect("created");
     }
-    setup.harness.fakes.clock.advance(TimeDelta::days(1));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(24));
     let signed = setup
         .harness
         .login("root", PASSWORD)
@@ -239,7 +247,11 @@ async fn expiry_revocation_and_account_state_end_a_token() {
         Some("ENTITY_NOT_FOUND")
     );
 
-    setup.harness.fakes.clock.advance(TimeDelta::days(1));
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(24));
     assert!(matches!(
         setup.tokens.verify(first.token.expose(), Scope::Read).await,
         Err(AuthError::Unauthorized)

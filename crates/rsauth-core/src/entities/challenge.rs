@@ -4,7 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::AuthError;
 use crate::values::{ChallengeId, Email, TokenHash, UserId};
@@ -111,10 +111,10 @@ pub struct Challenge {
     pub token_hash: TokenHash,
     /// Wrong codes so far.
     pub attempts: u32,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     /// Set once redeemed or superseded by a newer challenge.
-    pub consumed_at: Option<DateTime<Utc>>,
+    pub consumed_at: Option<Timestamp>,
 }
 
 /// What presenting a code to a challenge does.
@@ -130,7 +130,7 @@ pub enum Attempt {
 
 impl Challenge {
     /// Whether the challenge can still be redeemed at `now`.
-    pub fn is_open(&self, now: DateTime<Utc>, max_attempts: u32) -> bool {
+    pub fn is_open(&self, now: Timestamp, max_attempts: u32) -> bool {
         self.consumed_at.is_none() && now < self.expires_at && self.attempts < max_attempts
     }
 
@@ -138,12 +138,7 @@ impl Challenge {
     /// as its hashes under each accepted secret (`code_hashes`: the current secret's, then the
     /// previous one's during a rotation). It matches when any does; every candidate is compared,
     /// each in constant time.
-    pub fn attempt(
-        &self,
-        code_hashes: &[TokenHash],
-        now: DateTime<Utc>,
-        max_attempts: u32,
-    ) -> Attempt {
+    pub fn attempt(&self, code_hashes: &[TokenHash], now: Timestamp, max_attempts: u32) -> Attempt {
         if !self.is_open(now, max_attempts) {
             return Attempt::Spent;
         }
@@ -199,11 +194,11 @@ pub fn read_code(input: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use jiff::SignedDuration;
 
     use super::*;
 
-    fn challenge(now: DateTime<Utc>) -> Challenge {
+    fn challenge(now: Timestamp) -> Challenge {
         Challenge {
             id: ChallengeId::generate(),
             email: Email::new("jane@example.com").expect("valid"),
@@ -213,14 +208,14 @@ mod tests {
             token_hash: TokenHash::new([2; 32]),
             attempts: 0,
             created_at: now,
-            expires_at: now + TimeDelta::minutes(15),
+            expires_at: now + SignedDuration::from_mins(15),
             consumed_at: None,
         }
     }
 
     #[test]
     fn redeems_the_right_code_while_open() {
-        let now = DateTime::UNIX_EPOCH;
+        let now = Timestamp::UNIX_EPOCH;
         let open = challenge(now);
         let right = TokenHash::new([1; 32]);
         let wrong = TokenHash::new([3; 32]);
@@ -230,7 +225,7 @@ mod tests {
         // Any accepted secret's hash redeems (a rotation in progress).
         assert_eq!(open.attempt(&[wrong, right], now, 5), Attempt::Redeemed);
         assert_eq!(open.attempt(&[right, wrong], now, 5), Attempt::Redeemed);
-        let late = now + TimeDelta::minutes(15);
+        let late = now + SignedDuration::from_mins(15);
         assert_eq!(open.attempt(&[right], late, 5), Attempt::Spent);
         let used = Challenge {
             consumed_at: Some(now),

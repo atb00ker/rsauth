@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{Lockout, Reservation, Subject};
@@ -33,7 +33,7 @@ use crate::values::ClientInfo;
 /// Failed sign-ins of one client IP in the current window, running ones included.
 #[derive(Clone, Copy, Debug)]
 struct Failures {
-    start: DateTime<Utc>,
+    start: Timestamp,
     count: u32,
 }
 
@@ -41,9 +41,9 @@ pub struct LoginGuard {
     users: Arc<dyn UserRepository>,
     clock: Arc<dyn Clock>,
     threshold: u32,
-    duration: TimeDelta,
-    max: TimeDelta,
-    window: TimeDelta,
+    duration: SignedDuration,
+    max: SignedDuration,
+    window: SignedDuration,
     ip_limit: u32,
     ips: Mutex<HashMap<IpAddr, Failures>>,
 }
@@ -54,7 +54,7 @@ pub struct LoginGuard {
 pub struct Slot<'a> {
     guard: &'a LoginGuard,
     /// The IP key and the start of the window the attempt counts in.
-    counted: Option<(IpAddr, DateTime<Utc>)>,
+    counted: Option<(IpAddr, Timestamp)>,
 }
 
 impl Slot<'_> {
@@ -68,7 +68,7 @@ impl Slot<'_> {
     /// request that proves the password gives back exactly this slot with
     /// [`LoginGuard::forgive`]. For OPAQUE, whose sign-in proves the password in a second
     /// request.
-    pub fn defer(mut self) -> Option<(IpAddr, DateTime<Utc>)> {
+    pub fn defer(mut self) -> Option<(IpAddr, Timestamp)> {
         self.counted.take()
     }
 }
@@ -185,7 +185,7 @@ impl LoginGuard {
 
     /// Length of the lockout that follows `lockouts` earlier consecutive ones: the first
     /// duration, doubled each time, capped at the maximum.
-    pub fn duration(&self, lockouts: u32) -> TimeDelta {
+    pub fn duration(&self, lockouts: u32) -> SignedDuration {
         let factor = 1i32 << lockouts.min(30);
         self.duration
             .checked_mul(factor)
@@ -198,11 +198,7 @@ impl LoginGuard {
     /// threshold must lock before the outcome is known; the attempt that proves the password
     /// lifts the lock it set again. `None` when the window is not full, or when another attempt
     /// changed the state first.
-    pub async fn hold(
-        &self,
-        subject: &Subject,
-        seen: Lockout,
-    ) -> AuthResult<Option<DateTime<Utc>>> {
+    pub async fn hold(&self, subject: &Subject, seen: Lockout) -> AuthResult<Option<Timestamp>> {
         if seen.failed_count < self.threshold {
             return Ok(None);
         }
@@ -229,7 +225,7 @@ impl LoginGuard {
     /// while its window still runs (a later window starts from zero anyway). An OPAQUE sign-in
     /// counts against the IP when it starts and proves the password in a later request, which
     /// may come from another address.
-    pub fn forgive(&self, counted: Option<(IpAddr, DateTime<Utc>)>) {
+    pub fn forgive(&self, counted: Option<(IpAddr, Timestamp)>) {
         if let Some((key, start)) = counted {
             self.release(key, start);
         }
@@ -259,7 +255,7 @@ impl LoginGuard {
     }
 
     /// Gives back an attempt counted in the window that started at `start`.
-    fn release(&self, key: IpAddr, start: DateTime<Utc>) {
+    fn release(&self, key: IpAddr, start: Timestamp) {
         let mut ips = lock(&self.ips);
         if let Some(failures) = ips.get_mut(&key)
             && failures.start == start
@@ -321,12 +317,12 @@ mod tests {
     #[test]
     fn doubles_the_lockout_up_to_the_maximum() {
         let (_, guard) = guard(&AuthConfig::default());
-        assert_eq!(guard.duration(0), TimeDelta::minutes(15));
-        assert_eq!(guard.duration(1), TimeDelta::minutes(30));
-        assert_eq!(guard.duration(2), TimeDelta::minutes(60));
-        assert_eq!(guard.duration(6), TimeDelta::minutes(960));
-        assert_eq!(guard.duration(7), TimeDelta::hours(24));
-        assert_eq!(guard.duration(u32::MAX), TimeDelta::hours(24));
+        assert_eq!(guard.duration(0), SignedDuration::from_mins(15));
+        assert_eq!(guard.duration(1), SignedDuration::from_mins(30));
+        assert_eq!(guard.duration(2), SignedDuration::from_mins(60));
+        assert_eq!(guard.duration(6), SignedDuration::from_mins(960));
+        assert_eq!(guard.duration(7), SignedDuration::from_hours(24));
+        assert_eq!(guard.duration(u32::MAX), SignedDuration::from_hours(24));
     }
 
     #[tokio::test]
@@ -403,7 +399,7 @@ mod tests {
         let (fakes, guard) = guard(&AuthConfig::default());
         let attacker = client("203.0.113.7");
         let old = guard.admit(&attacker).expect("admitted");
-        fakes.clock.advance(TimeDelta::minutes(16));
+        fakes.clock.advance(SignedDuration::from_mins(16));
         guard.admit(&attacker).expect("new window").keep();
         drop(old);
         assert_eq!(counted(&guard, "203.0.113.7"), 1);
@@ -429,7 +425,7 @@ mod tests {
             .admit(&client("203.0.113.7"))
             .expect("admitted")
             .defer();
-        fakes.clock.advance(TimeDelta::minutes(16));
+        fakes.clock.advance(SignedDuration::from_mins(16));
         guard
             .admit(&client("203.0.113.7"))
             .expect("admitted")
@@ -456,7 +452,7 @@ mod tests {
             guard.admit(&client).expect("admitted").keep();
         }
         assert_eq!(lock(&guard.ips).len(), MAX_ENTRIES);
-        fakes.clock.advance(TimeDelta::minutes(16));
+        fakes.clock.advance(SignedDuration::from_mins(16));
         guard
             .admit(&client("198.51.100.1"))
             .expect("admitted")

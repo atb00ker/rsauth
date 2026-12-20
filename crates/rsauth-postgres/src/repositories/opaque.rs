@@ -5,7 +5,7 @@
 use std::net::IpAddr;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Names, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
     OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User, UserId, Username,
@@ -14,6 +14,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::rows::{UserRow, user_columns};
+use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{advisory_lock, internal, orphaned};
 use crate::repositories::users::SqlxUserRepository;
 
@@ -49,7 +50,7 @@ impl SqlxOpaqueRepository {
             "server_key = EXCLUDED.server_key, identifier = EXCLUDED.identifier, ",
             "record = EXCLUDED.record"
         ))
-        .bind(record.at)
+        .bind(record.at.sql())
         .bind(user.as_uuid())
         .bind(&record.suite)
         .bind(&record.server_key)
@@ -79,8 +80,8 @@ impl SqlxOpaqueRepository {
             "created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at, ",
             "token_hash = EXCLUDED.token_hash"
         ))
-        .bind(enrollment.created_at)
-        .bind(enrollment.expires_at)
+        .bind(enrollment.created_at.sql())
+        .bind(enrollment.expires_at.sql())
         .bind(enrollment.user_id.as_uuid())
         .bind(enrollment.token_hash.as_bytes().as_slice())
         .execute(conn)
@@ -95,8 +96,8 @@ impl SqlxOpaqueRepository {
 struct AccountRow {
     #[sqlx(flatten)]
     user: UserRow,
-    record_created_at: Option<DateTime<Utc>>,
-    record_changed_at: Option<DateTime<Utc>>,
+    record_created_at: Option<jiff_sqlx::Timestamp>,
+    record_changed_at: Option<jiff_sqlx::Timestamp>,
     suite: Option<String>,
     server_key: Option<String>,
     identifier: Option<Vec<u8>>,
@@ -127,8 +128,8 @@ impl AccountRow {
                 server_key,
                 identifier,
                 record,
-                created_at,
-                changed_at,
+                created_at: created_at.jiff(),
+                changed_at: changed_at.jiff(),
             }),
             _ => None,
         };
@@ -139,9 +140,9 @@ impl AccountRow {
 /// One `auth.opaque_states` row.
 #[derive(sqlx::FromRow)]
 struct StateRow {
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    locked_until: Option<DateTime<Utc>>,
+    created_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
+    locked_until: Option<jiff_sqlx::Timestamp>,
     failures: i32,
     user_id: Option<Uuid>,
     token_hash: Vec<u8>,
@@ -151,7 +152,7 @@ struct StateRow {
     proved: Option<Vec<u8>>,
     state: Option<Vec<u8>>,
     enrollment: Option<Vec<u8>>,
-    ip_window: Option<DateTime<Utc>>,
+    ip_window: Option<jiff_sqlx::Timestamp>,
     ip: Option<String>,
 }
 
@@ -178,7 +179,7 @@ impl TryFrom<StateRow> for OpaqueState {
             proved: row.proved,
             state: row.state,
             failures: u32::try_from(row.failures).map_err(|error| decode(error.to_string()))?,
-            locked_until: row.locked_until,
+            locked_until: row.locked_until.jiff(),
             enrollment: row
                 .enrollment
                 .map(|hash| TokenHash::try_from(hash.as_slice()))
@@ -188,12 +189,12 @@ impl TryFrom<StateRow> for OpaqueState {
                 (Some(ip), Some(window)) => Some((
                     ip.parse::<IpAddr>()
                         .map_err(|error| decode(error.to_string()))?,
-                    window,
+                    window.jiff(),
                 )),
                 _ => None,
             },
-            created_at: row.created_at,
-            expires_at: row.expires_at,
+            created_at: row.created_at.jiff(),
+            expires_at: row.expires_at.jiff(),
         })
     }
 }
@@ -203,8 +204,8 @@ impl TryFrom<StateRow> for OpaqueState {
 struct EnrollmentRow {
     #[sqlx(flatten)]
     user: UserRow,
-    enrollment_created_at: DateTime<Utc>,
-    enrollment_expires_at: DateTime<Utc>,
+    enrollment_created_at: jiff_sqlx::Timestamp,
+    enrollment_expires_at: jiff_sqlx::Timestamp,
     enrollment_hash: Vec<u8>,
 }
 
@@ -217,8 +218,8 @@ impl EnrollmentRow {
         let enrollment = OpaqueEnrollment {
             user_id: user.id,
             token_hash,
-            created_at: self.enrollment_created_at,
-            expires_at: self.enrollment_expires_at,
+            created_at: self.enrollment_created_at.jiff(),
+            expires_at: self.enrollment_expires_at.jiff(),
         };
         Ok((user, enrollment))
     }
@@ -293,7 +294,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             "identifier = $3, record = $4 ",
             "WHERE user_id = $5 AND suite = $6 AND server_key = $7 AND identifier = $8"
         ))
-        .bind(record.at)
+        .bind(record.at.sql())
         .bind(&record.server_key)
         .bind(record.identifier.as_slice())
         .bind(record.record.as_slice())
@@ -382,7 +383,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
     async fn enrollment(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         let row: Option<EnrollmentRow> = sqlx::query_as(concat!(
             "SELECT ",
@@ -392,7 +393,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             "JOIN auth.users u ON u.id = e.user_id WHERE e.token_hash = $1 AND e.expires_at > $2"
         ))
         .bind(hash.as_bytes().as_slice())
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.opaque-enrollments.find.failed"))?;
@@ -414,7 +415,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         ))
         .bind(user.as_uuid())
         .bind(hash.as_bytes().as_slice())
-        .bind(record.at)
+        .bind(record.at.sql())
         .execute(&mut *tx)
         .await
         .map_err(internal(KEY))?;
@@ -433,9 +434,9 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             "ip_window, ip) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ",
             "$14::inet)"
         ))
-        .bind(state.created_at)
-        .bind(state.expires_at)
-        .bind(state.locked_until)
+        .bind(state.created_at.sql())
+        .bind(state.expires_at.sql())
+        .bind(state.locked_until.sql())
         .bind(i32::try_from(state.failures).unwrap_or(i32::MAX))
         .bind(state.user_id.map(|id| id.as_uuid()))
         .bind(state.token_hash.as_bytes().as_slice())
@@ -450,7 +451,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
                 .as_ref()
                 .map(|hash| hash.as_bytes().to_vec()),
         )
-        .bind(state.ip.map(|(_, window)| window))
+        .bind((state.ip.map(|(_, window)| window)).sql())
         .bind(state.ip.map(|(ip, _)| ip.to_string()))
         .execute(&self.pool)
         .await
@@ -469,7 +470,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         &self,
         hash: &TokenHash,
         purpose: OpaquePurpose,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<OpaqueState>> {
         let row: Option<StateRow> = sqlx::query_as(concat!(
             "DELETE FROM auth.opaque_states WHERE token_hash = $1 AND purpose = $2 ",
@@ -478,21 +479,21 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         ))
         .bind(hash.as_bytes().as_slice())
         .bind(purpose.as_str())
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.opaque-states.take.failed"))?;
         row.map(OpaqueState::try_from).transpose()
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let mut purged = 0;
         for statement in [
             "DELETE FROM auth.opaque_states WHERE expires_at < $1",
             "DELETE FROM auth.opaque_enrollments WHERE expires_at < $1",
         ] {
             let result = sqlx::query(statement)
-                .bind(before)
+                .bind(before.sql())
                 .execute(&self.pool)
                 .await
                 .map_err(internal("rsauth.opaque-states.purge.failed"))?;

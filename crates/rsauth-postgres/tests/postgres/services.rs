@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use rsauth_core::testing::{FakeOpaque, Fakes};
 use rsauth_core::{
     AdminService, AuthConfig, AuthError, AuthResult, AuthService, ClientInfo, Invitee,
@@ -188,7 +188,7 @@ async fn sets_up_signs_in_verifies_and_slides_sessions(pool: PgPool) {
     assert_eq!(sessions.list(&principal).await.expect("listed").len(), 2);
 
     // Used again after the touch interval: the session slides forward in the database.
-    fakes.clock.advance(TimeDelta::hours(2));
+    fakes.clock.advance(SignedDuration::from_hours(2));
     auth.verify(second.token.expose()).await.expect("verified");
     let slid = sessions
         .list(&principal)
@@ -199,7 +199,7 @@ async fn sets_up_signs_in_verifies_and_slides_sessions(pool: PgPool) {
         .expect("current session");
     assert_eq!(
         slid.last_used_at,
-        second.session.created_at + TimeDelta::hours(2)
+        second.session.created_at + SignedDuration::from_hours(2)
     );
     assert!(slid.expires_at > second.session.expires_at);
 

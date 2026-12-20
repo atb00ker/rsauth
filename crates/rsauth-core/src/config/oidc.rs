@@ -3,7 +3,7 @@
 //! `google` starts from [`OidcConfig::google`] (see `crate::config::google`). Each is read only
 //! while its method is in `AUTH_METHODS`.
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::microsoft::NewAccounts;
 use crate::config::{ConfigError, Reader};
@@ -88,8 +88,8 @@ pub struct OidcConfig {
     clients: Vec<String>,
     name: String,
     algorithms: Vec<String>,
-    clock_skew: TimeDelta,
-    max_age: TimeDelta,
+    clock_skew: SignedDuration,
+    max_age: SignedDuration,
     keys_url: Option<String>,
     new_accounts: NewAccounts,
     aliases: Vec<String>,
@@ -108,8 +108,8 @@ impl OidcConfig {
             clients: Vec::new(),
             name: DEFAULT_NAME.to_owned(),
             algorithms: DEFAULT_ALGORITHMS.map(str::to_owned).to_vec(),
-            clock_skew: TimeDelta::seconds(DEFAULT_SKEW_SECS.into()),
-            max_age: TimeDelta::minutes(DEFAULT_MAX_AGE_MINUTES),
+            clock_skew: SignedDuration::from_secs(DEFAULT_SKEW_SECS.into()),
+            max_age: SignedDuration::from_mins(DEFAULT_MAX_AGE_MINUTES),
             keys_url: None,
             new_accounts: NewAccounts::default(),
             aliases: Vec::new(),
@@ -151,13 +151,13 @@ impl OidcConfig {
     }
 
     /// Clock skew tolerated on `exp`, `nbf`, and `iat`. Default 60 seconds.
-    pub fn clock_skew(&self) -> TimeDelta {
+    pub fn clock_skew(&self) -> SignedDuration {
         self.clock_skew
     }
 
     /// How long after `iat` an ID token may still be exchanged for a session. Default 10
     /// minutes.
-    pub fn max_age(&self) -> TimeDelta {
+    pub fn max_age(&self) -> SignedDuration {
         self.max_age
     }
 
@@ -220,7 +220,7 @@ impl OidcConfig {
         let domains = reader.list::<String>(HOSTED_DOMAINS);
         let mut builder = Self::builder(issuer?, client_id?)
             .clients(clients)
-            .clock_skew(TimeDelta::seconds(skew.into()))
+            .clock_skew(SignedDuration::from_secs(skew.into()))
             .new_accounts(new_accounts)
             .aliases(aliases)
             .domains(domains);
@@ -248,8 +248,8 @@ pub struct OidcBuilder {
     clients: Vec<String>,
     name: String,
     algorithms: Vec<String>,
-    clock_skew: TimeDelta,
-    max_age: TimeDelta,
+    clock_skew: SignedDuration,
+    max_age: SignedDuration,
     keys_url: Option<String>,
     new_accounts: NewAccounts,
     aliases: Vec<String>,
@@ -304,14 +304,14 @@ impl OidcBuilder {
 
     /// Clock skew tolerated on `exp`, `nbf`, and `iat`: 0 to 600 seconds.
     #[must_use]
-    pub fn clock_skew(mut self, skew: TimeDelta) -> Self {
+    pub fn clock_skew(mut self, skew: SignedDuration) -> Self {
         self.clock_skew = skew;
         self
     }
 
     /// How long after `iat` an ID token may still be exchanged: 1 second to 1 day.
     #[must_use]
-    pub fn max_age(mut self, max_age: TimeDelta) -> Self {
+    pub fn max_age(mut self, max_age: SignedDuration) -> Self {
         self.max_age = max_age;
         self
     }
@@ -401,8 +401,8 @@ impl OidcBuilder {
             (names.algorithms, algorithms.is_some()),
             (
                 names.clock_skew,
-                self.clock_skew >= TimeDelta::zero()
-                    && self.clock_skew <= TimeDelta::seconds(MAX_SKEW_SECS.into()),
+                self.clock_skew >= SignedDuration::ZERO
+                    && self.clock_skew <= SignedDuration::from_secs(MAX_SKEW_SECS.into()),
             ),
             (names.keys_url, self.keys_url.as_deref().is_none_or(url)),
             (
@@ -415,7 +415,8 @@ impl OidcBuilder {
             ),
             (
                 names.max_age,
-                self.max_age >= TimeDelta::seconds(1) && self.max_age <= TimeDelta::days(1),
+                self.max_age >= SignedDuration::from_secs(1)
+                    && self.max_age <= SignedDuration::from_hours(24),
             ),
         ];
         let fields: Vec<&'static str> = checks
@@ -525,8 +526,8 @@ mod tests {
         assert_eq!(config.client_id(), "my-app");
         assert_eq!(config.name(), "OpenID Connect");
         assert_eq!(config.algorithms(), ["RS256", "ES256"]);
-        assert_eq!(config.clock_skew(), TimeDelta::seconds(60));
-        assert_eq!(config.max_age(), TimeDelta::minutes(10));
+        assert_eq!(config.clock_skew(), SignedDuration::from_secs(60));
+        assert_eq!(config.max_age(), SignedDuration::from_mins(10));
         assert_eq!(config.keys_url(), None);
         assert_eq!(config.new_accounts(), NewAccounts::Pending);
         assert!(config.aliases().is_empty());
@@ -676,8 +677,8 @@ mod tests {
     fn reports_every_invalid_setting() {
         let error = OidcConfig::builder("http://auth.example.com", "my app")
             .name(" ")
-            .clock_skew(TimeDelta::seconds(601))
-            .max_age(TimeDelta::zero())
+            .clock_skew(SignedDuration::from_secs(601))
+            .max_age(SignedDuration::ZERO)
             .keys_url("keys")
             .build()
             .expect_err("invalid");

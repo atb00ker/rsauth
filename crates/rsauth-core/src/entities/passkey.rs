@@ -10,7 +10,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::{AuthError, AuthResult};
 use crate::values::{PasskeyId, TokenHash, UserId, base64};
@@ -58,8 +58,8 @@ pub struct Passkey {
     /// Whether the key signs in on its own (`passkey` in `AUTH_METHODS`, ADR-015): registered
     /// as a sign-in passkey, discoverable and with the user verified.
     pub sign_in: bool,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// What a ceremony is for.
@@ -117,13 +117,13 @@ pub struct Ceremony {
     pub binding: Vec<u8>,
     /// The random challenge the browser signs (32 bytes).
     pub challenge: Vec<u8>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl Ceremony {
     /// Whether the ceremony still works at `now`.
-    pub fn is_open(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_open(&self, now: Timestamp) -> bool {
         now < self.expires_at
     }
 }
@@ -198,13 +198,13 @@ pub struct PasskeyChallenge {
     pub token_hash: TokenHash,
     /// The random challenge the browser signs (32 bytes).
     pub challenge: Vec<u8>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl PasskeyChallenge {
     /// Whether the challenge still works at `at`.
-    pub fn is_open(&self, at: DateTime<Utc>) -> bool {
+    pub fn is_open(&self, at: Timestamp) -> bool {
         at < self.expires_at
     }
 }

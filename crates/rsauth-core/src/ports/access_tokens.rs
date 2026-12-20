@@ -1,7 +1,7 @@
 //! `AccessTokenRepository`: personal access tokens, looked up by token hash (ADR-022).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{AccessToken, User};
 use crate::error::AuthResult;
@@ -19,7 +19,7 @@ pub trait AccessTokenRepository: Send + Sync {
     async fn find(&self, hash: &TokenHash) -> AuthResult<Option<(AccessToken, User)>>;
 
     /// Sets `last_used_at`.
-    async fn touch(&self, id: AccessTokenId, at: DateTime<Utc>) -> AuthResult<()>;
+    async fn touch(&self, id: AccessTokenId, at: Timestamp) -> AuthResult<()>;
 
     /// Every stored token of the account, expired ones included.
     async fn list(&self, user: UserId) -> AuthResult<Vec<AccessToken>>;
@@ -32,5 +32,5 @@ pub trait AccessTokenRepository: Send + Sync {
     async fn delete_all(&self, user: UserId) -> AuthResult<u64>;
 
     /// Deletes tokens whose `expires_at` is at or before `before`; returns how many.
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64>;
 }

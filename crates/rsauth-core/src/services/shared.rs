@@ -3,7 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// Most keys an in-memory limiter keeps before it prunes, so a flood of distinct usernames or
 /// addresses cannot grow memory without bound.
@@ -27,9 +27,11 @@ pub(crate) fn ip_key(ip: IpAddr) -> IpAddr {
 }
 
 /// Whole seconds from `now` until `until`, rounded up and at least one (for `Retry-After`).
-pub(crate) fn seconds_until(now: DateTime<Utc>, until: DateTime<Utc>) -> u64 {
-    let millis = (until - now).num_milliseconds().max(0).unsigned_abs();
-    millis.div_ceil(1000).max(1)
+pub(crate) fn seconds_until(now: Timestamp, until: Timestamp) -> u64 {
+    let millis = until.duration_since(now).as_millis().max(0).unsigned_abs();
+    u64::try_from(millis.div_ceil(1000))
+        .unwrap_or(u64::MAX)
+        .max(1)
 }
 
 /// Locks a limiter map. The critical sections never panic, so a poisoned lock still holds
@@ -56,7 +58,7 @@ pub(crate) fn escape(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -73,10 +75,13 @@ mod tests {
 
     #[test]
     fn rounds_waits_up_to_whole_seconds() {
-        let now = DateTime::UNIX_EPOCH;
-        assert_eq!(seconds_until(now, now + TimeDelta::milliseconds(1500)), 2);
-        assert_eq!(seconds_until(now, now + TimeDelta::seconds(60)), 60);
+        let now = Timestamp::UNIX_EPOCH;
+        assert_eq!(
+            seconds_until(now, now + SignedDuration::from_millis(1500)),
+            2
+        );
+        assert_eq!(seconds_until(now, now + SignedDuration::from_secs(60)), 60);
         assert_eq!(seconds_until(now, now), 1);
-        assert_eq!(seconds_until(now, now - TimeDelta::seconds(5)), 1);
+        assert_eq!(seconds_until(now, now - SignedDuration::from_secs(5)), 1);
     }
 }

@@ -2,10 +2,11 @@
 //! `auth.oidc_exchanges`, shared by every instance.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{AuthResult, ReplayRepository, TokenHash};
 use sqlx::PgPool;
 
+use crate::repositories::shared::ToSql;
 use crate::repositories::shared::internal;
 
 /// [`ReplayRepository`] on Postgres, with runtime-checked queries.
@@ -22,12 +23,7 @@ impl SqlxReplayRepository {
 
 #[async_trait]
 impl ReplayRepository for SqlxReplayRepository {
-    async fn take(
-        &self,
-        hash: &TokenHash,
-        until: DateTime<Utc>,
-        now: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn take(&self, hash: &TokenHash, until: Timestamp, now: Timestamp) -> AuthResult<bool> {
         // One statement: inserts the hash, or takes over a record that ended. Of concurrent
         // calls with one hash, the primary key lets one insert; the others wait for it and then
         // find a live record, which the `WHERE` keeps, so no row comes back for them.
@@ -36,9 +32,9 @@ impl ReplayRepository for SqlxReplayRepository {
             "ON CONFLICT (token_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at ",
             "WHERE auth.oidc_exchanges.expires_at <= $3 RETURNING 1"
         ))
-        .bind(until)
+        .bind(until.sql())
         .bind(hash.as_bytes().as_slice())
-        .bind(now)
+        .bind(now.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.oidc-exchanges.insert.failed"))?;
@@ -54,9 +50,9 @@ impl ReplayRepository for SqlxReplayRepository {
         Ok(())
     }
 
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let result = sqlx::query("DELETE FROM auth.oidc_exchanges WHERE expires_at < $1")
-            .bind(before)
+            .bind(before.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.oidc-exchanges.purge.failed"))?;

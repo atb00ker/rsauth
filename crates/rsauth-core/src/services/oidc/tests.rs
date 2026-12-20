@@ -181,7 +181,7 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(signed.user.id, &patch, chrono::DateTime::UNIX_EPOCH)
+        .update(signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("disabled");
     let sessions = fakes.store.all_sessions().len();
@@ -200,7 +200,7 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(signed.user.id, &patch, chrono::DateTime::UNIX_EPOCH)
+        .update(signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("enabled");
     oidc.sign_in("id.jane-2", NONCE, &client())
@@ -220,9 +220,9 @@ async fn exchanged_tokens_are_forgotten_once_they_could_no_longer_verify() {
     // Ten minutes of age plus twice the 60 second skew: still remembered just before.
     fakes
         .clock
-        .advance(chrono::TimeDelta::seconds(10 * 60 + 2 * 60 - 1));
+        .advance(jiff::SignedDuration::from_secs(10 * 60 + 2 * 60 - 1));
     assert!(oidc.sign_in("id.jane", NONCE, &client()).await.is_err());
-    fakes.clock.advance(chrono::TimeDelta::seconds(1));
+    fakes.clock.advance(jiff::SignedDuration::from_secs(1));
     // The fake verifier ignores time; a real one refuses the token by now.
     oidc.sign_in("id.jane", NONCE, &client())
         .await
@@ -251,7 +251,7 @@ async fn each_token_is_exchanged_once_across_instances() {
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
     // The purge drops the record once the verifier could no longer accept the token.
     assert_eq!(first.purge().await.expect("purged"), 0);
-    fakes.clock.advance(chrono::TimeDelta::minutes(13));
+    fakes.clock.advance(jiff::SignedDuration::from_mins(13));
     assert_eq!(first.purge().await.expect("purged"), 1);
 }
 

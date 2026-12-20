@@ -3,7 +3,7 @@
 //! is on (ADR-008).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor};
 use crate::error::AuthResult;
@@ -37,7 +37,7 @@ pub trait MfaRepository: Send + Sync {
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
-        at: DateTime<Utc>,
+        at: Timestamp,
         challenge: Option<&TokenHash>,
     ) -> AuthResult<bool>;
 
@@ -63,7 +63,7 @@ pub trait MfaRepository: Send + Sync {
         &self,
         user: UserId,
         hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool>;
 
     /// Marks one unused recovery code that matches any of `hashes` used; `false` when none
@@ -72,7 +72,7 @@ pub trait MfaRepository: Send + Sync {
         &self,
         user: UserId,
         hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool>;
 
     /// Deletes every recovery code of the account; returns how many.
@@ -82,15 +82,11 @@ pub trait MfaRepository: Send + Sync {
     async fn issue(&self, challenge: &MfaChallenge) -> AuthResult<()>;
 
     /// The challenge with this hash, while it is open at `at`.
-    async fn challenge(
-        &self,
-        hash: &TokenHash,
-        at: DateTime<Utc>,
-    ) -> AuthResult<Option<MfaChallenge>>;
+    async fn challenge(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<Option<MfaChallenge>>;
 
     /// Deletes the challenge while it is open at `at`; `false` when another request consumed it
     /// first or it expired.
-    async fn consume(&self, hash: &TokenHash, at: DateTime<Utc>) -> AuthResult<bool>;
+    async fn consume(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<bool>;
 
     /// Deletes every challenge of the account, open or not, and its security key ceremonies;
     /// returns how many challenges. Called when the
@@ -103,18 +99,18 @@ pub trait MfaRepository: Send + Sync {
     async fn reserve(
         &self,
         user: UserId,
-        at: DateTime<Utc>,
-        since: DateTime<Utc>,
+        at: Timestamp,
+        since: Timestamp,
         threshold: u32,
     ) -> AuthResult<Reservation>;
 
     /// Locks the second step until `until` while the stored state still holds `seen`
     /// ([`Lockout::holds`]); `false` otherwise.
-    async fn lock(&self, user: UserId, seen: Lockout, until: DateTime<Utc>) -> AuthResult<bool>;
+    async fn lock(&self, user: UserId, seen: Lockout, until: Timestamp) -> AuthResult<bool>;
 
     /// Clears the failures after a correct code, unless the account is locked at `at`: then
     /// nothing changes and the lock is returned.
-    async fn clear(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<Option<Lockout>>;
+    async fn clear(&self, user: UserId, at: Timestamp) -> AuthResult<Option<Lockout>>;
 
     /// Raises the session to `aal2`, sets its `stepped_up_at` to `at`, and adds `method` to its
     /// methods; `false` when the session of this user does not exist.
@@ -123,7 +119,7 @@ pub trait MfaRepository: Send + Sync {
         user: UserId,
         session: SessionId,
         method: AuthMethod,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool>;
 
     /// Deletes challenges and security key ceremonies that expired at or before `expired`,
@@ -131,7 +127,7 @@ pub trait MfaRepository: Send + Sync {
     /// at or before `stale`, and failure records that never locked and whose last failure is
     /// before `stale` ([`Lockout::is_stale`]); returns how many rows. A record that locked keeps
     /// its lockout count, which doubles the next lock, until a correct factor clears it.
-    async fn purge(&self, expired: DateTime<Utc>, stale: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64>;
 
     /// Clears every second factor of the account in one transaction (an administrator's reset,
     /// `AUTH_MFA_ADMIN_RESET`, ADR-015): its authenticator (confirmed or not), security keys and

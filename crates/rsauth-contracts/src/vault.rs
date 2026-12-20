@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -117,9 +117,9 @@ pub struct VaultSlotResponse {
     pub stale: bool,
     /// When a client last reported unlocking with this slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub last_used_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// The caller's vault: the header and every slot, sorted by id.
@@ -140,8 +140,8 @@ pub struct VaultResponse {
     /// The client's MAC over the header and the slots, made with the data key.
     pub seal: String,
     pub slots: Vec<VaultSlotResponse>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// `POST /auth/vault`: a new vault, sealed for its start epoch (`epoch`).

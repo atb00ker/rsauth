@@ -4,7 +4,7 @@
 //! administrators: approved (`pending_since IS NULL`), enabled ones.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Lockout, Names, NewUser, Page, Reservation, Role, Subject, User, UserId,
     UserPatch, UserRepository,
@@ -12,6 +12,7 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
+use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{advisory_lock, count, internal, orphaned, violates};
 
 /// The unique index on `lower(username)`.
@@ -51,12 +52,12 @@ impl SqlxUserRepository {
             "VALUES ($1, $1, $2, $3, $4, $5, $6) RETURNING ",
             user_columns!()
         ))
-        .bind(user.created_at)
+        .bind(user.created_at.sql())
         .bind(user.id.as_uuid())
         .bind(user.username.as_str())
         .bind(names.seal(user.id, &user.display_name))
         .bind(role.as_str())
-        .bind(pending.then_some(user.created_at))
+        .bind(pending.then_some(user.created_at).sql())
         .fetch_one(&mut *conn)
         .await
         .map_err(|error| {
@@ -76,7 +77,7 @@ impl SqlxUserRepository {
         pool: &PgPool,
         names: &Names,
         user: UserId,
-        at: DateTime<Utc>,
+        at: Timestamp,
         key: &'static str,
     ) -> AuthResult<User> {
         let mut tx = pool.begin().await.map_err(internal(key))?;
@@ -91,7 +92,7 @@ impl SqlxUserRepository {
         ))
         .bind(user.as_uuid())
         .bind(Role::Administrator.as_str())
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&mut *tx)
         .await
         .map_err(internal(key))?;
@@ -268,7 +269,7 @@ impl UserRepository for SqlxUserRepository {
         Ok((users, count(total)))
     }
 
-    async fn update(&self, id: UserId, patch: &UserPatch, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn update(&self, id: UserId, patch: &UserPatch, at: Timestamp) -> AuthResult<User> {
         const KEY: &str = "rsauth.users.update.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         advisory_lock(&mut tx, KEY).await?;
@@ -292,9 +293,9 @@ impl UserRepository for SqlxUserRepository {
                 .map(|name| self.names.seal(id, name)),
         )
         .bind(patch.role.map(|role| role.as_str()))
-        .bind(next.disabled_at)
-        .bind(next.updated_at)
-        .bind(next.pending_since)
+        .bind(next.disabled_at.sql())
+        .bind(next.updated_at.sql())
+        .bind(next.pending_since.sql())
         .fetch_one(&mut *tx)
         .await
         .map_err(internal(KEY))?;
@@ -350,8 +351,8 @@ impl UserRepository for SqlxUserRepository {
     async fn reserve(
         &self,
         subject: &Subject,
-        at: DateTime<Utc>,
-        since: DateTime<Utc>,
+        at: Timestamp,
+        since: Timestamp,
         threshold: u32,
     ) -> AuthResult<Reservation> {
         const KEY: &str = "rsauth.users.reserve.failed";
@@ -369,8 +370,8 @@ impl UserRepository for SqlxUserRepository {
                         lockout_columns!()
                     ))
                     .bind(id.as_uuid())
-                    .bind(at)
-                    .bind(since)
+                    .bind(at.sql())
+                    .bind(since.sql())
                     .bind(threshold)
                     .fetch_optional(&self.pool)
                     .await
@@ -387,8 +388,8 @@ impl UserRepository for SqlxUserRepository {
                     lockout_columns!()
                 ))
                 .bind(name.canonical())
-                .bind(at)
-                .bind(since)
+                .bind(at.sql())
+                .bind(since.sql())
                 .bind(threshold)
                 .fetch_optional(&self.pool)
                 .await,
@@ -407,12 +408,7 @@ impl UserRepository for SqlxUserRepository {
 
     /// [`Lockout::lock`], applied only while the row still [`Lockout::holds`] `seen`: the same
     /// lockout counter and at least the failures `seen` counted.
-    async fn lock(
-        &self,
-        subject: &Subject,
-        seen: Lockout,
-        until: DateTime<Utc>,
-    ) -> AuthResult<bool> {
+    async fn lock(&self, subject: &Subject, seen: Lockout, until: Timestamp) -> AuthResult<bool> {
         let (Ok(lockouts), Ok(failures)) = (
             i32::try_from(seen.lockouts),
             i32::try_from(seen.failed_count),
@@ -434,7 +430,7 @@ impl UserRepository for SqlxUserRepository {
             ))
             .bind(name.canonical()),
         }
-        .bind(until)
+        .bind(until.sql())
         .bind(lockouts)
         .bind(failures)
         .execute(&self.pool)
@@ -445,7 +441,7 @@ impl UserRepository for SqlxUserRepository {
 
     /// Resets the account's columns, or deletes the username's row, in one statement that
     /// leaves a locked subject alone.
-    async fn clear(&self, subject: &Subject, at: DateTime<Utc>) -> AuthResult<Option<Lockout>> {
+    async fn clear(&self, subject: &Subject, at: Timestamp) -> AuthResult<Option<Lockout>> {
         const KEY: &str = "rsauth.users.clear.failed";
         let done = match subject {
             Subject::User(id) => sqlx::query(concat!(
@@ -460,7 +456,7 @@ impl UserRepository for SqlxUserRepository {
             ))
             .bind(name.canonical()),
         }
-        .bind(at)
+        .bind(at.sql())
         .execute(&self.pool)
         .await
         .map_err(internal(KEY))?;
@@ -488,12 +484,12 @@ impl UserRepository for SqlxUserRepository {
         Ok(())
     }
 
-    async fn prune(&self, since: DateTime<Utc>) -> AuthResult<u64> {
+    async fn prune(&self, since: Timestamp) -> AuthResult<u64> {
         let done = sqlx::query(concat!(
             "DELETE FROM auth.login_failures WHERE lockout_count = 0 AND locked_until IS NULL ",
             "AND (last_failed_login_at IS NULL OR last_failed_login_at < $1)"
         ))
-        .bind(since)
+        .bind(since.sql())
         .execute(&self.pool)
         .await
         .map_err(internal("rsauth.users.prune.failed"))?;

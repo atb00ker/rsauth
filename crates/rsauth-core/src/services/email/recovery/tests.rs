@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, Signups};
@@ -173,7 +173,7 @@ async fn a_link_resets_to_an_enrollment_once_and_revokes_every_session() {
     assert_eq!(enrollment.user.id, jane.user_id);
     assert_eq!(
         enrollment.expires_at,
-        Clock::now(fakes.clock.as_ref()) + TimeDelta::minutes(15)
+        Clock::now(fakes.clock.as_ref()) + SignedDuration::from_mins(15)
     );
     // Every session and access token is gone; the old password works until the new one is
     // registered.
@@ -336,7 +336,7 @@ async fn expired_superseded_and_moved_challenges_fail() {
         .await
         .expect_err("superseded");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
-    fakes.clock.advance(TimeDelta::minutes(15));
+    fakes.clock.advance(SignedDuration::from_mins(15));
     let error = recovery
         .reset_token(&token(&second), &client())
         .await
@@ -415,7 +415,7 @@ async fn an_unfinished_recovery_keeps_the_password_and_can_start_again() {
         .await
         .expect("reset");
     // The person never registers a new password, and the enrollment runs out.
-    fakes.clock.advance(TimeDelta::hours(2));
+    fakes.clock.advance(SignedDuration::from_hours(2));
     login(&auth, "root", PASSWORD, &client())
         .await
         .expect("the old password still signs in");

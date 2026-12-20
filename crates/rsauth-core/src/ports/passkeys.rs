@@ -5,7 +5,7 @@
 //! [`PasskeyRepository::purge`], ADR-015) run only while `passkey` is in `AUTH_METHODS`.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{
     Added, Assertion, Attestation, Ceremony, CeremonyPurpose, Expectation, NewCredential, Passkey,
@@ -50,7 +50,7 @@ pub trait PasskeyRepository: Send + Sync {
         seen: &Passkey,
         sign_count: u32,
         backup_state: bool,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool>;
 
     /// Stores a ceremony, replacing the account's open one of the same purpose. `NotFound` when
@@ -64,7 +64,7 @@ pub trait PasskeyRepository: Send + Sync {
         user: UserId,
         purpose: CeremonyPurpose,
         binding: &[u8],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<Ceremony>>;
 
     /// The key with this credential id, of any account (passkey sign-in, ADR-015).
@@ -75,14 +75,11 @@ pub trait PasskeyRepository: Send + Sync {
 
     /// Takes (deletes and returns) the passkey sign-in challenge with this token hash while it
     /// is open at `at`; a challenge works once.
-    async fn redeem(
-        &self,
-        hash: &TokenHash,
-        at: DateTime<Utc>,
-    ) -> AuthResult<Option<PasskeyChallenge>>;
+    async fn redeem(&self, hash: &TokenHash, at: Timestamp)
+    -> AuthResult<Option<PasskeyChallenge>>;
 
     /// Deletes passkey sign-in challenges that expired at or before `before`; returns how many.
-    async fn purge(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge(&self, before: Timestamp) -> AuthResult<u64>;
 }
 
 /// The WebAuthn checks of a registration and an assertion, implemented by `WebAuthnVerifier` in

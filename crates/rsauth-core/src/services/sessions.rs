@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::config::AuthConfig;
 use crate::entities::{Principal, Session, User};
@@ -139,7 +139,7 @@ impl SessionService {
         if !session.is_active(now, self.config.session_max()) || user.is_disabled() {
             return Err(AuthError::Unauthorized);
         }
-        if now - session.last_used_at >= self.config.touch_interval() {
+        if now.duration_since(session.last_used_at) >= self.config.touch_interval() {
             let expires_at = self.expiry(session.created_at, now);
             // A failed touch only delays the slide; the request itself is valid.
             if let Err(error) = self.sessions.touch(session.id, now, expires_at).await {
@@ -230,7 +230,7 @@ impl SessionService {
     }
 
     /// The sliding expiry at `now`, capped by the absolute lifetime from `created_at`.
-    fn expiry(&self, created_at: DateTime<Utc>, now: DateTime<Utc>) -> DateTime<Utc> {
+    fn expiry(&self, created_at: Timestamp, now: Timestamp) -> Timestamp {
         (now + self.config.session_ttl()).min(created_at + self.config.session_max())
     }
 }

@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{NewRecord, Session, User, UserPatch};
@@ -51,7 +51,7 @@ impl Racing {
     }
 
     async fn apply(&self, user: UserId, change: Change) {
-        self.clock.advance(TimeDelta::seconds(1));
+        self.clock.advance(SignedDuration::from_secs(1));
         let now = self.clock.now();
         match change {
             Change::Password => {
@@ -106,8 +106,8 @@ impl SessionRepository for Racing {
     async fn touch(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> AuthResult<()> {
         self.store.touch(id, last_used_at, expires_at).await
     }
@@ -124,7 +124,7 @@ impl SessionRepository for Racing {
         SessionRepository::delete_all(self.store.as_ref(), user, except).await
     }
 
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         self.store.purge_expired(before).await
     }
 }
@@ -224,7 +224,7 @@ async fn alice(harness: &Harness, mfa: &MfaService) -> (UserId, Vec<u8>, String)
     mfa.confirm(&principal, &code(harness, &secret), &client())
         .await
         .expect("confirms");
-    harness.fakes.clock.advance(TimeDelta::seconds(30));
+    harness.fakes.clock.advance(SignedDuration::from_secs(30));
     let SignIn::MfaRequired(step) = sign_in(harness, "alice").await else {
         panic!("second step");
     };

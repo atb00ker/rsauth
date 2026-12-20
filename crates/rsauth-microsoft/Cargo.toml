@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 # RSA PKCS#1 v1.5 SHA-256 signature checks (RS256), the only algorithm accepted.
 ring = { workspace = true }
 rsauth-core = { workspace = true }

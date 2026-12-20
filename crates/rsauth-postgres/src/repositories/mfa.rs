@@ -4,7 +4,7 @@
 //! factors here; `SqlxPasskeyRepository` stores them.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthMethod, AuthResult, BoxError, Factors, Lockout, MfaChallenge, MfaPurpose,
     MfaRepository, Removal, Reservation, SessionId, TokenHash, TotpFactor, UserId,
@@ -13,6 +13,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::rows::LockoutRow;
+use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{count, internal, orphaned};
 
 /// The columns of `auth.mfa_failures` under the names of [`LockoutRow`].
@@ -51,8 +52,8 @@ impl SqlxMfaRepository {
 /// One `auth.totp_factors` row.
 #[derive(sqlx::FromRow)]
 struct TotpRow {
-    created_at: DateTime<Utc>,
-    confirmed_at: Option<DateTime<Utc>>,
+    created_at: jiff_sqlx::Timestamp,
+    confirmed_at: Option<jiff_sqlx::Timestamp>,
     last_step: i64,
     user_id: Uuid,
     secret: Vec<u8>,
@@ -64,8 +65,8 @@ impl From<TotpRow> for TotpFactor {
             user_id: row.user_id.into(),
             secret: row.secret,
             last_step: row.last_step,
-            created_at: row.created_at,
-            confirmed_at: row.confirmed_at,
+            created_at: row.created_at.jiff(),
+            confirmed_at: row.confirmed_at.jiff(),
         }
     }
 }
@@ -73,8 +74,8 @@ impl From<TotpRow> for TotpFactor {
 /// One `auth.mfa_challenges` row.
 #[derive(sqlx::FromRow)]
 struct ChallengeRow {
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
     user_id: Uuid,
     token_hash: Vec<u8>,
     purpose: String,
@@ -96,8 +97,8 @@ impl TryFrom<ChallengeRow> for MfaChallenge {
             user_id: row.user_id.into(),
             purpose: row.purpose.parse::<MfaPurpose>().map_err(challenge_error)?,
             method,
-            created_at: row.created_at,
-            expires_at: row.expires_at,
+            created_at: row.created_at.jiff(),
+            expires_at: row.expires_at.jiff(),
         })
     }
 }
@@ -170,7 +171,7 @@ impl MfaRepository for SqlxMfaRepository {
             "created_at = EXCLUDED.created_at, last_step = 0, secret = EXCLUDED.secret ",
             "WHERE t.confirmed_at IS NULL"
         ))
-        .bind(factor.created_at)
+        .bind(factor.created_at.sql())
         .bind(factor.user_id.as_uuid())
         .bind(factor.secret.as_slice())
         .execute(&self.pool)
@@ -193,7 +194,7 @@ impl MfaRepository for SqlxMfaRepository {
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
-        at: DateTime<Utc>,
+        at: Timestamp,
         challenge: Option<&TokenHash>,
     ) -> AuthResult<bool> {
         const KEY: &str = "rsauth.mfa.confirm.failed";
@@ -206,7 +207,7 @@ impl MfaRepository for SqlxMfaRepository {
             ))
             .bind(hash.as_bytes().as_slice())
             .bind(seen.user_id.as_uuid())
-            .bind(at)
+            .bind(at.sql())
             .execute(&mut *tx)
             .await
             .map_err(internal(KEY))?
@@ -233,7 +234,7 @@ impl MfaRepository for SqlxMfaRepository {
         .bind(seen.user_id.as_uuid())
         .bind(step)
         .bind(secret)
-        .bind(at)
+        .bind(at.sql())
         .bind(seen.secret.as_slice())
         .execute(&mut *tx)
         .await
@@ -305,7 +306,7 @@ impl MfaRepository for SqlxMfaRepository {
         &self,
         user: UserId,
         hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         const KEY: &str = "rsauth.mfa.replace-codes.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -327,7 +328,7 @@ impl MfaRepository for SqlxMfaRepository {
             "INSERT INTO auth.recovery_codes (created_at, user_id, code_hash) ",
             "SELECT $1, $2, code_hash FROM UNNEST($3::bytea[]) AS code_hash"
         ))
-        .bind(at)
+        .bind(at.sql())
         .bind(user.as_uuid())
         .bind(to_bytes(hashes))
         .execute(&mut *tx)
@@ -343,7 +344,7 @@ impl MfaRepository for SqlxMfaRepository {
         &self,
         user: UserId,
         hashes: &[TokenHash],
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         let done = sqlx::query(concat!(
             "UPDATE auth.recovery_codes SET used_at = $3 WHERE user_id = $1 AND used_at IS NULL ",
@@ -355,7 +356,7 @@ impl MfaRepository for SqlxMfaRepository {
         ))
         .bind(user.as_uuid())
         .bind(to_bytes(hashes))
-        .bind(at)
+        .bind(at.sql())
         .execute(&self.pool)
         .await
         .map_err(internal("rsauth.mfa.redeem-code.failed"))?;
@@ -378,8 +379,8 @@ impl MfaRepository for SqlxMfaRepository {
             "(created_at, expires_at, user_id, token_hash, purpose, method) ",
             "VALUES ($1, $2, $3, $4, $5, $6)"
         ))
-        .bind(challenge.created_at)
-        .bind(challenge.expires_at)
+        .bind(challenge.created_at.sql())
+        .bind(challenge.expires_at.sql())
         .bind(challenge.user_id.as_uuid())
         .bind(challenge.token_hash.as_bytes().as_slice())
         .bind(challenge.purpose.as_str())
@@ -396,29 +397,25 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(())
     }
 
-    async fn challenge(
-        &self,
-        hash: &TokenHash,
-        at: DateTime<Utc>,
-    ) -> AuthResult<Option<MfaChallenge>> {
+    async fn challenge(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<Option<MfaChallenge>> {
         let row: Option<ChallengeRow> = sqlx::query_as(concat!(
             "SELECT created_at, expires_at, user_id, token_hash, purpose, method ",
             "FROM auth.mfa_challenges WHERE token_hash = $1 AND expires_at > $2"
         ))
         .bind(hash.as_bytes().as_slice())
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.mfa.challenge.failed"))?;
         row.map(MfaChallenge::try_from).transpose()
     }
 
-    async fn consume(&self, hash: &TokenHash, at: DateTime<Utc>) -> AuthResult<bool> {
+    async fn consume(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<bool> {
         let done = sqlx::query(
             "DELETE FROM auth.mfa_challenges WHERE token_hash = $1 AND expires_at > $2",
         )
         .bind(hash.as_bytes().as_slice())
-        .bind(at)
+        .bind(at.sql())
         .execute(&self.pool)
         .await
         .map_err(internal("rsauth.mfa.consume.failed"))?;
@@ -445,8 +442,8 @@ impl MfaRepository for SqlxMfaRepository {
     async fn reserve(
         &self,
         user: UserId,
-        at: DateTime<Utc>,
-        since: DateTime<Utc>,
+        at: Timestamp,
+        since: Timestamp,
         threshold: u32,
     ) -> AuthResult<Reservation> {
         const KEY: &str = "rsauth.mfa.reserve.failed";
@@ -462,8 +459,8 @@ impl MfaRepository for SqlxMfaRepository {
             lockout!()
         ))
         .bind(user.as_uuid())
-        .bind(at)
-        .bind(since)
+        .bind(at.sql())
+        .bind(since.sql())
         .bind(threshold)
         .fetch_optional(&self.pool)
         .await
@@ -482,7 +479,7 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(Reservation::Refused(stored))
     }
 
-    async fn lock(&self, user: UserId, seen: Lockout, until: DateTime<Utc>) -> AuthResult<bool> {
+    async fn lock(&self, user: UserId, seen: Lockout, until: Timestamp) -> AuthResult<bool> {
         let (Ok(lockouts), Ok(failures)) = (
             i32::try_from(seen.lockouts),
             i32::try_from(seen.failed_count),
@@ -494,7 +491,7 @@ impl MfaRepository for SqlxMfaRepository {
             "locked_until = $2 WHERE user_id = $1 AND lockout_count = $3 AND failed_count >= $4"
         ))
         .bind(user.as_uuid())
-        .bind(until)
+        .bind(until.sql())
         .bind(lockouts)
         .bind(failures)
         .execute(&self.pool)
@@ -504,14 +501,14 @@ impl MfaRepository for SqlxMfaRepository {
     }
 
     /// Deletes the row in one statement that leaves a locked one alone.
-    async fn clear(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<Option<Lockout>> {
+    async fn clear(&self, user: UserId, at: Timestamp) -> AuthResult<Option<Lockout>> {
         const KEY: &str = "rsauth.mfa.clear.failed";
         let done = sqlx::query(concat!(
             "DELETE FROM auth.mfa_failures ",
             "WHERE user_id = $1 AND (locked_until IS NULL OR locked_until <= $2)"
         ))
         .bind(user.as_uuid())
-        .bind(at)
+        .bind(at.sql())
         .execute(&self.pool)
         .await
         .map_err(internal(KEY))?;
@@ -529,7 +526,7 @@ impl MfaRepository for SqlxMfaRepository {
         user: UserId,
         session: SessionId,
         method: AuthMethod,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<bool> {
         let done = sqlx::query(concat!(
             "UPDATE auth.sessions SET assurance = 'aal2', stepped_up_at = $3, ",
@@ -538,7 +535,7 @@ impl MfaRepository for SqlxMfaRepository {
         ))
         .bind(session.as_uuid())
         .bind(user.as_uuid())
-        .bind(at)
+        .bind(at.sql())
         .bind(method.as_str())
         .execute(&self.pool)
         .await
@@ -577,16 +574,16 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(removed)
     }
 
-    async fn purge(&self, expired: DateTime<Utc>, stale: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64> {
         const KEY: &str = "rsauth.mfa.purge.failed";
         let challenges = sqlx::query("DELETE FROM auth.mfa_challenges WHERE expires_at <= $1")
-            .bind(expired)
+            .bind(expired.sql())
             .execute(&self.pool)
             .await
             .map_err(internal(KEY))?
             .rows_affected();
         let ceremonies = sqlx::query("DELETE FROM auth.webauthn_challenges WHERE expires_at <= $1")
-            .bind(expired)
+            .bind(expired.sql())
             .execute(&self.pool)
             .await
             .map_err(internal(KEY))?
@@ -594,7 +591,7 @@ impl MfaRepository for SqlxMfaRepository {
         let unconfirmed = sqlx::query(
             "DELETE FROM auth.totp_factors WHERE confirmed_at IS NULL AND created_at <= $1",
         )
-        .bind(stale)
+        .bind(stale.sql())
         .execute(&self.pool)
         .await
         .map_err(internal(KEY))?
@@ -605,7 +602,7 @@ impl MfaRepository for SqlxMfaRepository {
             "DELETE FROM auth.mfa_failures WHERE lockout_count = 0 AND locked_until IS NULL ",
             "AND (last_failed_at IS NULL OR last_failed_at < $1)"
         ))
-        .bind(stale)
+        .bind(stale.sql())
         .execute(&self.pool)
         .await
         .map_err(internal(KEY))?

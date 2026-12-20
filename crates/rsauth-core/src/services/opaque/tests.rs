@@ -8,7 +8,7 @@ use crate::config::Signups;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfig, AuthConfigBuilder, EmailConfig, MfaConfig};
@@ -366,7 +366,7 @@ async fn wrong_passwords_lock_with_the_doubling_durations() {
         matches!(error, AuthError::AccountLocked { .. }),
         "{error:?}"
     );
-    harness.fakes.clock.advance(TimeDelta::minutes(16));
+    harness.fakes.clock.advance(SignedDuration::from_mins(16));
     // Two abandoned starts lock again, twice as long.
     opaque
         .login_start("root", &FakeOpaque::request(), &client())
@@ -455,9 +455,9 @@ async fn states_work_once_and_expire() {
         .expect("answered");
     assert_eq!(
         step.expires_at,
-        harness.fakes.clock.now() + TimeDelta::seconds(60)
+        harness.fakes.clock.now() + SignedDuration::from_secs(60)
     );
-    harness.fakes.clock.advance(TimeDelta::seconds(61));
+    harness.fakes.clock.advance(SignedDuration::from_secs(61));
     let error = opaque
         .login_finish(step.token.expose(), &finalization, &client())
         .await
@@ -557,7 +557,7 @@ async fn a_second_factor_follows_a_proven_password() {
     mfa.confirm(&principal, &code(&harness, &secret), &client())
         .await
         .expect("confirms");
-    harness.fakes.clock.advance(TimeDelta::seconds(30));
+    harness.fakes.clock.advance(SignedDuration::from_secs(30));
     let outcome = login(&opaque, "root", PASSWORD).await.expect("proven");
     let SignIn::MfaRequired(step) = outcome else {
         panic!("expected a second step, got {outcome:?}");
@@ -739,7 +739,7 @@ async fn changing_without_a_record_fails_before_anything_counts() {
         user_id: signed.user.id,
         token_hash: TokenHash::new([3; 32]),
         created_at: harness.fakes.clock.now(),
-        expires_at: harness.fakes.clock.now() + TimeDelta::hours(1),
+        expires_at: harness.fakes.clock.now() + SignedDuration::from_hours(1),
     };
     OpaqueRepository::reset(harness.fakes.store.as_ref(), &enrollment)
         .await
@@ -792,7 +792,7 @@ async fn an_invited_account_enrolls_and_then_signs_in() {
     assert_eq!(invited.user.username.as_str(), "bob");
     assert_eq!(
         invited.expires_at,
-        harness.fakes.clock.now() + TimeDelta::hours(72)
+        harness.fakes.clock.now() + SignedDuration::from_hours(72)
     );
     assert!(harness.fakes.store.record(invited.user.id).is_none());
     let stored = harness.fakes.store.all_enrollments();
@@ -926,7 +926,7 @@ async fn an_enrollment_reset_needs_a_fresh_step_up() {
             .expect("OPAQUE sign-in"),
     );
     // Step-up rules apply: ten minutes later the administrator needs a fresh second factor.
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let actor = harness.principal(&first).await;
     let error = harness
         .admin
@@ -944,7 +944,7 @@ async fn an_enrollment_reset_needs_a_fresh_step_up() {
 
 #[tokio::test]
 async fn enrollments_expire_and_are_purged() {
-    let config = config().opaque_enrollment(TimeDelta::hours(1));
+    let config = config().opaque_enrollment(SignedDuration::from_hours(1));
     let (harness, opaque) = with(config).await;
     let root = register(&opaque, "root", PASSWORD).await;
     let actor = harness.principal(&root).await;
@@ -955,19 +955,19 @@ async fn enrollments_expire_and_are_purged() {
         .expect("invited");
     assert_eq!(
         invited.expires_at,
-        harness.fakes.clock.now() + TimeDelta::hours(1)
+        harness.fakes.clock.now() + SignedDuration::from_hours(1)
     );
     // A state never outlives its enrollment.
     harness
         .fakes
         .clock
-        .advance(TimeDelta::minutes(59) + TimeDelta::seconds(30));
+        .advance(SignedDuration::from_mins(59) + SignedDuration::from_secs(30));
     let step = opaque
         .enroll_start(invited.token.expose(), &FakeOpaque::request())
         .await
         .expect("starts");
     assert_eq!(step.expires_at, invited.expires_at);
-    harness.fakes.clock.advance(TimeDelta::seconds(31));
+    harness.fakes.clock.advance(SignedDuration::from_secs(31));
     let error = opaque
         .enroll_finish(step.token.expose(), &FakeOpaque::upload(PASSWORD))
         .await
@@ -1075,7 +1075,7 @@ impl OpaqueRepository for Sealed {
     async fn enrollment(
         &self,
         _: &TokenHash,
-        _: DateTime<Utc>,
+        _: Timestamp,
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
@@ -1089,11 +1089,11 @@ impl OpaqueRepository for Sealed {
         &self,
         _: &TokenHash,
         _: OpaquePurpose,
-        _: DateTime<Utc>,
+        _: Timestamp,
     ) -> AuthResult<Option<OpaqueState>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn purge(&self, _: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _: Timestamp) -> AuthResult<u64> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
 }

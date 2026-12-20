@@ -21,7 +21,7 @@ use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::str::FromStr;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::entities::Provider;
 use crate::values::{AuthMethod, IpRange};
@@ -187,7 +187,7 @@ pub struct AuthConfig {
     opaque_previous: Option<OpaqueSetup>,
     /// `AUTH_OPAQUE_SETUP_PREVIOUS` was given but does not decode (reported by `build`).
     invalid_previous: bool,
-    opaque_enrollment: TimeDelta,
+    opaque_enrollment: SignedDuration,
     microsoft: Option<MicrosoftConfig>,
     oidc: Option<OidcConfig>,
     google: Option<OidcConfig>,
@@ -200,19 +200,19 @@ pub struct AuthConfig {
     registration: Signups,
     vault: bool,
     access_tokens: bool,
-    access_token_max: TimeDelta,
+    access_token_max: SignedDuration,
     setup_token: Option<String>,
-    session_ttl: TimeDelta,
-    session_max: TimeDelta,
+    session_ttl: SignedDuration,
+    session_max: SignedDuration,
     trusted_proxies: Vec<IpRange>,
     lockout_threshold: u32,
-    lockout_duration: TimeDelta,
-    lockout_max: TimeDelta,
-    failure_window: TimeDelta,
+    lockout_duration: SignedDuration,
+    lockout_max: SignedDuration,
+    failure_window: SignedDuration,
     ip_failure_limit: u32,
     rate_limit_per_minute: u32,
-    touch_interval: TimeDelta,
-    recent_sign_in: TimeDelta,
+    touch_interval: SignedDuration,
+    recent_sign_in: SignedDuration,
 }
 
 impl Default for AuthConfig {
@@ -228,7 +228,7 @@ impl Default for AuthConfig {
             invalid_setup: false,
             opaque_previous: None,
             invalid_previous: false,
-            opaque_enrollment: TimeDelta::hours(opaque::DEFAULT_ENROLL_HOURS.into()),
+            opaque_enrollment: SignedDuration::from_hours(opaque::DEFAULT_ENROLL_HOURS.into()),
             microsoft: None,
             oidc: None,
             google: None,
@@ -241,19 +241,19 @@ impl Default for AuthConfig {
             registration: Signups::Off,
             vault: false,
             access_tokens: false,
-            access_token_max: TimeDelta::days(DEFAULT_ACCESS_TOKEN_DAYS.into()),
+            access_token_max: SignedDuration::from_hours(24 * i64::from(DEFAULT_ACCESS_TOKEN_DAYS)),
             setup_token: None,
-            session_ttl: TimeDelta::days(30),
-            session_max: TimeDelta::days(90),
+            session_ttl: SignedDuration::from_hours(30 * 24),
+            session_max: SignedDuration::from_hours(90 * 24),
             trusted_proxies: Vec::new(),
             lockout_threshold: 5,
-            lockout_duration: TimeDelta::minutes(15),
-            lockout_max: TimeDelta::minutes(1440),
-            failure_window: TimeDelta::minutes(15),
+            lockout_duration: SignedDuration::from_mins(15),
+            lockout_max: SignedDuration::from_mins(1440),
+            failure_window: SignedDuration::from_mins(15),
             ip_failure_limit: 30,
             rate_limit_per_minute: 60,
-            touch_interval: TimeDelta::hours(1),
-            recent_sign_in: TimeDelta::minutes(10),
+            touch_interval: SignedDuration::from_hours(1),
+            recent_sign_in: SignedDuration::from_mins(10),
         }
     }
 }
@@ -329,20 +329,22 @@ impl AuthConfig {
 
         let mut builder = Self::builder()
             .methods(methods)
-            .opaque_enrollment(TimeDelta::hours(enroll_hours.into()))
+            .opaque_enrollment(SignedDuration::from_hours(enroll_hours.into()))
             .registration(registration)
             .vault(vault)
             .access_tokens(access_tokens)
-            .access_token_max(TimeDelta::days(access_token_days.into()))
-            .session_ttl(TimeDelta::days(session_ttl.into()))
-            .session_max(TimeDelta::days(session_max.into()))
+            .access_token_max(SignedDuration::from_hours(
+                24 * i64::from(access_token_days),
+            ))
+            .session_ttl(SignedDuration::from_hours(24 * i64::from(session_ttl)))
+            .session_max(SignedDuration::from_hours(24 * i64::from(session_max)))
             .trusted_proxies(trusted_proxies)
             .lockout_threshold(lockout_threshold)
-            .lockout_duration(TimeDelta::minutes(lockout_minutes.into()))
-            .lockout_max(TimeDelta::minutes(lockout_max_minutes.into()))
+            .lockout_duration(SignedDuration::from_mins(lockout_minutes.into()))
+            .lockout_max(SignedDuration::from_mins(lockout_max_minutes.into()))
             .ip_failure_limit(ip_failure_limit)
             .rate_limit_per_minute(rate_limit_per_minute)
-            .recent_sign_in(TimeDelta::minutes(recent_minutes.into()));
+            .recent_sign_in(SignedDuration::from_mins(recent_minutes.into()));
         if let Some(token) = setup_token {
             builder = builder.setup_token(token);
         }
@@ -410,7 +412,7 @@ impl AuthConfig {
 
     /// How long an enrollment an administrator hands out under OPAQUE stays usable
     /// (`AUTH_OPAQUE_ENROLL_HOURS`, 1 to 720 hours, default 72).
-    pub fn opaque_enrollment(&self) -> TimeDelta {
+    pub fn opaque_enrollment(&self) -> SignedDuration {
         self.opaque_enrollment
     }
 
@@ -530,7 +532,7 @@ impl AuthConfig {
 
     /// The longest lifetime a new personal access token may ask for
     /// (`AUTH_ACCESS_TOKEN_MAX_DAYS`, 1 to 3650 days, default 365).
-    pub fn access_token_max(&self) -> TimeDelta {
+    pub fn access_token_max(&self) -> SignedDuration {
         self.access_token_max
     }
 
@@ -555,12 +557,12 @@ impl AuthConfig {
     }
 
     /// Sliding session lifetime. Default 30 days.
-    pub fn session_ttl(&self) -> TimeDelta {
+    pub fn session_ttl(&self) -> SignedDuration {
         self.session_ttl
     }
 
     /// Absolute session lifetime from creation. Default 90 days.
-    pub fn session_max(&self) -> TimeDelta {
+    pub fn session_max(&self) -> SignedDuration {
         self.session_max
     }
 
@@ -575,18 +577,18 @@ impl AuthConfig {
     }
 
     /// First lockout length; each consecutive lockout doubles it. Default 15 minutes.
-    pub fn lockout_duration(&self) -> TimeDelta {
+    pub fn lockout_duration(&self) -> SignedDuration {
         self.lockout_duration
     }
 
     /// Longest lockout. Default 24 hours.
-    pub fn lockout_max(&self) -> TimeDelta {
+    pub fn lockout_max(&self) -> SignedDuration {
         self.lockout_max
     }
 
     /// Failures older than this start a new count, for accounts and per client IP. Default 15
     /// minutes.
-    pub fn failure_window(&self) -> TimeDelta {
+    pub fn failure_window(&self) -> SignedDuration {
         self.failure_window
     }
 
@@ -601,13 +603,13 @@ impl AuthConfig {
     }
 
     /// How often a used session writes `last_used_at` and slides its expiry. Default 1 hour.
-    pub fn touch_interval(&self) -> TimeDelta {
+    pub fn touch_interval(&self) -> SignedDuration {
         self.touch_interval
     }
 
     /// How recent a sign-in must be for operations that need one (confirming a new email
     /// address): the caller's session was created within this window. Default 10 minutes.
-    pub fn recent_sign_in(&self) -> TimeDelta {
+    pub fn recent_sign_in(&self) -> SignedDuration {
         self.recent_sign_in
     }
 }
@@ -699,7 +701,7 @@ impl AuthConfigBuilder {
 
     /// How long an enrollment an administrator hands out under OPAQUE stays usable: 1 hour to
     /// 30 days (`AUTH_OPAQUE_ENROLL_HOURS`).
-    pub fn opaque_enrollment(mut self, lifetime: TimeDelta) -> Self {
+    pub fn opaque_enrollment(mut self, lifetime: SignedDuration) -> Self {
         self.config.opaque_enrollment = lifetime;
         self
     }
@@ -779,7 +781,7 @@ impl AuthConfigBuilder {
     }
 
     /// The longest lifetime a new personal access token may ask for (1 to 3650 days).
-    pub fn access_token_max(mut self, max: TimeDelta) -> Self {
+    pub fn access_token_max(mut self, max: SignedDuration) -> Self {
         self.config.access_token_max = max;
         self
     }
@@ -790,13 +792,13 @@ impl AuthConfigBuilder {
         self
     }
 
-    pub fn session_ttl(mut self, ttl: TimeDelta) -> Self {
+    pub fn session_ttl(mut self, ttl: SignedDuration) -> Self {
         self.config.session_ttl = ttl;
         self
     }
 
     /// At least the sliding lifetime.
-    pub fn session_max(mut self, max: TimeDelta) -> Self {
+    pub fn session_max(mut self, max: SignedDuration) -> Self {
         self.config.session_max = max;
         self
     }
@@ -811,18 +813,18 @@ impl AuthConfigBuilder {
         self
     }
 
-    pub fn lockout_duration(mut self, duration: TimeDelta) -> Self {
+    pub fn lockout_duration(mut self, duration: SignedDuration) -> Self {
         self.config.lockout_duration = duration;
         self
     }
 
     /// At least the first lockout length.
-    pub fn lockout_max(mut self, max: TimeDelta) -> Self {
+    pub fn lockout_max(mut self, max: SignedDuration) -> Self {
         self.config.lockout_max = max;
         self
     }
 
-    pub fn failure_window(mut self, window: TimeDelta) -> Self {
+    pub fn failure_window(mut self, window: SignedDuration) -> Self {
         self.config.failure_window = window;
         self
     }
@@ -837,22 +839,24 @@ impl AuthConfigBuilder {
         self
     }
 
-    pub fn touch_interval(mut self, interval: TimeDelta) -> Self {
+    pub fn touch_interval(mut self, interval: SignedDuration) -> Self {
         self.config.touch_interval = interval;
         self
     }
 
     /// How recent a sign-in must be for operations that need one: 1 minute to 1 day.
-    pub fn recent_sign_in(mut self, window: TimeDelta) -> Self {
+    pub fn recent_sign_in(mut self, window: SignedDuration) -> Self {
         self.config.recent_sign_in = window;
         self
     }
 
     pub fn build(self) -> Result<AuthConfig, ConfigError> {
         let config = self.config;
-        let sessions = TimeDelta::days(MAX_SESSION_DAYS.into());
-        let lockouts = TimeDelta::minutes(MAX_LOCKOUT_MINUTES.into());
-        let within = |value: TimeDelta, max: TimeDelta| value > TimeDelta::zero() && value <= max;
+        let sessions = SignedDuration::from_hours(24 * i64::from(MAX_SESSION_DAYS));
+        let lockouts = SignedDuration::from_mins(MAX_LOCKOUT_MINUTES.into());
+        let within = |value: SignedDuration, max: SignedDuration| {
+            value > SignedDuration::ZERO && value <= max
+        };
         let microsoft = !config.enabled(AuthMethod::Microsoft) || config.microsoft.is_some();
         let oidc = !config.enabled(AuthMethod::Oidc) || config.oidc.is_some();
         let google = !config.enabled(AuthMethod::Google)
@@ -895,9 +899,9 @@ impl AuthConfigBuilder {
             ),
             (
                 opaque::ENROLL_HOURS,
-                config.opaque_enrollment >= TimeDelta::hours(1)
+                config.opaque_enrollment >= SignedDuration::from_hours(1)
                     && config.opaque_enrollment
-                        <= TimeDelta::hours(opaque::MAX_ENROLL_HOURS.into()),
+                        <= SignedDuration::from_hours(opaque::MAX_ENROLL_HOURS.into()),
             ),
             (microsoft::TENANT_ID, microsoft),
             (microsoft::CLIENT_ID, microsoft),
@@ -944,9 +948,9 @@ impl AuthConfigBuilder {
             (RATE_LIMIT_PER_MINUTE, config.rate_limit_per_minute >= 1),
             (
                 RECENT_SIGNIN_MINUTES,
-                config.recent_sign_in >= TimeDelta::minutes(1)
+                config.recent_sign_in >= SignedDuration::from_mins(1)
                     && config.recent_sign_in
-                        <= TimeDelta::minutes(MAX_RECENT_SIGNIN_MINUTES.into()),
+                        <= SignedDuration::from_mins(MAX_RECENT_SIGNIN_MINUTES.into()),
             ),
             (FAILURE_WINDOW, within(config.failure_window, lockouts)),
             (TOUCH_INTERVAL, within(config.touch_interval, sessions)),
@@ -1184,19 +1188,22 @@ mod tests {
         assert_eq!(config.registration(), Signups::Off);
         assert!(!config.vault());
         assert!(!config.access_tokens());
-        assert_eq!(config.access_token_max(), TimeDelta::days(365));
+        assert_eq!(
+            config.access_token_max(),
+            SignedDuration::from_hours(365 * 24)
+        );
         assert_eq!(config.setup_token(), None);
-        assert_eq!(config.session_ttl(), TimeDelta::days(30));
-        assert_eq!(config.session_max(), TimeDelta::days(90));
+        assert_eq!(config.session_ttl(), SignedDuration::from_hours(30 * 24));
+        assert_eq!(config.session_max(), SignedDuration::from_hours(90 * 24));
         assert!(config.trusted_proxies().is_empty());
         assert_eq!(config.lockout_threshold(), 5);
-        assert_eq!(config.lockout_duration(), TimeDelta::minutes(15));
-        assert_eq!(config.lockout_max(), TimeDelta::hours(24));
-        assert_eq!(config.failure_window(), TimeDelta::minutes(15));
+        assert_eq!(config.lockout_duration(), SignedDuration::from_mins(15));
+        assert_eq!(config.lockout_max(), SignedDuration::from_hours(24));
+        assert_eq!(config.failure_window(), SignedDuration::from_mins(15));
         assert_eq!(config.ip_failure_limit(), 30);
         assert_eq!(config.rate_limit_per_minute(), 60);
-        assert_eq!(config.touch_interval(), TimeDelta::hours(1));
-        assert_eq!(config.recent_sign_in(), TimeDelta::minutes(10));
+        assert_eq!(config.touch_interval(), SignedDuration::from_hours(1));
+        assert_eq!(config.recent_sign_in(), SignedDuration::from_mins(10));
     }
 
     #[test]
@@ -1221,10 +1228,13 @@ mod tests {
         assert_eq!(config.registration(), Signups::Pending);
         assert!(config.vault());
         assert!(config.access_tokens());
-        assert_eq!(config.access_token_max(), TimeDelta::days(90));
+        assert_eq!(
+            config.access_token_max(),
+            SignedDuration::from_hours(90 * 24)
+        );
         assert_eq!(config.setup_token(), Some("a-long-enough-setup-token"));
-        assert_eq!(config.session_ttl(), TimeDelta::days(7));
-        assert_eq!(config.session_max(), TimeDelta::days(14));
+        assert_eq!(config.session_ttl(), SignedDuration::from_hours(7 * 24));
+        assert_eq!(config.session_max(), SignedDuration::from_hours(14 * 24));
         let proxies: Vec<String> = config
             .trusted_proxies()
             .iter()
@@ -1232,11 +1242,11 @@ mod tests {
             .collect();
         assert_eq!(proxies, ["10.0.0.0/8", "::1/128"]);
         assert_eq!(config.lockout_threshold(), 3);
-        assert_eq!(config.lockout_duration(), TimeDelta::minutes(5));
-        assert_eq!(config.lockout_max(), TimeDelta::minutes(60));
+        assert_eq!(config.lockout_duration(), SignedDuration::from_mins(5));
+        assert_eq!(config.lockout_max(), SignedDuration::from_mins(60));
         assert_eq!(config.ip_failure_limit(), 10);
         assert_eq!(config.rate_limit_per_minute(), 120);
-        assert_eq!(config.recent_sign_in(), TimeDelta::minutes(5));
+        assert_eq!(config.recent_sign_in(), SignedDuration::from_mins(5));
     }
 
     #[test]
@@ -1262,9 +1272,9 @@ mod tests {
             fields(&[("AUTH_OPAQUE_SETUP", &bare)]),
             ["AUTH_OPAQUE_SETUP"]
         );
-        assert_eq!(config.opaque_enrollment(), TimeDelta::hours(72));
+        assert_eq!(config.opaque_enrollment(), SignedDuration::from_hours(72));
         let short = AuthConfig::parse(&env(&[("AUTH_OPAQUE_ENROLL_HOURS", "24")])).expect("valid");
-        assert_eq!(short.opaque_enrollment(), TimeDelta::hours(24));
+        assert_eq!(short.opaque_enrollment(), SignedDuration::from_hours(24));
         for hours in ["0", "721", "soon"] {
             assert_eq!(
                 fields(&[("AUTH_OPAQUE_ENROLL_HOURS", hours)]),
@@ -1274,7 +1284,7 @@ mod tests {
         assert_eq!(
             AuthConfig::builder()
                 .opaque_setup(&setup)
-                .opaque_enrollment(TimeDelta::minutes(30))
+                .opaque_enrollment(SignedDuration::from_mins(30))
                 .build()
                 .expect_err("too short")
                 .fields,
@@ -1290,7 +1300,7 @@ mod tests {
         ]))
         .expect("valid");
         assert!(email.opaque_setup().is_none());
-        assert_eq!(email.opaque_enrollment(), TimeDelta::hours(72));
+        assert_eq!(email.opaque_enrollment(), SignedDuration::from_hours(72));
         let built = AuthConfig::builder().build();
         assert_eq!(built.expect_err("no setup").fields, ["AUTH_OPAQUE_SETUP"]);
     }
@@ -1381,10 +1391,10 @@ mod tests {
                 crate::values::Role::Manager
             ]
         );
-        assert_eq!(mfa.challenge_ttl(), TimeDelta::minutes(3));
+        assert_eq!(mfa.challenge_ttl(), SignedDuration::from_mins(3));
         assert_eq!(mfa.skew(), 0);
         assert_eq!(mfa.max_failures(), 3);
-        assert_eq!(mfa.lock(), TimeDelta::minutes(30));
+        assert_eq!(mfa.lock(), SignedDuration::from_mins(30));
     }
 
     #[test]
@@ -1511,7 +1521,7 @@ mod tests {
         ]))
         .expect("valid");
         assert_eq!(config.setup_token(), None);
-        assert_eq!(config.session_ttl(), TimeDelta::days(30));
+        assert_eq!(config.session_ttl(), SignedDuration::from_hours(30 * 24));
     }
 
     #[test]
@@ -1714,7 +1724,7 @@ mod tests {
         assert_eq!(email.link_url(), "https://app.example/auth/email");
         assert_eq!(email.product(), Some("Example"));
         assert_eq!(email.new_accounts(), Signups::Pending);
-        assert_eq!(email.ttl(), TimeDelta::minutes(10));
+        assert_eq!(email.ttl(), SignedDuration::from_mins(10));
         assert_eq!(email.per_hour(), 3);
         assert_eq!(email.ip_per_hour(), 50);
         assert_eq!(email.max_attempts(), 5);
@@ -1838,7 +1848,7 @@ mod tests {
         assert_eq!(oidc.client_id(), "my-app");
         assert_eq!(oidc.name(), "Example SSO");
         assert_eq!(oidc.algorithms(), ["ES256", "RS256"]);
-        assert_eq!(oidc.clock_skew(), TimeDelta::seconds(30));
+        assert_eq!(oidc.clock_skew(), SignedDuration::from_secs(30));
         assert_eq!(oidc.keys_url(), Some("https://keys.example.com/jwks"));
         assert_eq!(oidc.new_accounts(), NewAccounts::Active);
         assert_eq!(oidc.aliases(), ["auth.example.com"]);
@@ -2055,18 +2065,18 @@ mod tests {
     #[test]
     fn builder_validates_settings_without_variables() {
         let error = builder()
-            .failure_window(TimeDelta::zero())
-            .touch_interval(TimeDelta::seconds(-1))
+            .failure_window(SignedDuration::ZERO)
+            .touch_interval(SignedDuration::from_secs(-1))
             .build()
             .expect_err("invalid");
         assert_eq!(error.fields, ["failure_window", "touch_interval"]);
         let config = builder()
             .registration(Signups::Open)
-            .session_ttl(TimeDelta::hours(1))
-            .session_max(TimeDelta::hours(2))
+            .session_ttl(SignedDuration::from_hours(1))
+            .session_max(SignedDuration::from_hours(2))
             .build()
             .expect("valid");
-        assert_eq!(config.session_ttl(), TimeDelta::hours(1));
+        assert_eq!(config.session_ttl(), SignedDuration::from_hours(1));
     }
 
     #[test]

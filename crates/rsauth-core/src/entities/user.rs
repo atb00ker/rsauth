@@ -1,7 +1,7 @@
 //! `User`, the inputs that create or change one, and the rules every `UserRepository` applies
 //! inside its transaction (first-administrator decision, last-administrator guard).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::config::Signups;
 use crate::entities::lockout::Lockout;
@@ -16,19 +16,19 @@ pub struct User {
     pub display_name: DisplayName,
     pub role: Role,
     /// Set means the account cannot sign in and its sessions stop verifying.
-    pub disabled_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub disabled_at: Option<Timestamp>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub lockout: Lockout,
     /// Set means the account is tentative: a first sign-in with an identity provider created it,
     /// and it waits for the application or an administrator to approve it. The guard refuses it
     /// except on routes that admit pending accounts.
-    pub pending_since: Option<DateTime<Utc>>,
+    pub pending_since: Option<Timestamp>,
     /// The account's email address, lowercase. It selects the account for email sign-in only
     /// while [`User::email_verified_at`] is set ([`User::verified_email`]).
     pub email: Option<Email>,
     /// When the owner proved they read mail sent to [`User::email`].
-    pub email_verified_at: Option<DateTime<Utc>>,
+    pub email_verified_at: Option<Timestamp>,
 }
 
 impl User {
@@ -57,7 +57,7 @@ impl User {
     /// This user with `patch` applied at `at`. Disabling an already disabled account keeps the
     /// original `disabled_at`.
     #[must_use]
-    pub fn patched(&self, patch: &UserPatch, at: DateTime<Utc>) -> Self {
+    pub fn patched(&self, patch: &UserPatch, at: Timestamp) -> Self {
         let disabled_at = match patch.disabled {
             Some(true) => self.disabled_at.or(Some(at)),
             Some(false) => None,
@@ -100,7 +100,7 @@ pub struct NewUser {
     pub username: Username,
     pub display_name: DisplayName,
     pub role: Role,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// The fields `UserRepository::update` may change. Unset fields keep their stored value, so two
@@ -174,7 +174,7 @@ mod tests {
     use super::*;
 
     fn user(role: Role) -> User {
-        let now = DateTime::UNIX_EPOCH;
+        let now = Timestamp::UNIX_EPOCH;
         User {
             id: UserId::generate(),
             username: Username::new("alice").expect("valid"),
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn patches_only_the_given_fields() {
-        let at = DateTime::UNIX_EPOCH + chrono::TimeDelta::hours(1);
+        let at = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(1);
         let before = user(Role::User);
         let after = before.patched(
             &UserPatch {
@@ -255,8 +255,8 @@ mod tests {
             disabled: Some(true),
             ..UserPatch::default()
         };
-        let first = DateTime::UNIX_EPOCH + chrono::TimeDelta::hours(1);
-        let later = first + chrono::TimeDelta::hours(1);
+        let first = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(1);
+        let later = first + jiff::SignedDuration::from_hours(1);
         let disabled = user(Role::User).patched(&disable, first);
         assert_eq!(disabled.disabled_at, Some(first));
         assert_eq!(disabled.patched(&disable, later).disabled_at, Some(first));
@@ -313,7 +313,7 @@ mod tests {
     fn approving_clears_the_pending_state_only() {
         let mut pending = user(Role::User);
         pending.pending_since = Some(pending.created_at);
-        let at = pending.created_at + chrono::TimeDelta::hours(1);
+        let at = pending.created_at + jiff::SignedDuration::from_hours(1);
         let approve = UserPatch {
             approve: true,
             ..UserPatch::default()

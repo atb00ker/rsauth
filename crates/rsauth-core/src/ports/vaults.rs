@@ -3,7 +3,7 @@
 //! vault is on (`AUTH_VAULT`).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Vault, VaultStatus};
 use crate::error::AuthResult;
@@ -34,15 +34,14 @@ pub trait VaultRepository: Send + Sync {
     /// Deletes the user's vault and its slots while it is the one created at `created_at` and
     /// its epoch is `epoch`, and in the same transaction records `epoch` as the user's retired
     /// epoch (keeping the higher one); `false` (and nothing changed) otherwise.
-    async fn delete(&self, user: UserId, epoch: i64, created_at: DateTime<Utc>)
-    -> AuthResult<bool>;
+    async fn delete(&self, user: UserId, epoch: i64, created_at: Timestamp) -> AuthResult<bool>;
 
     /// The epoch of the user's last deleted vault, 0 when none was deleted. A new vault starts
     /// above it.
     async fn retired(&self, user: UserId) -> AuthResult<i64>;
 
     /// Sets a slot's `last_used_at` (the epoch stays); `false` when the slot does not exist.
-    async fn touch(&self, user: UserId, slot: SlotId, at: DateTime<Utc>) -> AuthResult<bool>;
+    async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool>;
 }
 
 /// Implemented by `rsauth-crypto` with SHA-256. The core compares the result with the stored

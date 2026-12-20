@@ -2,7 +2,7 @@
 //! live in `OpaqueRepository`.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Lockout, Reservation, Subject, User, UserPatch};
 use crate::error::AuthResult;
@@ -25,7 +25,7 @@ pub trait UserRepository: Send + Sync {
     /// [`User::ensure_admin_remains`]
     /// (`AuthError::LastAdministrator`). Concurrent guard checks must be serialized (the
     /// Postgres adapter takes the same advisory lock as `OpaqueRepository::sign_up`). `NotFound` when missing.
-    async fn update(&self, id: UserId, patch: &UserPatch, at: DateTime<Utc>) -> AuthResult<User>;
+    async fn update(&self, id: UserId, patch: &UserPatch, at: Timestamp) -> AuthResult<User>;
 
     /// Deletes the user with its credential and sessions; `false` when missing. Same guard and
     /// serialization as `update`. `UserInUse` when other records still reference the account.
@@ -45,8 +45,8 @@ pub trait UserRepository: Send + Sync {
     async fn reserve(
         &self,
         subject: &Subject,
-        at: DateTime<Utc>,
-        since: DateTime<Utc>,
+        at: Timestamp,
+        since: Timestamp,
         threshold: u32,
     ) -> AuthResult<Reservation>;
 
@@ -54,17 +54,12 @@ pub trait UserRepository: Send + Sync {
     /// [`Lockout::holds`] `seen` (what the caller's reservation returned), so concurrent
     /// failures lock once and a correct password that finished first is not undone. Returns
     /// whether this call locked; `false` for a missing subject.
-    async fn lock(
-        &self,
-        subject: &Subject,
-        seen: Lockout,
-        until: DateTime<Utc>,
-    ) -> AuthResult<bool>;
+    async fn lock(&self, subject: &Subject, seen: Lockout, until: Timestamp) -> AuthResult<bool>;
 
     /// Resets the state after a correct password, unless the subject is locked at `at` (a lock
     /// that a concurrent failure set during the check wins): then nothing changes and the stored
     /// state is returned. `NotFound` for a missing [`Subject::User`].
-    async fn clear(&self, subject: &Subject, at: DateTime<Utc>) -> AuthResult<Option<Lockout>>;
+    async fn clear(&self, subject: &Subject, at: Timestamp) -> AuthResult<Option<Lockout>>;
 
     /// Resets an account's state (an administrator unlock or password reset). `NotFound` when
     /// the user is missing.
@@ -72,5 +67,5 @@ pub trait UserRepository: Send + Sync {
 
     /// Deletes the stored state of usernames without an account that [`Lockout::is_stale`] at
     /// the window start `since`; returns how many.
-    async fn prune(&self, since: DateTime<Utc>) -> AuthResult<u64>;
+    async fn prune(&self, since: Timestamp) -> AuthResult<u64>;
 }

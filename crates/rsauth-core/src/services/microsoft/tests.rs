@@ -3,7 +3,7 @@
 //! the setup token.
 
 use crate::config::Signups;
-use chrono::DateTime;
+use jiff::Timestamp;
 
 use crate::config::{AuthConfig, MicrosoftConfig, NewAccounts};
 use crate::entities::{NewUser, Principal, UserPatch};
@@ -243,6 +243,6 @@ fn new_user(username: &str) -> NewUser {
         username: Username::new(username).expect("valid"),
         display_name: DisplayName::new(username).expect("valid"),
         role: Role::User,
-        created_at: DateTime::UNIX_EPOCH,
+        created_at: Timestamp::UNIX_EPOCH,
     }
 }

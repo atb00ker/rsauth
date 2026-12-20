@@ -2,7 +2,7 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::values::{Assurance, AuthMethod, SessionId, TokenHash, UserId};
 
@@ -16,22 +16,22 @@ pub struct Session {
     /// verified at sign-in or by a step-up (`totp`, `recovery_code`).
     pub methods: Vec<AuthMethod>,
     pub assurance: Assurance,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Written at most once per touch interval (an hour by default).
-    pub last_used_at: DateTime<Utc>,
+    pub last_used_at: Timestamp,
     /// Slides forward on use, never past `created_at` plus the absolute session lifetime.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub user_agent: String,
     pub ip: Option<IpAddr>,
     /// The last time a second factor raised the session to `aal2` (a step-up); `None` before
     /// any.
-    pub stepped_up_at: Option<DateTime<Utc>>,
+    pub stepped_up_at: Option<Timestamp>,
 }
 
 impl Session {
     /// Whether the session still verifies at `now`: before its sliding expiry and before the
     /// absolute limit `max` after creation (which also catches a lowered limit).
-    pub fn is_active(&self, now: DateTime<Utc>, max: chrono::TimeDelta) -> bool {
+    pub fn is_active(&self, now: Timestamp, max: jiff::SignedDuration) -> bool {
         now < self.expires_at && now < self.created_at + max
     }
 }

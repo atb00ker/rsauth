@@ -8,7 +8,7 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions,
@@ -21,7 +21,7 @@ use crate::services::mfa::{Binding, Check, Keys, MfaService, reject};
 use crate::values::{AuthMethod, ClientInfo, FactorKind, Label, PasskeyId, UserId, same};
 
 /// How long a ceremony stays open; also the `timeout` the browser gets.
-const CEREMONY: TimeDelta = TimeDelta::minutes(5);
+const CEREMONY: SignedDuration = SignedDuration::from_mins(5);
 /// The label of a key registered without one.
 const DEFAULT_LABEL: &str = "Security key";
 /// Second-factor ceremonies prefer user verification but do not require it: the password was
@@ -620,7 +620,7 @@ fn admits(key: &Passkey, assertion: &Assertion, verified: &Verified, sign_in: bo
 }
 
 fn timeout_ms() -> u32 {
-    u32::try_from(CEREMONY.num_milliseconds()).unwrap_or(u32::MAX)
+    u32::try_from(CEREMONY.as_millis()).unwrap_or(u32::MAX)
 }
 
 /// A key's label: trimmed, the default when empty or missing ("Passkey" for a sign-in

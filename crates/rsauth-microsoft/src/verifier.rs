@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Identity, IdentityKey, IdentityVerifier, MicrosoftConfig, Provider,
 };
@@ -144,7 +144,7 @@ impl MicrosoftVerifier {
 
 #[async_trait]
 impl IdentityVerifier for MicrosoftVerifier {
-    async fn verify(&self, token: &str, now: DateTime<Utc>) -> AuthResult<Identity> {
+    async fn verify(&self, token: &str, now: Timestamp) -> AuthResult<Identity> {
         let parts = token::split(token).map_err(reject)?;
         let Some(key) = self.keys.get(&parts.kid).await? else {
             return Err(reject("unknown signing key"));
@@ -153,7 +153,7 @@ impl IdentityVerifier for MicrosoftVerifier {
             return Err(reject("bad signature"));
         }
         let claims = token::claims(parts.payload).map_err(reject)?;
-        self.check(claims, now.timestamp()).map_err(reject)
+        self.check(claims, now.as_second()).map_err(reject)
     }
 }
 

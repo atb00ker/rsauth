@@ -1,13 +1,14 @@
 //! `SqlxSessionRepository`: signed-in devices in `auth.sessions`, looked up by token hash.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Names, Session, SessionId, SessionRepository, TokenHash, User, UserId,
 };
 use sqlx::PgPool;
 
 use crate::repositories::rows::{SessionRow, SignedInRow, session_columns, user_columns};
+use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{internal, orphaned};
 
 /// [`SessionRepository`] on Postgres, with runtime-checked queries (builds never need a
@@ -39,9 +40,9 @@ impl SessionRepository for SqlxSessionRepository {
             "token_hash, assurance, ip, user_agent, methods, stepped_up_at) ",
             "VALUES ($1, $2, $3, $4, $5, $6, $7, $8::inet, $9, $10, $11)"
         ))
-        .bind(session.created_at)
-        .bind(session.last_used_at)
-        .bind(session.expires_at)
+        .bind(session.created_at.sql())
+        .bind(session.last_used_at.sql())
+        .bind(session.expires_at.sql())
         .bind(session.id.as_uuid())
         .bind(session.user_id.as_uuid())
         .bind(session.token_hash.as_bytes().as_slice())
@@ -49,7 +50,7 @@ impl SessionRepository for SqlxSessionRepository {
         .bind(session.ip.map(|ip| ip.to_string()))
         .bind(&session.user_agent)
         .bind(methods)
-        .bind(session.stepped_up_at)
+        .bind(session.stepped_up_at.sql())
         .execute(&self.pool)
         .await
         .map_err(|error| {
@@ -80,13 +81,13 @@ impl SessionRepository for SqlxSessionRepository {
     async fn touch(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> AuthResult<()> {
         sqlx::query("UPDATE auth.sessions SET last_used_at = $2, expires_at = $3 WHERE id = $1")
             .bind(id.as_uuid())
-            .bind(last_used_at)
-            .bind(expires_at)
+            .bind(last_used_at.sql())
+            .bind(expires_at.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.sessions.touch.failed"))?;
@@ -129,9 +130,9 @@ impl SessionRepository for SqlxSessionRepository {
         Ok(done.rows_affected())
     }
 
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         let done = sqlx::query("DELETE FROM auth.sessions WHERE expires_at <= $1")
-            .bind(before)
+            .bind(before.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.sessions.purge.failed"))?;

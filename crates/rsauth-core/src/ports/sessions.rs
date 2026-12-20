@@ -1,7 +1,7 @@
 //! `SessionRepository`: signed-in devices, looked up by token hash.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::entities::{Session, User};
 use crate::error::AuthResult;
@@ -19,8 +19,8 @@ pub trait SessionRepository: Send + Sync {
     async fn touch(
         &self,
         id: SessionId,
-        last_used_at: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        last_used_at: Timestamp,
+        expires_at: Timestamp,
     ) -> AuthResult<()>;
 
     /// Every stored session of the user, expired ones included.
@@ -34,5 +34,5 @@ pub trait SessionRepository: Send + Sync {
     async fn delete_all(&self, user: UserId, except: Option<SessionId>) -> AuthResult<u64>;
 
     /// Deletes sessions whose `expires_at` is at or before `before`; returns how many.
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64>;
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64>;
 }

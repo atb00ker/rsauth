@@ -2,7 +2,7 @@
 //! only when one is configured, with every inserted value escaped in the HTML body. Applications
 //! that want their own wording render it from the raw parts of [`Mail`] (code, link, purpose).
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::EmailConfig;
 use crate::entities::{Purpose, display_code};
@@ -104,8 +104,8 @@ pub(crate) fn compose(
 }
 
 /// "1 minute", "15 minutes".
-fn minutes(ttl: TimeDelta) -> String {
-    match ttl.num_minutes() {
+fn minutes(ttl: SignedDuration) -> String {
+    match ttl.as_mins() {
         1 => "1 minute".to_owned(),
         count => format!("{count} minutes"),
     }

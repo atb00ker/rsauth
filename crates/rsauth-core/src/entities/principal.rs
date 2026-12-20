@@ -1,6 +1,6 @@
 //! `Principal`: the caller of a verified request.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::{AuthError, AuthResult};
 use crate::values::{
@@ -34,10 +34,10 @@ pub struct Principal {
     /// caller without a session (Microsoft sign-in), whose sign-in time RsAuth does not know.
     /// Operations that need a recent sign-in (`EmailService::change`) compare it with
     /// `AUTH_RECENT_SIGNIN_MINUTES`.
-    pub signed_in_at: Option<DateTime<Utc>>,
+    pub signed_in_at: Option<Timestamp>,
     /// When the session last stepped up to `aal2` with a second factor (ADR-008); `None`
     /// before any step-up. A step-up counts as a recent sign-in.
-    pub stepped_up_at: Option<DateTime<Utc>>,
+    pub stepped_up_at: Option<Timestamp>,
     /// The personal access token the request used (ADR-022), with its scopes; `None` for a
     /// session or an identity provider's token.
     pub access: Option<Access>,
@@ -124,23 +124,24 @@ impl Principal {
 
     /// The same caller signed in at `at` (the creation of its session).
     #[must_use]
-    pub fn signed_in(mut self, at: DateTime<Utc>) -> Self {
+    pub fn signed_in(mut self, at: Timestamp) -> Self {
         self.signed_in_at = Some(at);
         self
     }
 
     /// The same caller with a step-up at `at`.
     #[must_use]
-    pub fn stepped_up(mut self, at: DateTime<Utc>) -> Self {
+    pub fn stepped_up(mut self, at: Timestamp) -> Self {
         self.stepped_up_at = Some(at);
         self
     }
 
     /// Whether the caller signed in, or stepped up with a second factor, within `window` before
     /// `now`. A caller without a known sign-in time never has.
-    pub fn signed_in_within(&self, window: chrono::TimeDelta, now: DateTime<Utc>) -> bool {
-        let recent =
-            |at: DateTime<Utc>| at <= now + chrono::TimeDelta::minutes(1) && now - at <= window;
+    pub fn signed_in_within(&self, window: jiff::SignedDuration, now: Timestamp) -> bool {
+        let recent = |at: Timestamp| {
+            at <= now + jiff::SignedDuration::from_mins(1) && now.duration_since(at) <= window
+        };
         self.signed_in_at.is_some_and(recent) || self.stepped_up_at.is_some_and(recent)
     }
 
@@ -229,26 +230,28 @@ mod tests {
 
     #[test]
     fn recent_sign_ins_count_within_the_window() {
-        let now = DateTime::UNIX_EPOCH + chrono::TimeDelta::days(1);
-        let window = chrono::TimeDelta::minutes(10);
+        let now = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(24);
+        let window = jiff::SignedDuration::from_mins(10);
         let caller = principal(Role::User);
         assert_eq!(caller.signed_in_at, None);
         assert!(!caller.signed_in_within(window, now));
         let fresh = caller
             .clone()
-            .signed_in(now - chrono::TimeDelta::minutes(10));
+            .signed_in(now - jiff::SignedDuration::from_mins(10));
         assert!(fresh.signed_in_within(window, now));
         let stale = caller
             .clone()
-            .signed_in(now - chrono::TimeDelta::minutes(11));
+            .signed_in(now - jiff::SignedDuration::from_mins(11));
         assert!(!stale.signed_in_within(window, now));
         // A sign-in time far in the future (a clock jump) is not trusted.
-        let ahead = caller.clone().signed_in(now + chrono::TimeDelta::hours(1));
+        let ahead = caller
+            .clone()
+            .signed_in(now + jiff::SignedDuration::from_hours(1));
         assert!(!ahead.signed_in_within(window, now));
         // A recent step-up counts as a recent sign-in.
-        let stepped = stale.stepped_up(now - chrono::TimeDelta::minutes(2));
+        let stepped = stale.stepped_up(now - jiff::SignedDuration::from_mins(2));
         assert!(stepped.signed_in_within(window, now));
-        let old_step = caller.stepped_up(now - chrono::TimeDelta::minutes(11));
+        let old_step = caller.stepped_up(now - jiff::SignedDuration::from_mins(11));
         assert!(!old_step.signed_in_within(window, now));
     }
 

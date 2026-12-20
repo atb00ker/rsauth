@@ -10,11 +10,11 @@ repository.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
+jiff-sqlx = { workspace = true, features = ["postgres"] }
 rsauth-core = { workspace = true }
 # No TLS feature here: the application builds the `PgPool` and picks its TLS backend.
 sqlx = { workspace = true, features = [
-  "chrono",
   "macros",
   "migrate",
   "postgres",

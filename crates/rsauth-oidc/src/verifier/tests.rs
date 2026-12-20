@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rsauth_core::{AuthError, IdentityVerifier, OidcConfig, Provider};
 use serde_json::{Value, json};
 
@@ -27,11 +27,11 @@ fn verifier(provider: &LocalProvider) -> OidcVerifier {
 }
 
 fn now() -> i64 {
-    Utc::now().timestamp()
+    Timestamp::now().as_second()
 }
 
-fn at(seconds: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(seconds, 0).expect("valid time")
+fn at(seconds: i64) -> Timestamp {
+    Timestamp::from_second(seconds).expect("valid time")
 }
 
 async fn provider() -> LocalProvider {
@@ -420,8 +420,8 @@ async fn the_discovery_document_must_name_the_issuer_and_its_origin() {
 async fn the_age_limit_follows_the_configuration() {
     let provider = provider().await;
     let config = OidcConfig::builder(provider.issuer.clone(), CLIENT)
-        .max_age(TimeDelta::minutes(1))
-        .clock_skew(TimeDelta::zero())
+        .max_age(SignedDuration::from_mins(1))
+        .clock_skew(SignedDuration::ZERO)
         .build()
         .expect("valid");
     let verifier =

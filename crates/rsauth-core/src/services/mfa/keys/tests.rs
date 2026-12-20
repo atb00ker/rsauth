@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfig, MfaBuilder, MfaConfig, WebAuthnConfig};
@@ -259,7 +259,7 @@ async fn ceremonies_work_once_for_their_own_challenge() {
         .sign_in_options(&challenge, &client())
         .await
         .expect("options");
-    harness.fakes.clock.advance(TimeDelta::minutes(5));
+    harness.fakes.clock.advance(SignedDuration::from_mins(5));
     let expired = mfa
         .verify(&challenge, &blue.assert(&options.challenge, 2), &client())
         .await;
@@ -435,7 +435,7 @@ async fn a_second_factor_needs_a_step_up_before_another_is_added() {
     let root = harness.principal(&first).await;
     let blue = SoftKey::new("blue");
     register(&mfa, &root, &blue).await;
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&first).await;
     let key = mfa.register_options(&root, false).await;
     assert!(matches!(key, Err(AuthError::StepUpRequired)));
@@ -449,7 +449,7 @@ async fn a_second_factor_needs_a_step_up_before_another_is_added() {
     // Without any factor, a stale sign-in needs a new sign-in instead.
     let (fresh, fresh_mfa) = on().await;
     let first = fresh.register("root").await.expect("registers");
-    fresh.fakes.clock.advance(TimeDelta::minutes(11));
+    fresh.fakes.clock.advance(SignedDuration::from_mins(11));
     let stale = fresh.principal(&first).await;
     let refused = fresh_mfa.register_options(&stale, false).await;
     assert!(matches!(refused, Err(AuthError::ReauthRequired)));
@@ -527,7 +527,7 @@ async fn changes_need_a_step_up_and_a_fresh_proof() {
     let key = register(&mfa, &root, &blue).await;
     let root = harness.principal(&first).await;
     register(&mfa, &root, &green).await;
-    harness.fakes.clock.advance(TimeDelta::minutes(11));
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&first).await;
     let stale = mfa.remove_key(&root, key.id, "000000", &client()).await;
     assert!(matches!(stale, Err(AuthError::StepUpRequired)));
@@ -897,7 +897,7 @@ impl PasskeyRepository for SealedKeys {
     async fn remove(&self, _: UserId, _: PasskeyId, _: bool) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
-    async fn used(&self, _: &Passkey, _: u32, _: bool, _: DateTime<Utc>) -> AuthResult<bool> {
+    async fn used(&self, _: &Passkey, _: u32, _: bool, _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
     async fn start(&self, _: &Ceremony) -> AuthResult<()> {
@@ -908,7 +908,7 @@ impl PasskeyRepository for SealedKeys {
         _: UserId,
         _: CeremonyPurpose,
         _: &[u8],
-        _: DateTime<Utc>,
+        _: Timestamp,
     ) -> AuthResult<Option<Ceremony>> {
         panic!("{SEALED}")
     }
@@ -918,14 +918,10 @@ impl PasskeyRepository for SealedKeys {
     async fn issue(&self, _: &PasskeyChallenge) -> AuthResult<()> {
         panic!("{SEALED}")
     }
-    async fn redeem(
-        &self,
-        _: &TokenHash,
-        _: DateTime<Utc>,
-    ) -> AuthResult<Option<PasskeyChallenge>> {
+    async fn redeem(&self, _: &TokenHash, _: Timestamp) -> AuthResult<Option<PasskeyChallenge>> {
         panic!("{SEALED}")
     }
-    async fn purge(&self, _: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _: Timestamp) -> AuthResult<u64> {
         panic!("{SEALED}")
     }
 }
@@ -976,7 +972,7 @@ async fn while_keys_are_off_no_key_port_is_touched() {
     mfa.confirm(&root, &code(0), &client())
         .await
         .expect("confirms");
-    fakes.clock.advance(TimeDelta::seconds(30));
+    fakes.clock.advance(SignedDuration::from_secs(30));
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     let codes = mfa
         .generate(&root, &code(0), &client())
@@ -997,7 +993,7 @@ async fn while_keys_are_off_no_key_port_is_touched() {
     mfa.verify(&challenge, &codes[0], &client())
         .await
         .expect("recovery code");
-    fakes.clock.advance(TimeDelta::seconds(30));
+    fakes.clock.advance(SignedDuration::from_secs(30));
     mfa.step_up(&root, &code(0), &client())
         .await
         .expect("steps up");

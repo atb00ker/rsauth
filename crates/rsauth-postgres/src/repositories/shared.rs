@@ -47,6 +47,53 @@ pub(crate) fn count(value: i64) -> u64 {
     u64::try_from(value).unwrap_or_default()
 }
 
+/// A timestamp as sqlx binds it: `timestamptz` through `jiff-sqlx`, since sqlx has no `jiff`
+/// feature.
+pub(crate) trait ToSql {
+    type Sql;
+
+    fn sql(self) -> Self::Sql;
+}
+
+impl ToSql for jiff::Timestamp {
+    type Sql = jiff_sqlx::Timestamp;
+
+    fn sql(self) -> Self::Sql {
+        self.into()
+    }
+}
+
+impl ToSql for Option<jiff::Timestamp> {
+    type Sql = Option<jiff_sqlx::Timestamp>;
+
+    fn sql(self) -> Self::Sql {
+        self.map(Into::into)
+    }
+}
+
+/// A `timestamptz` column read through `jiff-sqlx`, back as the core's timestamp.
+pub(crate) trait FromSql {
+    type Jiff;
+
+    fn jiff(self) -> Self::Jiff;
+}
+
+impl FromSql for jiff_sqlx::Timestamp {
+    type Jiff = jiff::Timestamp;
+
+    fn jiff(self) -> Self::Jiff {
+        self.to_jiff()
+    }
+}
+
+impl FromSql for Option<jiff_sqlx::Timestamp> {
+    type Jiff = Option<jiff::Timestamp>;
+
+    fn jiff(self) -> Self::Jiff {
+        self.map(jiff_sqlx::Timestamp::to_jiff)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

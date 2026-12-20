@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::AuthConfig;
 use crate::entities::Principal;
@@ -32,7 +32,7 @@ enum State {
 pub(crate) struct StepUp {
     state: State,
     clock: Arc<dyn Clock>,
-    recent: TimeDelta,
+    recent: SignedDuration,
     config: AuthConfig,
 }
 

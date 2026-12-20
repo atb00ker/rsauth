@@ -2,7 +2,7 @@
 //! `auth.signup_requests` (ADR-014).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthMethod, AuthResult, Email, SignupRepository, SignupRequest, TokenHash, UserId,
     Verdict,
@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::shared::internal;
+use crate::repositories::shared::{FromSql, ToSql};
 
 /// [`SignupRepository`] on Postgres, with runtime-checked queries.
 #[derive(Clone, Debug)]
@@ -33,9 +34,9 @@ macro_rules! columns {
 
 #[derive(sqlx::FromRow)]
 struct RequestRow {
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: jiff_sqlx::Timestamp,
+    updated_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
     user_id: Uuid,
     verified: bool,
     method: String,
@@ -61,9 +62,9 @@ impl TryFrom<RequestRow> for SignupRequest {
             note: row.note,
             approve_hash: hash(&row.approve_hash)?,
             reject_hash: hash(&row.reject_hash)?,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            expires_at: row.expires_at,
+            created_at: row.created_at.jiff(),
+            updated_at: row.updated_at.jiff(),
+            expires_at: row.expires_at.jiff(),
         })
     }
 }
@@ -82,9 +83,9 @@ impl SignupRepository for SqlxSignupRepository {
              method = EXCLUDED.method, email = EXCLUDED.email, note = EXCLUDED.note, \
              approve_hash = EXCLUDED.approve_hash, reject_hash = EXCLUDED.reject_hash",
         )
-        .bind(request.created_at)
-        .bind(request.updated_at)
-        .bind(request.expires_at)
+        .bind(request.created_at.sql())
+        .bind(request.updated_at.sql())
+        .bind(request.expires_at.sql())
         .bind(request.user_id.as_uuid())
         .bind(request.verified)
         .bind(request.method.as_str())
@@ -114,7 +115,7 @@ impl SignupRepository for SqlxSignupRepository {
     async fn find(
         &self,
         hash: &TokenHash,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> AuthResult<Option<(SignupRequest, Verdict)>> {
         let row: Option<RequestRow> = sqlx::query_as(concat!(
             "SELECT ",
@@ -123,7 +124,7 @@ impl SignupRepository for SqlxSignupRepository {
             "WHERE (approve_hash = $1 OR reject_hash = $1) AND expires_at > $2"
         ))
         .bind(hash.as_bytes().as_slice())
-        .bind(at)
+        .bind(at.sql())
         .fetch_optional(&self.pool)
         .await
         .map_err(internal("rsauth.signups.find.failed"))?;

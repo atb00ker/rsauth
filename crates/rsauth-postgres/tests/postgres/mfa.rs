@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use rsauth_core::{
     Assurance, AuthMethod, Factors, MfaChallenge, MfaPurpose, MfaRepository, Removal, Reservation,
     Role, SessionRepository, TokenHash, TotpFactor, User, UserId, UserRepository,
@@ -382,7 +382,7 @@ async fn challenges_are_consumed_once_and_purged_after_expiry(pool: PgPool) {
 async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let user = account(&pool, "alice").await;
-    let since = at(0) - TimeDelta::minutes(15);
+    let since = at(0) - SignedDuration::from_mins(15);
     let Reservation::Granted(seen) = repo.reserve(user.id, at(0), since, 2).await.expect("ok")
     else {
         panic!("first check granted");
@@ -405,14 +405,14 @@ async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
         Some(until)
     );
     assert!(matches!(
-        repo.reserve(user.id, at(1), at(1) - TimeDelta::minutes(15), 2)
+        repo.reserve(user.id, at(1), at(1) - SignedDuration::from_mins(15), 2)
             .await
             .expect("ok"),
         Reservation::Refused(_)
     ));
     // A record that locked survives the purge, so the next lock doubles.
     let seen = match repo
-        .reserve(user.id, at(16), at(16) - TimeDelta::minutes(15), 2)
+        .reserve(user.id, at(16), at(16) - SignedDuration::from_mins(15), 2)
         .await
         .expect("ok")
     {
@@ -424,7 +424,7 @@ async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
     let kept = repo.clear(user.id, at(16)).await.expect("cleared");
     assert_eq!(kept, None);
     // A record that never locked goes once its failures are stale.
-    repo.reserve(user.id, at(17), at(17) - TimeDelta::minutes(15), 2)
+    repo.reserve(user.id, at(17), at(17) - SignedDuration::from_mins(15), 2)
         .await
         .expect("reserved");
     assert_eq!(repo.purge(at(17), at(17)).await.expect("too recent"), 0);
@@ -450,7 +450,7 @@ async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
     let user = account(&pool, "alice").await;
     // Twice: with no record yet, and with a record whose failures are no longer in the window.
     for minute in [0, 30] {
-        let (now, since) = (at(minute), at(minute) - TimeDelta::minutes(15));
+        let (now, since) = (at(minute), at(minute) - SignedDuration::from_mins(15));
         let mut tasks = JoinSet::new();
         for _ in 0..12 {
             let repo = repo.clone();
@@ -519,7 +519,7 @@ async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool
     })
     .await
     .expect("issued");
-    let since = at(3) - TimeDelta::minutes(15);
+    let since = at(3) - SignedDuration::from_mins(15);
     repo.reserve(user.id, at(3), since, 5)
         .await
         .expect("reserved");

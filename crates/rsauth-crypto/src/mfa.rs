@@ -71,7 +71,7 @@ impl MfaCrypto for MfaCipher {
 
 #[cfg(test)]
 mod tests {
-    use chrono::DateTime;
+    use jiff::Timestamp;
     use rsauth_core::totp;
 
     use super::*;
@@ -92,7 +92,7 @@ mod tests {
             (2_000_000_000, "279037"),
             (20_000_000_000, "353130"),
         ] {
-            let now = DateTime::from_timestamp(time, 0).expect("valid time");
+            let now = Timestamp::from_second(time).expect("valid time");
             let code = totp::code(&MfaCipher, secret, totp::step(now));
             assert_eq!(totp::format(code), expected, "T = {time}");
         }

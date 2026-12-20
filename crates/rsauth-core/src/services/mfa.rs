@@ -17,7 +17,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{
@@ -44,7 +44,7 @@ use crate::values::{
 };
 
 /// How long an unconfirmed authenticator secret stays usable.
-const UNCONFIRMED: TimeDelta = TimeDelta::days(1);
+const UNCONFIRMED: SignedDuration = SignedDuration::from_hours(24);
 /// Longest challenge token accepted from a client (issued tokens are 43 characters).
 const MAX_TOKEN_CHARS: usize = 128;
 /// The label the recovery code key is derived from (HMAC-SHA256 under `AUTH_MFA_KEY`).
@@ -132,9 +132,9 @@ pub struct MfaService {
     revoker: TokenRevoker,
     step: StepUp,
     /// How recent the sign-in of a caller who starts enrollment must be.
-    recent: TimeDelta,
+    recent: SignedDuration,
     /// The failure window the second-step lockout counts in.
-    window: TimeDelta,
+    window: SignedDuration,
     config: MfaConfig,
     /// Security keys, while `AUTH_MFA_WEBAUTHN` is on.
     keys: Option<Keys>,
@@ -924,7 +924,7 @@ impl MfaService {
 
     /// Locks the second step once a reserved failure `seen` reaches the limit (longer after each
     /// consecutive lock); the end of the lock, or `None` below the limit.
-    async fn tally(&self, user: UserId, seen: Lockout) -> AuthResult<Option<DateTime<Utc>>> {
+    async fn tally(&self, user: UserId, seen: Lockout) -> AuthResult<Option<Timestamp>> {
         if seen.failed_count < self.config.max_failures() {
             return Ok(None);
         }

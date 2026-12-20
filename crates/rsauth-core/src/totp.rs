@@ -3,7 +3,7 @@
 //! authenticator apps scan. The HMAC itself comes from the [`MfaCrypto`] port, so this crate
 //! stays free of crypto crates.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::ports::MfaCrypto;
 use crate::values::same;
@@ -19,8 +19,8 @@ const MODULUS: u32 = 1_000_000;
 const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 /// The time step `now` falls in: whole steps since the Unix epoch.
-pub fn step(now: DateTime<Utc>) -> i64 {
-    now.timestamp().div_euclid(STEP_SECS)
+pub fn step(now: Timestamp) -> i64 {
+    now.as_second().div_euclid(STEP_SECS)
 }
 
 /// The code of `secret` for time step `step` (RFC 4226 dynamic truncation, six digits).
@@ -132,7 +132,7 @@ mod tests {
             (2_000_000_000, "279037"),
             (20_000_000_000, "353130"),
         ] {
-            let now = DateTime::from_timestamp(time, 0).expect("valid time");
+            let now = Timestamp::from_second(time).expect("valid time");
             assert_eq!(
                 format(code(&crypto, secret, step(now))),
                 expected,
@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn steps_are_thirty_seconds() {
-        let at = |secs| DateTime::from_timestamp(secs, 0).expect("valid");
+        let at = |secs| Timestamp::from_second(secs).expect("valid");
         assert_eq!(step(at(59)), 1);
         assert_eq!(step(at(60)), 2);
         assert_eq!(step(at(1_111_111_109)), 37_037_036);

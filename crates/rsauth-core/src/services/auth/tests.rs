@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signups};
 use crate::entities::{
@@ -131,7 +131,7 @@ impl OpaqueRepository for Sealed {
     async fn enrollment(
         &self,
         _hash: &TokenHash,
-        _at: DateTime<Utc>,
+        _at: Timestamp,
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         self.touched()
     }
@@ -153,19 +153,19 @@ impl OpaqueRepository for Sealed {
         &self,
         _hash: &TokenHash,
         _purpose: OpaquePurpose,
-        _at: DateTime<Utc>,
+        _at: Timestamp,
     ) -> AuthResult<Option<OpaqueState>> {
         self.touched()
     }
 
-    async fn purge(&self, _before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _before: Timestamp) -> AuthResult<u64> {
         self.touched()
     }
 }
 
 #[async_trait]
 impl IdentityVerifier for Sealed {
-    async fn verify(&self, _token: &str, _now: DateTime<Utc>) -> AuthResult<Identity> {
+    async fn verify(&self, _token: &str, _now: Timestamp) -> AuthResult<Identity> {
         self.touched()
     }
 }
@@ -185,7 +185,7 @@ impl IdentityRepository for Sealed {
         self.touched()
     }
 
-    async fn claim(&self, _user: UserId, _at: DateTime<Utc>) -> AuthResult<User> {
+    async fn claim(&self, _user: UserId, _at: Timestamp) -> AuthResult<User> {
         self.touched()
     }
 }
@@ -203,8 +203,8 @@ impl SessionRepository for Sealed {
     async fn touch(
         &self,
         _id: SessionId,
-        _last_used_at: DateTime<Utc>,
-        _expires_at: DateTime<Utc>,
+        _last_used_at: Timestamp,
+        _expires_at: Timestamp,
     ) -> AuthResult<()> {
         self.touched()
     }
@@ -221,7 +221,7 @@ impl SessionRepository for Sealed {
         self.touched()
     }
 
-    async fn purge_expired(&self, _before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, _before: Timestamp) -> AuthResult<u64> {
         self.touched()
     }
 }
@@ -235,7 +235,7 @@ impl EmailRepository for Sealed {
     async fn issue(
         &self,
         _challenge: &Challenge,
-        _since: DateTime<Utc>,
+        _since: Timestamp,
         _limit: u32,
     ) -> AuthResult<bool> {
         self.touched()
@@ -245,7 +245,7 @@ impl EmailRepository for Sealed {
         &self,
         _key: &ChallengeKey,
         _code_hashes: &[TokenHash],
-        _at: DateTime<Utc>,
+        _at: Timestamp,
         _max_attempts: u32,
     ) -> AuthResult<Option<Challenge>> {
         self.touched()
@@ -255,7 +255,7 @@ impl EmailRepository for Sealed {
         &self,
         _purpose: Purpose,
         _token_hashes: &[TokenHash],
-        _at: DateTime<Utc>,
+        _at: Timestamp,
     ) -> AuthResult<Option<Challenge>> {
         self.touched()
     }
@@ -269,15 +269,15 @@ impl EmailRepository for Sealed {
         self.touched()
     }
 
-    async fn verify(&self, _user: UserId, _email: &Email, _at: DateTime<Utc>) -> AuthResult<User> {
+    async fn verify(&self, _user: UserId, _email: &Email, _at: Timestamp) -> AuthResult<User> {
         self.touched()
     }
 
-    async fn promote(&self, _user: UserId, _at: DateTime<Utc>) -> AuthResult<User> {
+    async fn promote(&self, _user: UserId, _at: Timestamp) -> AuthResult<User> {
         self.touched()
     }
 
-    async fn purge(&self, _before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _before: Timestamp) -> AuthResult<u64> {
         self.touched()
     }
 }
@@ -300,8 +300,8 @@ impl ReplayRepository for Sealed {
     async fn take(
         &self,
         _hash: &TokenHash,
-        _until: DateTime<Utc>,
-        _now: DateTime<Utc>,
+        _until: Timestamp,
+        _now: Timestamp,
     ) -> AuthResult<bool> {
         self.touched()
     }
@@ -310,7 +310,7 @@ impl ReplayRepository for Sealed {
         self.touched()
     }
 
-    async fn purge(&self, _before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge(&self, _before: Timestamp) -> AuthResult<u64> {
         self.touched()
     }
 }
@@ -930,7 +930,7 @@ async fn password_vault_slots_need_password_sign_in() {
         .await
         .expect("read")
         .expect("stored");
-    let now = Utc::now();
+    let now = Timestamp::now();
     stored.slots.push(
         KeySlot::new(
             SlotId::parse("0195a2b4-7c1d-7e3f-8a9b-000000000004", "id").expect("id"),

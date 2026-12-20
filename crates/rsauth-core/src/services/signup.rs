@@ -16,7 +16,7 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::SignupConfig;
 use crate::entities::{
@@ -139,7 +139,7 @@ impl SignupService {
                 "self-signup needs Ports::signups and Ports::mailer",
             ));
         };
-        let hour = TimeDelta::hours(1);
+        let hour = SignedDuration::from_hours(1);
         Ok(Self {
             config: config.clone(),
             signups,
@@ -399,7 +399,7 @@ impl SignupService {
             Some(email) => format!("{} (not verified)", email.as_str()),
             None => "none given".to_owned(),
         };
-        let days = self.config.ttl().num_days();
+        let days = self.config.ttl().as_hours() / 24;
         let lifetime = if days == 1 {
             "1 day".to_owned()
         } else {

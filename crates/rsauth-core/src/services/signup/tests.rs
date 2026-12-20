@@ -247,7 +247,10 @@ async fn links_expire_and_a_new_request_replaces_them() {
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     let mail = harness.fakes.mailer.last(ADMIN_MAIL).expect("mailed");
     let fresh = FakeMailer::token(&mail).expect("link");
-    harness.fakes.clock.advance(TimeDelta::days(8));
+    harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(8 * 24));
     let error = signup
         .decide(&fresh, Some(&root))
         .await

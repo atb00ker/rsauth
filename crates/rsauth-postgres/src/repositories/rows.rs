@@ -8,7 +8,7 @@
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use crate::repositories::shared::FromSql;
 use rsauth_core::{
     Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, Email, Lockout, Names,
     Purpose, Role, Session, TokenHash, User, UserId, Username,
@@ -57,8 +57,8 @@ fn session_error(error: impl Into<BoxError>) -> AuthError {
 pub(crate) struct LockoutRow {
     failed_login_count: i32,
     lockout_count: i32,
-    last_failed_login_at: Option<DateTime<Utc>>,
-    locked_until: Option<DateTime<Utc>>,
+    last_failed_login_at: Option<jiff_sqlx::Timestamp>,
+    locked_until: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<LockoutRow> for Lockout {
@@ -68,8 +68,8 @@ impl TryFrom<LockoutRow> for Lockout {
         Ok(Self {
             failed_count: u32::try_from(row.failed_login_count).map_err(user_error)?,
             lockouts: u32::try_from(row.lockout_count).map_err(user_error)?,
-            last_failed_at: row.last_failed_login_at,
-            locked_until: row.locked_until,
+            last_failed_at: row.last_failed_login_at.jiff(),
+            locked_until: row.locked_until.jiff(),
         })
     }
 }
@@ -81,14 +81,14 @@ pub(crate) struct UserRow {
     username: String,
     display_name: Vec<u8>,
     role: String,
-    disabled_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    disabled_at: Option<jiff_sqlx::Timestamp>,
+    created_at: jiff_sqlx::Timestamp,
+    updated_at: jiff_sqlx::Timestamp,
     #[sqlx(flatten)]
     lockout: LockoutRow,
-    pending_since: Option<DateTime<Utc>>,
+    pending_since: Option<jiff_sqlx::Timestamp>,
     email: Option<String>,
-    email_verified_at: Option<DateTime<Utc>>,
+    email_verified_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl UserRow {
@@ -100,13 +100,13 @@ impl UserRow {
             username: Username::stored(self.username),
             display_name: names.open(id, &self.display_name)?,
             role: self.role.parse::<Role>().map_err(user_error)?,
-            disabled_at: self.disabled_at,
-            created_at: self.created_at,
-            updated_at: self.updated_at,
+            disabled_at: self.disabled_at.jiff(),
+            created_at: self.created_at.jiff(),
+            updated_at: self.updated_at.jiff(),
             lockout: Lockout::try_from(self.lockout)?,
-            pending_since: self.pending_since,
+            pending_since: self.pending_since.jiff(),
             email: self.email.map(Email::stored),
-            email_verified_at: self.email_verified_at,
+            email_verified_at: self.email_verified_at.jiff(),
         })
     }
 }
@@ -122,13 +122,13 @@ pub(crate) struct SessionRow {
     methods: Vec<String>,
     assurance: String,
     #[sqlx(rename = "session_created_at")]
-    created_at: DateTime<Utc>,
-    last_used_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: jiff_sqlx::Timestamp,
+    last_used_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
     user_agent: String,
     /// `host(ip)`: the address as text, without a prefix length.
     ip: Option<String>,
-    stepped_up_at: Option<DateTime<Utc>>,
+    stepped_up_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<SessionRow> for Session {
@@ -155,12 +155,12 @@ impl TryFrom<SessionRow> for Session {
             token_hash: TokenHash::try_from(row.token_hash.as_slice()).map_err(session_error)?,
             methods,
             assurance: row.assurance.parse::<Assurance>().map_err(session_error)?,
-            created_at: row.created_at,
-            last_used_at: row.last_used_at,
-            expires_at: row.expires_at,
+            created_at: row.created_at.jiff(),
+            last_used_at: row.last_used_at.jiff(),
+            expires_at: row.expires_at.jiff(),
             user_agent: row.user_agent,
             ip,
-            stepped_up_at: row.stepped_up_at,
+            stepped_up_at: row.stepped_up_at.jiff(),
         })
     }
 }
@@ -203,9 +203,9 @@ pub(crate) struct ChallengeRow {
     code_hash: Vec<u8>,
     token_hash: Vec<u8>,
     attempts: i32,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    consumed_at: Option<DateTime<Utc>>,
+    created_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
+    consumed_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl TryFrom<ChallengeRow> for Challenge {
@@ -220,9 +220,9 @@ impl TryFrom<ChallengeRow> for Challenge {
             code_hash: TokenHash::try_from(row.code_hash.as_slice()).map_err(challenge_error)?,
             token_hash: TokenHash::try_from(row.token_hash.as_slice()).map_err(challenge_error)?,
             attempts: u32::try_from(row.attempts).map_err(challenge_error)?,
-            created_at: row.created_at,
-            expires_at: row.expires_at,
-            consumed_at: row.consumed_at,
+            created_at: row.created_at.jiff(),
+            expires_at: row.expires_at.jiff(),
+            consumed_at: row.consumed_at.jiff(),
         })
     }
 }

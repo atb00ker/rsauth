@@ -24,7 +24,7 @@ use crate::state::AuthState;
 /// Runs a delivery after the answer, detached from the request. Its failures are logged by
 /// `Delivery::send` (`rsauth.email.delivery-failed`).
 pub(crate) fn spawn(delivery: Delivery) -> EmailStartResponse {
-    let expires_in_secs = delivery.lifetime().num_seconds().unsigned_abs();
+    let expires_in_secs = delivery.lifetime().as_secs().unsigned_abs();
     tokio::spawn(async move {
         let _ = delivery.send().await;
     });

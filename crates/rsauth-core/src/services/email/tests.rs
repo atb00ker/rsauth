@@ -3,7 +3,7 @@
 //! address; accounts are found by verified email only and created as the configuration says;
 //! first-run setup needs the setup token; and the limits hold per address and per client IP.
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{NewUser, Principal, Purpose, UserPatch, read_code};
@@ -155,7 +155,7 @@ async fn expired_challenges_fail() {
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
     let mail = last(&fakes, JANE);
-    fakes.clock.advance(TimeDelta::minutes(15));
+    fakes.clock.advance(SignedDuration::from_mins(15));
     for result in [
         email.verify_code(JANE, &code(&mail), &client()).await,
         email.verify_token(&token(&mail), &client()).await,
@@ -374,7 +374,7 @@ async fn limits_challenges_per_address_silently() {
         send(&email, JANE).await;
     }
     assert_eq!(fakes.mailer.sent().len(), 5);
-    fakes.clock.advance(TimeDelta::hours(1));
+    fakes.clock.advance(SignedDuration::from_hours(1));
     send(&email, JANE).await;
     assert_eq!(fakes.mailer.sent().len(), 6);
 }
@@ -544,7 +544,7 @@ async fn purge_drops_old_challenges() {
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
     assert_eq!(auth.purge().await.expect("purged"), 0);
-    fakes.clock.advance(TimeDelta::hours(2));
+    fakes.clock.advance(SignedDuration::from_hours(2));
     assert_eq!(auth.purge().await.expect("purged"), 1);
     assert!(fakes.store.all_challenges().is_empty());
 }
@@ -710,12 +710,12 @@ async fn an_address_change_needs_a_recent_sign_in() {
     let principal = signed_in(&auth, "root").await;
     assert!(principal.signed_in_at.is_some());
     // Ten minutes after the sign-in, the session still counts as recent.
-    fakes.clock.advance(TimeDelta::minutes(10));
+    fakes.clock.advance(SignedDuration::from_mins(10));
     let _ = email
         .change(&principal, JANE, &client())
         .await
         .expect("recent enough");
-    fakes.clock.advance(TimeDelta::minutes(1));
+    fakes.clock.advance(SignedDuration::from_mins(1));
     let error = email
         .change(&principal, "other@example.com", &client())
         .await

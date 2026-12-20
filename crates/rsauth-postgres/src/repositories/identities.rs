@@ -3,11 +3,12 @@
 //! provider.
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{AuthResult, IdentityKey, IdentityRepository, Names, NewUser, User, UserId};
 use sqlx::PgPool;
 
 use crate::repositories::rows::{UserRow, user_columns};
+use crate::repositories::shared::ToSql;
 use crate::repositories::shared::internal;
 use crate::repositories::users::SqlxUserRepository;
 
@@ -96,7 +97,7 @@ impl IdentityRepository for SqlxIdentityRepository {
             "INSERT INTO auth.identities (created_at, user_id, provider, tenant, subject) ",
             "VALUES ($1, $2, $3, $4, $5)"
         ))
-        .bind(created_at)
+        .bind(created_at.sql())
         .bind(created.id.as_uuid())
         .bind(key.provider.as_str())
         .bind(&key.tenant)
@@ -108,7 +109,7 @@ impl IdentityRepository for SqlxIdentityRepository {
         Ok((created, true))
     }
 
-    async fn claim(&self, user: UserId, at: DateTime<Utc>) -> AuthResult<User> {
+    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
         SqlxUserRepository::claim(
             &self.pool,
             &self.names,

@@ -4,7 +4,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
     Assurance, AuthMethod, DisplayName, EncryptionConfig, Names, NewRecord, NewUser,
@@ -17,9 +17,9 @@ use tokio::task::JoinSet;
 
 /// A fixed instant `minutes` after a whole second, so values survive Postgres' microsecond
 /// precision unchanged.
-pub fn at(minutes: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(1_800_000_000, 0).expect("valid timestamp")
-        + TimeDelta::minutes(minutes)
+pub fn at(minutes: i64) -> Timestamp {
+    Timestamp::from_second(1_800_000_000).expect("valid timestamp")
+        + SignedDuration::from_mins(minutes)
 }
 
 /// The key the tests seal display names with.

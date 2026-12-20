@@ -2,7 +2,7 @@
 //! points, who is told about a request, how long its links work, whether the link alone decides,
 //! and how many notifications may go out.
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 use crate::config::email::{PRODUCT, link_url};
 use crate::config::{ConfigError, Reader};
@@ -28,7 +28,7 @@ pub struct SignupConfig {
     link_url: String,
     notify: Vec<Email>,
     product: Option<String>,
-    ttl: TimeDelta,
+    ttl: SignedDuration,
     per_hour: u32,
     ip_per_hour: u32,
 }
@@ -44,7 +44,7 @@ impl SignupConfig {
                 link_url: link_url.into(),
                 notify: Vec::new(),
                 product: None,
-                ttl: TimeDelta::days(DEFAULT_TTL_DAYS.into()),
+                ttl: SignedDuration::from_hours(24 * i64::from(DEFAULT_TTL_DAYS)),
                 per_hour: DEFAULT_PER_HOUR,
                 ip_per_hour: DEFAULT_IP_PER_HOUR,
             },
@@ -73,7 +73,7 @@ impl SignupConfig {
     }
 
     /// How long the approval links work (`AUTH_SIGNUP_TTL_DAYS`). Default 7 days.
-    pub fn ttl(&self) -> TimeDelta {
+    pub fn ttl(&self) -> SignedDuration {
         self.ttl
     }
 
@@ -98,7 +98,7 @@ impl SignupConfig {
         let ip_per_hour = reader.number(IP_PER_HOUR, DEFAULT_IP_PER_HOUR, u32::MAX);
         let mut builder = Self::builder(link_url)
             .notify(notify)
-            .ttl(TimeDelta::days(ttl.into()))
+            .ttl(SignedDuration::from_hours(24 * i64::from(ttl)))
             .per_hour(per_hour)
             .ip_per_hour(ip_per_hour);
         if let Some(product) = product {
@@ -140,7 +140,7 @@ impl SignupBuilder {
 
     /// How long the approval links work, 1 to 30 days.
     #[must_use]
-    pub fn ttl(mut self, ttl: TimeDelta) -> Self {
+    pub fn ttl(mut self, ttl: SignedDuration) -> Self {
         self.config.ttl = ttl;
         self
     }
@@ -174,8 +174,8 @@ impl SignupBuilder {
             ),
             (
                 TTL_DAYS,
-                config.ttl >= TimeDelta::days(1)
-                    && config.ttl <= TimeDelta::days(MAX_TTL_DAYS.into()),
+                config.ttl >= SignedDuration::from_hours(24)
+                    && config.ttl <= SignedDuration::from_hours(24 * i64::from(MAX_TTL_DAYS)),
             ),
             (PER_HOUR, config.per_hour >= 1),
             (IP_PER_HOUR, config.ip_per_hour >= 1),
@@ -205,14 +205,14 @@ mod tests {
             config.link("abc"),
             "https://app.example/admin/signup#token=abc"
         );
-        assert_eq!(config.ttl(), TimeDelta::days(7));
+        assert_eq!(config.ttl(), SignedDuration::from_hours(7 * 24));
         assert!(config.notify().is_empty());
     }
 
     #[test]
     fn refuses_invalid_settings() {
         let error = SignupConfig::builder("not a url#x")
-            .ttl(TimeDelta::days(31))
+            .ttl(SignedDuration::from_hours(31 * 24))
             .per_hour(0)
             .product("")
             .build()

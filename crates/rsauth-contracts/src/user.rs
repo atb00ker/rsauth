@@ -1,6 +1,6 @@
 //! The account as clients see it, shared by the `/auth/*` and `/admin/users` routes.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -59,13 +59,13 @@ pub struct UserResponse {
     /// End of the most recent lockout after repeated wrong passwords. The account is locked
     /// while this lies in the future.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked_until: Option<DateTime<Utc>>,
+    pub locked_until: Option<Timestamp>,
     /// The account's verified email address (lowercase), which email sign-in accepts. Absent
     /// while the account has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     /// The caller's two-factor state: only in `GET /auth/me`, and only while two-factor
     /// authentication is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn users_use_camel_case_and_omit_an_absent_lockout() {
-        let at = DateTime::UNIX_EPOCH;
+        let at = Timestamp::UNIX_EPOCH;
         let user = UserResponse {
             id: Uuid::nil(),
             username: "alice".to_owned(),

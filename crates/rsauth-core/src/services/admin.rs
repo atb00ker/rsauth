@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User, UserPatch};
@@ -37,7 +37,7 @@ pub struct AdminService {
     /// Issues enrollment tokens.
     tokens: Arc<dyn TokenIssuer>,
     /// How long an enrollment stays usable (`AUTH_OPAQUE_ENROLL_HOURS`).
-    lifetime: TimeDelta,
+    lifetime: SignedDuration,
     /// Present only while a method that issues sessions (password, OpenID Connect) is enabled.
     sessions: Option<Arc<dyn SessionRepository>>,
     /// The step-up check of administrator writes and reads while `AUTH_MFA` is on.
@@ -205,7 +205,7 @@ impl AdminService {
     }
 
     /// A new enrollment of `user` and its token.
-    fn offer(&self, user: UserId, now: DateTime<Utc>) -> (SessionToken, OpaqueEnrollment) {
+    fn offer(&self, user: UserId, now: Timestamp) -> (SessionToken, OpaqueEnrollment) {
         let (token, token_hash) = self.tokens.issue();
         let offer = OpaqueEnrollment {
             user_id: user,

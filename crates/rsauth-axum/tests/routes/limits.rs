@@ -1,7 +1,7 @@
 //! `429` with `Retry-After`, trusted proxies, the request id echo, and internal errors.
 
 use axum::http::StatusCode;
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use rsauth_core::{AuthConfig, IpRange};
 use serde_json::json;
 
@@ -27,7 +27,7 @@ async fn public_routes_are_rate_limited_per_client_ip() {
         .await;
     assert_eq!(other.status, StatusCode::OK);
     // The bucket refills.
-    app.fakes.clock.advance(TimeDelta::seconds(30));
+    app.fakes.clock.advance(SignedDuration::from_secs(30));
     assert_eq!(app.send(get("/auth/setup")).await.status, StatusCode::OK);
 }
 
@@ -104,7 +104,7 @@ async fn repeated_wrong_passwords_lock_the_account_with_retry_after() {
     // Even the correct password is refused while the lock lasts.
     let correct = app.sign_in("root", PASSWORD).await;
     correct.assert_error(StatusCode::TOO_MANY_REQUESTS, "ACCOUNT_LOCKED");
-    app.fakes.clock.advance(TimeDelta::minutes(15));
+    app.fakes.clock.advance(SignedDuration::from_mins(15));
     let later = app.sign_in("root", PASSWORD).await;
     assert_eq!(later.status, StatusCode::OK);
 }

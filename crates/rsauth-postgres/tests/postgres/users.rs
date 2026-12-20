@@ -1,7 +1,7 @@
 //! `SqlxUserRepository`, with registration through `SqlxOpaqueRepository`: registration under
 //! the advisory lock, case-insensitive usernames, the last-administrator guard, and the atomic lockout steps for accounts and unknown usernames.
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use rsauth_core::Signups;
 use rsauth_core::{
     AuthError, AuthResult, DisplayName, Lockout, OpaqueRepository, Page, RegisterPolicy,
@@ -412,7 +412,7 @@ fn name(value: &str) -> Subject {
 
 /// The reserved state, failing the test on a refusal.
 async fn granted(users: &SqlxUserRepository, subject: &Subject, minute: i64) -> Lockout {
-    let since = at(minute) - TimeDelta::minutes(15);
+    let since = at(minute) - SignedDuration::from_mins(15);
     match users.reserve(subject, at(minute), since, 5).await {
         Ok(Reservation::Granted(lockout)) => lockout,
         other => panic!("minute {minute}: {other:?}"),
@@ -424,7 +424,7 @@ async fn granted(users: &SqlxUserRepository, subject: &Subject, minute: i64) -> 
 async fn reserves_checks_like_the_core_rule(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
-    let window = TimeDelta::minutes(15);
+    let window = SignedDuration::from_mins(15);
     for subject in [Subject::User(alice.id), name("Nobody")] {
         let mut expected = Lockout::default();
         // Three failures inside the window, two after a gap longer than the window, and one

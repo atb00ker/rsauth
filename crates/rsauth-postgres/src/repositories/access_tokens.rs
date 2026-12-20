@@ -2,7 +2,7 @@
 //! token hash (ADR-022).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rsauth_core::{
     AccessToken, AccessTokenId, AccessTokenRepository, AuthError, AuthResult, Names, Scope,
     TokenHash, User, UserId,
@@ -11,6 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::rows::{UserRow, user_columns};
+use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, orphaned};
 
 /// Aliased so they can sit next to [`user_columns`] in one joined row.
@@ -42,9 +43,9 @@ struct TokenRow {
     token_hash: Vec<u8>,
     name: String,
     scopes: Vec<String>,
-    token_created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    last_used_at: Option<DateTime<Utc>>,
+    token_created_at: jiff_sqlx::Timestamp,
+    expires_at: jiff_sqlx::Timestamp,
+    last_used_at: Option<jiff_sqlx::Timestamp>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -74,9 +75,9 @@ impl TryFrom<TokenRow> for AccessToken {
             token_hash: TokenHash::try_from(row.token_hash.as_slice()).map_err(decode_error)?,
             name: row.name,
             scopes,
-            created_at: row.token_created_at,
-            expires_at: row.expires_at,
-            last_used_at: row.last_used_at,
+            created_at: row.token_created_at.jiff(),
+            expires_at: row.expires_at.jiff(),
+            last_used_at: row.last_used_at.jiff(),
         })
     }
 }
@@ -96,7 +97,7 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
             "SELECT count(*) FROM auth.access_tokens WHERE user_id = $1 AND expires_at > $2",
         )
         .bind(token.user_id.as_uuid())
-        .bind(token.created_at)
+        .bind(token.created_at.sql())
         .fetch_one(&mut *tx)
         .await
         .map_err(internal(key))?;
@@ -108,9 +109,9 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
             "INSERT INTO auth.access_tokens (created_at, expires_at, last_used_at, id, user_id, ",
             "token_hash, name, scopes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
         ))
-        .bind(token.created_at)
-        .bind(token.expires_at)
-        .bind(token.last_used_at)
+        .bind(token.created_at.sql())
+        .bind(token.expires_at.sql())
+        .bind(token.last_used_at.sql())
         .bind(token.id.as_uuid())
         .bind(token.user_id.as_uuid())
         .bind(token.token_hash.as_bytes().as_slice())
@@ -151,10 +152,10 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
         .transpose()
     }
 
-    async fn touch(&self, id: AccessTokenId, at: DateTime<Utc>) -> AuthResult<()> {
+    async fn touch(&self, id: AccessTokenId, at: Timestamp) -> AuthResult<()> {
         sqlx::query("UPDATE auth.access_tokens SET last_used_at = $2 WHERE id = $1")
             .bind(id.as_uuid())
-            .bind(at)
+            .bind(at.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.access-tokens.touch.failed"))?;
@@ -194,9 +195,9 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
         Ok(done.rows_affected())
     }
 
-    async fn purge_expired(&self, before: DateTime<Utc>) -> AuthResult<u64> {
+    async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         let done = sqlx::query("DELETE FROM auth.access_tokens WHERE expires_at <= $1")
-            .bind(before)
+            .bind(before.sql())
             .execute(&self.pool)
             .await
             .map_err(internal("rsauth.access-tokens.purge.failed"))?;
