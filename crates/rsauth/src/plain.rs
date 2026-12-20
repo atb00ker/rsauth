@@ -824,17 +824,19 @@ async fn security_key_json_runs_without_a_framework() {
 #[cfg(feature = "vault")]
 #[test]
 fn the_client_and_the_server_agree_on_kdf_bounds() {
-    use rsauth_core::values::{MAX_LANES, MAX_MEMORY, MAX_PASSES, MIN_MEMORY};
+    use rsauth_core::values::{MAX_LANES, MAX_MEMORY, MAX_PASSES, MIN_MEMORY, STRONG_MEMORY};
 
     let salt = rsauth_core::values::base64::encode(&[1; 16]);
     let memories = [
         MIN_MEMORY - 1,
         MIN_MEMORY,
+        STRONG_MEMORY - 1,
+        STRONG_MEMORY,
         65536,
         MAX_MEMORY,
         MAX_MEMORY + 1,
     ];
-    let passes = [0, 1, MAX_PASSES, MAX_PASSES + 1];
+    let passes = [0, 1, 2, MAX_PASSES, MAX_PASSES + 1];
     let lanes = [0, 1, MAX_LANES, MAX_LANES + 1];
     for &m in &memories {
         for &t in &passes {
@@ -856,6 +858,7 @@ fn the_client_and_the_server_agree_on_kdf_bounds() {
     }
     assert_eq!(rsauth_vault::kdf::MIN_MEMORY, MIN_MEMORY);
     assert_eq!(rsauth_vault::kdf::MAX_MEMORY, MAX_MEMORY);
+    assert_eq!(rsauth_vault::kdf::STRONG_MEMORY, STRONG_MEMORY);
     assert_eq!(rsauth_vault::kdf::MAX_PASSES, MAX_PASSES);
     assert_eq!(rsauth_vault::kdf::MAX_LANES, MAX_LANES);
 }
