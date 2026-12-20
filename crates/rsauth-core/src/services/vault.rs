@@ -288,8 +288,8 @@ pub struct NewVault {
     pub seal: String,
     pub slots: Vec<SlotInput>,
     /// The epoch the vault starts at, above the account's retired epoch
-    /// ([`VaultService::next`]). `None` starts at 1, as clients before it did.
-    pub epoch: Option<i64>,
+    /// ([`VaultService::next`]); 1 unless [`NewVault::epoch`] sets it.
+    pub epoch: i64,
 }
 
 impl NewVault {
@@ -306,13 +306,13 @@ impl NewVault {
             verifier: verifier.into(),
             seal: seal.into(),
             slots,
-            epoch: None,
+            epoch: 1,
         }
     }
 
     /// Starts the vault at `epoch` instead of 1.
     pub fn epoch(mut self, epoch: i64) -> Self {
-        self.epoch = Some(epoch);
+        self.epoch = epoch;
         self
     }
 }
@@ -507,7 +507,7 @@ impl VaultService {
         next(current.map_or(0, |status| status.epoch).max(retired))
     }
 
-    /// Creates the caller's vault at `input.epoch` (1 when absent). Needs a sign-in within
+    /// Creates the caller's vault at `input.epoch`. Needs a sign-in within
     /// `AUTH_RECENT_SIGNIN_MINUTES` (`ReauthRequired`), since no key proves the caller yet;
     /// `VaultExists` when the caller has one; `VaultConflict` when the epoch is not above the
     /// last disabled vault's ([`VaultService::next`]); `Validation` for a bad value or slot set.
@@ -522,15 +522,13 @@ impl VaultService {
         self.step.check(principal).await?;
         let record = self.record(principal.user_id, &input.slots).await?;
         let mut vault = build(principal.user_id, &input, "", now, &record)?;
-        if let Some(epoch) = input.epoch {
-            if epoch < 1 {
-                return Err(AuthError::validation("epoch", "Must be at least 1."));
-            }
-            if epoch <= self.vaults.retired(principal.user_id).await? {
-                return Err(AuthError::VaultConflict);
-            }
-            vault.epoch = epoch;
+        if input.epoch < 1 {
+            return Err(AuthError::validation("epoch", "Must be at least 1."));
         }
+        if input.epoch <= self.vaults.retired(principal.user_id).await? {
+            return Err(AuthError::VaultConflict);
+        }
+        vault.epoch = input.epoch;
         if !self.vaults.insert(&vault).await? {
             return Err(AuthError::VaultExists);
         }

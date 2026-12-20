@@ -183,8 +183,8 @@ describe("a vault's life", () => {
     );
     assert.equal(created.kid, keyId(keys));
     assert.equal(created.scheme, "rsauth/v1");
-    assert.equal(created.epoch, undefined);
-    const header: Header = { ...created, epoch: 1 };
+    assert.equal(created.epoch, 1);
+    const header: Header = created;
     assert.equal(open(header, recoveryId, { kind: "recovery_key", recovery }, null), keys);
 
     const second = recoverySlot(keys, newSlotId(), "Second", newRecoveryKey());

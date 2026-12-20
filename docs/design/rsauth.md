@@ -837,7 +837,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` is 
 | `POST /auth/email/setup` | email | email session, pending too; rate limited | `setupToken`; the caller becomes the first administrator |
 | `GET /auth/vault` | vault | user | the vault: `{ kid, epoch, verifier, seal, slots, createdAt, updatedAt }`; `404 VAULT_MISSING` |
 | `GET /auth/vault/next` | vault | user | `{ epoch }`: the start epoch of a new vault, above the current and every disabled vault's |
-| `POST /auth/vault` | vault | user, recent sign-in | `scheme` (`rsauth/v1`), `kid`, `verifier`, `seal` (for `epoch`), `slots`, `epoch` (1 when absent, above the last disabled vault's); `201` with the vault; `REAUTH_REQUIRED`, `VAULT_EXISTS`, `VAULT_CONFLICT` |
+| `POST /auth/vault` | vault | user, recent sign-in | `scheme` (`rsauth/v1`), `kid`, `verifier`, `seal` (for `epoch`), `slots`, `epoch` (above the last disabled vault's); `201` with the vault; `REAUTH_REQUIRED`, `VAULT_EXISTS`, `VAULT_CONFLICT` |
 | `PATCH /auth/vault` | vault | user, proof | `epoch`, `proof`, `seal`, `add`, `replace`, `remove`; returns the vault; `PROOF_INVALID`, `VAULT_CONFLICT`, `LAST_SLOT` |
 | `POST /auth/vault/rotate` | vault | user, proof | `epoch`, `proof`, new `scheme`, `kid`, `verifier`, `seal`, `slots`; returns the vault under the new key |
 | `POST /auth/vault/disable` | vault | user, proof | `epoch`, `proof`; deletes the vault; `204` |
@@ -906,7 +906,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_EMAIL_LINK_URL` | required for `email` | The application's page the link opens; `#token=<token>` is appended as a fragment (`https`, or `http` to the loopback host; no fragment or user info) |
 | `AUTH_EMAIL_SECRET` | required for `email` | Server secret that keys the HMAC-SHA256 hashes of codes and link tokens: 32 to 512 bytes, at least 10 distinct characters, no whitespace, no placeholder words (`changeme`, `example`, `secret`, ...); the same on every instance |
 | `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: verifies challenges issued under it, never keys new ones; same rules, and different from `AUTH_EMAIL_SECRET` |
-| `AUTH_PRODUCT_NAME` | empty | Named in the mails' subject and text (it was `AUTH_EMAIL_PRODUCT_NAME`; no alias is kept) |
+| `AUTH_PRODUCT_NAME` | empty | Named in the mails' subject and text |
 | `AUTH_PASSWORD_RECOVERY_URL` | empty | Turns on password recovery by email ([ADR-013](../adr/013-smtp-mailer.md)): the application's page the recovery link opens, with the same rules as `AUTH_EMAIL_LINK_URL`; `#token=<token>` is appended as a fragment. Needs `password` and `email` in `AUTH_METHODS`, otherwise it fails at startup |
 | `AUTH_EMAIL_NEW_ACCOUNTS` | `off` | `off`, `pending`, or `open`: what an email sign-in of an address without an account does |
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | Lifetime of a code and its link, 1 to 60 |

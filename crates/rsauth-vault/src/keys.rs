@@ -62,18 +62,8 @@ pub struct NewVault {
     pub verifier: String,
     pub seal: String,
     pub slots: Vec<Slot>,
-    /// The start epoch the seal covers; left out of the body when 1, so servers from before
-    /// start epochs still accept it.
-    #[serde(default = "first", skip_serializing_if = "is_first")]
+    /// The start epoch the seal covers.
     pub epoch: i64,
-}
-
-fn first() -> i64 {
-    1
-}
-
-fn is_first(epoch: &i64) -> bool {
-    *epoch == 1
 }
 
 impl NewVault {

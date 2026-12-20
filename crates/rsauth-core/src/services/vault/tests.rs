@@ -728,10 +728,10 @@ async fn disabling_deletes_the_vault() {
             .expect("read"),
         None
     );
-    // A new vault can follow, with a new key.
+    // A new vault can follow, with a new key, above the disabled vault's epoch.
     setup
         .vault
-        .create(&setup.caller, new_vault())
+        .create(&setup.caller, new_vault().epoch(2))
         .await
         .expect("created again");
 }
@@ -781,22 +781,6 @@ async fn epochs_keep_rising_after_a_vault_is_disabled() {
         .await
         .expect("disabled");
     assert_eq!(setup.vault.next(&setup.caller).await.expect("next"), 4);
-}
-
-#[tokio::test]
-async fn clients_without_a_start_epoch_still_start_at_one() {
-    let setup = created().await;
-    setup
-        .vault
-        .disable(&setup.caller, 1, &proof(1))
-        .await
-        .expect("disabled");
-    let vault = setup
-        .vault
-        .create(&setup.caller, new_vault())
-        .await
-        .expect("created again");
-    assert_eq!(vault.epoch, 1);
 }
 
 #[tokio::test]
