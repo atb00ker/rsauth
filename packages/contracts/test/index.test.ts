@@ -12,6 +12,7 @@ import {
   createAccessTokenRequestSchema,
   createdAccessTokenBodySchema,
   createVaultRequestSchema,
+  disableVaultRequestSchema,
   emailStartRequestSchema,
   emailVerifyRequestSchema,
   enrollmentBodySchema,
@@ -65,6 +66,7 @@ import {
   userBodySchema,
   userListBodySchema,
   vaultBodySchema,
+  vaultRetiredListBodySchema,
   vaultSlotRequestSchema,
   webauthnCreationBodySchema,
   webauthnRegisterBeginRequestSchema,
@@ -492,6 +494,17 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     },
   };
   assert.equal(vaultBodySchema.parse(body).data.slots[1]?.stale, true);
+  // The proof that a key holder ended a key is required, and its replacement optional (ADR-023).
+  const off = { epoch: 2, proof: "AAAA", retiredSeal: "BBBB" };
+  assert.equal(disableVaultRequestSchema.safeParse(off).success, true);
+  assert.equal(
+    disableVaultRequestSchema.safeParse({ ...off, retiredSeal: undefined }).success,
+    false
+  );
+  const ended = { kid: "AAAA", epoch: 2, seal: "BBBB", retiredAt: stamp };
+  const replaced = { ...ended, nextKid: "CCCC", wrap: "DDDD" };
+  const items = [replaced, ended];
+  assert.deepEqual(vaultRetiredListBodySchema.parse({ items, total: 2 }).items, items);
   // The header names its scheme, and requests carry only the one the server accepts.
   const created = {
     scheme: "rsauth/v1",
@@ -507,7 +520,13 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
   for (const scheme of ["rsauth/v2", "", undefined]) {
     assert.equal(createVaultRequestSchema.safeParse({ ...created, scheme }).success, false, scheme);
   }
-  const rotation = { ...created, epoch: 2, proof: "DDDD" };
+  const rotation = {
+    ...created,
+    epoch: 2,
+    proof: "DDDD",
+    retiredSeal: "EEEE",
+    retiredWrap: "FFFF",
+  };
   assert.equal(rotateVaultRequestSchema.safeParse(rotation).success, true);
   assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, scheme: "x" }).success, false);
 });

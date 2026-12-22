@@ -1,5 +1,5 @@
 {
-  "comment": "rsauth-vault test vectors (ADR-007). Random bytes come from a counter stream; the passphrase slot uses m=19456, t=1, p=1.",
+  "comment": "rsauth-vault test vectors (ADR-007, ADR-023). Random bytes come from a counter stream; the passphrase slot uses m=19456, t=1, p=1.",
   "dataKey": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
   "envelope": {
     "fields": [
@@ -9,6 +9,12 @@
     "label": "my-app/record/v1",
     "plaintext": "{\"name\":\"a\"}",
     "sealed": "AcjJysvMzc7P0NHS09TV1tfY2drb3N3e33w1vMX-vDUiNQiF_jq-nFCgjWR0HP5HovWmya8"
+  },
+  "file": {
+    "id": "42",
+    "label": "my-app/file/v1",
+    "plaintext": "YSBmaWxl",
+    "sealed": "UlNGMfj5-vv8_f7_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXVb1q2uZkC7OKxc1TmY-Wn71Dbp-6Mg"
   },
   "header": {
     "epoch": 1,
@@ -43,6 +49,47 @@
   "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
   "passphrase": "correct horse battery staple",
   "proof": "Xfo2Cl9AJFtPBBfZCVF5IraBE0MySduzP9LmOHFtKI4",
+  "record": {
+    "envelope": {
+      "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "sealed": "AeDh4uPk5ebn6Onq6-zt7u_w8fLz9PX293oLCL6DzEFgt27Cs01XBpV-eAdqtmvJcOQBbL-_1RUgw7RlzmbwPQ94t6fUdfTymJFc1p65fB1TWcamONbWZgtbCxrrKbjKQSlUZYSzwhgqgv-xsH3-8Tl091OlWC33vVd0MVk4hVWhsXQ41eyt6ZzQ3mklGMVpFHIYQ6tZ8TUqgfk29Oihv3X7dvsUpT35pWrb-DfsnoNC8O4XXgQw5YY1U1CI38Kty2hDKbARHsJ7i0hP2W0Ac1Jbb_zM3yZmJqtx_-FPHvss8yTKgBWE_MVZMALdzCPiT9xtcuE-nPlnXrQqltuoDdxw5oNOFKW4JStrONK9zG-yxGNCEJ4ArkLCmdq6s3mQvEAuZN0i_l7h"
+    },
+    "id": "42",
+    "json": "{\"name\":\"a\"}",
+    "kind": "widgets",
+    "label": "my-app/record/v1"
+  },
   "recoveryKey": "0M2GA-1850M-2GA18-50M2G-A1850-M2GA1-850M2-GA185-0M2GA-1850M-2ZGJ8",
+  "replaced": {
+    "header": {
+      "epoch": 2,
+      "kid": "WltcXV5fYGFiY2RlZmdoaQ",
+      "scheme": "rsauth/v1",
+      "seal": "NeEge77y8_dH2pklhSvSLjOROH0E_ejvq5Fy-DSdMNY",
+      "slots": [
+        {
+          "id": "0195a2b4-7c1d-7e3f-8a9b-000000000002",
+          "kind": "recovery_key",
+          "label": "",
+          "scheme": "rsauth/v1",
+          "wrap": "iouMjY6PkJGSk5SVlpeYmZqbnJ2en6Ch.YaQnFavFAogUIEGJmKUZ2wu81sK8R-BqqNdRV4a7vRQGquBpbjXgFJaDukK3JTuI"
+        }
+      ],
+      "verifier": "ZT1EP2f7ZE0S06nxaJAYr2DXwlQ3D1ruwbXWvnCjG6c"
+    },
+    "keys": "WltcXV5fYGFiY2RlZmdoaQ.amtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiIk",
+    "retired": {
+      "epoch": 1,
+      "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "nextKid": "WltcXV5fYGFiY2RlZmdoaQ",
+      "seal": "u8UsLwgMNsujeTyynOItccqJrTO70Q9wca8py_lbEGA",
+      "wrap": "AaKjpKWmp6ipqqusra6vsLGys7S1tre4uU9SxcC0fHcHeauZp3mvAa37YkEnfg0GjgTPInhzjYuYA5ofZesIWAdyt035bRb4hQ"
+    }
+  },
+  "turnedOff": {
+    "epoch": 1,
+    "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
+    "seal": "MmFpHpJ2r3myJOynmIcit7Y9M3W7m76JiEM0k8NFpWs"
+  },
   "verifier": "bycj3T73fnVGFKW38Ng5svbERjI5fp38SMYC7ofSai8"
 }

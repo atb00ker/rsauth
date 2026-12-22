@@ -215,6 +215,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/vault` | vault | user | The caller's key vault (opaque header and slots) |
 | `POST /auth/vault` | vault | user, recent sign-in | Create the vault with its first slots |
 | `PATCH /auth/vault` | vault | user, proof | Add, replace, and remove slots in one step |
+| `GET /auth/vault/retired` | vault | user | The keys the account no longer uses, with the proof of their end |
 | `POST /auth/vault/rotate` | vault | user, proof | Replace the data key and all slots |
 | `POST /auth/vault/disable` | vault | user, proof | Delete the vault |
 | `POST /auth/vault/slots/{id}/used` | vault | user | Record that a slot was used |

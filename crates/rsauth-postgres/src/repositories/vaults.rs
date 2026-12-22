@@ -1,5 +1,5 @@
 //! `SqlxVaultRepository`: end-to-end encryption vaults in `auth.vaults` and their slots in
-//! `auth.vault_slots`.
+//! `auth.vault_slots`, and the keys they no longer use in `auth.vault_retired_keys`.
 //!
 //! Stored values are read strictly: a slot of a kind this release does not know fails with
 //! `rsauth.vaults.decode.failed` instead of being skipped, since a later save replaces the whole
@@ -8,9 +8,9 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RpId, Salt,
-    Scheme, Seal, SlotId, SlotKind, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
-    Verifier, Wrap,
+    AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RetiredKey,
+    RetiredWrap, RpId, Salt, Scheme, Seal, SlotId, SlotKind, UserId, Vault, VaultRepository,
+    VaultScheme, VaultStatus, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -62,6 +62,17 @@ struct SlotRow {
     last_used_at: Option<jiff_sqlx::Timestamp>,
     created_at: jiff_sqlx::Timestamp,
     updated_at: jiff_sqlx::Timestamp,
+}
+
+#[derive(sqlx::FromRow)]
+struct RetiredRow {
+    user_id: Uuid,
+    kid: String,
+    epoch: i64,
+    seal: String,
+    next_kid: Option<String>,
+    wrap: Option<String>,
+    retired_at: jiff_sqlx::Timestamp,
 }
 
 const DECODE: &str = "rsauth.vaults.decode.failed";
@@ -136,6 +147,49 @@ fn vault(row: VaultRow, slots: Vec<SlotRow>) -> AuthResult<Vault> {
         row.created_at.jiff(),
     )
     .stamped(row.epoch, row.created_at.jiff(), row.updated_at.jiff()))
+}
+
+impl TryFrom<RetiredRow> for RetiredKey {
+    type Error = AuthError;
+
+    fn try_from(row: RetiredRow) -> AuthResult<Self> {
+        let next = match (&row.next_kid, &row.wrap) {
+            (Some(kid), Some(wrap)) => Some((
+                Kid::parse(kid, "next_kid").map_err(decode)?,
+                RetiredWrap::parse(wrap, "wrap").map_err(decode)?,
+            )),
+            _ => None,
+        };
+        Ok(Self::stored(
+            UserId::from(row.user_id),
+            Kid::parse(&row.kid, "kid").map_err(decode)?,
+            row.epoch,
+            Seal::parse(&row.seal, "seal").map_err(decode)?,
+            next,
+            row.retired_at.jiff(),
+        ))
+    }
+}
+
+/// Stores a retired key on `conn`.
+async fn insert_retired(conn: &mut PgConnection, retired: &RetiredKey) -> AuthResult<()> {
+    let next = retired.next.as_ref();
+    sqlx::query(
+        "INSERT INTO auth.vault_retired_keys \
+         (retired_at, epoch, user_id, kid, seal, next_kid, wrap) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(retired.retired_at.sql())
+    .bind(retired.epoch)
+    .bind(retired.user_id.as_uuid())
+    .bind(retired.kid.as_str())
+    .bind(retired.seal.as_str())
+    .bind(next.map(|(kid, _)| kid.as_str()))
+    .bind(next.map(|(_, wrap)| wrap.as_str()))
+    .execute(&mut *conn)
+    .await
+    .map_err(internal("rsauth.vaults.retire.failed"))?;
+    Ok(())
 }
 
 fn integer(value: u32) -> i32 {
@@ -257,7 +311,12 @@ impl VaultRepository for SqlxVaultRepository {
         Ok(true)
     }
 
-    async fn save(&self, vault: &Vault, epoch: i64) -> AuthResult<bool> {
+    async fn save(
+        &self,
+        vault: &Vault,
+        epoch: i64,
+        retired: Option<&RetiredKey>,
+    ) -> AuthResult<bool> {
         let key = "rsauth.vaults.save.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
         // The guarded update locks the vault row, so concurrent saves run one after the other
@@ -288,11 +347,14 @@ impl VaultRepository for SqlxVaultRepository {
             .await
             .map_err(internal(key))?;
         insert_slots(&mut tx, vault, key).await?;
+        if let Some(retired) = retired {
+            insert_retired(&mut tx, retired).await?;
+        }
         tx.commit().await.map_err(internal(key))?;
         Ok(true)
     }
 
-    async fn delete(&self, user: UserId, epoch: i64, created_at: Timestamp) -> AuthResult<bool> {
+    async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
         let mut tx = self
             .pool
             .begin()
@@ -301,8 +363,8 @@ impl VaultRepository for SqlxVaultRepository {
         let deleted = sqlx::query(
             "DELETE FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3",
         )
-        .bind(user.as_uuid())
-        .bind(epoch)
+        .bind(retired.user_id.as_uuid())
+        .bind(retired.epoch)
         .bind(created_at.sql())
         .execute(&mut *tx)
         .await
@@ -311,31 +373,23 @@ impl VaultRepository for SqlxVaultRepository {
         if deleted == 0 {
             return Ok(false);
         }
-        sqlx::query(
-            "INSERT INTO auth.vault_epochs (retired_at, epoch, user_id) VALUES (now(), $2, $1) \
-             ON CONFLICT (user_id) DO UPDATE \
-             SET epoch = GREATEST(auth.vault_epochs.epoch, excluded.epoch), \
-                 retired_at = excluded.retired_at",
-        )
-        .bind(user.as_uuid())
-        .bind(epoch)
-        .execute(&mut *tx)
-        .await
-        .map_err(internal("rsauth.vaults.retire.failed"))?;
+        insert_retired(&mut tx, retired).await?;
         tx.commit()
             .await
             .map_err(internal("rsauth.vaults.delete.failed"))?;
         Ok(true)
     }
 
-    async fn retired(&self, user: UserId) -> AuthResult<i64> {
-        let epoch: Option<i64> =
-            sqlx::query_scalar("SELECT epoch FROM auth.vault_epochs WHERE user_id = $1")
-                .bind(user.as_uuid())
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(internal("rsauth.vaults.retired.failed"))?;
-        Ok(epoch.unwrap_or(0))
+    async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {
+        let rows: Vec<RetiredRow> = sqlx::query_as(
+            "SELECT user_id, kid, epoch, seal, next_kid, wrap, retired_at \
+             FROM auth.vault_retired_keys WHERE user_id = $1 ORDER BY epoch, retired_at",
+        )
+        .bind(user.as_uuid())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal("rsauth.vaults.retired.failed"))?;
+        rows.into_iter().map(RetiredKey::try_from).collect()
     }
 
     async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {

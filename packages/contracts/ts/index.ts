@@ -83,6 +83,7 @@ import type { UserRole } from "#generated/UserRole";
 import type { VaultKdf } from "#generated/VaultKdf";
 import type { VaultNextResponse } from "#generated/VaultNextResponse";
 import type { VaultResponse } from "#generated/VaultResponse";
+import type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
 import type { VaultSlotKind } from "#generated/VaultSlotKind";
 import type { VaultSlotRequest } from "#generated/VaultSlotRequest";
 import type { VaultSlotResponse } from "#generated/VaultSlotResponse";
@@ -167,6 +168,7 @@ export type { UserRole } from "#generated/UserRole";
 export type { VaultKdf } from "#generated/VaultKdf";
 export type { VaultNextResponse } from "#generated/VaultNextResponse";
 export type { VaultResponse } from "#generated/VaultResponse";
+export type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
 export type { VaultSlotKind } from "#generated/VaultSlotKind";
 export type { VaultSlotRequest } from "#generated/VaultSlotRequest";
 export type { VaultSlotResponse } from "#generated/VaultSlotResponse";
@@ -247,6 +249,7 @@ export const authRoutes = {
   vault: "/auth/vault",
   rotateVault: "/auth/vault/rotate",
   vaultNext: "/auth/vault/next",
+  vaultRetired: "/auth/vault/retired",
   disableVault: "/auth/vault/disable",
   vaultSlotUsed: (id: string) => `/auth/vault/slots/${encodeURIComponent(id)}/used`,
   mfaVerify: "/auth/mfa/verify",
@@ -1241,13 +1244,25 @@ export const rotateVaultRequestSchema = z.strictObject({
   verifier: base64url,
   seal: base64url,
   slots: z.array(vaultSlotRequestSchema).min(1).max(24),
+  retiredSeal: base64url,
+  retiredWrap: base64url,
 }) satisfies z.ZodType<RotateVaultRequest>;
 
 /** `POST /auth/vault/disable` */
 export const disableVaultRequestSchema = z.strictObject({
   epoch: z.number().int().min(1),
   proof: base64url,
+  retiredSeal: base64url,
 }) satisfies z.ZodType<DisableVaultRequest>;
+
+export const vaultRetiredKeyResponseSchema = z.object({
+  kid: z.string(),
+  epoch: z.number().int(),
+  nextKid: z.string().optional(),
+  seal: z.string(),
+  wrap: z.string().optional(),
+  retiredAt: timestamp,
+}) satisfies z.ZodType<VaultRetiredKeyResponse>;
 
 /** `GET /auth/setup` */
 export const setupStatusBodySchema = detailsResponseSchema(setupStatusResponseSchema);
@@ -1299,6 +1314,8 @@ export const createdAccessTokenBodySchema = detailsResponseSchema(createdAccessT
 export const userListBodySchema = listResponseSchema(userResponseSchema);
 /** `GET`, `POST`, and `PATCH /auth/vault`, and `POST /auth/vault/rotate` */
 export const vaultBodySchema = detailsResponseSchema(vaultResponseSchema);
+/** `GET /auth/vault/retired` */
+export const vaultRetiredListBodySchema = listResponseSchema(vaultRetiredKeyResponseSchema);
 /** `GET /auth/vault/next` */
 export const vaultNextBodySchema = detailsResponseSchema(
   z.object({ epoch: z.number().int().min(1) }) satisfies z.ZodType<VaultNextResponse>

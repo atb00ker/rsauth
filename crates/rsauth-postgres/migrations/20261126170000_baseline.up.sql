@@ -199,12 +199,21 @@ CREATE UNIQUE INDEX vault_slots_password_key ON auth.vault_slots (user_id)
 CREATE UNIQUE INDEX vault_slots_credential_key ON auth.vault_slots (user_id, credential_id)
   WHERE credential_id IS NOT NULL;
 
--- The epoch of each account's last disabled vault, so a vault created again starts above it and
--- a client's rollback check never sees the epoch go back.
-CREATE TABLE auth.vault_epochs (
+-- The keys each account's vaults no longer use (ADR-023), with the epoch of their last header: a
+-- vault created again starts above it, so a client's rollback check never sees the epoch go back.
+-- seal is the client's proof that a holder of the key retired it. A rotation also stores the key
+-- that replaced it and the old key wrapped under that one; both are empty when encryption was
+-- turned off.
+CREATE TABLE auth.vault_retired_keys (
   retired_at timestamptz NOT NULL,
   epoch      bigint      NOT NULL CHECK (epoch >= 1),
-  user_id    uuid        PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE
+  user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  kid        text        NOT NULL,
+  seal       text        NOT NULL,
+  next_kid   text,
+  wrap       text,
+  PRIMARY KEY (user_id, kid),
+  CONSTRAINT vault_retired_keys_next_check CHECK (num_nulls(next_kid, wrap) IN (0, 2))
 );
 
 -- Two-factor authentication (ADR-008): every table exists whether or not AUTH_MFA is on.

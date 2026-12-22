@@ -3,4 +3,9 @@
 /**
  * `POST /auth/vault/disable`: deletes the vault, proven with the data key.
  */
-export type DisableVaultRequest = { epoch: number, proof: string, };
+export type DisableVaultRequest = { epoch: number, proof: string, 
+/**
+ * The key's MAC that retires it with none after it (ADR-023), the proof for the account's
+ * other devices that a key holder turned encryption off.
+ */
+retiredSeal: string, };

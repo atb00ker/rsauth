@@ -27,6 +27,8 @@ export type VaultErrorName =
   | "UnknownScheme"
   | "UnknownVaultScheme"
   | "UnknownAlgorithm"
+  | "Unproven"
+  | "OtherKey"
   | "MissingSlot"
   | "Damaged"
   | "NoPrf"
@@ -98,10 +100,30 @@ export type Rotation = {
   verifier: string;
   seal: string;
   slots: Slot[];
+  retiredSeal: string;
+  retiredWrap: string;
 };
 
 /** The `POST /auth/vault/disable` body. Holds the proof: keep it out of logs. */
-export type Disable = { epoch: number; proof: string };
+export type Disable = { epoch: number; proof: string; retiredSeal: string };
+
+/** An item of `GET /auth/vault/retired`: a key the account's vaults no longer use (ADR-023). */
+export type RetiredKey = {
+  kid: string;
+  epoch: number;
+  nextKid?: string;
+  seal: string;
+  wrap?: string;
+};
+
+/**
+ * What a device does with the account's records: `off` sends plaintext, `locked` sends nothing and
+ * asks the person to unlock, `unlocked` sends envelopes only.
+ */
+export type Standing = "off" | "locked" | "unlocked";
+
+/** An encrypted record, stored in place of its JSON (ADR-023). */
+export type Envelope = { kid: string; sealed: string };
 
 /** What unlocks a slot. */
 export type Secret =
@@ -610,4 +632,150 @@ export function encrypt(keys: Keys, label: string, fields: string[], message: Ui
  */
 export function decrypt(keys: Keys, label: string, fields: string[], sealed: Sealed): Uint8Array {
   return wasm.decrypt(keys, label, fields, sealed);
+}
+
+/**
+ * What the account's vault means to this device. Ask on every read of the vault, before sending a
+ * record. `held` is the key it keeps (`null` while locked), `seen` the highest epoch it stored for
+ * the account (0 for none), `header` the vault (`null` for `VAULT_MISSING`), and `retired` the
+ * `items` of `GET /auth/vault/retired`, needed only when `held` is not the header's key.
+ *
+ * Throws `Unproven` when the server says that the key is gone and cannot prove it: send nothing,
+ * say that encryption seems to be off, and forget the key and the epoch only when the person
+ * confirms it. While encryption is off, keep a held key and the epoch: they prove it next time.
+ * Store `header.epoch` only after `unlocked` or `open`.
+ */
+export function standing(
+  held: Keys | null,
+  seen: number,
+  header: Header | null,
+  retired: RetiredKey[] = []
+): Standing {
+  return wasm.standing(held ?? undefined, seen, header, retired) as Standing;
+}
+
+/**
+ * The key that `keys` replaced, for records not encrypted again since. After several rotations,
+ * repeat it with each key it returns. Throws `OtherKey` when `keys` did not replace that one.
+ */
+export function openRetired(keys: Keys, retired: RetiredKey): Keys {
+  return wasm.openRetired(keys, retired);
+}
+
+/**
+ * Encrypts a record as JSON, padded to hide its size. `label` names the application's format
+ * (`my-app/record/v1`); the envelope opens only with the same label, `kind`, and `id`.
+ */
+export function sealValue(
+  keys: Keys,
+  label: string,
+  kind: string,
+  id: string,
+  value: unknown
+): Envelope {
+  const json: string | undefined = JSON.stringify(value);
+  if (json === undefined) {
+    throw failure("Invalid", "The record has no JSON form.");
+  }
+  return wasm.sealJson(keys, label, kind, id, json);
+}
+
+/**
+ * The value of an envelope: check its shape before use. Throws `OtherKey` for a record under
+ * another key (open it with a retired one) and `Damaged` for anything that does not open.
+ */
+export function openValue(
+  keys: Keys,
+  label: string,
+  kind: string,
+  id: string,
+  envelope: Envelope
+): unknown {
+  return JSON.parse(wasm.openJson(keys, label, kind, id, envelope));
+}
+
+/** Plaintext bytes of a file chunk; the last one may be shorter. */
+export const FILE_CHUNK_BYTES = 64 * 1024;
+/** Bytes of a sealed full chunk. */
+export const SEALED_CHUNK_BYTES = FILE_CHUNK_BYTES + 16;
+/** Bytes in front of a sealed file's first chunk. */
+export const FILE_HEADER_BYTES = 36;
+
+/** The size of a file of `size` bytes once sealed. */
+export function sealedSize(size: number): number {
+  return size + FILE_HEADER_BYTES + Math.max(1, Math.ceil(size / FILE_CHUNK_BYTES)) * 16;
+}
+
+/**
+ * Encrypts file `id` in chunks of 64 KiB, without holding it in memory. `label` names the
+ * application's format (`my-app/file/v1`).
+ */
+export function sealFile(
+  keys: Keys,
+  label: string,
+  id: string,
+  file: Blob
+): ReadableStream<Uint8Array> {
+  const sealer = new wasm.FileSealer(keys, label, id);
+  let start = -1;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (start < 0) {
+        start = 0;
+        controller.enqueue(sealer.header());
+        return;
+      }
+      const end = Math.min(start + FILE_CHUNK_BYTES, file.size);
+      const chunk = new Uint8Array(await file.slice(start, end).arrayBuffer());
+      const last = end === file.size;
+      controller.enqueue(sealer.seal(chunk, last));
+      start = end;
+      if (last) {
+        sealer.free();
+        controller.close();
+      }
+    },
+    cancel() {
+      sealer.free();
+    },
+  });
+}
+
+/** Reads the bytes from `start` up to `end` of a sealed file: a slice of a Blob, a range request. */
+export type FileSource = (start: number, end: number) => Promise<Uint8Array>;
+
+/**
+ * Opens the bytes from `start` up to `end` of file `id`, by default all of it, reading only the
+ * chunks that hold them. `size` is the size of the sealed file. Throws `Damaged` for a file that
+ * was changed; one that was cut off or extended fails at its last chunk, so only reading to the
+ * end proves the whole file.
+ */
+export async function openFile(
+  keys: Keys,
+  label: string,
+  id: string,
+  source: FileSource,
+  size: number,
+  start = 0,
+  end = Number.MAX_SAFE_INTEGER
+): Promise<Uint8Array> {
+  const opener = new wasm.FileOpener(keys, label, id, await source(0, FILE_HEADER_BYTES), size);
+  try {
+    const stop = Math.min(end, opener.size());
+    const opened = new Uint8Array(Math.max(0, stop - start));
+    const first = Math.floor(start / FILE_CHUNK_BYTES);
+    // An empty file still has one chunk, which proves that it is empty.
+    const last = Math.max(first, Math.ceil(stop / FILE_CHUNK_BYTES) - 1);
+    for (let index = first; index <= last && index < opener.chunks(); index += 1) {
+      const from = FILE_HEADER_BYTES + index * SEALED_CHUNK_BYTES;
+      const sealed = await source(from, Math.min(from + SEALED_CHUNK_BYTES, size));
+      const chunk = opener.open(index, sealed);
+      const offset = index * FILE_CHUNK_BYTES;
+      const part = chunk.subarray(Math.max(0, start - offset), Math.max(0, stop - offset));
+      opened.set(part, Math.max(0, offset - start));
+    }
+    return opened;
+  } finally {
+    opener.free();
+  }
 }

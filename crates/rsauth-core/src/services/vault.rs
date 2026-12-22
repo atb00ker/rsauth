@@ -19,15 +19,15 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
-use crate::entities::{KeySlot, MAX_SLOTS, Principal, Vault, VaultStatus};
+use crate::entities::{KeySlot, MAX_SLOTS, Principal, RetiredKey, Vault, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Digest, OpaqueRepository, Ports, VaultRepository};
 use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
 use crate::values::{
-    AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RpId, Salt, Scheme, Seal,
-    SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
+    AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
+    Scheme, Seal, SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
 };
 
 /// Argon2id parameters of a passphrase slot, as the client sends them.
@@ -372,14 +372,26 @@ pub struct Rotation {
     pub epoch: i64,
     pub proof: String,
     pub vault: NewVault,
+    /// Made with the old key: retires it in favor of the new one (ADR-023).
+    pub retired_seal: String,
+    /// The old key wrapped under the new one.
+    pub retired_wrap: String,
 }
 
 impl Rotation {
-    pub fn new(epoch: i64, proof: impl Into<String>, vault: NewVault) -> Self {
+    pub fn new(
+        epoch: i64,
+        proof: impl Into<String>,
+        vault: NewVault,
+        retired_seal: impl Into<String>,
+        retired_wrap: impl Into<String>,
+    ) -> Self {
         Self {
             epoch,
             proof: proof.into(),
             vault,
+            retired_seal: retired_seal.into(),
+            retired_wrap: retired_wrap.into(),
         }
     }
 }
@@ -405,6 +417,8 @@ impl std::fmt::Debug for Rotation {
             .field("epoch", &self.epoch)
             .field("proof", &"***")
             .field("vault", &self.vault)
+            .field("retired_seal", &self.retired_seal)
+            .field("retired_wrap", &self.retired_wrap)
             .finish()
     }
 }
@@ -482,8 +496,7 @@ impl VaultService {
     }
 
     /// The user's current key id and epoch, `None` while the user has no vault. For
-    /// application servers: refuse plaintext while it is `Some`, and records encrypted under
-    /// any other key id.
+    /// application servers: check every record a client sends with [`crate::admit`].
     pub async fn status(&self, user: UserId) -> AuthResult<Option<VaultStatus>> {
         self.vaults.status(user).await
     }
@@ -509,7 +522,16 @@ impl VaultService {
         approved(principal)?;
         let current = self.vaults.status(principal.user_id).await?;
         let retired = self.vaults.retired(principal.user_id).await?;
-        next(current.map_or(0, |status| status.epoch).max(retired))
+        next(current.map_or(0, |status| status.epoch).max(last(&retired)))
+    }
+
+    /// The keys the caller's vaults no longer use, oldest first (ADR-023): the proof that a
+    /// holder of each key replaced it or turned encryption off, and the replaced keys wrapped
+    /// under the ones after them.
+    pub async fn retired(&self, principal: &Principal) -> AuthResult<Vec<RetiredKey>> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.vaults.retired(principal.user_id).await
     }
 
     /// Creates the caller's vault at `input.epoch`. Needs a sign-in within
@@ -530,7 +552,9 @@ impl VaultService {
         if input.epoch < 1 {
             return Err(AuthError::validation("epoch", "Must be at least 1."));
         }
-        if input.epoch <= self.vaults.retired(principal.user_id).await? {
+        let retired = self.vaults.retired(principal.user_id).await?;
+        unused(&vault.kid, &retired, "kid")?;
+        if input.epoch <= last(&retired) {
             return Err(AuthError::VaultConflict);
         }
         vault.epoch = input.epoch;
@@ -568,7 +592,7 @@ impl VaultService {
         vault.seal = seal;
         vault.slots = slots;
         vault.updated_at = now;
-        self.save(&vault, current.epoch).await?;
+        self.save(&vault, current.epoch, None).await?;
         tracing::info!(
             user_id = %principal.user_id,
             added = change.add.len(),
@@ -580,7 +604,8 @@ impl VaultService {
     }
 
     /// Replaces the data key: a new key id, verifier, and slot set, proven with the old key.
-    /// Errors as for [`VaultService::change`]; a key id equal to the old one is `Validation`.
+    /// Errors as for [`VaultService::change`]; a key id the account used before is `Validation`.
+    /// The old key joins [`VaultService::retired`].
     pub async fn rotate(&self, principal: &Principal, rotation: Rotation) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -599,24 +624,34 @@ impl VaultService {
                 "A new key needs a new key id.",
             ));
         }
+        let earlier = self.vaults.retired(principal.user_id).await?;
+        unused(&built.kid, &earlier, "vault.kid")?;
+        let seal = Seal::parse(&rotation.retired_seal, "retiredSeal")?;
+        let wrap = RetiredWrap::parse(&rotation.retired_wrap, "retiredWrap")?;
+        let retired = RetiredKey::new(&current, seal, now).replaced(built.kid.clone(), wrap);
         let vault = built.stamped(next(current.epoch)?, current.created_at, now);
-        self.save(&vault, current.epoch).await?;
+        self.save(&vault, current.epoch, Some(&retired)).await?;
         tracing::info!(user_id = %principal.user_id, "rsauth.vault.rotated");
         self.mark(vault).await
     }
 
-    /// Deletes the caller's vault, proven with the data key. Errors as for
+    /// Deletes the caller's vault, proven with the data key; `retired_seal` joins
+    /// [`VaultService::retired`] as the proof for the caller's other devices. Errors as for
     /// [`VaultService::change`].
-    pub async fn disable(&self, principal: &Principal, epoch: i64, proof: &str) -> AuthResult<()> {
+    pub async fn disable(
+        &self,
+        principal: &Principal,
+        epoch: i64,
+        proof: &str,
+        retired_seal: &str,
+    ) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.step.check(principal).await?;
         let current = self.unlocked(principal, proof, epoch).await?;
-        if !self
-            .vaults
-            .delete(principal.user_id, epoch, current.created_at)
-            .await?
-        {
+        let seal = Seal::parse(retired_seal, "retiredSeal")?;
+        let retired = RetiredKey::new(&current, seal, self.clock.now());
+        if !self.vaults.delete(&retired, current.created_at).await? {
             return Err(AuthError::VaultConflict);
         }
         tracing::info!(user_id = %principal.user_id, "rsauth.vault.disabled");
@@ -705,8 +740,13 @@ impl VaultService {
         same(&digest, &verifier.bytes())
     }
 
-    async fn save(&self, vault: &Vault, epoch: i64) -> AuthResult<()> {
-        if self.vaults.save(vault, epoch).await? {
+    async fn save(
+        &self,
+        vault: &Vault,
+        epoch: i64,
+        retired: Option<&RetiredKey>,
+    ) -> AuthResult<()> {
+        if self.vaults.save(vault, epoch, retired).await? {
             Ok(())
         } else {
             Err(AuthError::VaultConflict)
@@ -727,6 +767,22 @@ fn next(epoch: i64) -> AuthResult<i64> {
     epoch
         .checked_add(1)
         .ok_or_else(|| AuthError::internal("rsauth.vault.epoch-overflow", "epoch overflow"))
+}
+
+/// The highest epoch among `retired`, 0 for none.
+fn last(retired: &[RetiredKey]) -> i64 {
+    retired.iter().map(|key| key.epoch).max().unwrap_or(0)
+}
+
+/// Refuses a key id the account used before: its retired entry would speak for the new key.
+fn unused(kid: &Kid, retired: &[RetiredKey], field: &str) -> AuthResult<()> {
+    if retired.iter().any(|key| key.kid == *kid) {
+        return Err(AuthError::validation(
+            field,
+            "This key id was used before. Make a new key.",
+        ));
+    }
+    Ok(())
 }
 
 /// A new vault from client input; `prefix` goes before every field name (`vault.`). Password

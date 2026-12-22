@@ -46,4 +46,6 @@ pub use crate::entities::principal::{Access, Principal};
 pub use crate::entities::session::Session;
 pub use crate::entities::signup::{MAX_NOTE_CHARS, SignupRequest, Verdict};
 pub use crate::entities::user::{Admission, NewUser, RegisterPolicy, User, UserPatch};
-pub use crate::entities::vault::{KeySlot, MAX_SLOTS, Vault, VaultStatus};
+pub use crate::entities::vault::{
+    KeySlot, MAX_SLOTS, Refusal, RetiredKey, Vault, VaultStatus, admit,
+};

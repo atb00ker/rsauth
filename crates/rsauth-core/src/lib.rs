@@ -50,8 +50,9 @@ pub use crate::entities::{
 pub use crate::entities::{
     Admission, Attempt, Challenge, ChallengeKey, Factors, Identity, IdentityKey, KeySlot, Lockout,
     MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
-    OpaqueRecord, OpaqueState, Principal, Provider, Purpose, RegisterPolicy, Reservation, Session,
-    SignupRequest, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus, Verdict,
+    OpaqueRecord, OpaqueState, Principal, Provider, Purpose, Refusal, RegisterPolicy, Reservation,
+    RetiredKey, Session, SignupRequest, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
+    Verdict, admit,
 };
 pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
@@ -86,6 +87,6 @@ pub use crate::services::{Delivery, EmailService};
 pub use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName,
     Email, FactorKind, IpRange, KdfParams, Kid, Label, Page, PasskeyId, Password, PrfSalt, Proof,
-    Role, RpId, Salt, Scheme, Scope, Seal, SessionId, SessionToken, SlotId, SlotKind, TokenHash,
-    UserId, Username, VaultScheme, Verifier, Wrap,
+    RetiredWrap, Role, RpId, Salt, Scheme, Scope, Seal, SessionId, SessionToken, SlotId, SlotKind,
+    TokenHash, UserId, Username, VaultScheme, Verifier, Wrap,
 };

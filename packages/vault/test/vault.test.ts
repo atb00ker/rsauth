@@ -11,7 +11,10 @@ import {
   createVault,
   decrypt,
   disable,
+  type Envelope,
   encrypt,
+  FILE_CHUNK_BYTES,
+  type FileSource,
   findPasswordSlot,
   generateKeys,
   type Header,
@@ -21,10 +24,18 @@ import {
   newRecoveryKey,
   newSlotId,
   open,
+  openFile,
+  openRetired,
+  openValue,
   passphraseSlot,
   passwordSlot,
+  type RetiredKey,
   recoverySlot,
   rotate,
+  sealedSize,
+  sealFile,
+  sealValue,
+  standing,
 } from "@rsauth/vault";
 
 type Vectors = {
@@ -40,6 +51,10 @@ type Vectors = {
     sealed: string;
     plaintext: string;
   };
+  record: { label: string; kind: string; id: string; json: string; envelope: Envelope };
+  file: { label: string; id: string; plaintext: string; sealed: string };
+  turnedOff: RetiredKey;
+  replaced: { keys: string; header: Header; retired: RetiredKey };
 };
 
 const root = new URL("../../../", import.meta.url);
@@ -141,6 +156,20 @@ describe("the test vectors", () => {
       () => decrypt(keys(), envelope.label, envelope.fields, other),
       (error) => isVaultError(error, "UnknownAlgorithm")
     );
+  });
+
+  test("the record, the file, and the retired keys open", async () => {
+    const { record, file, turnedOff, replaced } = vectors;
+    const value = openValue(keys(), record.label, record.kind, record.id, record.envelope);
+    assert.deepEqual(value, JSON.parse(record.json));
+    const sealed = bytes(file.sealed);
+    const source: FileSource = (start, end) => Promise.resolve(sealed.slice(start, end));
+    const opened = await openFile(keys(), file.label, file.id, source, sealed.length);
+    assert.deepEqual(opened, bytes(file.plaintext));
+    const { epoch } = vectors.header;
+    assert.equal(standing(keys(), epoch, null, [turnedOff]), "off");
+    assert.equal(standing(keys(), epoch, replaced.header, [replaced.retired]), "locked");
+    assert.equal(openRetired(replaced.keys, replaced.retired), keys());
   });
 
   test("a header of an unknown scheme is refused", () => {
@@ -273,6 +302,90 @@ describe("a vault's life", () => {
     assert.equal(
       open(edited.header, passwordId, { kind: "password", exportKey: newExport }, 2),
       keys
+    );
+  });
+});
+
+describe("records and files", () => {
+  const label = "my-app/record/v1";
+
+  test("a value opens as the record it was sealed as", () => {
+    const keys = generateKeys();
+    const value = { title: "Café", done: false };
+    const envelope = sealValue(keys, label, "widgets", "1", value);
+    assert.equal(envelope.kid, keyId(keys));
+    assert.deepEqual(openValue(keys, label, "widgets", "1", envelope), value);
+    assert.throws(
+      () => openValue(keys, label, "widgets", "2", envelope),
+      (error) => isVaultError(error, "Damaged")
+    );
+    assert.throws(
+      () => openValue(generateKeys(), label, "widgets", "1", envelope),
+      (error) => isVaultError(error, "OtherKey")
+    );
+    assert.throws(
+      () => sealValue(keys, label, "widgets", "1", undefined),
+      (error) => isVaultError(error, "Invalid")
+    );
+  });
+
+  test("a file opens whole and in part", async () => {
+    const keys = generateKeys();
+    for (const size of [0, 1, FILE_CHUNK_BYTES, 2 * FILE_CHUNK_BYTES + 7]) {
+      const plain = Uint8Array.from({ length: size }, (_, index) => index % 251);
+      const stream = sealFile(keys, "my-app/file/v1", "1", new Blob([plain]));
+      const sealed = new Uint8Array(await new Response(stream).arrayBuffer());
+      assert.equal(sealed.length, sealedSize(size));
+      const read: number[] = [];
+      const source: FileSource = (start, end) => {
+        read.push(start);
+        return Promise.resolve(sealed.slice(start, end));
+      };
+      const part = (start?: number, end?: number) =>
+        openFile(keys, "my-app/file/v1", "1", source, sealed.length, start, end);
+      assert.deepEqual(await part(), plain);
+      const middle: [number, number] = [FILE_CHUNK_BYTES - 3, FILE_CHUNK_BYTES + 4];
+      assert.deepEqual(await part(...middle), plain.slice(...middle));
+      read.length = 0;
+      assert.deepEqual(await part(2, 5), plain.slice(2, 5));
+      assert.equal(read.length, 2, "the header and one chunk");
+      const cut: FileSource = (start, end) => Promise.resolve(sealed.slice(start, end - 1));
+      await assert.rejects(openFile(keys, "my-app/file/v1", "1", cut, sealed.length - 1), (error) =>
+        isVaultError(error, "Damaged")
+      );
+    }
+  });
+
+  test("a device accepts the end of its key only with proof", () => {
+    const keys = generateKeys();
+    const slots = (owner: string) => [
+      recoverySlot(owner, newSlotId(), "Recovery key", newRecoveryKey()),
+    ];
+    const header: Header = createVault(keys, slots(keys), 1);
+    assert.equal(standing(null, 0, null), "off");
+    assert.equal(standing(null, 0, header), "locked");
+    assert.equal(standing(keys, 1, header), "unlocked");
+    const unproven = (error: unknown) => isVaultError(error, "Unproven");
+    assert.throws(() => standing(keys, 1, null), unproven);
+    const off = disable(keys, header, 1);
+    const ended: RetiredKey = { kid: keyId(keys), epoch: off.epoch, seal: off.retiredSeal };
+    assert.equal(standing(keys, 1, null, [ended]), "off");
+
+    const next = generateKeys();
+    const { rotation, header: later } = rotate(next, keys, header, slots(next), 1);
+    const replaced: RetiredKey = {
+      kid: keyId(keys),
+      epoch: rotation.epoch,
+      nextKid: rotation.kid,
+      seal: rotation.retiredSeal,
+      wrap: rotation.retiredWrap,
+    };
+    assert.equal(standing(keys, 1, later, [replaced]), "locked");
+    assert.throws(() => standing(keys, 1, null, [replaced]), unproven);
+    assert.equal(openRetired(next, replaced), keys);
+    assert.throws(
+      () => openRetired(keys, replaced),
+      (error) => isVaultError(error, "OtherKey")
     );
   });
 });

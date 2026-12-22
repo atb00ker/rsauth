@@ -35,6 +35,17 @@ pub enum VaultError {
     )]
     Rollback,
 
+    /// The server says that the key this device holds is gone, without the record that only a
+    /// holder of that key can make ([`crate::RetiredKey`]): it hides the vault or replaced it.
+    #[error(
+        "The server says the encryption key was replaced or turned off, but cannot prove it. Stop syncing and check the account."
+    )]
+    Unproven,
+
+    /// A record is encrypted under another key than the one it was opened with.
+    #[error("The record is encrypted with another key.")]
+    OtherKey,
+
     /// A slot uses a scheme other than `rsauth/v1`.
     #[error("Unknown key slot scheme {0}.")]
     UnknownScheme(String),

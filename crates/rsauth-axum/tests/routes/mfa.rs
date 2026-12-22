@@ -285,12 +285,12 @@ async fn vault_writes_ask_for_a_step_up() {
     app.fakes.clock.advance(SignedDuration::from_mins(11));
     let proof = rsauth_core::values::base64::encode(&[1; 32]);
     let seal = rsauth_core::values::base64::encode(&[2; 32]);
-    let change = json!({ "epoch": 1, "proof": proof, "seal": seal, "remove": [] });
+    let change = json!({ "epoch": 1, "proof": proof, "seal": &seal, "remove": [] });
     let refused = app
         .send(patch("/auth/vault").token(&token).json(change))
         .await;
     refused.assert_error(StatusCode::UNAUTHORIZED, "STEP_UP_REQUIRED");
-    let disable = json!({ "epoch": 1, "proof": proof });
+    let disable = json!({ "epoch": 1, "proof": proof, "retiredSeal": seal });
     let refused = app
         .send(post("/auth/vault/disable").token(&token).json(disable))
         .await;

@@ -60,7 +60,8 @@ pub use crate::tokens::{
 pub use crate::user::{UserResponse, UserRole};
 pub use crate::vault::{
     ChangeVaultRequest, CreateVaultRequest, DisableVaultRequest, RotateVaultRequest, VaultKdf,
-    VaultNextResponse, VaultResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
+    VaultNextResponse, VaultResponse, VaultRetiredKeyResponse, VaultSlotKind, VaultSlotRequest,
+    VaultSlotResponse,
 };
 pub use crate::webauthn::{
     PUBLIC_KEY, PasskeyBeginResponse, PasskeyFinishRequest, PasskeyRenameRequest, PasskeyResponse,

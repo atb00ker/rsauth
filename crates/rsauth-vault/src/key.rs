@@ -59,11 +59,19 @@ impl DataKey {
         aad: &[u8],
     ) -> Result<([u8; NONCE_BYTES], Vec<u8>), VaultError> {
         let nonce: [u8; NONCE_BYTES] = random(source);
-        let sealed = self
-            .cipher()
-            .encrypt(&XNonce::from(nonce), Payload { msg: message, aad })
-            .map_err(|_| VaultError::invalid("the message is too long to encrypt"))?;
-        Ok((nonce, sealed))
+        Ok((nonce, self.seal_at(&nonce, message, aad)?))
+    }
+
+    /// Encrypts under a nonce the caller guarantees to use once with this key.
+    pub(crate) fn seal_at(
+        &self,
+        nonce: &[u8; NONCE_BYTES],
+        message: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, VaultError> {
+        self.cipher()
+            .encrypt(&XNonce::from(*nonce), Payload { msg: message, aad })
+            .map_err(|_| VaultError::invalid("the message is too long to encrypt"))
     }
 
     /// Decrypts and authenticates; any change to the nonce, ciphertext, or `aad` is `Damaged`.

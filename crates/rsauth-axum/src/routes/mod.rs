@@ -100,7 +100,8 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   accounts too), and `POST /auth/signup/review` and `POST /auth/signup/decide` (public with an
 ///   approval link's token, rate limited; a signed-in administrator too).
 /// - The vault, while `AUTH_VAULT` is on (signed in): `GET`, `POST`, and `PATCH /auth/vault`,
-///   `POST /auth/vault/rotate`, `POST /auth/vault/disable`, and
+///   `GET /auth/vault/next` and `/auth/vault/retired`, `POST /auth/vault/rotate`,
+///   `POST /auth/vault/disable`, and
 ///   `POST /auth/vault/slots/{id}/used`.
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
 ///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
@@ -354,6 +355,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
     OpenApiRouter::default()
         .routes(routes!(vault::get, vault::create, vault::change))
         .routes(routes!(vault::next))
+        .routes(routes!(vault::retired))
         .routes(routes!(vault::rotate))
         .routes(routes!(vault::disable))
         .routes(routes!(vault::used))

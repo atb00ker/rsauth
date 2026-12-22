@@ -11,7 +11,7 @@ DROP TABLE auth.mfa_failures;
 DROP TABLE auth.mfa_challenges;
 DROP TABLE auth.recovery_codes;
 DROP TABLE auth.totp_factors;
-DROP TABLE auth.vault_epochs;
+DROP TABLE auth.vault_retired_keys;
 DROP TABLE auth.vault_slots;
 DROP TABLE auth.vaults;
 DROP TABLE auth.email_challenges;

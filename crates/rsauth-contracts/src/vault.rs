@@ -225,6 +225,10 @@ pub struct RotateVaultRequest {
     pub verifier: String,
     pub seal: String,
     pub slots: Vec<VaultSlotRequest>,
+    /// The old key's MAC that retires it in favor of `kid` (ADR-023).
+    pub retired_seal: String,
+    /// The old data key wrapped under the new one.
+    pub retired_wrap: String,
 }
 
 impl fmt::Debug for RotateVaultRequest {
@@ -238,6 +242,8 @@ impl fmt::Debug for RotateVaultRequest {
             .field("verifier", &self.verifier)
             .field("seal", &self.seal)
             .field("slots", &self.slots)
+            .field("retired_seal", &self.retired_seal)
+            .field("retired_wrap", &self.retired_wrap)
             .finish()
     }
 }
@@ -250,6 +256,9 @@ impl fmt::Debug for RotateVaultRequest {
 pub struct DisableVaultRequest {
     pub epoch: i64,
     pub proof: String,
+    /// The key's MAC that retires it with none after it (ADR-023), the proof for the account's
+    /// other devices that a key holder turned encryption off.
+    pub retired_seal: String,
 }
 
 impl fmt::Debug for DisableVaultRequest {
@@ -258,8 +267,30 @@ impl fmt::Debug for DisableVaultRequest {
             .debug_struct("DisableVaultRequest")
             .field("epoch", &self.epoch)
             .field("proof", &REDACTED)
+            .field("retired_seal", &self.retired_seal)
             .finish()
     }
+}
+
+/// An item of `GET /auth/vault/retired`: a data key the account's vaults no longer use (ADR-023).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::VaultRetiredKeyResponse)]
+pub struct VaultRetiredKeyResponse {
+    pub kid: String,
+    /// The epoch of the vault's last header under this key.
+    pub epoch: i64,
+    /// The key that replaced it; absent when encryption was turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_kid: Option<String>,
+    /// The key's MAC over the fields above. A client that holds the key checks it before it
+    /// accepts that the key is gone.
+    pub seal: String,
+    /// The key wrapped under the one that replaced it; present with `nextKid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<String>,
+    pub retired_at: Timestamp,
 }
 
 #[cfg(test)]
@@ -288,6 +319,7 @@ mod tests {
         let disable = DisableVaultRequest {
             epoch: 1,
             proof: "secret-proof".to_owned(),
+            retired_seal: "r".to_owned(),
         };
         assert!(!format!("{disable:?}").contains("secret-proof"));
     }

@@ -47,9 +47,30 @@ const unlocked = open(header, slotId, { kind: "passphrase", passphrase }, seenEp
 check(unlocked, header, seenEpoch); // for each later read of the header
 ```
 
-`change`, `rotate`, and `disable` take the same `seen` and return the `PATCH /auth/vault`, `POST /auth/vault/rotate`, and `POST /auth/vault/disable` bodies (`change` and `rotate` beside the header the server will store); `encrypt` and `decrypt` handle records: `encrypt` returns one `Uint8Array` to store whole (an algorithm id byte, the nonce, and the ciphertext), and `decrypt` throws `UnknownAlgorithm` for an id it does not know and `Damaged` for anything else that does not open. Headers carry their `scheme` (`rsauth/v1`); `open` and `check` throw `UnknownVaultScheme` for another. Failures throw an `Error` whose `name` is a `VaultErrorName` (`isVaultError(error, "WrongSecret")`).
+`change`, `rotate`, and `disable` take the same `seen` and return the `PATCH /auth/vault`, `POST /auth/vault/rotate`, and `POST /auth/vault/disable` bodies (`change` and `rotate` beside the header the server will store); `encrypt` and `decrypt` handle bytes: `encrypt` returns one `Uint8Array` to store whole (an algorithm id byte, the nonce, and the ciphertext), and `decrypt` throws `UnknownAlgorithm` for an id it does not know and `Damaged` for anything else that does not open. Headers carry their `scheme` (`rsauth/v1`); `open` and `check` throw `UnknownVaultScheme` for another. Failures throw an `Error` whose `name` is a `VaultErrorName` (`isVaultError(error, "WrongSecret")`).
 
 A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes), about half a second in Node and longer on phones. It blocks the thread, so run `passphraseSlot` and `open` with a passphrase in a worker or after the input handler returns. Passphrases are NFC-normalized before use, so the same words typed on another platform still unlock.
+
+## Records, Files, and Key Changes
+
+The formats and the rules behind them are in [ADR-023](../../docs/adr/023-shared-record-encryption.md).
+
+```ts
+import { openFile, openRetired, openValue, sealFile, sealValue, standing } from "@rsauth/vault";
+
+// On every read of the vault, before sending anything. `held` and `header` may be null, and
+// `retired` is the `items` of GET /auth/vault/retired. Throws Unproven when the server cannot
+// prove that the key ended: send nothing.
+const state = standing(held, seenEpoch, header, retired); // "off", "locked" or "unlocked"
+
+const envelope = sealValue(keys, "my-app/record/v1", "widgets", widget.id, widget); // { kid, sealed }
+const value = openValue(keys, "my-app/record/v1", "widgets", widget.id, envelope); // check its shape
+// OtherKey: the record is from before a rotation. openRetired(keys, entry) gives the key before.
+
+const body = sealFile(keys, "my-app/file/v1", file.id, blob); // a ReadableStream
+// `source(start, end)` reads that part of the sealed file, for example with a range request.
+const part = await openFile(keys, "my-app/file/v1", file.id, source, sealedBytes, 0, 1024);
+```
 
 ## Security Keys and Passkeys
 

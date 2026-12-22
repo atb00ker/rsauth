@@ -10,7 +10,8 @@
 use js_sys::Error;
 use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{
-    Header, Keys, RecoveryKey, Secret, Slot, VaultError, new_id, new_prf_salt, unlock,
+    Envelope, FILE_HEADER_BYTES, FileOpener, FileSealer, Header, Keys, RecoveryKey, RetiredKey,
+    Secret, Slot, Standing, VaultError, new_id, new_prf_salt, unlock,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,8 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::UnknownScheme(_) => "UnknownScheme",
         VaultError::UnknownVaultScheme(_) => "UnknownVaultScheme",
         VaultError::UnknownAlgorithm(_) => "UnknownAlgorithm",
+        VaultError::Unproven => "Unproven",
+        VaultError::OtherKey => "OtherKey",
         VaultError::MissingSlot => "MissingSlot",
         VaultError::Damaged => "Damaged",
         VaultError::NoPrf => "NoPrf",
@@ -485,7 +488,7 @@ pub fn rotate(
     let header: Header = read(header)?;
     let slots: Vec<Slot> = read(slots)?;
     let (rotation, header) = keys(next)?
-        .rotate(&keys(current)?, &header, slots, seen)
+        .rotate(&mut system, &keys(current)?, &header, slots, seen)
         .map_err(thrown)?;
     write(&Rotated { rotation, header })
 }
@@ -529,4 +532,133 @@ pub fn decrypt(
         .decrypt(label, &field_bytes(&fields), sealed)
         .map_err(thrown)?;
     Ok(plain.to_vec())
+}
+
+/// Encrypts a record's JSON text as the envelope `{ kid, sealed }` (ADR-023).
+#[wasm_bindgen(js_name = sealJson)]
+pub fn seal_json(
+    keys_text: &str,
+    label: &str,
+    kind: &str,
+    id: &str,
+    json: &str,
+) -> Result<JsValue, JsValue> {
+    let envelope = keys(keys_text)?
+        .seal_json(&mut system, label, kind, id, json)
+        .map_err(thrown)?;
+    write(&envelope)
+}
+
+/// The JSON text of an envelope. Throws `OtherKey` or `Damaged`.
+#[wasm_bindgen(js_name = openJson)]
+pub fn open_json(
+    keys_text: &str,
+    label: &str,
+    kind: &str,
+    id: &str,
+    envelope: JsValue,
+) -> Result<String, JsValue> {
+    let envelope: Envelope = read(envelope)?;
+    let json = keys(keys_text)?
+        .open_json(label, kind, id, &envelope)
+        .map_err(thrown)?;
+    Ok(json.to_string())
+}
+
+/// `off`, `locked`, or `unlocked`: what this device does with the account's records
+/// (`rsauth_vault::standing`). Throws `Unproven`, `Rollback`, `Seal`, or `UnknownVaultScheme`.
+#[wasm_bindgen]
+pub fn standing(
+    held: Option<String>,
+    seen: f64,
+    header: JsValue,
+    retired: JsValue,
+) -> Result<String, JsValue> {
+    let seen = epoch(seen).ok_or_else(|| invalid("seen must be a whole number from 0."))?;
+    let held = held.as_deref().map(keys).transpose()?;
+    let header: Option<Header> = read(header)?;
+    let retired: Vec<RetiredKey> = read(retired)?;
+    let standing = rsauth_vault::standing(held.as_ref(), seen, header.as_ref(), &retired);
+    Ok(match standing.map_err(thrown)? {
+        Standing::Off => "off",
+        Standing::Locked => "locked",
+        Standing::Unlocked => "unlocked",
+    }
+    .to_owned())
+}
+
+/// The key that `keys_text` replaced, from its retired entry. Throws `OtherKey`, `Damaged`, or
+/// `Unproven`.
+#[wasm_bindgen(js_name = openRetired)]
+pub fn open_retired(keys_text: &str, retired: JsValue) -> Result<String, JsValue> {
+    let retired: RetiredKey = read(retired)?;
+    let old = keys(keys_text)?.open_retired(&retired).map_err(thrown)?;
+    Ok(old.export().to_string())
+}
+
+/// Seals one file chunk by chunk (`rsauth_vault::FileSealer`).
+#[wasm_bindgen(js_name = FileSealer)]
+#[derive(Debug)]
+pub struct WasmFileSealer(FileSealer);
+
+#[wasm_bindgen(js_class = FileSealer)]
+impl WasmFileSealer {
+    #[wasm_bindgen(constructor)]
+    pub fn new(keys_text: &str, label: &str, id: &str) -> Result<Self, JsValue> {
+        Ok(Self(keys(keys_text)?.file_sealer(&mut system, label, id)))
+    }
+
+    /// The first bytes of the sealed file.
+    pub fn header(&self) -> Vec<u8> {
+        self.0.header().to_vec()
+    }
+
+    pub fn seal(&mut self, chunk: &[u8], last: bool) -> Result<Vec<u8>, JsValue> {
+        self.0.seal(chunk, last).map_err(thrown)
+    }
+}
+
+/// Opens the chunks of one sealed file (`rsauth_vault::FileOpener`).
+#[wasm_bindgen(js_name = FileOpener)]
+#[derive(Debug)]
+pub struct WasmFileOpener(FileOpener);
+
+#[wasm_bindgen(js_class = FileOpener)]
+impl WasmFileOpener {
+    /// `header` is the file's first bytes and `sealed_size` its whole size.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        keys_text: &str,
+        label: &str,
+        id: &str,
+        header: &[u8],
+        sealed_size: f64,
+    ) -> Result<Self, JsValue> {
+        let size = whole(sealed_size)?;
+        let header = header.get(..FILE_HEADER_BYTES).unwrap_or(header);
+        let opener = keys(keys_text)?.file_opener(label, id, header, size);
+        opener.map(Self).map_err(thrown)
+    }
+
+    /// How many chunks the file has.
+    pub fn chunks(&self) -> f64 {
+        self.0.chunks() as f64
+    }
+
+    /// The size of the file once opened.
+    pub fn size(&self) -> f64 {
+        self.0.size() as f64
+    }
+
+    pub fn open(&self, index: f64, sealed: &[u8]) -> Result<Vec<u8>, JsValue> {
+        let chunk = self.0.open(whole(index)?, sealed).map_err(thrown)?;
+        Ok(chunk.to_vec())
+    }
+}
+
+/// A size or an index from JavaScript: a whole number from 0.
+fn whole(value: f64) -> Result<u64, JsValue> {
+    epoch(value)
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or_else(|| invalid("a size or index must be a whole number from 0."))
 }

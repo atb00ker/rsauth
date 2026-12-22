@@ -113,13 +113,13 @@ async fn creates_reads_changes_and_disables() {
         .await;
     reply.assert_error(StatusCode::UNPROCESSABLE_ENTITY, "LAST_SLOT");
 
-    let wrong = json!({ "epoch": 2, "proof": proof(9) });
+    let wrong = json!({ "epoch": 2, "proof": proof(9), "retiredSeal": encode(&[9; 32]) });
     let reply = app
         .send(post("/auth/vault/disable").token(&token).json(wrong))
         .await;
     reply.assert_error(StatusCode::FORBIDDEN, "PROOF_INVALID");
 
-    let disable = json!({ "epoch": 2, "proof": proof(1) });
+    let disable = json!({ "epoch": 2, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
     let reply = app
         .send(post("/auth/vault/disable").token(&token).json(disable))
         .await;
@@ -138,14 +138,22 @@ async fn a_vault_created_again_starts_above_the_old_epoch() {
         .send(post("/auth/vault").token(&token).json(body(&app)))
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
-    let disable = json!({ "epoch": 1, "proof": proof(1) });
+    let disable = json!({ "epoch": 1, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
     let reply = app
         .send(post("/auth/vault/disable").token(&token).json(disable))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
     let reply = app.send(get("/auth/vault/next").token(&token)).await;
     assert_eq!(reply.body["data"]["epoch"], 2);
+    let reply = app.send(get("/auth/vault/retired").token(&token)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["total"], 1);
+    let item = &reply.body["items"][0];
+    assert_eq!(item["epoch"], 1);
+    assert_eq!(item["seal"], encode(&[9; 32]));
+    assert!(item.get("nextKid").is_none() && item.get("wrap").is_none());
     let mut again = body(&app);
+    again["kid"] = json!(encode(&[2; 16]));
     again["epoch"] = json!(1);
     let reply = app
         .send(post("/auth/vault").token(&token).json(again.clone()))
@@ -172,6 +180,8 @@ async fn rotation_swaps_the_key() {
         "verifier": encode(&app.fakes.tokens.sha256(&[2; 32])),
         "seal": encode(&[8; 32]),
         "slots": [{ "id": RECOVERY, "kind": "recovery_key", "scheme": "rsauth/v1", "wrap": wrap(3) }],
+        "retiredSeal": encode(&[9; 32]),
+        "retiredWrap": encode(&[4; 73]),
     });
     let reply = app
         .send(post("/auth/vault/rotate").token(&token).json(rotate))
@@ -180,6 +190,11 @@ async fn rotation_swaps_the_key() {
     assert_eq!(reply.body["data"]["kid"], encode(&[2; 16]));
     assert_eq!(reply.body["data"]["scheme"], "rsauth/v1");
     assert_eq!(reply.body["data"]["epoch"], 2);
+    let reply = app.send(get("/auth/vault/retired").token(&token)).await;
+    let item = &reply.body["items"][0];
+    assert_eq!(item["kid"], encode(&[1; 16]), "{}", reply.body);
+    assert_eq!(item["nextKid"], encode(&[2; 16]));
+    assert_eq!(item["wrap"], encode(&[4; 73]));
 }
 
 #[tokio::test]
@@ -283,7 +298,7 @@ async fn each_account_reaches_only_its_own_vault() {
         .send(patch("/auth/vault").token(&bob).json(change))
         .await;
     reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
-    let disable = json!({ "epoch": 1, "proof": proof(1) });
+    let disable = json!({ "epoch": 1, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
     let reply = app
         .send(post("/auth/vault/disable").token(&bob).json(disable))
         .await;
