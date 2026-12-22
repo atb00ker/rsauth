@@ -48,10 +48,15 @@ impl User {
         self.pending_since.is_some()
     }
 
-    /// An approved administrator that is not disabled: the kind the last-administrator guard
+    /// Whether the account is approved and not disabled, so its owner can use the application.
+    pub fn is_active(&self) -> bool {
+        !self.is_disabled() && !self.is_pending()
+    }
+
+    /// An active administrator ([`User::is_active`]): the kind the last-administrator guard
     /// protects, and whose existence ends first-run setup.
     pub fn is_active_administrator(&self) -> bool {
-        self.role == Role::Administrator && !self.is_disabled() && !self.is_pending()
+        self.role == Role::Administrator && self.is_active()
     }
 
     /// This user with `patch` applied at `at`. Disabling an already disabled account keeps the

@@ -80,21 +80,6 @@ fn email_error(key: &'static str) -> impl FnOnce(sqlx::Error) -> AuthError {
 
 #[async_trait]
 impl EmailRepository for SqlxEmailRepository {
-    async fn account(&self, email: &Email) -> AuthResult<Option<User>> {
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(internal("rsauth.users.find-email.failed"))?;
-        Self::verified(
-            &mut conn,
-            &self.names,
-            email,
-            "rsauth.users.find-email.failed",
-        )
-        .await
-    }
-
     async fn issue(&self, challenge: &Challenge, since: Timestamp, limit: u32) -> AuthResult<bool> {
         const KEY: &str = "rsauth.email-challenges.insert.failed";
         let mailbox = challenge.email.mailbox();

@@ -442,24 +442,28 @@ impl AuthService {
         self.users.get_many(ids).await
     }
 
-    /// The account a person names by username or verified email address, for applications whose
-    /// people invite or share with each other. `None` when nobody has it, also for text that is
-    /// neither. The account may be disabled or pending: the application decides.
+    /// The active account ([`User::is_active`]) a person names by username or verified email
+    /// address, for applications whose people invite or share with each other. `None` when nobody
+    /// has it, also for text that is neither, and for a disabled or pending account: the caller
+    /// cannot tell these apart.
     ///
-    /// Call it only for a signed-in caller, behind the application's own check that the caller
-    /// may invite: the answer tells whether an account exists.
+    /// The answer tells whether an account exists. Call it only for a signed-in caller who may
+    /// invite, limit how often each caller may ask, and show the caller only the handle they
+    /// typed: the account carries the person's other handle too.
     pub async fn find_user(&self, handle: &str) -> AuthResult<Option<User>> {
         // A username never holds an `@`, so nobody can take an address as their username.
-        if handle.contains('@') {
-            return match Email::new(handle) {
-                Ok(email) => self.users.find_by_email(&email).await,
-                Err(_) => Ok(None),
-            };
-        }
-        match Username::new(handle) {
-            Ok(username) => self.users.find_by_username(&username).await,
-            Err(_) => Ok(None),
-        }
+        let found = if handle.contains('@') {
+            match Email::new(handle) {
+                Ok(email) => self.users.find_by_email(&email).await?,
+                Err(_) => None,
+            }
+        } else {
+            match Username::new(handle) {
+                Ok(username) => self.users.find_by_username(&username).await?,
+                Err(_) => None,
+            }
+        };
+        Ok(found.filter(User::is_active))
     }
 
     /// Changes the caller's display name.

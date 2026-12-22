@@ -192,6 +192,8 @@ trait TokenIssuer { fn issue(&self) -> (SessionToken, TokenHash); fn hash(&self,
 trait UserRepository {
     async fn get(&self, id: UserId) -> Result<Option<User>>;
     async fn get_many(&self, ids: &[UserId]) -> Result<Vec<User>>; // missing ids are left out
+    async fn find_by_username(&self, username: &Username) -> Result<Option<User>>;
+    async fn find_by_email(&self, email: &Email) -> Result<Option<User>>;   // by verified address only
     async fn list(&self, page: Page) -> Result<(Vec<User>, u64)>;
     /// Applies only the fields set in `patch` (display name, role, disabled), so concurrent changes to
     /// different fields cannot overwrite each other; fails LastAdministrator in the same tx when no
@@ -241,7 +243,6 @@ trait ReplayRepository {
 trait Mailer { async fn send(&self, mail: &Mail) -> Result<()>; } // `rsauth::smtp::SmtpMailer` (feature `smtp`), or the application's own: a provider API, a queue
 trait KeyedHasher { fn hash(&self, key: &[u8], message: &str) -> TokenHash; }    // HMAC-SHA256 in rsauth-crypto
 trait EmailRepository {
-    async fn account(&self, email: &Email) -> Result<Option<User>>;                    // by verified address only
     /// Under advisory locks on the account (a change) and the mailbox: unless `limit`
     /// challenges of the mailbox (`Email::mailbox`, without `+tag`), or for a change `limit`
     /// changes of the account, were created after `since`, supersede the open challenges of the
