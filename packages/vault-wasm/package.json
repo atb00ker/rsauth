@@ -7,7 +7,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/atb00ker/rsauth.git",
-    "directory": "packages/vault"
+    "directory": "packages/vault-wasm"
   },
   "type": "module",
   "sideEffects": false,

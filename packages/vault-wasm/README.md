@@ -12,7 +12,7 @@ cargo install wasm-bindgen-cli --version <the wasm-bindgen version pinned in Car
 make vault # or: pnpm --filter @rsauth/vault build
 ```
 
-The module lands in `packages/vault/pkg` (git-ignored).
+The module lands in `packages/vault-wasm/pkg` (git-ignored).
 
 ## Use
 
@@ -168,4 +168,4 @@ The data key reaches JavaScript as the `kid.key` text of `generateKeys` and `ope
 pnpm --filter @rsauth/vault test
 ```
 
-The tests check the module against the Rust crate's vectors (`crates/rsauth-vault/vectors.json`), round-trip every operation, and run the security key ceremonies against a fake authenticator.
+The tests check the module against the Rust crate's vectors (`packages/vault/vectors.json`), round-trip every operation, and run the security key ceremonies against a fake authenticator.

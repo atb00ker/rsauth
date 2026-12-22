@@ -2,7 +2,7 @@
 certificate, and an assertion of the new credential, made with Python's `cryptography` package
 (OpenSSL) and a CBOR writer of its own, so nothing of rsauth-webauthn or its tests is involved.
 
-Run from the repository root: python3 -I crates/rsauth-webauthn/tests/fixtures/packed_x5c.py
+Run from the repository root: python3 -I packages/webauthn/tests/fixtures/packed_x5c.py
 The keys come from fixed scalars, so a new run keeps the keys and the certificates' contents;
 ECDSA signatures are randomized, so the signature bytes change. Commit the output, not a rerun.
 """

@@ -1,5 +1,5 @@
 //! WebAssembly bindings to `rsauth-vault` (ADR-007) for the npm package `@rsauth/vault`, whose
-//! typed wrapper is `packages/vault/ts/index.ts`.
+//! typed wrapper is `packages/vault-wasm/ts/index.ts`.
 //!
 //! Keys cross the boundary as the text of `Keys::export` (`kid.key`, base64url), which the
 //! application keeps in its secret store. Headers, slots and request bodies cross as the JSON the

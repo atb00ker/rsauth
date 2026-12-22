@@ -73,7 +73,7 @@ function assertion(
 }
 
 before(async () => {
-  await loadVault(readFileSync(new URL("packages/vault/pkg/rsauth_vault_wasm_bg.wasm", root)));
+  await loadVault(readFileSync(new URL("packages/vault-wasm/pkg/rsauth_vault_wasm_bg.wasm", root)));
 });
 
 describe("security key slots", () => {

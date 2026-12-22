@@ -1,5 +1,5 @@
 // Checks the WebAssembly build against the Rust crate's test vectors
-// (`crates/rsauth-vault/vectors.json`) and round-trips every operation. Run `pnpm build` first;
+// (`packages/vault/vectors.json`) and round-trips every operation. Run `pnpm build` first;
 // Node strips the types.
 
 import assert from "node:assert/strict";
@@ -44,7 +44,7 @@ type Vectors = {
 
 const root = new URL("../../../", import.meta.url);
 const vectors: Vectors = JSON.parse(
-  readFileSync(new URL("crates/rsauth-vault/vectors.json", root), "utf8")
+  readFileSync(new URL("packages/vault/vectors.json", root), "utf8")
 );
 
 function bytes(base64url: string): Uint8Array {
@@ -52,7 +52,7 @@ function bytes(base64url: string): Uint8Array {
 }
 
 before(async () => {
-  await loadVault(readFileSync(new URL("packages/vault/pkg/rsauth_vault_wasm_bg.wasm", root)));
+  await loadVault(readFileSync(new URL("packages/vault-wasm/pkg/rsauth_vault_wasm_bg.wasm", root)));
 });
 
 describe("the test vectors", () => {

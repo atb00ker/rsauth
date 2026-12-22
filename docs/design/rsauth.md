@@ -56,21 +56,21 @@ Each later feature adds tables and services; none changes the existing tables ex
 ```text
 rsauth/
   Cargo.toml                  workspace (resolver 3, edition 2024)
-  crates/
-    rsauth-core/              domain: entities, value objects, ports, services, AuthError, request helpers
-    rsauth-crypto/            token issuer, HMAC keyed hasher, digest, MFA cipher (implements core ports)
-    rsauth-https/             internal: the HTTPS fetch of the two provider adapters (hyper, rustls on aws-lc-rs, hybrid post-quantum key exchange, proxy support) and their shared signing key cache
-    rsauth-microsoft/         opt-in: Microsoft access token verifier + its key source on `rsauth-https`
-    rsauth-oidc/              opt-in: OpenID Connect ID token verifier + its document source on `rsauth-https`
-    rsauth-smtp/              opt-in: SMTP `Mailer` on lettre (rustls on aws-lc-rs, `AUTH_SMTP_*` settings, development log mode)
-    rsauth-opaque/            opt-in: OPAQUE server on opaque-ke (ristretto255, 3DH, SHA-512) + a Rust client of the same suite (pure, no IO)
-    rsauth-webauthn/          opt-in: WebAuthn verifier of security keys and passkeys on ring (CBOR, COSE, attestation `none` and `packed`; pure, no IO)
-    rsauth-vault/             opt-in client crate of the key vault: data key, slots, seal, proof, recovery keys, record encryption (pure, no IO, builds for wasm32)
-    rsauth-postgres/          sqlx repositories + migrations in schema `auth`
-    rsauth-contracts/         DTOs (serde + utoipa; optional ts-rs under the `ts` feature) + the WebAuthn conversions to and from core types
-    rsauth-axum/              opt-in: router, guard layer, extractors, HTTP error responses
+  packages/
+    core/                     domain: entities, value objects, ports, services, AuthError, request helpers
+    crypto/                   token issuer, HMAC keyed hasher, digest, MFA cipher (implements core ports)
+    https/                    internal: the HTTPS fetch of the two provider adapters (hyper, rustls on aws-lc-rs, hybrid post-quantum key exchange, proxy support) and their shared signing key cache
+    microsoft/                opt-in: Microsoft access token verifier + its key source on `rsauth-https`
+    oidc/                     opt-in: OpenID Connect ID token verifier + its document source on `rsauth-https`
+    smtp/                     opt-in: SMTP `Mailer` on lettre (rustls on aws-lc-rs, `AUTH_SMTP_*` settings, development log mode)
+    opaque/                   opt-in: OPAQUE server on opaque-ke (ristretto255, 3DH, SHA-512) + a Rust client of the same suite (pure, no IO)
+    webauthn/                 opt-in: WebAuthn verifier of security keys and passkeys on ring (CBOR, COSE, attestation `none` and `packed`; pure, no IO)
+    vault/                    opt-in client crate of the key vault: data key, slots, seal, proof, recovery keys, record encryption (pure, no IO, builds for wasm32)
+    vault-wasm/               npm package `@rsauth/vault`: WebAssembly bindings to `rsauth-vault` with a typed wrapper
+    postgres/                 sqlx repositories + migrations in schema `auth`
+    contracts/                DTOs (serde + utoipa; optional ts-rs under the `ts` feature) + the WebAuthn conversions to and from core types; npm package `@rsauth/contracts`: generated TS types + Zod schemas
+    axum/                     opt-in: router, guard layer, extractors, HTTP error responses
     rsauth/                   facade: re-exports + `RsAuth::builder()`; features `postgres` (default), `axum`, `microsoft`, `oidc`, `google`, `apple`, `opaque`, `smtp`, `webauthn`, `vault`, `migrate`, `contracts`, `crypto`, `testing`, `ts`
-  packages/contracts/         npm package `@rsauth/contracts`: generated TS types + Zod schemas
   examples/server/            minimal axum app using the facade (docs and smoke tests)
   docs/                       design, ADRs, integration guide
 ```

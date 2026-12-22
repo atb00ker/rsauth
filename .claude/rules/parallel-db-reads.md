@@ -1,7 +1,7 @@
 ---
 paths:
-  - "crates/rsauth-postgres/**/*.rs"
-  - "crates/rsauth-core/src/services/**/*.rs"
+  - "packages/postgres/**/*.rs"
+  - "packages/core/src/services/**/*.rs"
 ---
 
 # Parallel Database Reads

@@ -11,7 +11,7 @@
       "**",
       "!**/ts/generated",
       "!**/target",
-      "!crates/rsauth-vault/vectors.json",
+      "!packages/vault/vectors.json",
       "!docs/brand"
     ]
   },

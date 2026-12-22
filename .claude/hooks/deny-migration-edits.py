@@ -4,7 +4,7 @@
 Policy (see .claude/rules/migrations.md). Paused until the 1.0.0 release: not wired in
 .claude/settings.json until the version-bump skill turns it back on.
 
-- Files under crates/rsauth-postgres/migrations/ that exist in the last commit are read-only for
+- Files under packages/postgres/migrations/ that exist in the last commit are read-only for
   AI assistants: no edits, renames, or deletes. sqlx checksums applied migrations, so changing one
   breaks every database that already ran it.
 - New, uncommitted migration files may be written.
@@ -24,7 +24,7 @@ import re
 import subprocess
 import sys
 
-MIGRATIONS_DIR = "crates/rsauth-postgres/migrations"
+MIGRATIONS_DIR = "packages/postgres/migrations"
 
 EDIT_MESSAGE = (
     "Committed migrations are read-only: sqlx checksums every applied migration. "
@@ -36,7 +36,7 @@ APPLY_MESSAGE = (
     "the new migration."
 )
 SHELL_PATH_MESSAGE = (
-    "Do not run shell commands against crates/rsauth-postgres/migrations/. Use the Read or Glob "
+    "Do not run shell commands against packages/postgres/migrations/. Use the Read or Glob "
     "tools to inspect it and Write/Edit for new, uncommitted migration files."
 )
 

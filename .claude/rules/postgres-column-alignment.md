@@ -1,11 +1,11 @@
 ---
 paths:
-  - "crates/rsauth-postgres/migrations/**"
+  - "packages/postgres/migrations/**"
 ---
 
 # PostgreSQL Column Alignment
 
-PostgreSQL pads fixed-width columns to their alignment boundary, so mixing widths wastes space in every row. Order columns in each `CREATE TABLE` in a new migration under `crates/rsauth-postgres/migrations/`.
+PostgreSQL pads fixed-width columns to their alignment boundary, so mixing widths wastes space in every row. Order columns in each `CREATE TABLE` in a new migration under `packages/postgres/migrations/`.
 
 ## Rule
 

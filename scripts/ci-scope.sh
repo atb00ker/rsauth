@@ -20,9 +20,9 @@ classify() (
       # The facade runs the reference's Rust examples as doctests.
       docs/reference.md) rust=true markdown=true ;;
       *.md) markdown=true ;;
-      Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|.cargo/*|crates/*|examples/*) rust=true ;;
-      packages/contracts/*) rust=true web=true ;;
-      packages/vault/*) web=true ;;
+      Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|.cargo/*|examples/*) rust=true ;;
+      packages/contracts/*|packages/vault-wasm/*) rust=true web=true ;;
+      packages/*) rust=true ;;
       *) return 1 ;;
     esac
   done < "$paths"

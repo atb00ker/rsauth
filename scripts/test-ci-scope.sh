@@ -22,7 +22,7 @@ expect() {
   fi
 }
 
-mkdir -p crates/rsauth docs examples/server packages/contracts packages/vault
+mkdir -p packages/rsauth docs examples/server packages/contracts packages/vault-wasm
 touch README.md
 commit
 base=$(git rev-parse HEAD)
@@ -30,16 +30,16 @@ full='true true true'
 expect workflow_dispatch "$base" "$full"
 expect push invalid "$full"
 expect pull_request "$base" "$full"
-touch crates/rsauth/lib.rs
+touch packages/rsauth/lib.rs
 commit
 expect pull_request "$base" 'true false false'
-git mv crates/rsauth/lib.rs packages/vault/index.ts
+git mv packages/rsauth/lib.rs packages/vault-wasm/index.ts
 commit
 expect push HEAD "$full"
 expect push "$(git rev-parse HEAD^)" 'true true false'
-git rm -q packages/vault/index.ts
+git rm -q packages/vault-wasm/index.ts
 commit
-expect push "$(git rev-parse HEAD^)" 'false true false'
+expect push "$(git rev-parse HEAD^)" 'true true false'
 touch packages/contracts/index.ts
 commit
 expect push "$(git rev-parse HEAD^)" 'true true false'

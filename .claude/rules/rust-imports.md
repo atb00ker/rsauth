@@ -28,7 +28,7 @@ use rsauth_core::AuthError;
 
 ## Facade Surface
 
-Applications use the `rsauth` facade only; the inner crates may change in any release. When a type becomes part of what applications need (`RsAuth`, `AuthConfig`, `AuthUser`, `Role`, `AuthError`), re-export it from `crates/rsauth/src/lib.rs` by name. Do not re-export whole inner crates.
+Applications use the `rsauth` facade only; the inner crates may change in any release. When a type becomes part of what applications need (`RsAuth`, `AuthConfig`, `AuthUser`, `Role`, `AuthError`), re-export it from `packages/rsauth/src/lib.rs` by name. Do not re-export whole inner crates.
 
 ## New Crates
 

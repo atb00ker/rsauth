@@ -1,6 +1,6 @@
 packages:
   - packages/contracts
-  - packages/vault
+  - packages/vault-wasm
 
 catalog:
   "@biomejs/biome": 2.6.11

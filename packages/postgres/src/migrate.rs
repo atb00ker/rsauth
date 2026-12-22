@@ -13,7 +13,7 @@ pub const SCHEMA: &str = "auth";
 /// Where the migrator records applied RsAuth migrations.
 pub const MIGRATIONS_TABLE: &str = "auth._sqlx_migrations";
 
-/// The SQL files in `crates/rsauth-postgres/migrations`, embedded at compile time.
+/// The SQL files in `packages/postgres/migrations`, embedded at compile time.
 static EMBEDDED: Migrator = sqlx::migrate!("./migrations");
 
 /// The embedded migrations, set up to create the `auth` schema and to track their history in

@@ -1,5 +1,5 @@
 // Typed entry point to the RsAuth key vault's client side (ADR-007), compiled to WebAssembly from
-// `crates/rsauth-vault`. Call `loadVault()` once before any other function; every function after
+// `packages/vault`. Call `loadVault()` once before any other function; every function after
 // that is synchronous. Deriving a key from a passphrase (Argon2id, about a second) blocks the
 // thread, so call `passphraseSlot` and `open` with a passphrase off the input handler. Password
 // slots (ADR-016) take the OPAQUE export key of the sign-in instead: no stretching here.

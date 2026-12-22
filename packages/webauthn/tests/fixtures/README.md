@@ -19,7 +19,7 @@ The two `w3c-*` files are the specification's test vectors (relying party `examp
 `packed-x5c-es256.json` was made once with Python's `cryptography` package (OpenSSL) and a CBOR writer of the script's own:
 
 ```sh
-python3 -I crates/rsauth-webauthn/tests/fixtures/packed_x5c.py
+python3 -I packages/webauthn/tests/fixtures/packed_x5c.py
 ```
 
 The script makes an attestation root (P-256, self-signed, `CA:TRUE`) and an attestation certificate it signs (P-256, `CA:FALSE`, subject `OU=Authenticator Attestation`, the AAGUID extension `1.3.6.1.4.1.45724.1.1.4`), a P-256 credential key, the authenticator data, and the attestation statement signed by the attestation key over the authenticator data and the client data hash; then an assertion signed by the credential key with signature counter 1. The root is stored as `attestationRoot`, outside `x5c`, as the specification asks. `openssl verify -CAfile root.pem leaf.pem` accepts the chain. The keys come from fixed seeds, but ECDSA signatures are randomized, so a rerun changes the signature bytes: keep the committed file unless the format changes.

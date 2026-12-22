@@ -34,7 +34,7 @@ update-latest:
 	cargo update
 
 vault:
-	bash packages/vault/scripts/build.sh
+	bash packages/vault-wasm/scripts/build.sh
 
 contracts:
 	rm -rf $(CONTRACTS_TS)
