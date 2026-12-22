@@ -662,6 +662,7 @@ fn check_set(slots: Vec<Slot>) -> Result<Vec<Slot>, VaultError> {
 
 /// A change of a vault's slots being built: removals, then replacements, then additions, as the
 /// server applies them.
+#[derive(Debug)]
 pub struct Changes<'a> {
     keys: &'a Keys,
     header: Header,

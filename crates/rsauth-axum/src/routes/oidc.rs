@@ -1,7 +1,7 @@
 //! `/auth/oidc/*`: the routes of OpenID Connect sign-in. Mounted only while `oidc` is enabled.
 //!
 //! The client signs the person in at the provider itself (authorization code flow with PKCE)
-//! and exchanges the ID token it got for an RsAuth session here; afterwards it sends the session
+//! and exchanges the ID token it got for an RSAuth session here; afterwards it sends the session
 //! token as `Authorization: Bearer`, like a password session.
 
 use axum::Json;

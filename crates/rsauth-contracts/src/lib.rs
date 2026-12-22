@@ -1,4 +1,4 @@
-//! RsAuth HTTP contracts: request and response DTOs.
+//! RSAuth HTTP contracts: request and response DTOs.
 //!
 //! - JSON fields are camelCase on the wire, and every type derives `utoipa::ToSchema` (schemas
 //!   are named `rsauth.*`, so they cannot collide with an application's own schemas when it
@@ -11,18 +11,18 @@
 //!
 //! This crate must not depend on database or HTTP framework crates (`pnpm boundaries`).
 
-pub mod admin;
-pub mod auth;
-pub mod email;
-pub mod envelopes;
-pub mod error;
-pub mod mfa;
+mod admin;
+mod auth;
+mod email;
+mod envelopes;
+mod error;
+mod mfa;
 pub mod opaque;
-pub mod signup;
-pub mod tokens;
-pub mod user;
-pub mod vault;
-pub mod webauthn;
+mod signup;
+mod tokens;
+mod user;
+mod vault;
+mod webauthn;
 
 pub use crate::admin::{
     EnrollmentResponse, InviteUserRequest, ListUsersQuery, OpaqueRecordsResponse, UpdateUserRequest,

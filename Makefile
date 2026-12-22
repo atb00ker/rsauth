@@ -61,6 +61,7 @@ check:
 	pnpm check:markdown:fix
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
 	bash scripts/lint-rust-imports.sh
+	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 	$(MAKE) --no-print-directory vault
 	pnpm type-check
 	$(MAKE) --no-print-directory test

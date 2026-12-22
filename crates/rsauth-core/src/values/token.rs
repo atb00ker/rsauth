@@ -34,6 +34,7 @@ impl fmt::Debug for SessionToken {
 pub struct TokenHash([u8; Self::LEN]);
 
 impl TokenHash {
+    /// Bytes of a hash.
     pub const LEN: usize = 32;
 
     pub fn new(bytes: [u8; Self::LEN]) -> Self {

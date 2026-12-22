@@ -9,6 +9,7 @@ use crate::error::{AuthError, AuthResult};
 pub struct DisplayName(String);
 
 impl DisplayName {
+    /// Longest display name.
     pub const MAX_CHARS: usize = 80;
 
     /// Validates and trims a display name.

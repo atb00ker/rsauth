@@ -8,7 +8,7 @@ use crate::entities::{Lockout, Reservation, Subject, User, UserPatch};
 use crate::error::AuthResult;
 use crate::values::{Page, UserId};
 
-/// Storage for accounts. Usernames are unique case-insensitively ([`Username::canonical`]);
+/// Storage for accounts. Usernames are unique case-insensitively ([`crate::Username::canonical`]);
 /// inserting a duplicate fails with `AuthError::UsernameTaken`.
 #[async_trait]
 pub trait UserRepository: Send + Sync {

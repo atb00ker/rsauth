@@ -41,7 +41,7 @@ impl RsaKey {
     }
 }
 
-/// One entry of a key set; only the members RsAuth reads.
+/// One entry of a key set; only the members RSAuth reads.
 #[derive(Deserialize)]
 struct Jwk {
     kty: String,

@@ -1,27 +1,31 @@
 //! RSAuth: reusable authentication and authorization for Rust applications on sqlx and Postgres.
 //!
-//! This facade is the only supported Rust surface; the inner crates (`rsauth-core`,
-//! `rsauth-crypto`, `rsauth-postgres`, `rsauth-contracts`, `rsauth-axum`) may change in
-//! any release. It holds [`RsAuth::builder()`], which wires the crypto and Postgres adapters
-//! into the core services, [`migrate`], and the types applications use, re-exported by name.
+//! This facade is the only supported Rust surface; the inner `rsauth-*` crates may change in any
+//! release. [`RsAuth::builder()`] wires the adapters into the core services, and
+//! [`migrate`](fn@migrate) creates the `auth` schema.
 //!
-//! The library is functions first: [`AuthService`] (`auth.service()`), the services of the enabled
-//! sign-in methods ([`OpaqueService`] at `auth.opaque()` for passwords, [`MicrosoftService`] at
-//! `auth.microsoft()`, [`OidcService`] at `auth.oidc()`, `auth.google()`, and `auth.apple()`,
-//! [`EmailService`] at `auth.email()`), the sessions of password, OpenID Connect, Google, Apple,
-//! email, and passkey sign-in ([`SessionService`] at
-//! `auth.sessions()`), and [`AdminService`]
-//! (`auth.admin()`) hold every operation, along with the end-to-end encryption vault
-//! ([`VaultService`] at `auth.vault()`, while `AUTH_VAULT` is on), two-factor authentication
-//! ([`MfaService`] at `auth.mfa()`, while `AUTH_MFA` is on, with security keys while
-//! `AUTH_MFA_WEBAUTHN` is on too), passkey sign-in ([`PasskeyService`] at `auth.passkey()`,
-//! while `passkey` is enabled), and
-//! [`bearer`], [`client_ip`], [`AuthError::status`], [`AuthError::public_message`], and
-//! [`RESPONSE_HEADERS`] read and answer requests on plain strings, so any HTTP framework (or none) can use them. The axum
-//! adapter (routes, guard layer, extractors), the Microsoft verifier, the OpenID Connect
-//! verifier, and Google and Apple sign-in are the opt-in `axum`, `microsoft`, `oidc`, `google`,
-//! and `apple` features; see `docs/reference.md` and
-//! `docs/integration.md` for them.
+//! The library is functions first: services hold every operation, on plain Rust types, so any HTTP
+//! framework (or none) can call them. [`RsAuth`] hands them out:
+//!
+//! | Service | From | Built while |
+//! | --- | --- | --- |
+//! | [`AuthService`] | `auth.service()` | always |
+//! | [`AdminService`] | `auth.admin()` | always |
+//! | [`SessionService`] | `auth.sessions()` | a method that issues sessions is enabled |
+//! | [`OpaqueService`] | `auth.opaque()` | `password` is enabled |
+//! | [`EmailService`] | `auth.email()` | `email` is enabled |
+//! | [`MicrosoftService`] | `auth.microsoft()` | `microsoft` is enabled |
+//! | [`OidcService`] | `auth.oidc()`, `auth.google()`, `auth.apple()` | that method is enabled |
+//! | [`PasskeyService`] | `auth.passkey()` | `passkey` is enabled |
+//! | [`ForwardService`] | `auth.forward()` | `forward` is enabled |
+//! | [`RecoveryService`] | `auth.recovery()` | `AUTH_PASSWORD_RECOVERY_URL` is set |
+//! | [`SignupService`] | `auth.signup()` | `AUTH_SIGNUP_LINK_URL` is set |
+//! | [`MfaService`] | `auth.mfa()` | `AUTH_MFA` is on |
+//! | [`VaultService`] | `auth.vault()` | `AUTH_VAULT` is on |
+//! | [`AccessTokenService`] | `auth.access_tokens()` | `AUTH_ACCESS_TOKENS` is on |
+//!
+//! [`bearer`] and [`client_ip`] read a request, and [`AuthError::status`],
+//! [`AuthError::public_message`], and [`RESPONSE_HEADERS`] answer it.
 //!
 //! ```no_run
 //! use std::collections::HashMap;
@@ -83,49 +87,43 @@
 //! # }
 //! ```
 //!
-//! Features:
+//! # Features
+//!
+//! Sign-in methods, one feature each. A build has only the methods it names, and `AUTH_METHODS`
+//! picks among those at startup; a method that is not enabled gets no service, no routes, and no
+//! token checks.
+//!
+//! - `password` (default): passwords over OPAQUE; turns on `opaque`.
+//! - `email` (default): a mailed code and link, sent through a [`Mailer`].
+//! - `microsoft`, `oidc`, `google`, `apple`: provider sign-in, with the HTTPS client that fetches
+//!   the provider's signing keys.
+//! - `passkey`: passkeys without a username; turns on `webauthn`.
+//! - `forward`: the identity a trusted reverse proxy asserts.
+//!
+//! Storage, HTTP, and mail:
 //!
 //! - `postgres` (default): Postgres storage and the schema check at startup; turns on `migrate`
 //!   and `crypto`.
-//! - `opaque` (default): OPAQUE, the only password protocol (ADR-011): the server on opaque-ke
-//!   and a Rust client of the same suite (`opaque`). Without it `password` cannot be enabled.
-//! - `axum` (opt-in): HTTP routes, guard layer, and extractors for axum applications; turns on
-//!   `contracts`.
-//! - `migrate`: only `migrate` and `schema_status`, for a crate that runs the migrate step
-//!   (`default-features = false, features = ["migrate"]` pulls in no HTTP, OpenAPI, or hashing
-//!   crates).
-//! - `contracts`: the request and response DTOs (`contracts`).
-//! - `microsoft` (opt-in): Microsoft sign-in's token verifier (`microsoft`), with the HTTPS
-//!   client for the tenant's signing keys. Whether it runs is decided at startup
-//!   (`AUTH_METHODS`).
-//! - `oidc` (opt-in): OpenID Connect sign-in's ID token verifier (`oidc`), with the HTTPS client
-//!   for the provider's discovery document and signing keys. Whether it runs is decided at
-//!   startup (`AUTH_METHODS`).
-//! - `google` (opt-in): Google sign-in, on the ID token verifier of `oidc` with Google's issuer,
-//!   keys, and algorithm fixed. Whether it runs is decided at startup (`AUTH_METHODS`).
-//! - `apple` (opt-in): Sign in with Apple, on the ID token verifier of `oidc` with Apple's issuer
-//!   and algorithm fixed. Whether it runs is decided at startup (`AUTH_METHODS`).
-//! - `smtp` (opt-in): the built-in SMTP mailer (`smtp`, ADR-013) on lettre, configured by the
-//!   `AUTH_SMTP_*` variables.
-//! - `crypto`: random tokens, the keyed hasher, the digest, and the two-factor cipher in `ports`,
-//!   for custom storage.
-//! - `testing`: in-memory fakes of every port (`testing`), for application tests.
-//! - `ts`: `ts_rs::TS` derives on the contracts; turns on `contracts`.
-//! - `webauthn` (opt-in): the WebAuthn verifier of security keys and passkeys (`webauthn`), on
-//!   ring without OpenSSL and without IO. Whether security keys are a second factor is decided
-//!   at startup (`AUTH_MFA_WEBAUTHN`).
-//! - `vault` (opt-in): the client side of the end-to-end encryption vault (`vault`): data key,
-//!   slots, seal, proof, recovery keys, and record encryption, for Rust and WebAssembly clients
-//!   (`default-features = false, features = ["vault"]` builds for `wasm32-unknown-unknown`).
+//! - `migrate`: only [`migrate`](fn@migrate) and [`schema_status`], for a crate that runs the
+//!   migrate step.
+//! - `axum`: routes, guard layer, and extractors for axum; turns on `contracts`.
+//! - `contracts`: the request and response DTOs ([`contracts`]).
+//! - `ts`: `ts_rs::TS` derives on the DTOs; turns on `contracts`.
+//! - `smtp`: the built-in SMTP mailer ([`smtp`]).
 //!
-//! Sign-in methods are chosen at startup with `AUTH_METHODS` (any of `password`, `microsoft`,
-//! `oidc`, `google`, `apple`, `email`, and `passkey`, as far as the build has them). Email sign-in and password recovery mail through a [`Mailer`]
-//! ([`RsAuthBuilder::mailer`]): the application's own, or the built-in SMTP mailer of the `smtp`
-//! feature (`smtp::SmtpMailer`).
-//! A method that is not enabled gets no service, no routes, and no token checks: its code never
-//! runs.
+//! Parts to use on their own:
+//!
+//! - `opaque`: the OPAQUE server and a Rust client ([`opaque`]).
+//! - `webauthn`: the verifier of security keys and passkeys ([`webauthn`]), which
+//!   `AUTH_MFA_WEBAUTHN` needs.
+//! - `vault`: the client side of the end-to-end encryption vault ([`vault`]), also for
+//!   WebAssembly; `vault-os` adds the operating system's random source.
+//! - `crypto`: the default crypto adapters in [`ports`], for custom storage.
+//! - `testing`: in-memory fakes of every port ([`testing`]), for application tests.
 //!
 //! See `docs/integration.md` for the integration guide and `docs/design/rsauth.md` for the design.
+
+#![warn(missing_docs)]
 
 mod builder;
 
@@ -210,8 +208,8 @@ pub use rsauth_core::{
 /// The end-to-end encryption vault (ADR-007): [`VaultService`] at `auth.vault()` while
 /// `AUTH_VAULT` is on, its inputs, and what it returns.
 pub use rsauth_core::{
-    KdfInput, KeySlot, NewVault, Rotation, SlotInput, SlotKind, Vault, VaultChange, VaultService,
-    VaultStatus,
+    KdfInput, KeySlot, NewVault, Rotation, SlotInput, SlotKind, Vault, VaultChange, VaultScheme,
+    VaultService, VaultStatus,
 };
 
 #[cfg(feature = "axum")]
@@ -229,47 +227,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Request and response DTOs of the auth routes (camelCase JSON, `utoipa::ToSchema`, and
 /// `ts_rs::TS` under the `ts` feature), for clients and for applications that export them.
 #[cfg(feature = "contracts")]
-pub mod contracts {
-    pub use rsauth_contracts::{
-        ChangeVaultRequest, CreateVaultRequest, DisableVaultRequest, RotateVaultRequest, VaultKdf,
-        VaultNextResponse, VaultResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
-    };
-    pub use rsauth_contracts::{
-        DetailsResponse, EmailConfirmRequest, EmailSetupRequest, EmailStartRequest,
-        EmailStartResponse, EmailVerifyRequest, EnrollmentResponse, ErrorResponse,
-        ForwardSetupRequest, InviteUserRequest, ListResponse, ListUsersQuery,
-        MicrosoftSetupRequest, OidcProviderResponse, OidcSessionRequest, OidcSetupRequest,
-        OpaqueRecordsResponse, SessionResponse, SetupStatusResponse, SignInMethod, SignInResponse,
-        UpdateProfileRequest, UpdateUserRequest, UserResponse, UserRole,
-    };
-    pub use rsauth_contracts::{
-        MfaChallengeResponse, MfaCodeRequest, MfaFactor, MfaStatus, MfaSummaryResponse,
-        MfaVerifyRequest, RecoveryCodesResponse, TotpBeginRequest, TotpConfirmRequest,
-        TotpSetupResponse,
-    };
-    pub use rsauth_contracts::{
-        OpaqueEnrollFinishRequest, OpaqueEnrollStartRequest, OpaqueEnrollStartResponse,
-        OpaqueLoginFinishRequest, OpaqueLoginStartRequest, OpaqueLoginStartResponse,
-        OpaquePasswordFinishRequest, OpaquePasswordStartRequest, OpaquePasswordStartResponse,
-        OpaqueRegisterFinishRequest, OpaqueRegisterStartRequest, OpaqueRegisterStartResponse,
-        OpaqueRekeyFinishRequest, OpaqueRekeyStartRequest,
-    };
-    pub use rsauth_contracts::{
-        PUBLIC_KEY, PasskeyBeginResponse, PasskeyFinishRequest, PasskeyRenameRequest,
-        PasskeyResponse, WebAuthnAssertionResponse, WebAuthnAttestationResponse,
-        WebAuthnAuthentication, WebAuthnAuthenticatorSelection, WebAuthnBeginRequest,
-        WebAuthnCreationExtensions, WebAuthnCreationOptions, WebAuthnCredentialDescriptor,
-        WebAuthnCredentialParameters, WebAuthnCredentialProperties, WebAuthnExtensionResults,
-        WebAuthnPrfOutputs, WebAuthnRegisterBeginRequest, WebAuthnRegisterRequest,
-        WebAuthnRegistration, WebAuthnRelyingParty, WebAuthnRequestOptions, WebAuthnStepUpRequest,
-        WebAuthnUser, WebAuthnVerifyRequest,
-    };
-
-    /// Reading OPAQUE messages (base64url) with the field's name in the error.
-    pub mod opaque {
-        pub use rsauth_contracts::opaque::decode;
-    }
-}
+#[doc(inline)]
+pub use rsauth_contracts as contracts;
 
 /// The ports the services run on, for [`RsAuthBuilder::ports`]: custom storage, or the fakes
 /// from [`testing`]. The default crypto adapters are here too, to combine with custom storage.
@@ -281,10 +240,10 @@ pub mod ports {
         PasskeyChallenge, PasskeyRepository, PasskeyVerifier, RS256, Rejection, Removal, Verified,
     };
     pub use rsauth_core::{
-        Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock, EmailRepository, Identity,
-        IdentityKey, IdentityRepository, IdentityVerifier, KeyedHasher, NewUser, Ports, Provider,
-        RegisterPolicy, ReplayRepository, Reservation, SessionRepository, SignupRepository,
-        Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
+        AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock,
+        EmailRepository, Identity, IdentityKey, IdentityRepository, IdentityVerifier, KeyedHasher,
+        NewUser, Ports, Provider, RegisterPolicy, ReplayRepository, Reservation, SessionRepository,
+        SignupRepository, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, RpId, Salt, Scheme, Seal,
@@ -368,15 +327,6 @@ pub mod vault {
     #[cfg(feature = "vault-os")]
     pub use rsauth_vault::OsRandom;
 }
-
-#[cfg(test)]
-mod fixture;
-#[cfg(all(test, feature = "password"))]
-mod opaque_flow;
-#[cfg(test)]
-mod plain;
-#[cfg(all(test, feature = "axum"))]
-mod tests;
 
 /// The Rust examples of `docs/reference.md`, compiled as doctests so they cannot drift from the facade. One of
 /// them uses the axum adapter.

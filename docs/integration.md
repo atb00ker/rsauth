@@ -164,7 +164,7 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 
 ### Display Names at Rest
 
-With Postgres storage, RSAuth stores every display name sealed under a key derived from `AUTH_ENCRYPTION_KEY` (XChaCha20-Poly1305, [ADR-020](../adr/020-sealed-display-names.md)), so a database dump, a backup, or a read-only SQL injection shows no names. Services, routes, and responses still give names in the clear; usernames and email addresses stay in plain text, since sign-in and mail need them. If people's usernames are their real names, a dump still shows those: ask for a handle where that matters.
+With Postgres storage, RSAuth stores every display name sealed under a key derived from `AUTH_ENCRYPTION_KEY` (XChaCha20-Poly1305, [ADR-020](./adr/020-sealed-display-names.md)), so a database dump, a backup, or a read-only SQL injection shows no names. Services, routes, and responses still give names in the clear; usernames and email addresses stay in plain text, since sign-in and mail need them. If people's usernames are their real names, a dump still shows those: ask for a handle where that matters.
 
 - **Set the key.** `build()` on a pool fails with `BuildError::MissingEncryptionKey` without it. Keep it in the secret store and back it up apart from the database: a backup restores only with the key it was written under. Without it no name opens, and requests that read an account answer `500` (`rsauth.users.name-key-unknown`) until it is back. Accounts and sessions are not lost.
 - **Custom storage.** `rsauth::ports::Names` seals and opens names the same way for storage of your own; RSAuth does not require it there.
@@ -930,7 +930,7 @@ export async function callback(): Promise<string> {
     body: JSON.stringify(oidcSessionRequestSchema.parse({ idToken: tokens.id_token, nonce: flow.nonce })),
   });
   const { data } = signInBodySchema.parse(await response.json());
-  // data.token: the RsAuth session token; data.user.pending: the account waits for approval.
+  // data.token: the RSAuth session token; data.user.pending: the account waits for approval.
   return data.token;
 }
 ```

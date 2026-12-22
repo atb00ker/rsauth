@@ -1116,8 +1116,7 @@ async fn while_on_the_ports_are_required() {
         .expect("valid");
     let error = AuthService::new(ports, config)
         .await
-        .err()
-        .expect("refuses to start");
+        .expect_err("refuses to start");
     assert!(matches!(error, AuthError::Internal { .. }));
 }
 

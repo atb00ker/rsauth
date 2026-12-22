@@ -12,7 +12,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync + 'static>;
 /// The result type of every port and service.
 pub type AuthResult<T> = Result<T, AuthError>;
 
-/// Every failure a RsAuth service returns. New variants may appear in any release, so match
+/// Every failure an RSAuth service returns. New variants may appear in any release, so match
 /// with a wildcard arm and fall back on [`AuthError::code`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -88,7 +88,7 @@ pub enum AuthError {
     EmailTaken,
 
     /// The operation needs a recent sign-in (within `AUTH_RECENT_SIGNIN_MINUTES`), and the
-    /// caller's session is older, or the caller has no session whose sign-in time RsAuth knows
+    /// caller's session is older, or the caller has no session whose sign-in time RSAuth knows
     /// (Microsoft sign-in). Sign in again, then retry. Maps to 401.
     #[error("Sign in again to continue.")]
     ReauthRequired,

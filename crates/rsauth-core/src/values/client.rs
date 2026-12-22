@@ -11,6 +11,7 @@ pub struct ClientInfo {
 }
 
 impl ClientInfo {
+    /// Longest `User-Agent` kept, in characters.
     pub const USER_AGENT_MAX_CHARS: usize = 256;
 
     /// IPv4-mapped IPv6 addresses (`::ffff:192.0.2.1`) are stored as plain IPv4.

@@ -1005,8 +1005,7 @@ async fn the_ports_need_a_readable_setup() {
     ports.opaque = None;
     let error = AuthService::new(ports, config)
         .await
-        .err()
-        .expect("missing port");
+        .expect_err("missing port");
     assert!(
         matches!(&error, AuthError::Internal { key, .. } if key == "rsauth.opaque.ports-missing"),
         "{error:?}"

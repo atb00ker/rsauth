@@ -1,6 +1,6 @@
 //! `EmailService`: the `email` sign-in method. [`EmailService::start`] creates a challenge for an
 //! address and mails it as an 8-character code and a link; either one redeems the challenge
-//! once, for a normal RsAuth session ([`EmailService::verify_code`],
+//! once, for a normal RSAuth session ([`EmailService::verify_code`],
 //! [`EmailService::verify_token`]). Signed-in people confirm a new address the same way, by
 //! code ([`EmailService::change`], [`EmailService::confirm`]).
 //!
@@ -31,6 +31,7 @@ use crate::entities::{
     Challenge, ChallengeKey, NewUser, Principal, Purpose, User, code, derive_username, read_code,
 };
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 #[cfg(feature = "password")]
 use crate::ports::OpaqueRepository;
 use crate::ports::{
@@ -65,6 +66,7 @@ const MAX_DELIVERIES: usize = 256;
 /// The wait `RateLimited` names while every delivery slot is taken.
 const BUSY_RETRY_SECS: u64 = 5;
 
+/// Email sign-in: a mailed code or link signs in once, and confirms a new address.
 pub struct EmailService {
     emails: Arc<dyn EmailRepository>,
     users: Arc<dyn UserRepository>,
@@ -94,6 +96,8 @@ pub struct EmailService {
     records: Option<Arc<dyn OpaqueRepository>>,
     config: EmailConfig,
 }
+
+name_only_debug!(EmailService);
 
 /// What a delivery mails.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -530,6 +534,8 @@ pub struct Delivery {
     /// Held until the delivery is sent or dropped.
     _slot: Slot,
 }
+
+name_only_debug!(Delivery);
 
 /// One of the [`MAX_DELIVERIES`] delivery slots, given back when dropped.
 struct Slot(Arc<AtomicUsize>);

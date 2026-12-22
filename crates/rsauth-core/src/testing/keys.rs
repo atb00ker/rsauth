@@ -16,6 +16,7 @@ use crate::ports::PasskeyVerifier;
 /// Flag bit: the user was present.
 pub const FAKE_PRESENT: u8 = 1;
 
+/// A WebAuthn verifier without cryptography.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FakeKeys;
 

@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::ports::Clock;
 
+/// A clock that only moves when told to.
 #[derive(Debug)]
 pub struct FakeClock {
     now: Mutex<Timestamp>,

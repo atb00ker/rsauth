@@ -470,7 +470,7 @@ fn domain_name(value: &str) -> bool {
         })
 }
 
-/// Whether `value` is an issuer or key set URL RsAuth fetches from: `https://` with a host, or
+/// Whether `value` is an issuer or key set URL RSAuth fetches from: `https://` with a host, or
 /// `http://` to the loopback host (`localhost`, `127.0.0.1`, `[::1]`) for local providers and
 /// tests; no user info, query, or fragment; no whitespace or control characters.
 pub(crate) fn url(value: &str) -> bool {

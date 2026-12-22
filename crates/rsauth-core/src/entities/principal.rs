@@ -31,7 +31,7 @@ pub struct Principal {
     /// callers except on routes that admit pending accounts.
     pub pending: bool,
     /// When the caller signed in: the creation of the session the request used. `None` for a
-    /// caller without a session (Microsoft sign-in), whose sign-in time RsAuth does not know.
+    /// caller without a session (Microsoft sign-in), whose sign-in time RSAuth does not know.
     /// Operations that need a recent sign-in (`EmailService::change`) compare it with
     /// `AUTH_RECENT_SIGNIN_MINUTES`.
     pub signed_in_at: Option<Timestamp>,

@@ -1,4 +1,4 @@
-//! Minimal axum application that uses RsAuth through the `rsauth` facade, the way an
+//! Minimal axum application that uses RSAuth through the `rsauth` facade, the way an
 //! application integrates it:
 //!
 //! 1. Reads `DATABASE_URL` and the `AUTH_*` variables (`AuthConfig::parse`).

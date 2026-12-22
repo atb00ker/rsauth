@@ -17,23 +17,23 @@ use tokio::task::JoinSet;
 
 /// A fixed instant `minutes` after a whole second, so values survive Postgres' microsecond
 /// precision unchanged.
-pub fn at(minutes: i64) -> Timestamp {
+pub(crate) fn at(minutes: i64) -> Timestamp {
     Timestamp::from_second(1_800_000_000).expect("valid timestamp")
         + SignedDuration::from_mins(minutes)
 }
 
 /// The key the tests seal display names with.
-pub const ENCRYPTION_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+pub(crate) const ENCRYPTION_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 /// Seals display names under [`ENCRYPTION_KEY`] with the fake cipher.
-pub fn names() -> Names {
+pub(crate) fn names() -> Names {
     Names::new(
         Arc::new(FakeTokens::default()),
         &EncryptionConfig::new(ENCRYPTION_KEY).expect("valid key"),
     )
 }
 
-pub fn new_user(username: &str, role: Role) -> NewUser {
+pub(crate) fn new_user(username: &str, role: Role) -> NewUser {
     NewUser {
         id: UserId::generate(),
         username: Username::new(username).expect("valid username"),
@@ -44,7 +44,7 @@ pub fn new_user(username: &str, role: Role) -> NewUser {
 }
 
 /// An OPAQUE registration record whose bytes are `seed`, stored `minutes` after [`at`]`(0)`.
-pub fn record(seed: u8, minutes: i64) -> NewRecord {
+pub(crate) fn record(seed: u8, minutes: i64) -> NewRecord {
     NewRecord {
         suite: "opaque-v1".to_owned(),
         server_key: "c2VydmVyLWtleQ".to_owned(),
@@ -56,7 +56,7 @@ pub fn record(seed: u8, minutes: i64) -> NewRecord {
 
 /// An enrollment of `user` whose token hash starts with the account's id, so every account's
 /// is unique.
-pub fn enrollment(user: UserId) -> OpaqueEnrollment {
+pub(crate) fn enrollment(user: UserId) -> OpaqueEnrollment {
     let mut hash = [0; TokenHash::LEN];
     hash[..16].copy_from_slice(user.as_uuid().as_bytes());
     OpaqueEnrollment {
@@ -69,7 +69,7 @@ pub fn enrollment(user: UserId) -> OpaqueEnrollment {
 
 /// Creates an account the way an administrator would: invited, with an enrollment and no
 /// password yet.
-pub async fn create(pool: &PgPool, username: &str, role: Role) -> User {
+pub(crate) async fn create(pool: &PgPool, username: &str, role: Role) -> User {
     let user = new_user(username, role);
     let offer = enrollment(user.id);
     SqlxOpaqueRepository::new(pool.clone(), names())
@@ -79,7 +79,7 @@ pub async fn create(pool: &PgPool, username: &str, role: Role) -> User {
 }
 
 /// A session of `user` whose token hash is 32 bytes of `seed`.
-pub fn session(user: UserId, seed: u8) -> Session {
+pub(crate) fn session(user: UserId, seed: u8) -> Session {
     Session {
         id: SessionId::generate(),
         user_id: user,
@@ -104,7 +104,7 @@ pub fn session(user: UserId, seed: u8) -> Session {
 /// lock. Without that lock, every transaction would decide on the same state before any of
 /// them commits, which is exactly the race the lock prevents. At most five tasks: the test pool
 /// has five connections and each task holds one.
-pub async fn race<T, F>(pool: &PgPool, tasks: Vec<F>) -> Vec<T>
+pub(crate) async fn race<T, F>(pool: &PgPool, tasks: Vec<F>) -> Vec<T>
 where
     T: Send + 'static,
     F: Future<Output = T> + Send + 'static,

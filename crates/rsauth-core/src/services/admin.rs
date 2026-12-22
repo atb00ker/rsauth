@@ -16,6 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::config::AuthConfig;
 use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
 };
@@ -25,6 +26,8 @@ use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, Page, Role, SessionToken, UserId};
 
+/// Account administration: list, invite, approve, change, unlock, and delete accounts. Every
+/// operation takes the caller and requires an administrator.
 pub struct AdminService {
     users: Arc<dyn UserRepository>,
     clock: Arc<dyn Clock>,
@@ -45,6 +48,8 @@ pub struct AdminService {
     /// Ends the account's access tokens with its sessions.
     revoker: TokenRevoker,
 }
+
+name_only_debug!(AdminService);
 
 impl AdminService {
     /// Administration over `ports`, with the password operations only while `config` enables

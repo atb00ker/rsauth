@@ -1,7 +1,7 @@
 //! The provider's metadata (OpenID Connect Discovery 1.0): only `issuer` and `jwks_uri` are read.
 //! The `issuer` must equal the configured one exactly, and the key set must live on the issuer's
 //! origin (or at the key set URL the operator pinned), so a document that names another host
-//! cannot make RsAuth fetch keys from it.
+//! cannot make RSAuth fetch keys from it.
 
 use rsauth_core::BoxError;
 use rsauth_https::Uri;

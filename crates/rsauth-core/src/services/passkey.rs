@@ -26,6 +26,7 @@ use jiff::SignedDuration;
 use crate::config::{AuthConfig, WebAuthnConfig};
 use crate::entities::{Assertion, PasskeyChallenge, RequestOptions, User};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, MfaCrypto, PasskeyRepository, Ports, TokenIssuer, UserRepository};
 use crate::services::guard::{LoginGuard, Slot};
 use crate::services::inputs::{PasskeyStart, SignedIn};
@@ -38,6 +39,7 @@ const CEREMONY: SignedDuration = SignedDuration::from_mins(5);
 /// Longest token accepted from a client (issued tokens are 43 characters).
 const MAX_TOKEN_CHARS: usize = 128;
 
+/// Passkey sign-in without a username (ADR-015).
 pub struct PasskeyService {
     keys: Arc<dyn PasskeyRepository>,
     users: Arc<dyn UserRepository>,
@@ -51,6 +53,8 @@ pub struct PasskeyService {
     guard: LoginGuard,
     config: WebAuthnConfig,
 }
+
+name_only_debug!(PasskeyService);
 
 impl PasskeyService {
     /// Needs [`Ports::passkeys`] and [`Ports::mfa_crypto`] and the two-factor service with

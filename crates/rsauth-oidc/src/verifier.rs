@@ -1,6 +1,7 @@
 //! `OidcVerifier`: checks OpenID Connect ID tokens against the provider's signing keys and the
 //! configured client, and returns the identity they name.
 
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -46,6 +47,14 @@ pub struct OidcVerifier {
     algorithms: Vec<String>,
     skew: i64,
     max_age: i64,
+}
+
+impl fmt::Debug for OidcVerifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OidcVerifier")
+            .finish_non_exhaustive()
+    }
 }
 
 impl OidcVerifier {

@@ -25,6 +25,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::config::AuthConfig;
 use crate::entities::{Lockout, Reservation, Subject};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, UserRepository};
 use crate::request::unknown_client;
 use crate::services::shared::{MAX_ENTRIES, OVERFLOW, ip_key, lock, seconds_until};
@@ -37,6 +38,7 @@ struct Failures {
     count: u32,
 }
 
+/// Brute-force protection of password checks: account lockout and failure limits per client IP.
 pub struct LoginGuard {
     users: Arc<dyn UserRepository>,
     clock: Arc<dyn Clock>,
@@ -48,6 +50,8 @@ pub struct LoginGuard {
     ips: Mutex<HashMap<IpAddr, Failures>>,
 }
 
+name_only_debug!(LoginGuard);
+
 /// One sign-in attempt, counted against its client IP while it runs ([`LoginGuard::admit`]).
 /// Dropping it gives the count back; [`Slot::keep`] keeps it as a failure.
 #[must_use = "dropping the slot gives the attempt back at once"]
@@ -56,6 +60,8 @@ pub struct Slot<'a> {
     /// The IP key and the start of the window the attempt counts in.
     counted: Option<(IpAddr, Timestamp)>,
 }
+
+name_only_debug!(Slot<'_>);
 
 impl Slot<'_> {
     /// Keeps the attempt as a failure of its client IP: its password check failed.
@@ -372,7 +378,7 @@ mod tests {
         let first = guard.admit(&attacker).expect("first");
         let second = guard.admit(&attacker).expect("second");
         // Two attempts are running: a third is refused although neither has failed yet.
-        let error = guard.admit(&attacker).err().expect("over the limit");
+        let error = guard.admit(&attacker).expect_err("over the limit");
         assert_eq!(error.retry_after_secs(), Some(900));
         drop(first);
         assert_eq!(

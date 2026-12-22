@@ -4,6 +4,12 @@ How to work on RSAuth itself: the repository layout, the tools, and the checks. 
 
 ## Package Map
 
+RSAuth is a Cargo workspace of small crates behind one public crate, laid out as Rust libraries usually are: `crates/` holds the Rust code, `packages/` the npm packages made from it, and `examples/` an application that uses both.
+
+- Applications depend on `rsauth` alone. The other crates are its parts, and none of them is a supported API.
+- `rsauth-core` has the rules and the ports; each adapter crate implements them for one technology and knows no other adapter (the two provider crates share `rsauth-https`). A new provider, database, or framework is a new crate and a new feature, without a change to the others.
+- `crates/rsauth/tests/facade` tests the library as an application sees it, through the public API.
+
 | Path | Role |
 | --- | --- |
 | `crates/rsauth-core` | Domain: value objects, entities, `Principal`, ports, services (`AuthService` for what every method shares, `SessionService` for the sessions of password and OpenID Connect sign-in, `MicrosoftService`, `OidcService` (one instance each for `oidc`, `google`, and `apple`), `AdminService`, `AccessTokenService` (personal access tokens with scopes, while `AUTH_ACCESS_TOKENS` is on), `VaultService` (while `AUTH_VAULT` is on), `MfaService` (while `AUTH_MFA` is on: TOTP, recovery codes, security keys while `AUTH_MFA_WEBAUTHN` is on, the second sign-in step, step-up), `OpaqueService` (password sign-in, OPAQUE only, while `password` is enabled), `RecoveryService` (password recovery by email, while `password` and `email` are enabled and `AUTH_PASSWORD_RECOVERY_URL` is set), `SignupService` (self-signup with administrator approval, while `AUTH_SIGNUP_LINK_URL` is set), `PasskeyService` (usernameless passkey sign-in, while `passkey` is enabled), `LoginGuard`, `RateLimiter`), `AuthError` (with `status` and `public_message`), framework-free request helpers (`bearer`, `client_ip`); in-memory fakes under the `testing` feature |
@@ -31,7 +37,7 @@ Prerequisites: Rust stable (1.94 or newer), Node.js 22.18 or newer with pnpm 10 
 
 ```sh
 make install         # pnpm and Cargo dependencies
-make check           # format, lint, type-check, test, boundaries
+make check           # format, lint, API docs, type-check, test, boundaries
 pnpm db:start        # local Postgres 18 on port 5433
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
   cargo test --workspace --all-features -- --ignored   # tests that need Postgres, one throwaway database each

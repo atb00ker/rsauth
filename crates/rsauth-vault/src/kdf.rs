@@ -29,6 +29,7 @@ pub const MAX_MEMORY: u32 = 128 * 1024;
 pub const STRONG_MEMORY: u32 = 46 * 1024;
 /// Most passes accepted: with the most memory, about six times the default work.
 pub const MAX_PASSES: u32 = 16;
+/// Most lanes accepted.
 pub const MAX_LANES: u32 = 4;
 /// Size of a new salt.
 pub const SALT_BYTES: usize = 16;

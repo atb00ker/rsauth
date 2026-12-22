@@ -8,7 +8,9 @@ pub struct Page {
 }
 
 impl Page {
+    /// The limit when a request names none.
     pub const DEFAULT_LIMIT: u32 = 50;
+    /// The largest limit; a larger one is lowered to it.
     pub const MAX_LIMIT: u32 = 100;
 
     pub fn new(offset: u64, limit: u32) -> Self {

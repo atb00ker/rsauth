@@ -1,4 +1,4 @@
-//! RsAuth Microsoft sign-in adapter: checks Microsoft Entra ID access tokens.
+//! RSAuth Microsoft sign-in adapter: checks Microsoft Entra ID access tokens.
 //!
 //! - [`MicrosoftVerifier`] implements the core `IdentityVerifier` port: RS256 signatures with
 //!   the tenant's published keys, then the issuer, tenant, audience, scope, and lifetime of

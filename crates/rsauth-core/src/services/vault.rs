@@ -21,6 +21,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::config::AuthConfig;
 use crate::entities::{KeySlot, MAX_SLOTS, Principal, Vault, VaultStatus};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Digest, OpaqueRepository, Ports, VaultRepository};
 use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
@@ -444,6 +445,8 @@ impl Passwords {
     }
 }
 
+/// The server side of the end-to-end encryption vault (ADR-007): checks and stores slots it cannot
+/// open.
 pub struct VaultService {
     vaults: Arc<dyn VaultRepository>,
     digest: Arc<dyn Digest>,
@@ -455,6 +458,8 @@ pub struct VaultService {
     /// The step-up check of vault writes while `AUTH_MFA` is on.
     step: StepUp,
 }
+
+name_only_debug!(VaultService);
 
 impl VaultService {
     /// Needs [`Ports::vaults`] and [`Ports::digest`]; takes [`Ports::opaque_records`] and

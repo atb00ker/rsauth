@@ -2,6 +2,7 @@
 
 use jiff::Timestamp;
 
+/// The current time, so tests control expiry and lockout windows.
 pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
 }

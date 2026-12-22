@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::config::{AuthConfig, Signups};
 use crate::entities::{ACCESS_TOKEN_PREFIX, Principal, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, UserRepository};
 use crate::services::access_tokens::AccessTokenService;
 #[cfg(feature = "email")]
@@ -49,6 +50,8 @@ use crate::services::vault::VaultService;
 use crate::values::AuthMethod;
 use crate::values::{DisplayName, UserId};
 
+/// What every sign-in method shares: verifying a bearer token, setup status, and the caller's
+/// account. It also hands out the services of the enabled methods.
 pub struct AuthService {
     users: Arc<dyn UserRepository>,
     clock: Arc<dyn Clock>,
@@ -77,6 +80,8 @@ pub struct AuthService {
     #[cfg(feature = "forward")]
     forward: Option<Arc<ForwardService>>,
 }
+
+name_only_debug!(AuthService);
 
 impl AuthService {
     /// Starts the services of the enabled sign-in methods ([`AuthConfig::methods`]) and only

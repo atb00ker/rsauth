@@ -3,7 +3,7 @@
 //! `start` answers `202` before anything that depends on the address runs: the delivery (account
 //! lookup, challenge, mail) is spawned after the checks, so the answer and its timing are the
 //! same for every address. The link in the mail opens a page of the application, which POSTs the
-//! token to `verify` when the person presses its button; RsAuth serves no HTML.
+//! token to `verify` when the person presses its button; RSAuth serves no HTML.
 
 use axum::Json;
 use axum::extract::State;

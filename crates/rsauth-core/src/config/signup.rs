@@ -22,7 +22,7 @@ const MAX_NOTIFY: usize = 20;
 const MAX_NAME_CHARS: usize = 64;
 
 /// Settings of self-signup with administrator approval. On while `AUTH_SIGNUP_LINK_URL` is set
-/// and the application gives RsAuth a `Mailer`.
+/// and the application gives RSAuth a `Mailer`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignupConfig {
     link_url: String,
@@ -36,7 +36,7 @@ pub struct SignupConfig {
 impl SignupConfig {
     /// Starts from the defaults with the application page the approval links open (`link_url`,
     /// for example `https://app.example/admin/signup`). The page shows the request and POSTs the
-    /// token only when the administrator presses a button; RsAuth appends `#token=<token>` as a
+    /// token only when the administrator presses a button; RSAuth appends `#token=<token>` as a
     /// fragment, so the token stays out of server logs and `Referer`.
     pub fn builder(link_url: impl Into<String>) -> SignupBuilder {
         SignupBuilder {

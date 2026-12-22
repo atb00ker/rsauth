@@ -6,8 +6,6 @@
 //! at. The tests are ignored by default;
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
-#![cfg(all(feature = "axum", feature = "opaque", feature = "postgres"))]
-
 use std::net::SocketAddr;
 
 use axum::Router;

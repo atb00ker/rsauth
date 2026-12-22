@@ -285,8 +285,7 @@ async fn starts_answer_alike_and_mail_only_known_addresses_while_off() {
     // Invalid addresses fail validation, the same for everyone.
     let error = email
         .start("not an address", &client())
-        .err()
-        .expect("invalid");
+        .expect_err("invalid");
     assert!(matches!(error, AuthError::Validation { ref field, .. } if field == "email"));
 }
 
@@ -392,7 +391,7 @@ async fn limits_starts_and_failures_per_client_ip() {
     for _ in 0..2 {
         let _ = email.start(JANE, &from).expect("within the limit");
     }
-    let error = email.start(JANE, &from).err().expect("over the limit");
+    let error = email.start(JANE, &from).expect_err("over the limit");
     assert!(matches!(error, AuthError::RateLimited { .. }));
     let _ = email
         .start(JANE, &client_at("192.0.2.78"))
@@ -661,8 +660,7 @@ async fn deliveries_in_flight_are_bounded() {
     }
     let error = email
         .start("late@example.com", &client())
-        .err()
-        .expect("every slot is taken");
+        .expect_err("every slot is taken");
     assert!(matches!(error, AuthError::RateLimited { .. }), "{error:?}");
     // A delivery gives its slot back once sent (or dropped).
     held.pop().expect("held").send().await.expect("delivered");
@@ -719,8 +717,7 @@ async fn an_address_change_needs_a_recent_sign_in() {
     let error = email
         .change(&principal, "other@example.com", &client())
         .await
-        .err()
-        .expect("too old");
+        .expect_err("too old");
     assert!(matches!(error, AuthError::ReauthRequired), "{error:?}");
     assert_eq!(error.code(), "REAUTH_REQUIRED");
     assert_eq!(error.status(), 401);
@@ -748,16 +745,14 @@ async fn an_address_change_needs_a_recent_sign_in() {
     let error = email
         .change(&external, JANE, &client())
         .await
-        .err()
-        .expect("no known sign-in time");
+        .expect_err("no known sign-in time");
     assert!(matches!(error, AuthError::ReauthRequired), "{error:?}");
     // Pending accounts cannot mail addresses at all.
     let pending = fresh.clone().pending(true);
     let error = email
         .change(&pending, JANE, &client())
         .await
-        .err()
-        .expect("pending");
+        .expect_err("pending");
     assert!(matches!(error, AuthError::AccountPending), "{error:?}");
 }
 

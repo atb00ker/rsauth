@@ -1,6 +1,7 @@
 //! `MicrosoftVerifier`: checks Microsoft Entra ID v2.0 access tokens against the tenant's signing
 //! keys and the application registration, and returns the identity they name.
 
+use std::fmt;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -40,6 +41,14 @@ pub struct MicrosoftVerifier {
     audiences: Vec<String>,
     clients: Vec<String>,
     scope: String,
+}
+
+impl fmt::Debug for MicrosoftVerifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MicrosoftVerifier")
+            .finish_non_exhaustive()
+    }
 }
 
 impl MicrosoftVerifier {

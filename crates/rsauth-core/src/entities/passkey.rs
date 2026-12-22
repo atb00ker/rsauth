@@ -172,7 +172,7 @@ pub struct CreationOptions {
 }
 
 impl CreationOptions {
-    /// `attestation`: RsAuth trusts no attestation, so it asks for none.
+    /// `attestation`: RSAuth trusts no attestation, so it asks for none.
     pub const ATTESTATION: &'static str = "none";
     /// `extensions.credProps`: the browser reports whether the credential is discoverable.
     pub const CRED_PROPS: bool = true;

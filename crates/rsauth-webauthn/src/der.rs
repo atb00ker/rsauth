@@ -1,5 +1,5 @@
 //! Just enough DER (X.690) to find the subject public key of an X.509 certificate (RFC 5280),
-//! for `packed` attestation with `x5c`. The certificate itself is not validated: RsAuth checks
+//! for `packed` attestation with `x5c`. The certificate itself is not validated: RSAuth checks
 //! no chain and takes no decision on the authenticator model.
 
 use crate::cose::PublicKey;

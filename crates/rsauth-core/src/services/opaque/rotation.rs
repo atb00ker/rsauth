@@ -641,8 +641,7 @@ async fn the_previous_setup_must_be_readable_and_differ() {
         .expect("differs as text");
     let error = AuthService::new(fakes.ports(), config)
         .await
-        .err()
-        .expect("refused");
+        .expect_err("refused");
     assert!(
         matches!(&error, AuthError::Internal { key, .. } if key.starts_with("rsauth.opaque.setup-repeated")),
         "{error:?}"
@@ -670,8 +669,7 @@ async fn setups_of_another_suite_are_refused_at_startup() {
         let config = config.build().expect("valid as text");
         let error = AuthService::new(fakes.ports(), config)
             .await
-            .err()
-            .expect("refused");
+            .expect_err("refused");
         assert!(
             matches!(&error, AuthError::Internal { key, .. } if *key == format!("rsauth.opaque.suite-mismatch {variable}")),
             "{error:?}"

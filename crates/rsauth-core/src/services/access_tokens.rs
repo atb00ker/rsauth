@@ -15,6 +15,7 @@ use crate::entities::{
     ACCESS_TOKEN_PREFIX, AccessToken, MAX_ACCESS_TOKENS, MAX_TOKEN_NAME_CHARS, Principal,
 };
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{AccessTokenRepository, Clock, Ports, TokenIssuer};
 use crate::services::stepup::StepUp;
 use crate::values::{AccessTokenId, Scope, SessionToken, UserId};
@@ -48,6 +49,8 @@ pub struct CreatedAccessToken {
     pub access_token: AccessToken,
 }
 
+/// Personal access tokens for service clients (ADR-022), while `AUTH_ACCESS_TOKENS` is on: create,
+/// list, revoke, and verify them.
 pub struct AccessTokenService {
     tokens: Arc<dyn AccessTokenRepository>,
     issuer: Arc<dyn TokenIssuer>,
@@ -57,6 +60,8 @@ pub struct AccessTokenService {
     recent: SignedDuration,
     touch: SignedDuration,
 }
+
+name_only_debug!(AccessTokenService);
 
 impl AccessTokenService {
     pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> AuthResult<Self> {

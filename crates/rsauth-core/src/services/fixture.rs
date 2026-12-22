@@ -24,13 +24,13 @@ pub(crate) struct Harness {
 impl Harness {
     /// The services with `config` (which must enable password sign-in) plus the test setup
     /// token and OPAQUE setup.
-    pub async fn with(config: AuthConfigBuilder) -> Self {
+    pub(super) async fn with(config: AuthConfigBuilder) -> Self {
         Self::on(Fakes::new(), config).await
     }
 
     /// The services with `config` over existing `fakes`: a restart with other settings over
     /// the same storage.
-    pub async fn on(fakes: Fakes, config: AuthConfigBuilder) -> Self {
+    pub(super) async fn on(fakes: Fakes, config: AuthConfigBuilder) -> Self {
         let config = config
             .setup_token(SETUP)
             .opaque_setup(Fakes::SETUP)
@@ -50,23 +50,23 @@ impl Harness {
     }
 
     /// Both services with the default configuration.
-    pub async fn start() -> Self {
+    pub(super) async fn start() -> Self {
         Self::with(AuthConfig::builder()).await
     }
 
     /// Self-registration with the setup token and [`PASSWORD`].
-    pub async fn register(&self, username: &str) -> AuthResult<SignedIn> {
+    pub(super) async fn register(&self, username: &str) -> AuthResult<SignedIn> {
         register(&self.opaque, username, PASSWORD).await
     }
 
     /// Registers the first account (`root`) and returns its principal.
-    pub async fn root(&self) -> Principal {
+    pub(super) async fn root(&self) -> Principal {
         let signed = self.register("root").await.expect("first registration");
         self.principal(&signed).await
     }
 
     /// An account invited by `actor` that enrolled [`PASSWORD`].
-    pub async fn create(&self, actor: &Principal, username: &str, role: Role) -> User {
+    pub(super) async fn create(&self, actor: &Principal, username: &str, role: Role) -> User {
         let invitee = Invitee::new(username, username, role).expect("valid invitee");
         let enrollment = self
             .admin
@@ -79,11 +79,11 @@ impl Harness {
         enrollment.user
     }
 
-    pub async fn login(&self, username: &str, password: &str) -> AuthResult<SignedIn> {
+    pub(super) async fn login(&self, username: &str, password: &str) -> AuthResult<SignedIn> {
         self.login_from(username, password, &client()).await
     }
 
-    pub async fn login_from(
+    pub(super) async fn login_from(
         &self,
         username: &str,
         password: &str,
@@ -93,18 +93,18 @@ impl Harness {
     }
 
     /// Signs in with a password, a second step answered as a value.
-    pub async fn sign_in(&self, username: &str, password: &str) -> AuthResult<SignIn> {
+    pub(super) async fn sign_in(&self, username: &str, password: &str) -> AuthResult<SignIn> {
         sign_in(&self.opaque, username, password, &client()).await
     }
 
-    pub async fn principal(&self, signed: &SignedIn) -> Principal {
+    pub(super) async fn principal(&self, signed: &SignedIn) -> Principal {
         self.auth
             .verify(signed.token.expose())
             .await
             .expect("token verifies")
     }
 
-    pub async fn verifies(&self, signed: &SignedIn) -> bool {
+    pub(super) async fn verifies(&self, signed: &SignedIn) -> bool {
         self.auth.verify(signed.token.expose()).await.is_ok()
     }
 }

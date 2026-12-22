@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Mail, Mailer};
 
+/// A mailer that keeps every message for the test to read.
 #[derive(Debug, Default)]
 pub struct FakeMailer {
     sent: Mutex<Vec<Mail>>,

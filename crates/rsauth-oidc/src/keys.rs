@@ -83,7 +83,7 @@ impl Key {
     }
 }
 
-/// One entry of a key set; only the members RsAuth reads.
+/// One entry of a key set; only the members RSAuth reads.
 #[derive(Deserialize)]
 struct Jwk {
     kty: String,
@@ -110,7 +110,7 @@ fn bytes(value: Option<&String>) -> Option<Vec<u8>> {
         .filter(|bytes| !bytes.is_empty())
 }
 
-/// The key of one entry, or `None` for entries RsAuth cannot use (encryption keys, symmetric
+/// The key of one entry, or `None` for entries RSAuth cannot use (encryption keys, symmetric
 /// keys, unknown types or curves, malformed members).
 fn key(jwk: &Jwk) -> Option<Key> {
     if jwk.usage.as_deref().is_some_and(|usage| usage != "sig") {

@@ -473,8 +473,7 @@ async fn oidc_sign_in_needs_its_ports() {
     .identities(fakes.store.clone());
     let error = AuthService::new(ports, config(&[AuthMethod::Oidc]))
         .await
-        .err()
-        .expect("missing verifier");
+        .expect_err("missing verifier");
     assert!(
         matches!(&error, AuthError::Internal { key, .. } if key == "rsauth.oidc.ports-missing"),
         "{error:?}"
@@ -547,8 +546,7 @@ async fn email_sign_in_needs_its_ports() {
     .emails(fakes.store.clone());
     let error = AuthService::new(ports, config(&[AuthMethod::Email]))
         .await
-        .err()
-        .expect("missing mailer");
+        .expect_err("missing mailer");
     assert!(
         matches!(&error, AuthError::Internal { key, .. } if key == "rsauth.email.ports-missing"),
         "{error:?}"
@@ -676,8 +674,7 @@ async fn microsoft_sign_in_needs_its_ports() {
     );
     let error = AuthService::new(ports, config(&[AuthMethod::Microsoft]))
         .await
-        .err()
-        .expect("missing ports");
+        .expect_err("missing ports");
     assert!(
         matches!(&error, AuthError::Internal { key, .. } if key == "rsauth.microsoft.ports-missing"),
         "{error:?}"

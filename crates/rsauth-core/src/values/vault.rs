@@ -10,24 +10,24 @@ use crate::error::{AuthError, AuthResult};
 use crate::values::base64;
 
 /// Size of a key id in bytes.
-pub const KID_BYTES: usize = 16;
+pub(crate) const KID_BYTES: usize = 16;
 /// Size of a proof and of a verifier in bytes (SHA-256).
-pub const PROOF_BYTES: usize = 32;
+pub(crate) const PROOF_BYTES: usize = 32;
 /// Size of a wrap's nonce in bytes (XChaCha20-Poly1305).
-pub const NONCE_BYTES: usize = 24;
+pub(crate) const NONCE_BYTES: usize = 24;
 /// Shortest and longest ciphertext of a wrap in bytes (a tag alone is 16).
-pub const WRAP_BYTES: std::ops::RangeInclusive<usize> = 16..=256;
+pub(crate) const WRAP_BYTES: std::ops::RangeInclusive<usize> = 16..=256;
 /// Shortest and longest salt (Argon2id salt, PRF salt, or the HKDF salt of a password slot) in
 /// bytes.
-pub const SALT_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
+pub(crate) const SALT_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
 /// Shortest and longest seal in bytes.
-pub const SEAL_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
+pub(crate) const SEAL_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
 /// Longest WebAuthn credential id in bytes (the WebAuthn limit).
-pub const CREDENTIAL_BYTES: usize = 1023;
+pub(crate) const CREDENTIAL_BYTES: usize = 1023;
 /// Longest scheme name in characters.
-pub const SCHEME_CHARS: usize = 64;
+pub(crate) const SCHEME_CHARS: usize = 64;
 /// Longest slot label in characters.
-pub const LABEL_CHARS: usize = 64;
+pub(crate) const LABEL_CHARS: usize = 64;
 
 /// The one key derivation function of passphrase slots.
 pub const ARGON2ID: &str = "argon2id";
@@ -267,7 +267,7 @@ impl fmt::Display for SlotId {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum VaultScheme {
-    /// `rsauth/v1`: the scheme of the RsAuth client library (`seal/v1`, `proof/v1`).
+    /// `rsauth/v1`: the scheme of the RSAuth client library (`seal/v1`, `proof/v1`).
     RsAuthV1,
 }
 
@@ -294,7 +294,7 @@ impl VaultScheme {
 pub struct Scheme(String);
 
 impl Scheme {
-    /// The scheme of the RsAuth client library.
+    /// The scheme of the RSAuth client library.
     pub const RSAUTH_V1: &'static str = "rsauth/v1";
 
     pub fn parse(text: &str, field: &str) -> AuthResult<Self> {

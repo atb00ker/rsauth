@@ -1,0 +1,11 @@
+//! Tests of the facade as an application uses it: over the core's in-memory fakes, and on Postgres
+//! in `postgres`.
+
+#[cfg(feature = "axum")]
+mod builder;
+mod fixture;
+#[cfg(feature = "password")]
+mod opaque;
+mod plain;
+#[cfg(all(feature = "axum", feature = "opaque", feature = "postgres"))]
+mod postgres;

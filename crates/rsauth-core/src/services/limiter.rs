@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::Clock;
 use crate::request::unknown_client;
 use crate::services::shared::{MAX_ENTRIES, OVERFLOW, ip_key, lock};
@@ -36,6 +37,8 @@ pub struct RateLimiter {
     period: f64,
     buckets: Mutex<HashMap<IpAddr, Bucket>>,
 }
+
+name_only_debug!(RateLimiter);
 
 impl RateLimiter {
     pub fn new(clock: Arc<dyn Clock>, per_minute: u32) -> Self {

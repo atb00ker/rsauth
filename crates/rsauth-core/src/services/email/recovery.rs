@@ -24,6 +24,7 @@ use jiff::SignedDuration;
 
 use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
 };
@@ -33,6 +34,7 @@ use crate::services::inputs::Enrollment;
 use crate::services::stepup::StepUp;
 use crate::values::{ClientInfo, Email, UserId};
 
+/// Password recovery by email: a mailed code or link resets the account to an OPAQUE enrollment.
 pub struct RecoveryService {
     email: Arc<EmailService>,
     users: Arc<dyn UserRepository>,
@@ -48,6 +50,8 @@ pub struct RecoveryService {
     /// the recovery page already.
     lifetime: SignedDuration,
 }
+
+name_only_debug!(RecoveryService);
 
 impl RecoveryService {
     /// Needs [`Ports::opaque_records`].

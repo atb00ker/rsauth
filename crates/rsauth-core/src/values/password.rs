@@ -14,7 +14,9 @@ use crate::error::{AuthError, AuthResult};
 pub struct Password(String);
 
 impl Password {
+    /// Shortest password, in bytes of UTF-8.
     pub const MIN_BYTES: usize = 12;
+    /// Longest password, in bytes of UTF-8.
     pub const MAX_BYTES: usize = 256;
 
     /// A new password that must meet the policy.

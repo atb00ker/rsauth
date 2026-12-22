@@ -184,7 +184,7 @@ async fn failures_are_internal_errors_without_the_url() {
     .check(true)
     .build()
     .expect("valid");
-    let error = SmtpMailer::start(&config).await.err().expect("refused");
+    let error = SmtpMailer::start(&config).await.expect_err("refused");
     assert!(matches!(error, AuthError::Internal { .. }), "{error:?}");
     assert!(!format!("{error:?} {error}").contains("hunter2"));
     let mailer = SmtpMailer::new(&config).expect("built");

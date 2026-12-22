@@ -1,5 +1,6 @@
 //! `AuthState`: the services the auth routes and the guard run on.
 
+use std::fmt;
 use std::sync::Arc;
 
 #[cfg(feature = "email")]
@@ -31,6 +32,12 @@ pub struct AuthState {
     admin: Arc<AdminService>,
     limiter: Arc<RateLimiter>,
     proxies: Arc<[IpRange]>,
+}
+
+impl fmt::Debug for AuthState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("AuthState").finish_non_exhaustive()
+    }
 }
 
 impl AuthState {

@@ -159,13 +159,13 @@ fn registration_applies_the_password_policy() {
 /// `client.startRegistration`, `server.createRegistrationResponse` with the user identifier
 /// below, and `client.finishRegistration`.
 mod serenity {
-    pub const PASSWORD: &str = "correct horse battery staple";
-    pub const IDENTIFIER: &str = "fixture-identifier";
-    pub const SETUP: &str = "es15Hpdq9JfLjXbvq6P-izay6BqgmF8KeEWaCjNvG38WeGRLhTSnt-oiKo_UJe6Sw9nLMO0jGboCEzDIpl-Pu1islwraQL2UZ3CZuL5ULxU5XrZoyQdD9ayUCgrR8fwMfiwYiYx-i6Z1_-3Oam0bh8bScuJfxwRKdPDpYi-Fuy0";
-    pub const RECORD: &str = "ptVPsH99Ur_sZW2OgTc6EUnXgkpivfLgmyM_3NM7uixfz9oCLfRp58ITcntlm5Kf-gI2goG0sY-xO3p6HVyPBmZlpTfTQDEjchdb5Za758oTzleppTVfIaC8sQ4g8oFZ2r-I1uturu9HdamFPclr6msIoEAE4lxH1N0VQEj9m8hiBvICyeR1B4yQj4rKdQHFjNcOGC1ocupZexjJj3b9nTuCWbLVjXqoXnUcDDTKTtFjUB611cHpWtXJIl8UkT8q";
-    pub const EXPORT_KEY: &str =
+    pub(crate) const PASSWORD: &str = "correct horse battery staple";
+    pub(crate) const IDENTIFIER: &str = "fixture-identifier";
+    pub(crate) const SETUP: &str = "es15Hpdq9JfLjXbvq6P-izay6BqgmF8KeEWaCjNvG38WeGRLhTSnt-oiKo_UJe6Sw9nLMO0jGboCEzDIpl-Pu1islwraQL2UZ3CZuL5ULxU5XrZoyQdD9ayUCgrR8fwMfiwYiYx-i6Z1_-3Oam0bh8bScuJfxwRKdPDpYi-Fuy0";
+    pub(crate) const RECORD: &str = "ptVPsH99Ur_sZW2OgTc6EUnXgkpivfLgmyM_3NM7uixfz9oCLfRp58ITcntlm5Kf-gI2goG0sY-xO3p6HVyPBmZlpTfTQDEjchdb5Za758oTzleppTVfIaC8sQ4g8oFZ2r-I1uturu9HdamFPclr6msIoEAE4lxH1N0VQEj9m8hiBvICyeR1B4yQj4rKdQHFjNcOGC1ocupZexjJj3b9nTuCWbLVjXqoXnUcDDTKTtFjUB611cHpWtXJIl8UkT8q";
+    pub(crate) const EXPORT_KEY: &str =
         "scVjPTb7FacKPRjOCm7pSiEXIKP0m83IGtkxq9vKFWW1BwkmGLyVLVM2B80CgB6HgDHJWb1G1dypFTeY_lMZOA";
-    pub const SERVER_KEY: &str = "wHlKCdtzoO6Mj5ye5pOFK5ktjnElI1bESfSRBnFzdho";
+    pub(crate) const SERVER_KEY: &str = "wHlKCdtzoO6Mj5ye5pOFK5ktjnElI1bESfSRBnFzdho";
 }
 
 #[test]

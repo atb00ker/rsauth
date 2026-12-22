@@ -2,6 +2,8 @@
 //! `rsauth/v1` (ADR-007). [`Slot`] serializes as the server's slot request and reads its slot
 //! response (extra fields such as `lastUsedAt` are ignored).
 
+use std::fmt;
+
 use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -102,6 +104,18 @@ pub enum Secret<'a> {
     /// The OPAQUE export key (64 bytes) of the sign-in, registration, password change, or
     /// enrollment that just finished ([`crate::password`]).
     Password(&'a [u8]),
+}
+
+/// Names the kind of secret, never the secret.
+impl fmt::Debug for Secret<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Passphrase(_) => "Passphrase",
+            Self::RecoveryKey(_) => "RecoveryKey",
+            Self::SecurityKey(_) => "SecurityKey",
+            Self::Password(_) => "Password",
+        })
+    }
 }
 
 /// A new slot id: a random (version 4) UUID, lowercase and hyphenated.
