@@ -435,6 +435,26 @@ fn alice() -> Identity {
 }
 
 #[tokio::test]
+async fn finds_the_account_a_person_names() {
+    let fakes = Fakes::new();
+    let auth = AuthService::new(email_only(&fakes), config(&[AuthMethod::Email]))
+        .await
+        .expect("built");
+    let user = email_sign_in(&auth, &fakes, "jane@example.com").await.user;
+    let username = user.username.as_str().to_uppercase();
+    for handle in [username.as_str(), " Jane@Example.com "] {
+        let found = auth.find_user(handle).await.expect("read");
+        assert_eq!(found.map(|found| found.id), Some(user.id), "{handle}");
+    }
+    for handle in ["", "nobody", "not a name", "other@example.com", "jane@"] {
+        assert!(
+            auth.find_user(handle).await.expect("read").is_none(),
+            "{handle}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn builds_only_the_enabled_methods() {
     let fakes = Fakes::new();
     let both = AuthService::new(

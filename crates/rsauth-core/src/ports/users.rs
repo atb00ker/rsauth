@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use crate::entities::{Lockout, Reservation, Subject, User, UserPatch};
 use crate::error::AuthResult;
-use crate::values::{Page, UserId};
+use crate::values::{Email, Page, UserId, Username};
 
 /// Storage for accounts. Usernames are unique case-insensitively ([`crate::Username::canonical`]);
 /// inserting a duplicate fails with `AuthError::UsernameTaken`.
@@ -16,6 +16,13 @@ pub trait UserRepository: Send + Sync {
 
     /// The accounts with these ids, in no particular order; missing ids are left out.
     async fn get_many(&self, ids: &[UserId]) -> AuthResult<Vec<User>>;
+
+    /// The account with this username, compared case-insensitively.
+    async fn find_by_username(&self, username: &Username) -> AuthResult<Option<User>>;
+
+    /// The account this address is verified for ([`User::verified_email`]). An address that is
+    /// stored but not verified never matches: anyone can type one.
+    async fn find_by_email(&self, email: &Email) -> AuthResult<Option<User>>;
 
     /// A page of accounts ordered by lowercase username, plus the total count.
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)>;

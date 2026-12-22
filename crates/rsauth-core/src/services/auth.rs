@@ -48,7 +48,7 @@ use crate::services::stepup::StepUp;
 use crate::services::vault::VaultService;
 #[cfg(any(feature = "id-token", feature = "password"))]
 use crate::values::AuthMethod;
-use crate::values::{DisplayName, UserId};
+use crate::values::{DisplayName, Email, UserId, Username};
 
 /// What every sign-in method shares: verifying a bearer token, setup status, and the caller's
 /// account. It also hands out the services of the enabled methods.
@@ -440,6 +440,26 @@ impl AuthService {
     /// that resolve many users at once.
     pub async fn users(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
         self.users.get_many(ids).await
+    }
+
+    /// The account a person names by username or verified email address, for applications whose
+    /// people invite or share with each other. `None` when nobody has it, also for text that is
+    /// neither. The account may be disabled or pending: the application decides.
+    ///
+    /// Call it only for a signed-in caller, behind the application's own check that the caller
+    /// may invite: the answer tells whether an account exists.
+    pub async fn find_user(&self, handle: &str) -> AuthResult<Option<User>> {
+        // A username never holds an `@`, so nobody can take an address as their username.
+        if handle.contains('@') {
+            return match Email::new(handle) {
+                Ok(email) => self.users.find_by_email(&email).await,
+                Err(_) => Ok(None),
+            };
+        }
+        match Username::new(handle) {
+            Ok(username) => self.users.find_by_username(&username).await,
+            Err(_) => Ok(None),
+        }
     }
 
     /// Changes the caller's display name.
