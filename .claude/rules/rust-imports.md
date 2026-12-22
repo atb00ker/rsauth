@@ -8,7 +8,7 @@ paths:
 One absolute way to name every item.
 
 - **Within a crate**: absolute `crate::` paths in `use` and `pub use` (`use crate::values::Username;`).
-- **Never `super::`** or bare relative module paths. The one exception is `use super::*;` as the first line of a colocated `#[cfg(test)] mod tests`. `scripts/lint-rust-imports.sh` (part of `make lint`) enforces the `super::` part.
+- **Never `super::`** or bare relative module paths. The one exception is `use super::*;` as the first line of a colocated `#[cfg(test)] mod tests`. `scripts/lint-rust-imports.sh` (part of `make check`) enforces the `super::` part.
 - **Cross-crate**: the crate name (`use rsauth_core::AuthError;`), declared in the crate's `Cargo.toml` as `rsauth-core = { workspace = true }`.
 - **Barrels**: re-export each crate's public API from `lib.rs`, and each module's from its `mod.rs`. Import from the crate root when a re-export exists.
 - **No glob imports** (`use some::module::*;`) outside test modules.

@@ -21,7 +21,7 @@ Password sign-in had no way back for a person who forgot their password except a
 - The URL's credentials are never logged: `Debug` prints the scheme and host only, and lettre's errors, which may quote the URL, are not passed on. Failures log `rsauth.mail.send.failed` with the masked recipient.
 - A development mode (`AUTH_SMTP_LOG=true`, no URL) logs the recipient, purpose, and subject of each mail instead of sending it, never its code or link (the library never logs secrets), so an application can run without a mail server. It is explicit and warns at startup.
 - lettre builds its TLS configuration on the process's default rustls provider when the application installed one, and on aws-lc-rs otherwise. The crate installs no provider.
-- `make boundaries` keeps lettre out of every crate but `rsauth-smtp`, and `scripts/check-defaults.sh` keeps it out of the facade's default features.
+- `pnpm boundaries` keeps lettre out of every crate but `rsauth-smtp`, and `scripts/check-defaults.sh` keeps it out of the facade's default features.
 - The product name the mails show is `AUTH_PRODUCT_NAME` (it was `AUTH_EMAIL_PRODUCT_NAME`; no alias is kept before 1.0).
 
 ### Password Recovery by Email

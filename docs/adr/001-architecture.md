@@ -44,7 +44,7 @@ flowchart TB
 - **`rsauth-contracts`** holds the request and response DTOs with OpenAPI schemas, and TypeScript derives under the `ts` feature. `packages/contracts` publishes the generated types plus Zod schemas as `@rsauth/contracts` for web apps.
 - **The `rsauth` facade** is the composition root (`RsAuth::builder()` wires the adapters into the services) and the only supported Rust surface. It re-exports what applications need by name. The inner crates may change in any release, which keeps refactoring cheap without breaking consumers. Features `axum` and `postgres` (both on by default) and `ts` let an application leave out what it does not use.
 
-Cargo already limits each crate to what its `Cargo.toml` lists; `make boundaries` checks that those lists never cross a forbidden edge (the table in the design, plus "the example uses the facade only" and "no `reqwest`").
+Cargo already limits each crate to what its `Cargo.toml` lists; `pnpm boundaries` checks that those lists never cross a forbidden edge (the table in the design, plus "the example uses the facade only" and "no `reqwest`").
 
 ### Storage
 
