@@ -11,16 +11,17 @@ use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signup
 use crate::entities::{
     Challenge, ChallengeKey, Identity, IdentityKey, NewRecord, NewUser, OpaqueEnrollment,
     OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose, RegisterPolicy, Session, User,
+    UserPatch,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
-    EmailRepository, IdentityRepository, IdentityVerifier, KeyedHasher, Mail, Mailer,
-    OpaqueRepository, OpaqueServer, Ports, ReplayRepository, SessionRepository,
+    Clock, EmailRepository, IdentityRepository, IdentityVerifier, KeyedHasher, Mail, Mailer,
+    OpaqueRepository, OpaqueServer, Ports, ReplayRepository, SessionRepository, UserRepository,
 };
 use crate::services::fixture::{PASSWORD, SETUP, client, register};
 use crate::services::{AdminService, AuthService, Invitee, SignedIn, UserChanges};
 use crate::testing::{FAKE_ISSUER, FAKE_TENANT, FakeVerifier, Fakes};
-use crate::values::{AuthMethod, Email, Role, SessionId, TokenHash, UserId, Username};
+use crate::values::{AuthMethod, DisplayName, Email, Role, SessionId, TokenHash, UserId, Username};
 
 const CLIENT: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
@@ -228,10 +229,6 @@ impl SessionRepository for Sealed {
 
 #[async_trait]
 impl EmailRepository for Sealed {
-    async fn account(&self, _email: &Email) -> AuthResult<Option<User>> {
-        self.touched()
-    }
-
     async fn issue(
         &self,
         _challenge: &Challenge,
@@ -455,6 +452,48 @@ async fn finds_the_account_a_person_names() {
 }
 
 #[tokio::test]
+async fn finds_no_disabled_or_pending_account() {
+    let fakes = Fakes::new();
+    let auth = AuthService::new(email_only(&fakes), config(&[AuthMethod::Email]))
+        .await
+        .expect("built");
+    let user = email_sign_in(&auth, &fakes, "jane@example.com").await.user;
+    let handles = [user.username.as_str(), "jane@example.com"];
+    let disable = |disabled| UserPatch {
+        disabled: Some(disabled),
+        ..UserPatch::default()
+    };
+    let now = fakes.clock.now();
+    for (disabled, found) in [(true, false), (false, true)] {
+        fakes
+            .store
+            .update(user.id, &disable(disabled), now)
+            .await
+            .expect("updated");
+        for handle in handles {
+            let account = auth.find_user(handle).await.expect("read");
+            assert_eq!(account.is_some(), found, "{handle}, disabled: {disabled}");
+        }
+    }
+
+    let waiting = NewUser {
+        id: UserId::generate(),
+        username: Username::new("waiting").expect("valid"),
+        display_name: DisplayName::new("Waiting").expect("valid"),
+        role: Role::User,
+        created_at: now,
+    };
+    let email = Email::new("waiting@example.com").expect("valid");
+    EmailRepository::enroll(fakes.store.as_ref(), waiting, &email, true)
+        .await
+        .expect("enrolled");
+    for handle in ["waiting", "waiting@example.com"] {
+        let account = auth.find_user(handle).await.expect("read");
+        assert!(account.is_none(), "{handle}");
+    }
+}
+
+#[tokio::test]
 async fn builds_only_the_enabled_methods() {
     let fakes = Fakes::new();
     let both = AuthService::new(
@@ -544,8 +583,7 @@ async fn with_oidc_only_password_and_microsoft_code_never_runs() {
         .update(
             &actor,
             root.id,
-            UserChanges::new()
-                .display_name(crate::values::DisplayName::new("Root").expect("valid")),
+            UserChanges::new().display_name(DisplayName::new("Root").expect("valid")),
         )
         .await
         .expect("renamed");
@@ -762,8 +800,7 @@ async fn with_microsoft_only_password_code_never_runs() {
         .update(
             &actor,
             root.id,
-            UserChanges::new()
-                .display_name(crate::values::DisplayName::new("Root").expect("valid")),
+            UserChanges::new().display_name(DisplayName::new("Root").expect("valid")),
         )
         .await
         .expect("renamed");

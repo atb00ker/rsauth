@@ -144,7 +144,7 @@ impl RecoveryService {
             Some(code) => {
                 // An unknown address redeems under an account that does not exist, so every
                 // address costs the same database work and answers alike.
-                let user = match service.emails.account(&email).await? {
+                let user = match self.users.find_by_email(&email).await? {
                     Some(user) => user.id,
                     None => UserId::generate(),
                 };

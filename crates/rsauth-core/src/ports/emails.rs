@@ -12,9 +12,6 @@ use crate::values::{Email, TokenHash, UserId};
 /// (`auth.users.email`).
 #[async_trait]
 pub trait EmailRepository: Send + Sync {
-    /// The account whose verified email is `email`.
-    async fn account(&self, email: &Email) -> AuthResult<Option<User>>;
-
     /// Stores `challenge` and marks the open challenges it supersedes (same purpose, and the
     /// same address for sign-in or the same account for a change or a recovery) as consumed, in
     /// one transaction serialized per mailbox (and per account for a challenge of an account).

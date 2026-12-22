@@ -465,7 +465,7 @@ impl EmailService {
         client: &ClientInfo,
         issue: bool,
     ) -> AuthResult<SignIn> {
-        let user = match self.emails.account(&challenge.email).await? {
+        let user = match self.users.find_by_email(&challenge.email).await? {
             Some(user) => user,
             None => self.provision(&challenge.email).await?,
         };
@@ -590,7 +590,7 @@ impl Delivery {
                 mailed: true,
             })),
             Kind::SignIn => {
-                let mailed = match service.emails.account(&self.email).await? {
+                let mailed = match service.users.find_by_email(&self.email).await? {
                     Some(user) => !user.is_disabled(),
                     None => service.config.new_accounts() != Signups::Off,
                 };
@@ -611,7 +611,7 @@ impl Delivery {
     /// address this is.
     async fn recovery(&self) -> AuthResult<Option<Plan>> {
         let service = &self.service;
-        let Some(user) = service.emails.account(&self.email).await? else {
+        let Some(user) = service.users.find_by_email(&self.email).await? else {
             return Ok(None);
         };
         if user.is_disabled() || !service.has_password(&user).await? {

@@ -273,12 +273,7 @@ impl UserRepository for MemoryStore {
     }
 
     async fn find_by_email(&self, email: &Email) -> AuthResult<Option<User>> {
-        let state = self.open()?;
-        let found = state
-            .users
-            .values()
-            .find(|user| user.verified_email() == Some(email));
-        Ok(found.cloned())
+        Ok(self.open()?.verified(email).cloned())
     }
 
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)> {
@@ -899,10 +894,6 @@ fn key_matches(key: &ChallengeKey, challenge: &Challenge) -> bool {
 
 #[async_trait]
 impl EmailRepository for MemoryStore {
-    async fn account(&self, email: &Email) -> AuthResult<Option<User>> {
-        Ok(self.open()?.verified(email).cloned())
-    }
-
     async fn issue(&self, challenge: &Challenge, since: Timestamp, limit: u32) -> AuthResult<bool> {
         let mut state = self.open()?;
         let mailbox = challenge.email.mailbox();

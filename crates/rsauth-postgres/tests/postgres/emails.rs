@@ -353,26 +353,14 @@ async fn concurrent_redemptions_succeed_once(pool: PgPool) {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn finds_accounts_by_verified_email_only(pool: PgPool) {
+async fn one_account_verifies_an_address(pool: PgPool) {
     let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
-    sqlx::query("UPDATE auth.users SET email = $2 WHERE id = $1")
-        .bind(alice.id.as_uuid())
-        .bind(JANE)
-        .execute(&pool)
-        .await
-        .expect("unverified email");
-    assert!(emails.account(&email(JANE)).await.expect("read").is_none());
     let verified = emails
         .verify(alice.id, &email(JANE), at(1))
         .await
         .expect("verified");
     assert_eq!(verified.verified_email(), Some(&email(JANE)));
-    let found = emails
-        .account(&email("JANE@example.com"))
-        .await
-        .expect("read");
-    assert_eq!(found.map(|user| user.id), Some(alice.id));
     // Another account cannot verify the same address, in any letter case.
     let bob = create(&pool, "bob", Role::User).await;
     let error = emails
