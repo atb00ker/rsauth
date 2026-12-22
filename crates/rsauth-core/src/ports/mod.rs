@@ -16,6 +16,7 @@ mod opaque;
 mod passkeys;
 mod replays;
 mod sessions;
+mod sharing;
 mod signups;
 mod tokens;
 mod users;
@@ -35,6 +36,7 @@ pub use crate::ports::opaque::{OpaqueRepository, OpaqueServer};
 pub use crate::ports::passkeys::{PasskeyRepository, PasskeyVerifier};
 pub use crate::ports::replays::ReplayRepository;
 pub use crate::ports::sessions::SessionRepository;
+pub use crate::ports::sharing::SharingRepository;
 pub use crate::ports::signups::SignupRepository;
 pub use crate::ports::tokens::TokenIssuer;
 pub use crate::ports::users::UserRepository;
@@ -45,7 +47,8 @@ pub use crate::ports::vaults::{Digest, VaultRepository};
 ///
 /// Built with [`Ports::new`] (fields stay readable). Ports of sign-in methods added later are
 /// optional and set with their own methods ([`Ports::identities`], [`Ports::microsoft`],
-/// [`Ports::oidc`], [`Ports::replays`], [`Ports::emails`], [`Ports::mailer`], [`Ports::keyed`], [`Ports::vaults`], [`Ports::digest`], [`Ports::mfa`],
+/// [`Ports::oidc`], [`Ports::replays`], [`Ports::emails`], [`Ports::mailer`], [`Ports::keyed`], [`Ports::vaults`], [`Ports::digest`],
+/// [`Ports::sharing`], [`Ports::mfa`],
 /// [`Ports::mfa_crypto`], [`Ports::passkeys`], [`Ports::webauthn`], [`Ports::opaque_records`],
 /// [`Ports::opaque`], [`Ports::signups`], [`Ports::access_tokens`]),
 /// so code
@@ -85,6 +88,8 @@ pub struct Ports {
     pub vaults: Option<Arc<dyn VaultRepository>>,
     /// The hash of proofs of key possession; needed while the vault is on.
     pub digest: Option<Arc<dyn Digest>>,
+    /// Sharing keys and groups; needed while the vault is on.
+    pub sharing: Option<Arc<dyn SharingRepository>>,
     /// Authenticators, recovery codes, and challenges; needed while two-factor authentication is
     /// on (`AUTH_MFA`).
     pub mfa: Option<Arc<dyn MfaRepository>>,
@@ -134,6 +139,7 @@ impl Ports {
             replays: None,
             vaults: None,
             digest: None,
+            sharing: None,
             mfa: None,
             mfa_crypto: None,
             passkeys: None,
@@ -149,6 +155,13 @@ impl Ports {
     #[must_use]
     pub fn access_tokens(mut self, tokens: Arc<dyn AccessTokenRepository>) -> Self {
         self.access_tokens = Some(tokens);
+        self
+    }
+
+    /// The storage of sharing keys and groups (ADR-024).
+    #[must_use]
+    pub fn sharing(mut self, sharing: Arc<dyn SharingRepository>) -> Self {
+        self.sharing = Some(sharing);
         self
     }
 

@@ -98,6 +98,7 @@ async-trait = { workspace = true }
 axum = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 # `#[sqlx::test]` databases for the end-to-end test (`cargo test --workspace --all-features -- --ignored`).
 sqlx = { workspace = true, features = ["macros", "migrate", "postgres", "runtime-tokio"] }

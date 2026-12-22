@@ -33,3 +33,4 @@ To add a new ADR:
 - [021 - Forward-Auth Sign-In Behind a Trusted Reverse Proxy](./021-forward-auth.md)
 - [022 - Personal Access Tokens for Service Clients](./022-personal-access-tokens.md)
 - [023 - Shared Record Encryption and Key Lifecycle](./023-shared-record-encryption.md)
+- [024 - Sharing Between Encrypted Accounts](./024-sharing-between-encrypted-accounts.md)

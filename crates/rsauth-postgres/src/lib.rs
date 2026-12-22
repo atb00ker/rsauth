@@ -24,6 +24,6 @@ pub use crate::migrate::{MIGRATIONS_TABLE, MIGRATOR, SCHEMA, migrate};
 pub use crate::repositories::{
     SqlxAccessTokenRepository, SqlxEmailRepository, SqlxIdentityRepository, SqlxMfaRepository,
     SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxReplayRepository, SqlxSessionRepository,
-    SqlxSignupRepository, SqlxUserRepository, SqlxVaultRepository,
+    SqlxSharingRepository, SqlxSignupRepository, SqlxUserRepository, SqlxVaultRepository,
 };
 pub use crate::schema::{SchemaStatus, schema_status};

@@ -40,7 +40,8 @@ pub use crate::values::scope::Scope;
 pub use crate::values::token::{SessionToken, TokenHash};
 pub use crate::values::username::Username;
 pub use crate::values::vault::{
-    ARGON2ID, CredentialId, KdfParams, Kid, Label, MAX_LANES, MAX_MEMORY, MAX_PASSES, MIN_MEMORY,
-    PrfSalt, Proof, RetiredWrap, STRONG_MEMORY, Salt, Scheme, Seal, SlotId, SlotKind, VaultScheme,
+    ARGON2ID, CredentialId, EncryptionKey, GroupId, KdfParams, Kid, Label, MAX_LANES, MAX_MEMORY,
+    MAX_PASSES, MIN_MEMORY, PrfSalt, Proof, RetiredWrap, STRONG_MEMORY, Salt, Scheme, Seal,
+    SealedGrant, SealedIdentity, SealedTrust, Signature, SigningKey, SlotId, SlotKind, VaultScheme,
     Verifier, Wrap,
 };

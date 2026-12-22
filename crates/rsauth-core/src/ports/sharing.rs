@@ -1,0 +1,56 @@
+//! `SharingRepository`: the storage of sharing keys and groups (ADR-024). Only `SharingService`
+//! uses it, and `VaultService` to see whether an account still shares.
+
+use async_trait::async_trait;
+
+use crate::entities::{Group, GroupUpdate, GroupView, Membership, PublicKey, SharingKey};
+use crate::error::AuthResult;
+use crate::values::{GroupId, UserId};
+
+/// Storage for sharing keys (`auth.sharing_keys`) and groups (`auth.sharing_groups` with their
+/// headers, members, and past keys). A sharing key goes with its account's vault, and the
+/// account's memberships go with the sharing key. Writes are guarded by the revision or epoch.
+#[async_trait]
+pub trait SharingRepository: Send + Sync {
+    async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>>;
+
+    /// Stores `key` when the stored revision is the one before it, or none is stored and it is
+    /// the first; `false` (and nothing changed) otherwise, also when the account has no vault.
+    async fn save(&self, key: &SharingKey) -> AuthResult<bool>;
+
+    /// The public keys of those of `users` who have one and whose account is active.
+    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>>;
+
+    /// The account's groups, by id.
+    async fn memberships(&self, user: UserId) -> AuthResult<Vec<Membership>>;
+
+    /// The account's place in one group.
+    async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>>;
+
+    async fn group(&self, id: GroupId) -> AuthResult<Option<Group>>;
+
+    /// A group for one of its members, `None` for anybody else: the headers from epoch `from` on,
+    /// by default from the one that added the member. Read from one snapshot.
+    async fn view(
+        &self,
+        id: GroupId,
+        user: UserId,
+        from: Option<i64>,
+    ) -> AuthResult<Option<GroupView>>;
+
+    /// Stores a new group; `false` (and nothing stored) when the id is taken or a member has no
+    /// sharing key.
+    async fn create_group(&self, group: &GroupUpdate) -> AuthResult<bool>;
+
+    /// Applies `update` in one step while the group is at the epoch before it and everybody it
+    /// adds or keeps is outside or inside the group as it says; `false` (and nothing changed)
+    /// otherwise.
+    async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool>;
+
+    /// Takes `user` out of the group, and deletes the group with its last member. `LastManager`
+    /// when others would stay without a manager, `false` when `user` is not in it.
+    async fn leave(&self, group: GroupId, user: UserId) -> AuthResult<bool>;
+
+    /// Deletes a group with everything in it; `false` when it does not exist.
+    async fn delete_group(&self, id: GroupId) -> AuthResult<bool>;
+}

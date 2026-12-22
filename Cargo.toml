@@ -43,6 +43,11 @@ serde-wasm-bindgen = "0.6.5"
 wasm-bindgen = "=0.2.130"
 # Key derivation of the vault client (`rsauth-vault`).
 hkdf = "0.13.0"
+# Key pairs for sharing in the vault client (`rsauth-vault`, ADR-024): X-Wing (X25519 with ML-KEM-768)
+# and Ed25519. `hazmat` only opens X-Wing's encapsulation with randomness the caller passes in, as
+# everywhere in that crate.
+ed25519-dalek = { version = "3.0.0", default-features = false }
+x-wing = { version = "0.1.1", default-features = false }
 # HMAC-SHA256 of email sign-in codes and link tokens (`rsauth-crypto`); already a dependency of
 # sqlx's Postgres driver.
 hmac = "0.13.0"

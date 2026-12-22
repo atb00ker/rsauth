@@ -17,6 +17,7 @@ os = ["dep:getrandom"]
 argon2 = { workspace = true, features = ["alloc", "zeroize"] }
 chacha20poly1305 = { workspace = true, features = ["alloc", "zeroize"] }
 data-encoding = { workspace = true, features = ["alloc"] }
+ed25519-dalek = { workspace = true, features = ["zeroize"] }
 getrandom = { workspace = true, optional = true }
 hkdf = { workspace = true }
 hmac = { workspace = true }
@@ -26,6 +27,7 @@ sha2 = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 unicode-normalization = { workspace = true }
+x-wing = { workspace = true, features = ["hazmat", "zeroize"] }
 zeroize = { workspace = true, features = ["derive", "serde"] }
 
 [lints]

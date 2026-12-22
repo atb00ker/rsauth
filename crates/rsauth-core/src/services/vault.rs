@@ -22,7 +22,7 @@ use crate::config::AuthConfig;
 use crate::entities::{KeySlot, MAX_SLOTS, Principal, RetiredKey, Vault, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{Clock, Digest, OpaqueRepository, Ports, VaultRepository};
+use crate::ports::{Clock, Digest, OpaqueRepository, Ports, SharingRepository, VaultRepository};
 use crate::services::setups::Setups;
 use crate::services::stepup::StepUp;
 use crate::values::{
@@ -464,6 +464,7 @@ impl Passwords {
 pub struct VaultService {
     vaults: Arc<dyn VaultRepository>,
     digest: Arc<dyn Digest>,
+    sharing: Arc<dyn SharingRepository>,
     /// The OPAQUE records, only while password sign-in is enabled (password slots, ADR-016).
     passwords: Option<Passwords>,
     clock: Arc<dyn Clock>,
@@ -476,18 +477,23 @@ pub struct VaultService {
 name_only_debug!(VaultService);
 
 impl VaultService {
-    /// Needs [`Ports::vaults`] and [`Ports::digest`]; takes [`Ports::opaque_records`] and
+    /// Needs [`Ports::vaults`], [`Ports::digest`], and [`Ports::sharing`]; takes [`Ports::opaque_records`] and
     /// [`Ports::opaque`] only while password sign-in is enabled.
     pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> AuthResult<Self> {
-        let (Some(vaults), Some(digest)) = (ports.vaults.clone(), ports.digest.clone()) else {
+        let (Some(vaults), Some(digest), Some(sharing)) = (
+            ports.vaults.clone(),
+            ports.digest.clone(),
+            ports.sharing.clone(),
+        ) else {
             return Err(AuthError::internal(
                 "rsauth.vault.ports-missing",
-                "the vault needs Ports::vaults and Ports::digest",
+                "the vault needs Ports::vaults, Ports::digest, and Ports::sharing",
             ));
         };
         Ok(Self {
             vaults,
             digest,
+            sharing,
             passwords: Passwords::new(ports, config)?,
             clock: ports.clock.clone(),
             recent: config.recent_sign_in(),
@@ -636,8 +642,9 @@ impl VaultService {
     }
 
     /// Deletes the caller's vault, proven with the data key; `retired_seal` joins
-    /// [`VaultService::retired`] as the proof for the caller's other devices. Errors as for
-    /// [`VaultService::change`].
+    /// [`VaultService::retired`] as the proof for the caller's other devices. The caller's
+    /// sharing key goes with it, so this is `SharingActive` while the caller is in a group. Other
+    /// errors as for [`VaultService::change`].
     pub async fn disable(
         &self,
         principal: &Principal,
@@ -650,6 +657,14 @@ impl VaultService {
         self.step.check(principal).await?;
         let current = self.unlocked(principal, proof, epoch).await?;
         let seal = Seal::parse(retired_seal, "retiredSeal")?;
+        if !self
+            .sharing
+            .memberships(principal.user_id)
+            .await?
+            .is_empty()
+        {
+            return Err(AuthError::SharingActive);
+        }
         let retired = RetiredKey::new(&current, seal, self.clock.now());
         if !self.vaults.delete(&retired, current.created_at).await? {
             return Err(AuthError::VaultConflict);
@@ -718,6 +733,15 @@ impl VaultService {
 
     /// The caller's vault after checking the proof, then the epoch.
     async fn unlocked(&self, principal: &Principal, proof: &str, epoch: i64) -> AuthResult<Vault> {
+        let vault = self.proven(principal, proof).await?;
+        if vault.epoch != epoch {
+            return Err(AuthError::VaultConflict);
+        }
+        Ok(vault)
+    }
+
+    /// The caller's vault after checking the proof.
+    pub(crate) async fn proven(&self, principal: &Principal, proof: &str) -> AuthResult<Vault> {
         let proof = Proof::parse(proof, "proof")?;
         let vault = self
             .vaults
@@ -727,9 +751,6 @@ impl VaultService {
         if !self.proves(&vault.verifier, &proof) {
             tracing::warn!(user_id = %principal.user_id, "rsauth.vault.proof-invalid");
             return Err(AuthError::ProofInvalid);
-        }
-        if vault.epoch != epoch {
-            return Err(AuthError::VaultConflict);
         }
         Ok(vault)
     }
@@ -755,7 +776,7 @@ impl VaultService {
 }
 
 /// Refuses pending accounts, which may not set up anything yet.
-fn approved(principal: &Principal) -> AuthResult<()> {
+pub(crate) fn approved(principal: &Principal) -> AuthResult<()> {
     if principal.pending {
         Err(AuthError::AccountPending)
     } else {

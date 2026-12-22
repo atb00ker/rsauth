@@ -31,6 +31,9 @@ testing = []
 [dependencies]
 async-trait = { workspace = true }
 jiff = { workspace = true }
+# The signed headers of sharing groups are JSON text (ADR-024).
+serde = { workspace = true }
+serde_json = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

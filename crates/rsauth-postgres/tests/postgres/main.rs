@@ -13,6 +13,7 @@ mod passkeys;
 mod replays;
 mod services;
 mod sessions;
+mod sharing;
 mod signups;
 mod support;
 mod users;

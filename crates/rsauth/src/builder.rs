@@ -21,7 +21,7 @@ use rsauth_core::PasskeyService;
 use rsauth_core::RecoveryService;
 use rsauth_core::{
     AccessTokenService, AdminService, AuthConfig, AuthError, AuthMethod, AuthService, Mailer,
-    MfaService, Ports, RateLimiter, SessionService, SignupService, VaultService,
+    MfaService, Ports, RateLimiter, SessionService, SharingService, SignupService, VaultService,
 };
 
 /// Why [`RsAuthBuilder::build`] failed.
@@ -65,7 +65,7 @@ pub enum BuildError {
         missing: &'static str,
     },
 
-    /// The vault is on (`AUTH_VAULT`) but custom ports have no vault storage, or (without the
+    /// The vault is on (`AUTH_VAULT`) but custom ports have no vault or sharing storage, or (without the
     /// `crypto` feature) no digest.
     #[error("The vault is enabled but {missing}")]
     VaultUnavailable {
@@ -217,6 +217,11 @@ impl RsAuth {
     /// The end-to-end encryption vault (ADR-007), while `AUTH_VAULT` is on.
     pub fn vault(&self) -> Option<&Arc<VaultService>> {
         self.auth.vault()
+    }
+
+    /// Sharing between encrypted accounts (ADR-024), while `AUTH_VAULT` is on.
+    pub fn sharing(&self) -> Option<&Arc<SharingService>> {
+        self.auth.sharing()
     }
 
     /// Personal access tokens for service clients (ADR-022), while `AUTH_ACCESS_TOKENS` is on.
@@ -648,6 +653,11 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
                 missing: "the ports have no vault storage (Ports::vaults)",
             });
         }
+        if ports.sharing.is_none() {
+            return Err(BuildError::VaultUnavailable {
+                missing: "the ports have no sharing storage (Ports::sharing)",
+            });
+        }
         if ports.digest.is_none() {
             return Err(BuildError::VaultUnavailable {
                 missing: "the ports have no digest (Ports::digest)",
@@ -752,7 +762,7 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 
 /// The Postgres repositories with the default crypto adapters, plus identity storage while
 /// Microsoft, OpenID Connect, Google, or Apple sign-in is enabled, the record of exchanged ID
-/// tokens while OpenID Connect, Google, or Apple sign-in is, email storage while email sign-in is, vault storage while the
+/// tokens while OpenID Connect, Google, or Apple sign-in is, email storage while email sign-in is, vault and sharing storage while the
 /// vault is on, two-factor storage while `AUTH_MFA` is on, security key storage while
 /// `AUTH_MFA_WEBAUTHN` is on too, OPAQUE storage while password sign-in is enabled, and signup
 /// requests while `AUTH_SIGNUP_LINK_URL` is set.
@@ -780,9 +790,13 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
         ports
     };
     let ports = if config.vault() {
-        ports.vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
-            pool.clone(),
-        )))
+        ports
+            .vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
+                pool.clone(),
+            )))
+            .sharing(Arc::new(rsauth_postgres::SqlxSharingRepository::new(
+                pool.clone(),
+            )))
     } else {
         ports
     };

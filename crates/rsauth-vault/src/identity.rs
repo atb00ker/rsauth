@@ -1,0 +1,343 @@
+//! An account's sharing key (ADR-024): a key pair that lets other accounts encrypt for it and
+//! check what it signed. [`Identity`] is the private half, sealed under the account's data key on
+//! the server; [`PublicKey`] is what other accounts get.
+//!
+//! Encryption is X-Wing (X25519 with ML-KEM-768), signatures are Ed25519. Both come from one
+//! random seed.
+
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use x_wing::{CIPHERTEXT_SIZE, Ciphertext, Decapsulate, DecapsulationKey, EncapsulationKey};
+use zeroize::Zeroizing;
+
+use crate::encoding::{decode, decode_exact, encode};
+use crate::error::VaultError;
+use crate::frame::frame;
+use crate::key::{DataKey, KEY_BYTES, NONCE_BYTES, hkdf};
+use crate::keys::Keys;
+use crate::slot::check_id;
+use crate::trust::Trust;
+use crate::{Random, random};
+
+/// The scheme of a [`PublicKey`]: X-Wing and Ed25519.
+pub const SHARING_SCHEME: &str = "rsauth/sharing/v1";
+/// The algorithm id in front of a value sealed for one account: X-Wing, then XChaCha20-Poly1305.
+pub const BOX_ALGORITHM: u8 = 1;
+
+const ENCRYPTION: &str = "rsauth/sharing/encryption/v1";
+const SIGNING: &str = "rsauth/sharing/signing/v1";
+const SEED: &str = "rsauth/sharing/seed/v1";
+const TRUST: &str = "rsauth/sharing/trust/v1";
+const BOX: &str = "rsauth/sharing/box/v1";
+
+/// An account's public sharing key. The server hands it out, so it could hand out another one:
+/// compare [`PublicKey::code`] with the person, and pin the key in [`Trust`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicKey {
+    /// `rsauth/sharing/v1` ([`SHARING_SCHEME`]).
+    pub scheme: String,
+    /// X-Wing encapsulation key, 1216 bytes, base64url.
+    pub encryption: String,
+    /// Ed25519 public key, 32 bytes, base64url.
+    pub signing: String,
+}
+
+impl PublicKey {
+    fn parts(&self) -> Result<(EncapsulationKey, [u8; KEY_BYTES]), VaultError> {
+        if self.scheme != SHARING_SCHEME {
+            return Err(VaultError::UnknownScheme(self.scheme.clone()));
+        }
+        let encryption = decode(&self.encryption, "encryption")?;
+        let encryption = EncapsulationKey::try_from(encryption.as_slice())
+            .map_err(|_| VaultError::invalid("encryption is not an X-Wing key"))?;
+        Ok((encryption, decode_exact(&self.signing, "signing")?))
+    }
+
+    fn digest(&self, account: &str) -> Result<[u8; KEY_BYTES], VaultError> {
+        check_id(account)?;
+        self.parts()?;
+        let fields = [account, &self.encryption, &self.signing].map(str::as_bytes);
+        Ok(Sha256::digest(frame(&self.scheme, &fields)).into())
+    }
+
+    /// What identifies this key of `account`: a hash of both, base64url.
+    pub fn fingerprint(&self, account: &str) -> Result<String, VaultError> {
+        self.digest(account).map(|digest| encode(&digest))
+    }
+
+    /// The fingerprint as six groups of five digits, for two people to compare over a call or in
+    /// person.
+    pub fn code(&self, account: &str) -> Result<String, VaultError> {
+        let digest = self.digest(account)?;
+        let (half, _) = digest.split_first_chunk().ok_or(VaultError::Damaged)?;
+        let digits = format!("{:030}", u128::from_be_bytes(*half) % 10_u128.pow(30));
+        let groups: Vec<_> = (0..6).map(|group| &digits[group * 5..][..5]).collect();
+        Ok(groups.join(" "))
+    }
+
+    /// Encrypts `message` so that only `account`, whose key this is, can open it
+    /// ([`Identity::open`]). It does not say who sent it: anyone with the public key can.
+    pub fn seal(
+        &self,
+        source: &mut dyn Random,
+        account: &str,
+        label: &str,
+        fields: &[&[u8]],
+        message: &[u8],
+    ) -> Result<Vec<u8>, VaultError> {
+        let (key, _) = self.parts()?;
+        let entropy: Zeroizing<[u8; 64]> = Zeroizing::new(random(source));
+        let (ciphertext, shared) = key.encapsulate_deterministic(&(*entropy).into());
+        let shared = Zeroizing::new(shared.0);
+        let aad = box_aad(&self.fingerprint(account)?, label, fields);
+        let (nonce, sealed) = box_key(&shared).seal(source, message, &aad)?;
+        let mut out = Vec::with_capacity(1 + CIPHERTEXT_SIZE + NONCE_BYTES + sealed.len());
+        out.push(BOX_ALGORITHM);
+        out.extend_from_slice(&ciphertext);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&sealed);
+        Ok(out)
+    }
+}
+
+fn box_key(shared: &[u8; KEY_BYTES]) -> DataKey {
+    DataKey::new(*hkdf(shared, None, BOX))
+}
+
+fn box_aad(fingerprint: &str, label: &str, fields: &[&[u8]]) -> Vec<u8> {
+    let mut all: Vec<&[u8]> = vec![&[BOX_ALGORITHM], fingerprint.as_bytes(), label.as_bytes()];
+    all.extend_from_slice(fields);
+    frame(BOX, &all)
+}
+
+/// Whether `signature` (base64url) over `message` was made with the Ed25519 key `signing`.
+pub(crate) fn signed_by(signing: &str, message: &[u8], signature: &str) -> bool {
+    let check = || -> Option<()> {
+        let key = VerifyingKey::from_bytes(&decode_exact(signing, "signing").ok()?).ok()?;
+        let signature = Signature::from_bytes(&decode_exact(signature, "signature").ok()?);
+        key.verify_strict(message, &signature).ok()
+    };
+    check().is_some()
+}
+
+/// The private half of an account's sharing key. A secret, like [`Keys`].
+#[derive(Clone)]
+pub struct Identity {
+    account: String,
+    seed: Zeroizing<[u8; KEY_BYTES]>,
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Identity")
+            .field("account", &self.account)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Identity {
+    /// A new sharing key for `account`, the id RSAuth gives it.
+    pub fn generate(source: &mut dyn Random, account: &str) -> Result<Self, VaultError> {
+        check_id(account)?;
+        let seed = Zeroizing::new(random(source));
+        Ok(Self::new(account.to_owned(), seed))
+    }
+
+    pub(crate) fn new(account: String, seed: Zeroizing<[u8; KEY_BYTES]>) -> Self {
+        Self { account, seed }
+    }
+
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+
+    /// `account.seed`, for a caller that cannot hold this type. A secret.
+    pub fn export(&self) -> Zeroizing<String> {
+        Zeroizing::new(format!("{}.{}", self.account, *self.seed_text()))
+    }
+
+    /// Reads what [`Identity::export`] wrote.
+    pub fn import(text: &str) -> Result<Self, VaultError> {
+        let (account, seed) = text
+            .split_once('.')
+            .ok_or_else(|| VaultError::invalid("a sharing key is account.seed"))?;
+        check_id(account)?;
+        let seed = Zeroizing::new(decode_exact(seed, "seed")?);
+        Ok(Self::new(account.to_owned(), seed))
+    }
+
+    pub(crate) fn seed_text(&self) -> Zeroizing<String> {
+        Zeroizing::new(encode(self.seed.as_ref()))
+    }
+
+    fn decapsulation(&self) -> DecapsulationKey {
+        DecapsulationKey::from(*hkdf(self.seed.as_ref(), None, ENCRYPTION))
+    }
+
+    fn signing(&self) -> SigningKey {
+        SigningKey::from_bytes(&hkdf(self.seed.as_ref(), None, SIGNING))
+    }
+
+    /// What other accounts get.
+    pub fn public(&self) -> PublicKey {
+        use x_wing::{Decapsulator, KeyExport};
+        let encryption = self.decapsulation().encapsulation_key().to_bytes();
+        PublicKey {
+            scheme: SHARING_SCHEME.to_owned(),
+            encryption: encode(&encryption),
+            signing: encode(self.signing().verifying_key().as_bytes()),
+        }
+    }
+
+    pub(crate) fn sign(&self, message: &[u8]) -> String {
+        use ed25519_dalek::ed25519::signature::Signer;
+        encode(&self.signing().sign(message).to_bytes())
+    }
+
+    /// Opens what [`PublicKey::seal`] made for this key with the same label and fields.
+    pub fn open(
+        &self,
+        label: &str,
+        fields: &[&[u8]],
+        sealed: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+        let (&algorithm, rest) = sealed.split_first().ok_or(VaultError::Damaged)?;
+        if algorithm != BOX_ALGORITHM {
+            return Err(VaultError::UnknownAlgorithm(algorithm));
+        }
+        let (ciphertext, rest) = rest
+            .split_first_chunk::<CIPHERTEXT_SIZE>()
+            .ok_or(VaultError::Damaged)?;
+        let (nonce, message) = rest
+            .split_first_chunk::<NONCE_BYTES>()
+            .ok_or(VaultError::Damaged)?;
+        let shared = self
+            .decapsulation()
+            .decapsulate(&Ciphertext::from(*ciphertext));
+        let shared = Zeroizing::new(shared.0);
+        let aad = box_aad(&self.public().fingerprint(&self.account)?, label, fields);
+        box_key(&shared).open(nonce, message, &aad)
+    }
+
+    fn trust_key(&self) -> DataKey {
+        DataKey::new(*hkdf(self.seed.as_ref(), None, TRUST))
+    }
+
+    /// The body of `PUT /auth/sharing`: this key sealed under the account's data key, and `trust`
+    /// sealed under this key. `revision` is that of the stored state, 0 when there is none; the
+    /// server refuses the body when another device saved in between.
+    pub fn save(
+        &self,
+        source: &mut dyn Random,
+        keys: &Keys,
+        trust: &Trust,
+        revision: i64,
+    ) -> Result<SaveSharing, VaultError> {
+        let fields = [keys.kid().bytes(), self.account.as_bytes()];
+        let sealed = keys.encrypt(source, SEED, &fields, self.seed.as_ref())?;
+        let json = serde_json::to_vec(trust)
+            .map(Zeroizing::new)
+            .map_err(|error| VaultError::invalid(format!("trust: {error}")))?;
+        let next = revision
+            .checked_add(1)
+            .ok_or_else(|| VaultError::invalid("revision is out of range"))?;
+        let aad = trust_aad(&self.account, next);
+        let (nonce, book) = self.trust_key().seal(source, &json, &aad)?;
+        Ok(SaveSharing {
+            revision,
+            proof: keys.proof(),
+            kid: keys.kid().to_string(),
+            public_key: self.public(),
+            sealed: encode(&sealed),
+            trust: encode(&[nonce.as_slice(), &book].concat()),
+        })
+    }
+}
+
+fn trust_aad(account: &str, revision: i64) -> Vec<u8> {
+    frame(TRUST, &[account.as_bytes(), &revision.to_be_bytes()])
+}
+
+/// Body of `PUT /auth/sharing`. Holds the proof of the vault: keep it out of logs.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveSharing {
+    pub revision: i64,
+    pub proof: String,
+    pub kid: String,
+    pub public_key: PublicKey,
+    pub sealed: String,
+    pub trust: String,
+}
+
+impl std::fmt::Debug for SaveSharing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SaveSharing")
+            .field("revision", &self.revision)
+            .field("proof", &"***")
+            .field("kid", &self.kid)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `GET /auth/sharing`: the account's own sharing key and trust, sealed. The times are ignored.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sharing {
+    pub revision: i64,
+    /// The data key that `sealed` needs. After a rotation of the data key it is the old one: open
+    /// it with that key ([`Keys::open_retired`]), then save it again under the current one.
+    pub kid: String,
+    pub public_key: PublicKey,
+    pub sealed: String,
+    pub trust: String,
+}
+
+impl Sharing {
+    /// The sharing key and trust of `account`. [`VaultError::OtherKey`] when they are sealed
+    /// under another data key, [`VaultError::Rollback`] when `seen`, the highest revision this
+    /// device stored, is above theirs.
+    pub fn open(
+        &self,
+        keys: &Keys,
+        account: &str,
+        seen: i64,
+    ) -> Result<(Identity, Trust), VaultError> {
+        check_id(account)?;
+        if self.revision < seen {
+            return Err(VaultError::Rollback);
+        }
+        if self.kid != keys.kid().to_string() {
+            return Err(VaultError::OtherKey);
+        }
+        let fields = [keys.kid().bytes(), account.as_bytes()];
+        let seed = keys.decrypt(SEED, &fields, &decode(&self.sealed, "sealed")?)?;
+        let seed = Zeroizing::new(
+            seed.as_slice()
+                .try_into()
+                .map_err(|_| VaultError::Damaged)?,
+        );
+        let identity = Identity::new(account.to_owned(), seed);
+        if identity.public() != self.public_key {
+            return Err(VaultError::Damaged);
+        }
+        let book = decode(&self.trust, "trust")?;
+        let (nonce, book) = book
+            .split_first_chunk::<NONCE_BYTES>()
+            .ok_or(VaultError::Damaged)?;
+        let aad = trust_aad(account, self.revision);
+        let json = identity.trust_key().open(nonce, book, &aad)?;
+        let trust = serde_json::from_slice(&json).map_err(|_| VaultError::Damaged)?;
+        Ok((identity, trust))
+    }
+}
+
+/// Compares a group key's published check with the one of an opened key, in constant time.
+pub(crate) fn same_check(expected: &str, actual: &[u8; KEY_BYTES]) -> bool {
+    decode(expected, "check").is_ok_and(|expected| bool::from(expected.ct_eq(actual.as_slice())))
+}

@@ -73,7 +73,7 @@ impl Keys {
     }
 
     /// `old` wrapped under this key, which replaced it.
-    pub(crate) fn wrap_retired(
+    pub(crate) fn wrap_past(
         &self,
         source: &mut dyn Random,
         old: &Self,
@@ -107,13 +107,18 @@ impl Keys {
             return Err(VaultError::OtherKey);
         }
         let old = Kid::parse(&retired.kid)?;
-        let wrap = decode(retired.wrap.as_deref().unwrap_or_default(), "wrap")?;
+        let keys = self.unwrap_past(&old, retired.wrap.as_deref().unwrap_or_default())?;
+        keys.check_retired(retired)?;
+        Ok(keys)
+    }
+
+    /// The key `old` from what [`Keys::wrap_past`] made.
+    pub(crate) fn unwrap_past(&self, old: &Kid, wrap: &str) -> Result<Self, VaultError> {
+        let wrap = decode(wrap, "wrap")?;
         let key = self.decrypt(WRAP, &[self.kid().bytes(), old.bytes()], &wrap)?;
         let key: Zeroizing<[u8; KEY_BYTES]> =
             Zeroizing::new(key.as_slice().try_into().map_err(|_| VaultError::Damaged)?);
-        let keys = Self::new(DataKey::new(*key), old);
-        keys.check_retired(retired)?;
-        Ok(keys)
+        Ok(Self::new(DataKey::new(*key), *old))
     }
 }
 

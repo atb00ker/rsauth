@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// A deterministic byte stream: 0, 1, 2, ... from `start`.
-fn stream(start: u8) -> impl FnMut(&mut [u8]) {
+pub(crate) fn stream(start: u8) -> impl FnMut(&mut [u8]) {
     let mut next = start;
     move |bytes: &mut [u8]| {
         for byte in bytes {

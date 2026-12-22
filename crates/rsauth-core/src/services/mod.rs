@@ -7,7 +7,7 @@
 //! share (token dispatch, setup status, the caller's account, approval); `AdminService` administers accounts with the last-administrator guard;
 //! `LoginGuard` is the account lockout and per-IP failure limit of password sign-in; and
 //! `RateLimiter` limits the public routes. `VaultService` keeps end-to-end encryption keys while
-//! `AUTH_VAULT` is on, and `MfaService` the second factors while `AUTH_MFA` is on.
+//! `AUTH_VAULT` is on, `SharingService` the keys and groups that let encrypted accounts share, and `MfaService` the second factors while `AUTH_MFA` is on.
 //! `PasskeyService` signs in with a discoverable passkey while `passkey` is enabled, and
 //! `ForwardService` with the identity a trusted reverse proxy asserts while `forward` is, and
 //! `AccessTokenService` keeps personal access tokens for service clients while
@@ -47,6 +47,7 @@ mod sessions;
 mod setup;
 mod setups;
 mod shared;
+mod sharing;
 mod signup;
 mod stepup;
 mod vault;
@@ -76,6 +77,7 @@ pub use crate::services::opaque::OpaqueService;
 #[cfg(feature = "passkey")]
 pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
+pub use crate::services::sharing::{GroupInput, SharingInput, SharingService};
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};
 pub use crate::services::vault::{
     KdfInput, NewVault, Rotation, SlotInput, VaultChange, VaultService,

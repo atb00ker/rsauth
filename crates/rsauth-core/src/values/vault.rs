@@ -22,6 +22,16 @@ pub(crate) const WRAP_BYTES: std::ops::RangeInclusive<usize> = 16..=256;
 pub(crate) const SALT_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
 /// Shortest and longest seal in bytes.
 pub(crate) const SEAL_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
+/// Shortest and longest sealed trust of an account in bytes.
+pub(crate) const TRUST_BYTES: std::ops::RangeInclusive<usize> = 40..=256 * 1024;
+/// Shortest and longest wrap of a group key in bytes (X-Wing's ciphertext is 1120).
+pub(crate) const GRANT_BYTES: std::ops::RangeInclusive<usize> = 1136..=2048;
+/// Size of an Ed25519 signature in bytes.
+pub(crate) const SIGNATURE_BYTES: usize = 64;
+/// Size of a public X-Wing key in bytes.
+pub(crate) const ENCRYPTION_KEY_BYTES: usize = 1216;
+/// Size of a public Ed25519 key in bytes.
+pub(crate) const SIGNING_KEY_BYTES: usize = 32;
 /// Longest WebAuthn credential id in bytes (the WebAuthn limit).
 pub(crate) const CREDENTIAL_BYTES: usize = 1023;
 /// Longest scheme name in characters.
@@ -115,6 +125,36 @@ opaque! {
 opaque! {
     /// A replaced data key wrapped under the key that replaced it (ADR-023), opaque to the server.
     RetiredWrap, WRAP_BYTES
+}
+
+opaque! {
+    /// An account's private sharing key wrapped under its data key (ADR-024), opaque to the server.
+    SealedIdentity, WRAP_BYTES
+}
+
+opaque! {
+    /// What an account knows about others (ADR-024), sealed under its sharing key.
+    SealedTrust, TRUST_BYTES
+}
+
+opaque! {
+    /// A group key wrapped for one member's sharing key (ADR-024), opaque to the server.
+    SealedGrant, GRANT_BYTES
+}
+
+opaque! {
+    /// A manager's Ed25519 signature over a group header; only clients check it.
+    Signature, SIGNATURE_BYTES..=SIGNATURE_BYTES
+}
+
+opaque! {
+    /// An account's public X-Wing key (X25519 with ML-KEM-768).
+    EncryptionKey, ENCRYPTION_KEY_BYTES..=ENCRYPTION_KEY_BYTES
+}
+
+opaque! {
+    /// An account's public Ed25519 key.
+    SigningKey, SIGNING_KEY_BYTES..=SIGNING_KEY_BYTES
 }
 
 opaque! {
@@ -260,6 +300,33 @@ impl From<Uuid> for SlotId {
 }
 
 impl fmt::Display for SlotId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.hyphenated().fmt(formatter)
+    }
+}
+
+/// A sharing group's id, chosen by the client (the signed header names it): a UUID in its
+/// lowercase hyphenated form, never the nil UUID.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct GroupId(Uuid);
+
+impl GroupId {
+    pub fn parse(text: &str, field: &str) -> AuthResult<Self> {
+        SlotId::parse(text, field).map(|id| Self(id.0))
+    }
+
+    pub fn as_uuid(&self) -> Uuid {
+        self.0
+    }
+}
+
+impl From<Uuid> for GroupId {
+    fn from(value: Uuid) -> Self {
+        Self(value)
+    }
+}
+
+impl fmt::Display for GroupId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.hyphenated().fmt(formatter)
     }

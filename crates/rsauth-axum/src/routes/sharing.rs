@@ -1,0 +1,309 @@
+//! `/auth/sharing*`: sharing between encrypted accounts (ADR-024). Mounted with the vault, only
+//! while it is on (`AUTH_VAULT`), for signed-in callers whose account is approved.
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use rsauth_contracts::{
+    DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest, SharingGroupQuery,
+    SharingGroupRequest, SharingGroupResponse, SharingHeader, SharingMembership, SharingPastKey,
+    SharingPublicKey, SharingResponse,
+};
+use rsauth_core::{GroupId, GroupInput, GroupView, PublicKey, SharingInput, SharingKey, UserId};
+
+use crate::error::HttpError;
+use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
+use crate::state::AuthState;
+
+type Group = Json<DetailsResponse<SharingGroupResponse>>;
+
+fn to_public(key: PublicKey) -> SharingPublicKey {
+    SharingPublicKey {
+        scheme: key.scheme,
+        encryption: key.encryption.as_str().to_owned(),
+        signing: key.signing.as_str().to_owned(),
+    }
+}
+
+fn to_sharing(key: SharingKey) -> Json<DetailsResponse<SharingResponse>> {
+    Json(DetailsResponse {
+        data: SharingResponse {
+            revision: key.revision,
+            kid: key.kid.as_str().to_owned(),
+            public_key: to_public(key.public_key),
+            sealed: key.sealed.as_str().to_owned(),
+            trust: key.trust.as_str().to_owned(),
+        },
+    })
+}
+
+fn to_input(body: SharingGroupRequest) -> GroupInput {
+    let grants = body.grants.into_iter();
+    let grants = grants.map(|grant| (grant.account, grant.sealed)).collect();
+    let input = GroupInput::new(body.header, body.signature, grants);
+    match body.wrap {
+        Some(wrap) => input.wrap(wrap),
+        None => input,
+    }
+}
+
+fn to_group(view: GroupView) -> Group {
+    let headers = view.headers.into_iter().map(|header| SharingHeader {
+        header: header.header,
+        signature: header.signature.as_str().to_owned(),
+    });
+    let past = view.past.into_iter().map(|past| SharingPastKey {
+        kid: past.kid.as_str().to_owned(),
+        next_kid: past.next_kid.as_str().to_owned(),
+        wrap: past.wrap.as_str().to_owned(),
+    });
+    let members = view.group.members.iter();
+    Json(DetailsResponse {
+        data: SharingGroupResponse {
+            headers: headers.collect(),
+            grant: view.grant.as_str().to_owned(),
+            past: past.collect(),
+            members: members.map(|member| member.user_id.to_string()).collect(),
+        },
+    })
+}
+
+/// The caller's own sharing key, sealed.
+#[utoipa::path(
+    get,
+    path = "/auth/sharing",
+    operation_id = "rsauth_sharing_get",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, description = "The sharing key", body = DetailsResponse<SharingResponse>),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "The caller has no sharing key (`SHARING_MISSING`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn get(
+    State(state): State<AuthState>,
+    user: AuthUser,
+) -> Result<Json<DetailsResponse<SharingResponse>>, HttpError> {
+    Ok(to_sharing(state.sharing()?.get(&user).await?))
+}
+
+/// Stores the caller's sharing key, or its next revision, proven with the vault's data key.
+#[utoipa::path(
+    put,
+    path = "/auth/sharing",
+    operation_id = "rsauth_sharing_save",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = SaveSharingRequest,
+    responses(
+        (status = 200, description = "Stored", body = DetailsResponse<SharingResponse>),
+        (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "Wrong proof (`PROOF_INVALID`), or a new public key needs a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 404, description = "The caller has no vault (`VAULT_MISSING`)", body = ErrorResponse),
+        (status = 409, description = "Another device saved in between (`SHARING_CONFLICT`), or replaced the data key (`VAULT_CONFLICT`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn save(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<SaveSharingRequest>,
+) -> Result<Json<DetailsResponse<SharingResponse>>, HttpError> {
+    let key = body.public_key;
+    let input = SharingInput::new(
+        body.revision,
+        body.proof,
+        body.kid,
+        (key.scheme, key.encryption, key.signing),
+        body.sealed,
+        body.trust,
+    );
+    Ok(to_sharing(state.sharing()?.save(&user, input).await?))
+}
+
+/// Another account's public sharing key, by account id. Clients pin it, and ask the user when it
+/// changes.
+#[utoipa::path(
+    get,
+    path = "/auth/sharing/people/{id}",
+    operation_id = "rsauth_sharing_person",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The account's id")),
+    responses(
+        (status = 200, description = "The public key", body = DetailsResponse<SharingPublicKey>),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "No active account with a sharing key (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn person(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+) -> Result<Json<DetailsResponse<SharingPublicKey>>, HttpError> {
+    let key = state.sharing()?.person(&user, UserId::from(id)).await?;
+    Ok(Json(DetailsResponse {
+        data: to_public(key),
+    }))
+}
+
+/// The caller's groups.
+#[utoipa::path(
+    get,
+    path = "/auth/sharing/groups",
+    operation_id = "rsauth_sharing_groups",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, description = "The groups, by id", body = ListResponse<SharingMembership>),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn groups(
+    State(state): State<AuthState>,
+    user: AuthUser,
+) -> Result<Json<ListResponse<SharingMembership>>, HttpError> {
+    let groups = state.sharing()?.groups(&user).await?;
+    let total = groups.len() as u64;
+    let items = groups.into_iter().map(|membership| SharingMembership {
+        id: membership.group.to_string(),
+        kid: membership.kid.as_str().to_owned(),
+        epoch: membership.epoch,
+        manager: membership.manager,
+    });
+    Ok(Json(ListResponse {
+        items: items.collect(),
+        total,
+    }))
+}
+
+/// Creates a group that the caller manages.
+#[utoipa::path(
+    post,
+    path = "/auth/sharing/groups",
+    operation_id = "rsauth_sharing_group_create",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = SharingGroupRequest,
+    responses(
+        (status = 201, description = "Created", body = DetailsResponse<SharingGroupResponse>),
+        (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 409, description = "The id is taken (`SHARING_CONFLICT`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn create(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<SharingGroupRequest>,
+) -> Result<(StatusCode, Group), HttpError> {
+    let view = state.sharing()?.create(&user, to_input(body)).await?;
+    Ok((StatusCode::CREATED, to_group(view)))
+}
+
+/// A group the caller is in: its headers, the caller's grant, and the earlier keys.
+#[utoipa::path(
+    get,
+    path = "/auth/sharing/groups/{id}",
+    operation_id = "rsauth_sharing_group_get",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The group's id"), SharingGroupQuery),
+    responses(
+        (status = 200, description = "The group", body = DetailsResponse<SharingGroupResponse>),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn group(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+    QueryParams(query): QueryParams<SharingGroupQuery>,
+) -> Result<Group, HttpError> {
+    let sharing = state.sharing()?;
+    let view = sharing.group(&user, GroupId::from(id), query.from).await?;
+    Ok(to_group(view))
+}
+
+/// Replaces the members or the key of a group, as one of its managers. A member who is gone
+/// requires a new key.
+#[utoipa::path(
+    put,
+    path = "/auth/sharing/groups/{id}",
+    operation_id = "rsauth_sharing_group_change",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The group's id")),
+    request_body = SharingGroupRequest,
+    responses(
+        (status = 200, description = "Changed; the headers start at the new one", body = DetailsResponse<SharingGroupResponse>),
+        (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+        (status = 409, description = "The group changed in between (`SHARING_CONFLICT`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn change(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+    JsonBody(body): JsonBody<SharingGroupRequest>,
+) -> Result<Group, HttpError> {
+    let sharing = state.sharing()?;
+    let view = sharing
+        .change(&user, GroupId::from(id), to_input(body))
+        .await?;
+    Ok(to_group(view))
+}
+
+/// Deletes a group, as one of its managers. Nobody can open its records afterwards, unless their
+/// device kept the key.
+#[utoipa::path(
+    delete,
+    path = "/auth/sharing/groups/{id}",
+    operation_id = "rsauth_sharing_group_delete",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The group's id")),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn delete(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+) -> Result<StatusCode, HttpError> {
+    state.sharing()?.delete(&user, GroupId::from(id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes the caller out of a group, which is deleted with its last member.
+#[utoipa::path(
+    post,
+    path = "/auth/sharing/groups/{id}/leave",
+    operation_id = "rsauth_sharing_group_leave",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The group's id")),
+    responses(
+        (status = 204, description = "Left"),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+        (status = 422, description = "The others would have no manager (`LAST_MANAGER`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn leave(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+) -> Result<StatusCode, HttpError> {
+    state.sharing()?.leave(&user, GroupId::from(id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -497,15 +497,19 @@ async fn the_vault_runs_only_while_it_is_on() {
             .expect("read"),
         None
     );
-    let mut ports = Fakes::new().ports();
-    ports.vaults = None;
-    let error = RsAuth::builder()
-        .ports(ports)
-        .config(config)
-        .build()
-        .await
-        .expect_err("no storage");
-    assert!(matches!(error, rsauth::BuildError::VaultUnavailable { .. }));
+    assert!(auth.sharing().is_some(), "sharing comes with the vault");
+    let (mut no_vaults, mut no_sharing) = (Fakes::new().ports(), Fakes::new().ports());
+    no_vaults.vaults = None;
+    no_sharing.sharing = None;
+    for ports in [no_vaults, no_sharing] {
+        let error = RsAuth::builder()
+            .ports(ports)
+            .config(config.clone())
+            .build()
+            .await
+            .expect_err("no storage");
+        assert!(matches!(error, rsauth::BuildError::VaultUnavailable { .. }));
+    }
 }
 
 #[tokio::test]

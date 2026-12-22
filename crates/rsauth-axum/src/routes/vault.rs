@@ -300,7 +300,7 @@ pub(crate) async fn rotate(
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
-        (status = 409, description = "The vault changed since it was read (`VAULT_CONFLICT`)", body = ErrorResponse),
+        (status = 409, description = "The vault changed since it was read (`VAULT_CONFLICT`), or the caller is in a sharing group (`SHARING_ACTIVE`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn disable(

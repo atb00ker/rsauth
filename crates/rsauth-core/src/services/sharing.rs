@@ -1,0 +1,561 @@
+//! `SharingService`: sharing between encrypted accounts (ADR-024). Every account keeps a sharing
+//! key pair, and a group of accounts shares one key, wrapped for each member. Clients make and
+//! sign everything; this service checks who may do what, and that a removed member's key is
+//! replaced.
+//!
+//! Built by `AuthService::new` with the vault, only while it is on (`AUTH_VAULT`).
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde::Deserialize;
+
+use crate::config::AuthConfig;
+use crate::entities::{
+    Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
+    Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Update,
+};
+use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
+use crate::ports::{Clock, Ports, SharingRepository};
+use crate::services::stepup::StepUp;
+use crate::services::vault::{VaultService, approved};
+use crate::values::{
+    EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedTrust, Signature,
+    SigningKey, SlotId, UserId,
+};
+
+/// The scheme of the group headers this version knows.
+const GROUP_SCHEME: &str = "rsauth/group/v1";
+/// The longest header text, enough for [`MAX_MEMBERS`].
+const HEADER_CHARS: usize = 64 * 1024;
+
+/// An account's sharing key as the client sends it.
+#[derive(Clone, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct SharingInput {
+    /// The stored revision, 0 when there is none.
+    pub revision: i64,
+    /// The proof of the vault's data key, as for every change of the vault.
+    pub proof: String,
+    pub kid: String,
+    pub scheme: String,
+    pub encryption: String,
+    pub signing: String,
+    pub sealed: String,
+    pub trust: String,
+}
+
+impl SharingInput {
+    /// The public key is `(scheme, encryption, signing)`.
+    pub fn new(
+        revision: i64,
+        proof: impl Into<String>,
+        kid: impl Into<String>,
+        public_key: (String, String, String),
+        sealed: impl Into<String>,
+        trust: impl Into<String>,
+    ) -> Self {
+        let (scheme, encryption, signing) = public_key;
+        Self {
+            revision,
+            proof: proof.into(),
+            kid: kid.into(),
+            scheme,
+            encryption,
+            signing,
+            sealed: sealed.into(),
+            trust: trust.into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for SharingInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SharingInput")
+            .field("revision", &self.revision)
+            .field("proof", &"***")
+            .field("kid", &self.kid)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A new group, or the next state of one, as a manager's client made it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct GroupInput {
+    /// The signed JSON text.
+    pub header: String,
+    pub signature: String,
+    /// The group key wrapped for members, by account.
+    pub grants: Vec<(String, String)>,
+    /// The key before this one, wrapped under the new one.
+    pub wrap: Option<String>,
+}
+
+impl GroupInput {
+    pub fn new(
+        header: impl Into<String>,
+        signature: impl Into<String>,
+        grants: Vec<(String, String)>,
+    ) -> Self {
+        Self {
+            header: header.into(),
+            signature: signature.into(),
+            grants,
+            wrap: None,
+        }
+    }
+
+    /// The key before this one, wrapped under the new one.
+    #[must_use]
+    pub fn wrap(mut self, wrap: impl Into<String>) -> Self {
+        self.wrap = Some(wrap.into());
+        self
+    }
+}
+
+/// The parts of a header the server acts on. The rest (`check`, `previous`, the members' keys) is
+/// for clients.
+#[derive(Deserialize)]
+struct Header {
+    scheme: String,
+    group: String,
+    epoch: i64,
+    kid: String,
+    signer: String,
+    members: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    account: String,
+    manager: bool,
+}
+
+/// A checked header.
+struct Parsed {
+    id: GroupId,
+    epoch: i64,
+    kid: Kid,
+    signer: UserId,
+    members: BTreeMap<UserId, bool>,
+}
+
+fn account(text: &str, field: &str) -> AuthResult<UserId> {
+    SlotId::parse(text, field).map(|id| UserId::from(id.as_uuid()))
+}
+
+fn parse(text: &str) -> AuthResult<Parsed> {
+    let refused = |message: &str| AuthError::validation("header", message);
+    if text.len() > HEADER_CHARS {
+        return Err(refused("The header is too long."));
+    }
+    let header: Header =
+        serde_json::from_str(text).map_err(|_| refused("Must be a group header as JSON."))?;
+    if header.scheme != GROUP_SCHEME {
+        return Err(refused("The header must be rsauth/group/v1."));
+    }
+    let mut members = BTreeMap::new();
+    for entry in &header.members {
+        let user = account(&entry.account, "header")?;
+        if members.insert(user, entry.manager).is_some() {
+            return Err(refused("A member is listed twice."));
+        }
+    }
+    if members.len() > MAX_MEMBERS {
+        return Err(refused(&format!(
+            "A group has at most {MAX_MEMBERS} members."
+        )));
+    }
+    Ok(Parsed {
+        id: GroupId::parse(&header.group, "header")?,
+        epoch: header.epoch,
+        kid: Kid::parse(&header.kid, "header")?,
+        signer: account(&header.signer, "header")?,
+        members,
+    })
+}
+
+/// Sharing keys and groups of encrypted accounts (ADR-024).
+pub struct SharingService {
+    sharing: Arc<dyn SharingRepository>,
+    vault: Arc<VaultService>,
+    clock: Arc<dyn Clock>,
+    step: StepUp,
+}
+
+name_only_debug!(SharingService);
+
+impl SharingService {
+    pub(crate) fn new(
+        ports: &Ports,
+        config: &AuthConfig,
+        vault: Arc<VaultService>,
+    ) -> AuthResult<Self> {
+        let sharing = ports.sharing.clone().ok_or_else(|| {
+            AuthError::internal(
+                "rsauth.sharing.ports-missing",
+                "sharing needs Ports::sharing",
+            )
+        })?;
+        Ok(Self {
+            sharing,
+            vault,
+            clock: ports.clock.clone(),
+            step: StepUp::new(ports, config),
+        })
+    }
+
+    /// The account's place in a group, `None` when it is not in it. For application servers: ask
+    /// on every request that touches what the group shares, and check each record with
+    /// [`crate::admit`] and [`Membership::status`].
+    pub async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>> {
+        self.sharing.membership(group, user).await
+    }
+
+    /// Deletes a group for the application, for example with the collection it belongs to.
+    /// `false` when it does not exist.
+    pub async fn remove(&self, group: GroupId) -> AuthResult<bool> {
+        self.sharing.delete_group(group).await
+    }
+
+    /// The caller's own sharing key. `SharingMissing` when there is none.
+    pub async fn get(&self, principal: &Principal) -> AuthResult<SharingKey> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.sharing
+            .find(principal.user_id)
+            .await?
+            .ok_or(AuthError::SharingMissing)
+    }
+
+    /// Stores the caller's sharing key, or its next revision, proven with the vault's data key.
+    /// A new public key also needs what every change of the vault needs (a step-up while
+    /// `AUTH_MFA` is on). `VaultMissing` without a vault; `VaultConflict` when the key is sealed
+    /// under another data key than the current one; `SharingConflict` when `revision` is not the
+    /// stored one.
+    pub async fn save(&self, principal: &Principal, input: SharingInput) -> AuthResult<SharingKey> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        let vault = self.vault.proven(principal, &input.proof).await?;
+        let kid = Kid::parse(&input.kid, "kid")?;
+        if kid != vault.kid {
+            return Err(AuthError::VaultConflict);
+        }
+        if input.scheme != SHARING_SCHEME {
+            return Err(AuthError::validation(
+                "publicKey.scheme",
+                "Must be rsauth/sharing/v1.",
+            ));
+        }
+        let public_key = PublicKey {
+            scheme: input.scheme,
+            encryption: EncryptionKey::parse(&input.encryption, "publicKey.encryption")?,
+            signing: SigningKey::parse(&input.signing, "publicKey.signing")?,
+        };
+        let sealed = SealedIdentity::parse(&input.sealed, "sealed")?;
+        let trust = SealedTrust::parse(&input.trust, "trust")?;
+        let stored = self.sharing.find(principal.user_id).await?;
+        let known = stored.as_ref().map(|key| &key.public_key) == Some(&public_key);
+        if !known {
+            self.step.check(principal).await?;
+        }
+        if stored.as_ref().map_or(0, |key| key.revision) != input.revision {
+            return Err(AuthError::SharingConflict);
+        }
+        let now = self.clock.now();
+        let key = SharingKey {
+            user_id: principal.user_id,
+            revision: next(input.revision)?,
+            kid,
+            public_key,
+            sealed,
+            trust,
+            created_at: stored.map_or(now, |key| key.created_at),
+            updated_at: now,
+        };
+        if !self.sharing.save(&key).await? {
+            return Err(AuthError::SharingConflict);
+        }
+        if !known {
+            tracing::info!(user_id = %principal.user_id, "rsauth.sharing.key-changed");
+        }
+        Ok(key)
+    }
+
+    /// The public key of another account. `NotFound` when it has none, or is not active.
+    pub async fn person(&self, principal: &Principal, user: UserId) -> AuthResult<PublicKey> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        let mut found = self.sharing.public_keys(&[user]).await?;
+        found
+            .pop()
+            .map(|(_, key)| key)
+            .ok_or(AuthError::not_found("Sharing key"))
+    }
+
+    /// The caller's groups.
+    pub async fn groups(&self, principal: &Principal) -> AuthResult<Vec<Membership>> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.sharing.memberships(principal.user_id).await
+    }
+
+    /// What the caller's device needs to open a group, with the headers from epoch `from` on, by
+    /// default from the one that added the caller. `NotFound` for anybody who is not in it.
+    pub async fn group(
+        &self,
+        principal: &Principal,
+        id: GroupId,
+        from: Option<i64>,
+    ) -> AuthResult<GroupView> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.sharing
+            .view(id, principal.user_id, from)
+            .await?
+            .ok_or(AuthError::not_found("Group"))
+    }
+
+    /// Creates a group with the caller as a manager. `SharingConflict` when the id is taken;
+    /// `Validation` when a member has no sharing key or the parts do not fit together.
+    pub async fn create(&self, principal: &Principal, input: GroupInput) -> AuthResult<GroupView> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        let header = parse(&input.header)?;
+        if header.epoch != 1 {
+            return Err(AuthError::validation("header", "A new group has epoch 1."));
+        }
+        let groups = self.sharing.memberships(principal.user_id).await?;
+        if groups.iter().filter(|group| group.manager).count() >= MAX_GROUPS {
+            return Err(AuthError::validation(
+                "header",
+                format!("You manage {MAX_GROUPS} groups already."),
+            ));
+        }
+        if input.wrap.is_some() {
+            return Err(AuthError::validation(
+                "wrap",
+                "A new group has no past key.",
+            ));
+        }
+        let update = self.update(principal, header, &input, None).await?;
+        if !self.sharing.create_group(&update).await? {
+            return Err(AuthError::SharingConflict);
+        }
+        tracing::info!(
+            user_id = %principal.user_id,
+            group_id = %update.id,
+            members = update.members.len(),
+            "rsauth.sharing.group-created"
+        );
+        self.group(principal, update.id, Some(1)).await
+    }
+
+    /// Replaces the members or the key of a group. Only a manager may (`Forbidden`), and only on
+    /// the epoch after the stored one (`SharingConflict`). When a member of the last header is
+    /// gone, the group needs a new key; everybody who joins, or everybody when the key is new,
+    /// needs a grant (`Validation`).
+    pub async fn change(
+        &self,
+        principal: &Principal,
+        id: GroupId,
+        input: GroupInput,
+    ) -> AuthResult<GroupView> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        let current = self.managed(principal, id).await?;
+        let header = parse(&input.header)?;
+        if header.id != id {
+            return Err(AuthError::validation(
+                "header",
+                "The header belongs to another group.",
+            ));
+        }
+        if header.epoch != next(current.epoch)? {
+            return Err(AuthError::SharingConflict);
+        }
+        let update = self
+            .update(principal, header, &input, Some(&current))
+            .await?;
+        if !self.sharing.change_group(&update).await? {
+            return Err(AuthError::SharingConflict);
+        }
+        tracing::info!(
+            user_id = %principal.user_id,
+            group_id = %id,
+            members = update.members.len(),
+            renewed = update.past.is_some(),
+            "rsauth.sharing.group-changed"
+        );
+        self.group(principal, id, Some(update.epoch)).await
+    }
+
+    /// Takes the caller out of a group, which is deleted with its last member. The others' key
+    /// is replaced by the next manager's device that sees it. `LastManager` when the others would
+    /// have no manager.
+    pub async fn leave(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        if !self.sharing.leave(id, principal.user_id).await? {
+            return Err(AuthError::not_found("Group"));
+        }
+        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-left");
+        Ok(())
+    }
+
+    /// Deletes a group. Only a manager may (`Forbidden`).
+    pub async fn delete(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.managed(principal, id).await?;
+        self.sharing.delete_group(id).await?;
+        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-deleted");
+        Ok(())
+    }
+
+    /// The group, when the caller is a manager of it.
+    async fn managed(&self, principal: &Principal, id: GroupId) -> AuthResult<Group> {
+        let group = self
+            .sharing
+            .group(id)
+            .await?
+            .ok_or(AuthError::not_found("Group"))?;
+        match group.member(principal.user_id) {
+            None => Err(AuthError::not_found("Group")),
+            Some(member) if !member.manager => Err(AuthError::forbidden(AuthError::FORBIDDEN)),
+            Some(_) => Ok(group),
+        }
+    }
+
+    /// What `header` and `input` do to `current`, or the new group they make.
+    async fn update(
+        &self,
+        principal: &Principal,
+        header: Parsed,
+        input: &GroupInput,
+        current: Option<&Group>,
+    ) -> AuthResult<GroupUpdate> {
+        if header.signer != principal.user_id {
+            return Err(AuthError::validation("header", "Sign the header yourself."));
+        }
+        if header.members.get(&principal.user_id) != Some(&true) {
+            return Err(AuthError::validation(
+                "header",
+                "You have to stay in the group as a manager.",
+            ));
+        }
+        let past = match current {
+            Some(current) => self.past(current, &header, input).await?,
+            None => None,
+        };
+        let fresh = current.is_none() || past.is_some();
+        let mut grants = grants(input)?;
+        let mut added = Vec::new();
+        let mut members = Vec::with_capacity(header.members.len());
+        for (&user_id, &manager) in &header.members {
+            let inside = current.is_some_and(|group| group.member(user_id).is_some());
+            let grant = grants.remove(&user_id);
+            let update = match (inside, fresh, grant) {
+                (false, _, Some(grant)) => {
+                    added.push(user_id);
+                    Update::Add(grant)
+                }
+                (true, true, Some(grant)) => Update::Renew(grant),
+                (true, false, None) => Update::Keep,
+                (true, false, Some(_)) => {
+                    return Err(AuthError::validation(
+                        "grants",
+                        "A member has the key already.",
+                    ));
+                }
+                (_, _, None) => {
+                    return Err(AuthError::validation("grants", "A member has no grant."));
+                }
+            };
+            members.push((GroupMember { user_id, manager }, update));
+        }
+        if !grants.is_empty() {
+            return Err(AuthError::validation(
+                "grants",
+                "A grant is for somebody who is not a member.",
+            ));
+        }
+        if self.sharing.public_keys(&added).await?.len() != added.len() {
+            return Err(AuthError::validation(
+                "header",
+                "Everybody in the group needs an active account with end-to-end encryption.",
+            ));
+        }
+        Ok(GroupUpdate {
+            id: header.id,
+            epoch: header.epoch,
+            kid: header.kid,
+            header: SignedHeader {
+                header: input.header.clone(),
+                signature: Signature::parse(&input.signature, "signature")?,
+            },
+            members,
+            past,
+            at: self.clock.now(),
+        })
+    }
+
+    /// The key that `header` replaces, `None` while it keeps it. Somebody who was in the last
+    /// header and is not in this one knows the old key, so it cannot stay.
+    async fn past(
+        &self,
+        current: &Group,
+        header: &Parsed,
+        input: &GroupInput,
+    ) -> AuthResult<Option<PastKey>> {
+        if header.kid == current.kid {
+            let before = parse(&current.header.header)?;
+            if before
+                .members
+                .keys()
+                .any(|user| !header.members.contains_key(user))
+            {
+                return Err(AuthError::validation(
+                    "header",
+                    "The group needs a new key when a member is gone.",
+                ));
+            }
+            return match input.wrap {
+                None => Ok(None),
+                Some(_) => Err(AuthError::validation("wrap", "The group keeps its key.")),
+            };
+        }
+        let wrap = input.wrap.as_deref().ok_or_else(|| {
+            AuthError::validation("wrap", "A new key needs the one before it, wrapped.")
+        })?;
+        Ok(Some(PastKey {
+            kid: current.kid.clone(),
+            next_kid: header.kid.clone(),
+            wrap: RetiredWrap::parse(wrap, "wrap")?,
+        }))
+    }
+}
+
+fn next(count: i64) -> AuthResult<i64> {
+    count
+        .checked_add(1)
+        .ok_or_else(|| AuthError::validation("revision", "Is out of range."))
+}
+
+fn grants(input: &GroupInput) -> AuthResult<BTreeMap<UserId, SealedGrant>> {
+    let mut grants = BTreeMap::new();
+    for (user, sealed) in &input.grants {
+        let user = account(user, "grants")?;
+        let grant = SealedGrant::parse(sealed, "grants")?;
+        if grants.insert(user, grant).is_some() {
+            return Err(AuthError::validation("grants", "A member has two grants."));
+        }
+    }
+    Ok(grants)
+}

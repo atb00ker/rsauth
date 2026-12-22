@@ -8,18 +8,22 @@
 //! slots is noticed. Changes carry the proof of key possession ([`Keys::change`],
 //! [`Keys::rotate`], [`Keys::disable`]). Applications encrypt their records with
 //! [`Keys::seal_value`] and their files with [`Keys::file_sealer`] under labels of their own, and
-//! ask [`standing`] on every read of the vault whether they may send anything (ADR-023). [`prf`] builds the WebAuthn options of security
-//! key slots and reads their PRF output from the browser's credential (ADR-012). [`password`]
+//! ask [`standing`] on every read of the vault whether they may send anything (ADR-023). To share
+//! records, accounts have an [`Identity`] and form a [`Group`] with a key of its own (ADR-024).
+//! [`prf`] builds the WebAuthn options of security key slots and reads their PRF output from the
+//! browser's credential (ADR-012). [`password`]
 //! derives the key of a password slot from OPAQUE's export key (ADR-016).
 //!
 //! Every primitive comes from RustCrypto (`chacha20poly1305`, `argon2`, `hkdf`, `hmac`,
-//! `sha2`); this crate fixes formats and associated data. It does no IO: the caller passes
-//! randomness in ([`Random`]). It builds for `wasm32-unknown-unknown`.
+//! `sha2`, `x-wing`) or `ed25519-dalek`; this crate fixes formats and associated data. It does no
+//! IO: the caller passes randomness in ([`Random`]). It builds for `wasm32-unknown-unknown`.
 
 pub mod encoding;
 pub mod error;
 pub mod file;
 pub mod frame;
+pub mod group;
+pub mod identity;
 pub mod kdf;
 pub mod key;
 pub mod keys;
@@ -29,13 +33,23 @@ pub mod record;
 pub mod recovery;
 pub mod retired;
 pub mod slot;
+pub mod trust;
 
+#[cfg(test)]
+mod sharing_tests;
 #[cfg(test)]
 mod tests;
 
 pub use crate::error::VaultError;
 pub use crate::file::{
     FILE_CHUNK_BYTES, FILE_HEADER_BYTES, FileOpener, FileSealer, SEALED_CHUNK_BYTES, sealed_size,
+};
+pub use crate::group::{
+    GROUP_SCHEME, Grant, Group, GroupChange, GroupExport, GroupHeader, GroupState, MAX_MEMBERS,
+    Member, PastKey, Seat, SignedHeader,
+};
+pub use crate::identity::{
+    BOX_ALGORITHM, Identity, PublicKey, SHARING_SCHEME, SaveSharing, Sharing,
 };
 pub use crate::kdf::KdfParams;
 pub use crate::key::{DataKey, Kid};
@@ -47,6 +61,7 @@ pub use crate::record::{Envelope, RECORD_PADDING};
 pub use crate::recovery::RecoveryKey;
 pub use crate::retired::{RetiredKey, Standing, standing};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};
+pub use crate::trust::{Familiarity, Trust};
 
 /// A source of cryptographically secure random bytes: the operating system ([`OsRandom`], feature
 /// `os`) or `crypto.getRandomValues` in applications, a fixed stream only in tests. Nonces come

@@ -10,8 +10,10 @@
 use js_sys::Error;
 use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{
-    Envelope, FILE_HEADER_BYTES, FileOpener, FileSealer, Header, Keys, RecoveryKey, RetiredKey,
-    Secret, Slot, Standing, VaultError, new_id, new_prf_salt, unlock,
+    Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener, FileSealer, Group, GroupChange,
+    GroupExport, GroupHeader, GroupState, Header, Identity, Keys, PublicKey, RecoveryKey,
+    RetiredKey, Seat, Secret, Sharing, Slot, Standing, Trust, VaultError, new_id, new_prf_salt,
+    unlock,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -40,11 +42,17 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::Damaged => "Damaged",
         VaultError::NoPrf => "NoPrf",
         VaultError::StalePassword => "StalePassword",
+        VaultError::Untrusted(_) => "Untrusted",
+        VaultError::KeyChanged(_) => "KeyChanged",
         _ => "Invalid",
     };
-    let error = Error::new(&error.to_string());
-    error.set_name(name);
-    error.into()
+    let thrown = Error::new(&error.to_string());
+    thrown.set_name(name);
+    if let VaultError::Untrusted(account) | VaultError::KeyChanged(account) = &error {
+        // Setting a property of a fresh `Error` cannot fail.
+        let _ = js_sys::Reflect::set(&thrown, &"account".into(), &account.into());
+    }
+    thrown.into()
 }
 
 fn invalid(message: impl std::fmt::Display) -> JsValue {
@@ -661,4 +669,247 @@ fn whole(value: f64) -> Result<u64, JsValue> {
     epoch(value)
         .and_then(|value| u64::try_from(value).ok())
         .ok_or_else(|| invalid("a size or index must be a whole number from 0."))
+}
+
+fn identity(text: &str) -> Result<Identity, JsValue> {
+    Identity::import(text).map_err(thrown)
+}
+
+/// A new sharing key for `account`, as `account.seed` (ADR-024).
+#[wasm_bindgen(js_name = generateIdentity)]
+pub fn generate_identity(account: &str) -> Result<String, JsValue> {
+    let identity = Identity::generate(&mut system, account).map_err(thrown)?;
+    Ok(identity.export().to_string())
+}
+
+/// The public half of a sharing key.
+#[wasm_bindgen(js_name = publicKey)]
+pub fn public_key(identity_text: &str) -> Result<JsValue, JsValue> {
+    write(&identity(identity_text)?.public())
+}
+
+/// The six groups of five digits two people compare.
+#[wasm_bindgen(js_name = keyCode)]
+pub fn key_code(account: &str, key: JsValue) -> Result<String, JsValue> {
+    let key: PublicKey = read(key)?;
+    key.code(account).map_err(thrown)
+}
+
+/// The `PUT /auth/sharing` body.
+#[wasm_bindgen(js_name = saveSharing)]
+pub fn save_sharing(
+    identity_text: &str,
+    keys_text: &str,
+    trust: JsValue,
+    revision: f64,
+) -> Result<JsValue, JsValue> {
+    let trust: Trust = read(trust)?;
+    let revision =
+        epoch(revision).ok_or_else(|| invalid("revision must be a whole number from 0."))?;
+    let saved = identity(identity_text)?
+        .save(&mut system, &keys(keys_text)?, &trust, revision)
+        .map_err(thrown)?;
+    write(&saved)
+}
+
+#[derive(Serialize)]
+struct OpenedSharing {
+    identity: Zeroizing<String>,
+    trust: Trust,
+}
+
+/// The sharing key and trust of `account`. Throws `OtherKey`, `Rollback`, or `Damaged`.
+#[wasm_bindgen(js_name = openSharing)]
+pub fn open_sharing(
+    sharing: JsValue,
+    keys_text: &str,
+    account: &str,
+    seen: f64,
+) -> Result<JsValue, JsValue> {
+    let sharing: Sharing = read(sharing)?;
+    let seen = epoch(seen).ok_or_else(|| invalid("seen must be a whole number from 0."))?;
+    let (identity, trust) = sharing
+        .open(&keys(keys_text)?, account, seen)
+        .map_err(thrown)?;
+    let identity = identity.export();
+    write(&OpenedSharing { identity, trust })
+}
+
+/// `new`, `accepted`, `verified`, or `changed`.
+#[wasm_bindgen]
+pub fn familiarity(trust: JsValue, account: &str, key: JsValue) -> Result<String, JsValue> {
+    let trust: Trust = read(trust)?;
+    let key: PublicKey = read(key)?;
+    let known = trust.familiarity(account, &key).map_err(thrown)?;
+    Ok(match known {
+        Familiarity::New => "new",
+        Familiarity::Accepted => "accepted",
+        Familiarity::Verified => "verified",
+        Familiarity::Changed => "changed",
+    }
+    .to_owned())
+}
+
+/// `trust` with `key` accepted as `account`'s.
+#[wasm_bindgen(js_name = acceptKey)]
+pub fn accept_key(
+    trust: JsValue,
+    account: &str,
+    key: JsValue,
+    verified: bool,
+) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    let key: PublicKey = read(key)?;
+    trust.accept(account, &key, verified).map_err(thrown)?;
+    write(&trust)
+}
+
+/// The members of a group header whose key is not the accepted one.
+#[wasm_bindgen(js_name = changedMembers)]
+pub fn changed_members(trust: JsValue, header: JsValue) -> Result<Vec<String>, JsValue> {
+    let trust: Trust = read(trust)?;
+    let header: GroupHeader = read(header)?;
+    let changed = trust.changed(&header).into_iter();
+    Ok(changed.map(str::to_owned).collect())
+}
+
+/// `trust` without a group the account left.
+#[wasm_bindgen(js_name = forgetGroup)]
+pub fn forget_group(trust: JsValue, group: &str) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    trust.forget(group);
+    write(&trust)
+}
+
+/// A new sharing key in place of `identity_text`, and the trust that keeps the old one.
+#[wasm_bindgen(js_name = replaceIdentity)]
+pub fn replace_identity(trust: JsValue, identity_text: &str) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    let identity = trust
+        .replace(&mut system, &identity(identity_text)?)
+        .map_err(thrown)?
+        .export();
+    write(&OpenedSharing { identity, trust })
+}
+
+#[derive(Serialize)]
+struct Changed {
+    group: GroupExport,
+    change: GroupChange,
+    trust: Trust,
+}
+
+/// A new group, the request that creates it, and the trust to save.
+#[wasm_bindgen(js_name = createGroup)]
+pub fn create_group(
+    identity_text: &str,
+    trust: JsValue,
+    id: &str,
+    seats: JsValue,
+) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    let seats: Vec<Seat> = read(seats)?;
+    let (group, change) = identity(identity_text)?
+        .create_group(&mut system, &mut trust, id, &seats)
+        .map_err(thrown)?;
+    let group = group.export();
+    write(&Changed {
+        group,
+        change,
+        trust,
+    })
+}
+
+#[derive(Serialize)]
+struct OpenedGroup {
+    group: GroupExport,
+    trust: Trust,
+}
+
+/// A group from the server's answer after checking its headers, and the trust to save.
+#[wasm_bindgen(js_name = openGroup)]
+pub fn open_group(
+    identity_text: &str,
+    trust: JsValue,
+    id: &str,
+    state: JsValue,
+) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    let state: GroupState = read(state)?;
+    let group = identity(identity_text)?
+        .open_group(&mut trust, id, &state)
+        .map_err(thrown)?
+        .export();
+    write(&OpenedGroup { group, trust })
+}
+
+fn group(value: JsValue) -> Result<Group, JsValue> {
+    Group::import(read(value)?).map_err(thrown)
+}
+
+/// The group with `seats` as its members, the request that changes it, and the trust to save.
+#[wasm_bindgen(js_name = changeGroup)]
+pub fn change_group(
+    current: JsValue,
+    identity_text: &str,
+    trust: JsValue,
+    seats: JsValue,
+    renew: bool,
+) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    let seats: Vec<Seat> = read(seats)?;
+    let identity = identity(identity_text)?;
+    let (group, change) = group(current)?
+        .change(&mut system, &identity, &mut trust, &seats, renew)
+        .map_err(thrown)?;
+    let group = group.export();
+    write(&Changed {
+        group,
+        change,
+        trust,
+    })
+}
+
+/// The group key with id `kid`, the current or an earlier one. Throws `OtherKey`.
+#[wasm_bindgen(js_name = groupKeys)]
+pub fn group_keys(current: JsValue, kid: &str) -> Result<String, JsValue> {
+    let keys = group(current)?.key(kid).map_err(thrown)?;
+    Ok(keys.export().to_string())
+}
+
+/// The members the group's header lists who are gone.
+#[wasm_bindgen(js_name = departedMembers)]
+pub fn departed_members(current: JsValue) -> Result<Vec<String>, JsValue> {
+    let group = group(current)?;
+    Ok(group.departed().into_iter().map(str::to_owned).collect())
+}
+
+/// Encrypts `message` so that only `account`, whose key `key` is, can open it.
+#[wasm_bindgen(js_name = sealFor)]
+pub fn seal_for(
+    key: JsValue,
+    account: &str,
+    label: &str,
+    fields: Vec<String>,
+    message: &[u8],
+) -> Result<Vec<u8>, JsValue> {
+    let key: PublicKey = read(key)?;
+    let fields: Vec<&[u8]> = fields.iter().map(String::as_bytes).collect();
+    key.seal(&mut system, account, label, &fields, message)
+        .map_err(thrown)
+}
+
+/// Opens what `sealFor` made for this account.
+#[wasm_bindgen(js_name = openFor)]
+pub fn open_for(
+    identity_text: &str,
+    label: &str,
+    fields: Vec<String>,
+    sealed: &[u8],
+) -> Result<Vec<u8>, JsValue> {
+    let fields: Vec<&[u8]> = fields.iter().map(String::as_bytes).collect();
+    let message = identity(identity_text)?
+        .open(label, &fields, sealed)
+        .map_err(thrown)?;
+    Ok(message.to_vec())
 }

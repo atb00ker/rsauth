@@ -22,6 +22,7 @@
 //! | [`SignupService`] | `auth.signup()` | `AUTH_SIGNUP_LINK_URL` is set |
 //! | [`MfaService`] | `auth.mfa()` | `AUTH_MFA` is on |
 //! | [`VaultService`] | `auth.vault()` | `AUTH_VAULT` is on |
+//! | [`SharingService`] | `auth.sharing()` | `AUTH_VAULT` is on |
 //! | [`AccessTokenService`] | `auth.access_tokens()` | `AUTH_ACCESS_TOKENS` is on |
 //!
 //! [`bearer`] and [`client_ip`] read a request, and [`AuthError::status`],
@@ -205,6 +206,14 @@ pub use rsauth_core::{Enrollment, Invitee, OpaqueChange, OpaqueSignIn, OpaqueSte
 pub use rsauth_core::{
     FactorKind, MfaBuilder, MfaConfig, MfaProof, MfaService, MfaStep, MfaSummary, SignIn, TotpSetup,
 };
+/// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()` while
+/// `AUTH_VAULT` is on, its inputs, and what it returns. An application's server asks
+/// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
+/// and [`Membership::status`].
+pub use rsauth_core::{
+    Group, GroupId, GroupInput, GroupMember, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership,
+    PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader,
+};
 /// The end-to-end encryption vault (ADR-007): [`VaultService`] at `auth.vault()` while
 /// `AUTH_VAULT` is on, its inputs, and what it returns.
 pub use rsauth_core::{
@@ -248,6 +257,10 @@ pub mod ports {
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
         Scheme, Seal, SlotId, VaultRepository, Verifier, Wrap,
+    };
+    pub use rsauth_core::{
+        EncryptionKey, GroupUpdate, SealedGrant, SealedIdentity, SealedTrust, SharingRepository,
+        Signature, SigningKey, Update,
     };
     pub use rsauth_core::{
         Factors, MfaChallenge, MfaCrypto, MfaPurpose, MfaRepository, TotpFactor,
@@ -314,7 +327,8 @@ pub mod opaque {
 }
 
 /// The client side of the end-to-end encryption vault (ADR-007), for applications' clients
-/// (native, Tauri, WebAssembly): see `docs/integration.md`, "Encrypting Application Data".
+/// (native, Tauri, WebAssembly): see `docs/integration.md`, "Encrypting Application Data" and
+/// "Sharing Encrypted Data".
 #[cfg(feature = "vault")]
 pub mod vault {
     pub use rsauth_vault::{
@@ -323,6 +337,12 @@ pub mod vault {
         RECORD_PADDING, Random, RecoveryKey, RetiredKey, Rotation, SCHEME, SEALED_CHUNK_BYTES,
         Secret, Slot, SlotKind, Standing, VAULT_SCHEME, VaultError, check_rp_id, encoding, frame,
         new_id, new_prf_salt, password, prf, sealed_size, standing, unlock,
+    };
+
+    pub use rsauth_vault::{
+        BOX_ALGORITHM, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport,
+        GroupHeader, GroupState, Identity, MAX_MEMBERS, Member, PastKey, PublicKey, SHARING_SCHEME,
+        SaveSharing, Seat, Sharing, SignedHeader, Trust,
     };
 
     #[cfg(feature = "vault-os")]

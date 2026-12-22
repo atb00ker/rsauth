@@ -32,7 +32,9 @@ export type VaultErrorName =
   | "MissingSlot"
   | "Damaged"
   | "NoPrf"
-  | "StalePassword";
+  | "StalePassword"
+  | "Untrusted"
+  | "KeyChanged";
 
 export type SlotKind = "passphrase" | "recovery_key" | "security_key" | "password";
 
@@ -778,4 +780,260 @@ export async function openFile(
   } finally {
     opener.free();
   }
+}
+
+/** The private half of an account's sharing key, as `account.seed` (ADR-024). A secret. */
+export type Identity = string;
+
+/** An account's public sharing key: `GET /auth/sharing/people/{id}` (`data`). */
+export type PublicKey = { scheme: string; encryption: string; signing: string };
+
+/**
+ * What an account knows about others: accepted keys, the last header of each group, and its own
+ * earlier sharing keys. A secret. It goes to the server only through `saveSharing`: save it
+ * whenever a function here returns a new one.
+ */
+export type Trust = {
+  readonly people: Record<string, { fingerprint: string; signing: string; verified: boolean }>;
+  readonly groups: Record<string, { epoch: number; digest: string }>;
+  readonly earlier: string[];
+};
+
+/** `new`: ask the person to accept the key. `changed`: warn that it is not the accepted one. */
+export type Familiarity = "new" | "accepted" | "verified" | "changed";
+
+/** The `PUT /auth/sharing` body. Holds the proof of key possession: keep it out of logs. */
+export type SaveSharing = {
+  revision: number;
+  proof: string;
+  kid: string;
+  publicKey: PublicKey;
+  sealed: string;
+  trust: string;
+};
+
+/** `GET /auth/sharing` (`data`). */
+export type Sharing = {
+  revision: number;
+  /** The data key that opens it: after a rotation, a retired one (`openRetired`). */
+  kid: string;
+  publicKey: PublicKey;
+  sealed: string;
+  trust: string;
+};
+
+/** Somebody a group should have as a member. */
+export type Seat = { account: string; key: PublicKey; manager: boolean };
+
+/** The content of a group header. */
+export type GroupHeader = {
+  scheme: string;
+  group: string;
+  epoch: number;
+  kid: string;
+  check: string;
+  previous?: string;
+  signer: string;
+  members: { account: string; fingerprint: string; signing: string; manager: boolean }[];
+};
+
+/** The body of `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`. */
+export type GroupChange = {
+  header: string;
+  signature: string;
+  grants: { account: string; sealed: string }[];
+  wrap?: string;
+};
+
+/** `GET /auth/sharing/groups/{id}` (`data`). */
+export type GroupState = {
+  headers: { header: string; signature: string }[];
+  grant: string;
+  past: { kid: string; nextKid: string; wrap: string }[];
+  members: string[];
+};
+
+/** An opened group. A secret: `keys` seals and opens what the group shares. */
+export type Group = {
+  /** Use it with `sealValue`, `openValue`, `sealFile`, `openFile`, `encrypt`, and `decrypt`. */
+  readonly keys: Keys;
+  readonly header: GroupHeader;
+  readonly digest: string;
+  readonly past: GroupState["past"];
+  /** Who is in the group now. */
+  readonly members: string[];
+};
+
+/** The account an `Untrusted` or `KeyChanged` error is about, `undefined` for other errors. */
+export function errorAccount(error: unknown): string | undefined {
+  const account = error instanceof Error ? (error as { account?: unknown }).account : undefined;
+  return typeof account === "string" ? account : undefined;
+}
+
+/** What an account that just turned on sharing knows: nobody. */
+export function newTrust(): Trust {
+  return { people: {}, groups: {}, earlier: [] };
+}
+
+/** A new sharing key for `account`, the id from `GET /auth/me`. Save it with `saveSharing`. */
+export function generateIdentity(account: string): Identity {
+  return wasm.generateIdentity(account);
+}
+
+/** What other accounts get. */
+export function publicKey(identity: Identity): PublicKey {
+  return wasm.publicKey(identity);
+}
+
+/**
+ * Six groups of five digits that name `key` of `account`. Show each person their own code
+ * (`publicKey`) and the other's, and let them compare over a call or in person.
+ */
+export function keyCode(account: string, key: PublicKey): string {
+  return wasm.keyCode(account, key);
+}
+
+/**
+ * The body of `PUT /auth/sharing`. `revision` is the stored one, 0 when there is none. On
+ * `409 SHARING_CONFLICT`, read `GET /auth/sharing` again and repeat the change on it.
+ */
+export function saveSharing(
+  identity: Identity,
+  keys: Keys,
+  trust: Trust,
+  revision: number
+): SaveSharing {
+  return wasm.saveSharing(identity, keys, trust, revision);
+}
+
+/**
+ * The sharing key and trust of `account`. `seen` is the highest revision this device stored, 0 for
+ * none: an older answer throws `Rollback`. Throws `OtherKey` when `sharing.kid` is not the id of
+ * `keys`: open it with the retired key of that id, then save it again under the current one.
+ */
+export function openSharing(
+  sharing: Sharing,
+  keys: Keys,
+  account: string,
+  seen: number
+): { identity: Identity; trust: Trust } {
+  return wasm.openSharing(sharing, keys, account, seen);
+}
+
+/** What the account knows about `key`, which the server says is `account`'s. */
+export function familiarity(trust: Trust, account: string, key: PublicKey): Familiarity {
+  return wasm.familiarity(trust, account, key) as Familiarity;
+}
+
+/**
+ * Accepts `key` as `account`'s, in place of an earlier one: only when the person said so.
+ * `verified` says that they compared the code.
+ */
+export function acceptKey(trust: Trust, account: string, key: PublicKey, verified: boolean): Trust {
+  return wasm.acceptKey(trust, account, key, verified);
+}
+
+/** The members of a group whose key is not the accepted one. Tell the person. */
+export function changedMembers(trust: Trust, header: GroupHeader): string[] {
+  return wasm.changedMembers(trust, header);
+}
+
+/** Forgets a group the account left or that was deleted. */
+export function forgetGroup(trust: Trust, group: string): Trust {
+  return wasm.forgetGroup(trust, group);
+}
+
+/**
+ * A new sharing key, for after a device was stolen. Groups under the old one still open. Save both,
+ * then change every group the account manages (`changeGroup` with the new key in its seat).
+ */
+export function replaceIdentity(
+  trust: Trust,
+  identity: Identity
+): { identity: Identity; trust: Trust } {
+  return wasm.replaceIdentity(trust, identity);
+}
+
+/**
+ * A new group with the id `id` (a new UUID) and `seats`, the caller among them as a manager. Once
+ * the server took `change`, keep `group` and save `trust`. Throws `Untrusted` or `KeyChanged` for
+ * a member whose key the person has to accept first (`errorAccount`).
+ */
+export function createGroup(
+  identity: Identity,
+  trust: Trust,
+  id: string,
+  seats: Seat[]
+): { group: Group; change: GroupChange; trust: Trust } {
+  return wasm.createGroup(identity, trust, id, seats);
+}
+
+/**
+ * Opens a group after checking that managers signed every header. Ask the server for the headers
+ * from `trust.groups[id]?.epoch` on, and save `trust` after. Throws `Untrusted` or `KeyChanged`
+ * when the person has to accept the manager who signed (`errorAccount`); `Seal`, `Rollback`, or
+ * `Unproven` when the server changed, turned back, or withheld something: write nothing then.
+ */
+export function openGroup(
+  identity: Identity,
+  trust: Trust,
+  id: string,
+  state: GroupState
+): { group: Group; trust: Trust } {
+  return wasm.openGroup(identity, trust, id, state);
+}
+
+/**
+ * Makes `seats` the members of a group the caller manages. The group gets a new key when somebody
+ * is gone, when a member's key changed, or with `renew`. Errors as for `createGroup`. On
+ * `409 SHARING_CONFLICT`, open the group again and repeat the change on it.
+ */
+export function changeGroup(
+  group: Group,
+  identity: Identity,
+  trust: Trust,
+  seats: Seat[],
+  renew = false
+): { group: Group; change: GroupChange; trust: Trust } {
+  return wasm.changeGroup(group, identity, trust, seats, renew);
+}
+
+/**
+ * The group's key with the id `kid`, for a record that an earlier key sealed. Throws `OtherKey`
+ * when the group never had it.
+ */
+export function groupKeys(group: Group, kid: string): Keys {
+  return wasm.groupKeys(group, kid);
+}
+
+/**
+ * The members who left or whose account is gone since the last header. While there are any, a
+ * manager's device calls `changeGroup` without them, which replaces the key they know.
+ */
+export function departedMembers(group: Group): string[] {
+  return wasm.departedMembers(group);
+}
+
+/**
+ * Encrypts `message` so that only `account`, whose key `key` is, can open it, also on a server
+ * that receives data for a person. It does not say who sent it.
+ */
+export function sealFor(
+  key: PublicKey,
+  account: string,
+  label: string,
+  fields: string[],
+  message: Uint8Array
+): Sealed {
+  return wasm.sealFor(key, account, label, fields, message);
+}
+
+/** Opens what `sealFor` made for this account with the same label and fields. */
+export function openFor(
+  identity: Identity,
+  label: string,
+  fields: string[],
+  sealed: Sealed
+): Uint8Array {
+  return wasm.openFor(identity, label, fields, sealed);
 }
