@@ -14,7 +14,7 @@
 //!   [`SqlxPasskeyRepository`], and [`SqlxOpaqueRepository`]: the repository ports. The ones that
 //!   read or write accounts take [`Names`](rsauth_core::Names) and store display names sealed.
 //!
-//! This crate must not depend on HTTP, OpenAPI, or crypto crates (`make boundaries`).
+//! This crate must not depend on HTTP, OpenAPI, or crypto crates (`pnpm boundaries`).
 
 pub mod migrate;
 pub mod repositories;

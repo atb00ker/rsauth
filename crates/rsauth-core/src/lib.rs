@@ -10,7 +10,7 @@
 //! sign-in.
 //!
 //! This crate must not depend on HTTP, database, OpenAPI, TypeScript, or hashing crates, or on any
-//! other rsauth crate (`make boundaries`). See `docs/design/rsauth.md` for the domain model.
+//! other rsauth crate (`pnpm boundaries`). See `docs/design/rsauth.md` for the domain model.
 //!
 //! [`bearer`] and [`client_ip`] read a request on plain strings and addresses, and
 //! [`AuthError::status`], [`AuthError::public_message`], and [`RESPONSE_HEADERS`] answer one, so applications on any

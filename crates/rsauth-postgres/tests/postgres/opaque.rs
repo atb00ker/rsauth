@@ -73,7 +73,7 @@ async fn states(pool: &PgPool) -> i64 {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn signs_up_under_the_registration_rules(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let first = records
@@ -123,7 +123,7 @@ const SUITE: &str = "opaque-v1";
 const KEY: &str = "c2VydmVyLWtleQ";
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
@@ -207,7 +207,7 @@ fn outdated(seed: u8, minutes: i64) -> NewRecord {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
@@ -289,7 +289,7 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn rekey_states_are_stored_and_taken(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
@@ -324,7 +324,7 @@ async fn rekey_states_are_stored_and_taken(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn states_are_taken_once_for_their_purpose_before_they_expire(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
@@ -395,7 +395,7 @@ async fn states_are_taken_once_for_their_purpose_before_they_expire(pool: PgPool
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
@@ -416,7 +416,7 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
@@ -522,7 +522,7 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
 /// row: held back by a transaction that holds the row, both wait, and the account ends up with
 /// either a record or an enrollment, never both or neither.
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn credential_changes_of_one_account_queue_on_its_row(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;

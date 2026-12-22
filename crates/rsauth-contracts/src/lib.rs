@@ -9,7 +9,7 @@
 //!   `packages/contracts/ts/generated/`, which the Zod schemas in `packages/contracts/ts/index.ts`
 //!   must satisfy.
 //!
-//! This crate must not depend on database or HTTP framework crates (`make boundaries`).
+//! This crate must not depend on database or HTTP framework crates (`pnpm boundaries`).
 
 pub mod admin;
 pub mod auth;

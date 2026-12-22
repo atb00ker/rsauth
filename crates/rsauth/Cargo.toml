@@ -99,7 +99,7 @@ axum = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }
 serde_json = { workspace = true }
-# `#[sqlx::test]` databases for the end-to-end test (`make test-db`).
+# `#[sqlx::test]` databases for the end-to-end test (`cargo test --workspace --all-features -- --ignored`).
 sqlx = { workspace = true, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 tower = { workspace = true, features = ["util"] }

@@ -3,7 +3,8 @@
 //! OPAQUE protocol (the facade's Rust client plays the browser) and random tokens.
 //!
 //! `#[sqlx::test]` gives each test a throwaway database on the server that `DATABASE_URL` points
-//! at. The tests are ignored by default; `make test-db` runs them.
+//! at. The tests are ignored by default;
+//! `cargo test --workspace --all-features -- --ignored` runs them.
 
 #![cfg(all(feature = "axum", feature = "opaque", feature = "postgres"))]
 
@@ -225,7 +226,7 @@ async fn create(router: &Router, admin: &str, username: &str) -> String {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn serves_the_auth_routes_on_postgres(pool: PgPool) {
     let before = RsAuth::builder()
         .pool(pool.clone())
@@ -346,7 +347,7 @@ async fn serves_the_auth_routes_on_postgres(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn refuses_a_newer_schema(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     sqlx::query(
@@ -378,7 +379,7 @@ async fn refuses_a_newer_schema(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn refuses_a_changed_migration(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     sqlx::query("UPDATE auth._sqlx_migrations SET checksum = '\\x01'")
@@ -401,7 +402,7 @@ async fn refuses_a_changed_migration(pool: PgPool) {
 /// baseline, then dropping the `auth` schema and migrating again gives a schema that seals
 /// display names and signs people in.
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn recreates_a_schema_from_an_earlier_commit(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     sqlx::query("UPDATE auth._sqlx_migrations SET checksum = '\\x01'")
@@ -435,7 +436,7 @@ async fn recreates_a_schema_from_an_earlier_commit(pool: PgPool) {
 /// Personal access tokens on Postgres (ADR-022): created from a session, admitted only by a
 /// scoped route, refused after revocation and while the account is disabled.
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn serves_access_tokens_on_postgres(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     let config = AuthConfig::builder()
@@ -548,7 +549,7 @@ async fn serves_access_tokens_on_postgres(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn deleting_a_referenced_account_answers_409(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     sqlx::raw_sql("CREATE TABLE notes (author_id uuid NOT NULL REFERENCES auth.users (id))")
@@ -584,7 +585,7 @@ async fn deleting_a_referenced_account_answers_409(pool: PgPool) {
 /// is `FakeKeys` (`RsAuthBuilder::webauthn_verifier`), so no authenticator is needed.
 #[cfg(feature = "testing")]
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn serves_security_keys_on_postgres(pool: PgPool) {
     use std::sync::Arc;
 
@@ -779,7 +780,7 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
 /// signs in, fails with a wrong password, changes the password, and enrolls an invited and then
 /// reset account through the routes, as a browser with `@serenity-kit/opaque` would.
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn serves_opaque_on_postgres(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     let auth = RsAuth::builder()
@@ -888,7 +889,7 @@ async fn stored_name(pool: &PgPool, username: &str) -> Vec<u8> {
 /// Display names are sealed in the database under `AUTH_ENCRYPTION_KEY` and read back in the clear
 /// (ADR-020).
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn seals_display_names_on_postgres(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     let setup = generate_setup();

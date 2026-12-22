@@ -112,7 +112,7 @@ impl MfaCrypto for FakeTokens {
 }
 
 /// A small SHA-1 and HMAC-SHA1 (RFC 3174, RFC 2104) for the fake, so the core tests check real
-/// TOTP codes without a hashing crate (the core takes none, `make boundaries`).
+/// TOTP codes without a hashing crate (the core takes none, `pnpm boundaries`).
 mod sha1 {
     pub(crate) fn hmac(key: &[u8], message: &[u8]) -> [u8; 20] {
         let mut block = [0u8; 64];

@@ -1,6 +1,6 @@
 // Zod schemas for the RsAuth HTTP contracts. The Rust structs in `crates/rsauth-contracts/` are
 // the source of truth: `make contracts` regenerates the types in `ts/generated/`, and each schema
-// below must satisfy its generated type, so drift fails `make type-check`.
+// below must satisfy its generated type, so drift fails `pnpm type-check`.
 //
 // The package ships TypeScript sources: applications compile them with their own bundler (see
 // `docs/integration.md`). Internal imports use the `#generated/*` subpath import from
