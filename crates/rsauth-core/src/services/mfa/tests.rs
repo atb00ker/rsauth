@@ -11,15 +11,15 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
-use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig};
+use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig, SignupConfig, Signups};
 use crate::entities::{
     Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor, read_code,
 };
 use crate::ports::{Clock, MfaCrypto, MfaRepository};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
-use crate::services::{AuthService, Invitee, SignIn};
-use crate::testing::Fakes;
-use crate::values::{Page, Role, SessionId};
+use crate::services::{AuthService, Invitee, SignIn, SignupInput};
+use crate::testing::{FakeMailer, Fakes};
+use crate::values::{Email, Page, Role, SessionId};
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const OTHER_KEY: &str = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
@@ -778,7 +778,7 @@ async fn email_sign_in_takes_the_second_step_too() {
         "https://app.example/auth/email",
         "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
     )
-    .new_accounts(crate::config::Signups::Open)
+    .new_accounts(Signups::Open)
     .build()
     .expect("valid");
     let config = AuthConfig::builder()
@@ -1126,7 +1126,7 @@ fn email_settings() -> EmailConfig {
         "https://app.example/auth/email",
         "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
     )
-    .new_accounts(crate::config::Signups::Open)
+    .new_accounts(Signups::Open)
     .build()
     .expect("valid")
 }
@@ -1635,6 +1635,7 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
         "update",
     );
     step_up(admin.approve(&stale, alice.id).await.map(drop), "approve");
+    step_up(admin.reject(&stale, alice.id).await, "reject");
     step_up(admin.delete(&stale, alice.id).await, "delete");
     step_up(admin.unlock(&stale, alice.id).await, "unlock");
     step_up(
@@ -1658,4 +1659,62 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
         "vault rotate",
     );
     step_up(vault.disable(&stale, 1, "proof").await, "vault disable");
+}
+
+#[tokio::test]
+async fn deciding_on_an_account_needs_a_recent_step_up() {
+    let signup = SignupConfig::builder("https://app.example/admin/signup")
+        .notify(vec![Email::new("admin@example.com").expect("valid")])
+        .build()
+        .expect("valid");
+    let harness = Harness::with(
+        AuthConfig::builder()
+            .registration(Signups::Pending)
+            .signup(signup)
+            .mfa(MfaConfig::builder(KEY).build().expect("valid")),
+    )
+    .await;
+    let mfa = harness.auth.mfa().expect("on").clone();
+    let signup = harness.auth.signup().expect("on").clone();
+    let first = harness.register("root").await.expect("registers");
+    let root = harness.principal(&first).await;
+    enroll(&harness, &mfa, &root).await;
+    let jane = harness.register("jane").await.expect("pending");
+    let caller = harness
+        .auth
+        .identify(jane.token.expose())
+        .await
+        .expect("identifies");
+    let notice = signup
+        .request(&caller, SignupInput::default(), &client())
+        .await
+        .expect("requested");
+    let approve = FakeMailer::token(&notice.mails()[0]).expect("link");
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
+    let stale = harness.principal(&first).await;
+    let mut weak = stale.clone();
+    weak.assurance = Assurance::Aal1;
+    let step_up = |result: AuthResult<()>, what: &str| {
+        assert!(
+            matches!(result, Err(AuthError::StepUpRequired)),
+            "{what}: {result:?}"
+        );
+    };
+    step_up(
+        signup.review(&approve, Some(&weak)).await.map(drop),
+        "review without the second factor",
+    );
+    signup
+        .review(&approve, Some(&stale))
+        .await
+        .expect("a second factor of any age reads");
+    step_up(
+        signup.decide(&approve, Some(&stale)).await.map(drop),
+        "decide",
+    );
+    let id = caller.user_id;
+    step_up(signup.approve(&stale, id).await.map(drop), "approve");
+    step_up(signup.reject(&stale, id).await.map(drop), "reject");
+    let user = harness.auth.user(id).await.expect("reads").expect("kept");
+    assert!(user.is_pending());
 }

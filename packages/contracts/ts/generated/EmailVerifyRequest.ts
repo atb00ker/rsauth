@@ -2,7 +2,7 @@
 
 /**
  * `POST /auth/email/verify`: either the address and the code from the mail, or the token from
- * the link (`token` query parameter of the page the link opens). Exactly one of the two.
+ * the link (`#token=` in the fragment of the page the link opens). Exactly one of the two.
  */
 export type EmailVerifyRequest = { email?: string, 
 /**

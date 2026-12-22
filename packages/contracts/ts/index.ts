@@ -536,8 +536,8 @@ export const emailStartResponseSchema = z.object({
 
 /**
  * `POST /auth/email/verify`: the address and the mailed code, or the token of the link (never
- * both). The link's page reads `token` from its query and POSTs it when the person presses a
- * button, never on load.
+ * both). The link's page reads `token` from the fragment (`location.hash`), clears it, and
+ * POSTs it when the person presses a button, never on load.
  */
 export const emailVerifyRequestSchema = z.union([
   z.object({
@@ -1175,13 +1175,6 @@ export const vaultSlotRequestSchema = z
         code: "custom",
         path: ["rpId"],
         message: "Only security key slots have a relying party id.",
-      });
-    }
-    if (slot.rpId === undefined && slot.kind === "security_key") {
-      context.addIssue({
-        code: "custom",
-        path: ["rpId"],
-        message: "A security key slot needs a relying party id.",
       });
     }
   }) satisfies z.ZodType<VaultSlotRequest>;

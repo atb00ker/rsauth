@@ -46,7 +46,7 @@ pub struct EmailStartResponse {
 }
 
 /// `POST /auth/email/verify`: either the address and the code from the mail, or the token from
-/// the link (`token` query parameter of the page the link opens). Exactly one of the two.
+/// the link (`#token=` in the fragment of the page the link opens). Exactly one of the two.
 #[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]

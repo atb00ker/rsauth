@@ -23,6 +23,7 @@ use crate::ports::{
 use crate::services::access_tokens::TokenRevoker;
 use crate::services::inputs::{Enrollment, Invitee, RecordCounts, UserChanges};
 use crate::services::setups::Setups;
+use crate::services::shared::not_pending;
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, Page, Role, SessionToken, UserId};
 
@@ -54,7 +55,7 @@ name_only_debug!(AdminService);
 impl AdminService {
     /// Administration over `ports`, with the password operations only while `config` enables
     /// password sign-in. While two-factor authentication is on, writes (invite, enroll, update,
-    /// approve, delete, unlock) need a step-up from an administrator with a second factor, and
+    /// approve, reject, delete, unlock) need a step-up from an administrator with a second factor, and
     /// reads (list, get) a session that meets the sign-in policy.
     pub fn new(ports: Ports, config: &AuthConfig) -> Self {
         let password = config.enabled(AuthMethod::Password);
@@ -292,6 +293,21 @@ impl AdminService {
         Ok(user)
     }
 
+    /// Rejects a pending account: deletes it. `Forbidden` for an account that is not pending,
+    /// also when it was approved meanwhile (use [`AdminService::delete`]). With self-signup on,
+    /// `SignupService::reject` does the same and also tells the person.
+    pub async fn reject(&self, actor: &Principal, id: UserId) -> AuthResult<()> {
+        actor.require_sign_in()?;
+        administrator(actor)?;
+        self.step.check(actor).await?;
+        self.fetch(id).await?;
+        if !self.users.reject(id).await? {
+            return Err(not_pending());
+        }
+        tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-rejected");
+        Ok(())
+    }
+
     /// Deletes the account with its credential and sessions. Refuses to delete the last enabled
     /// administrator (`LastAdministrator`).
     pub async fn delete(&self, actor: &Principal, id: UserId) -> AuthResult<()> {
@@ -319,7 +335,7 @@ mod tests;
 /// Refuses callers below administrator (`Forbidden`) and pending accounts whatever their role
 /// (`AccountPending`): code that identifies callers with `AuthService::identify`, which admits
 /// pending accounts, must not reach the administration through them.
-fn administrator(actor: &Principal) -> AuthResult<()> {
+pub(super) fn administrator(actor: &Principal) -> AuthResult<()> {
     if actor.pending {
         return Err(AuthError::AccountPending);
     }

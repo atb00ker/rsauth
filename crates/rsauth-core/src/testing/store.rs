@@ -83,6 +83,38 @@ impl State {
         }
     }
 
+    /// Deletes an account with everything that hangs on it; with `pending` only while it waits
+    /// for approval.
+    fn delete_user(&mut self, id: UserId, pending: bool) -> AuthResult<bool> {
+        let others = self.other_admins(id);
+        let Some(user) = self.users.get(&id) else {
+            return Ok(false);
+        };
+        if pending && !user.is_pending() {
+            return Ok(false);
+        }
+        user.ensure_admin_remains(None, others)?;
+        self.users.remove(&id);
+        self.sessions.retain(|_, session| session.user_id != id);
+        self.access_tokens.retain(|_, token| token.user_id != id);
+        self.identities.retain(|_, user| *user != id);
+        self.vaults.remove(&id);
+        self.retired.remove(&id);
+        self.totp.remove(&id);
+        self.codes.retain(|(user, _, _)| *user != id);
+        self.mfa_challenges
+            .retain(|_, challenge| challenge.user_id != id);
+        self.mfa_failures.remove(&id);
+        self.passkeys.retain(|key| key.user_id != id);
+        self.ceremonies.retain(|(user, _), _| *user != id);
+        self.records.remove(&id);
+        self.opaque_states
+            .retain(|_, opaque| opaque.user_id != Some(id));
+        self.enrollments.remove(&id);
+        self.signups.remove(&id);
+        Ok(true)
+    }
+
     /// Active administrators other than `id`.
     fn other_admins(&self, id: UserId) -> u64 {
         self.users
@@ -300,33 +332,11 @@ impl UserRepository for MemoryStore {
     }
 
     async fn delete(&self, id: UserId) -> AuthResult<bool> {
-        let mut state = self.open()?;
-        let others = state.other_admins(id);
-        let Some(user) = state.users.get(&id) else {
-            return Ok(false);
-        };
-        user.ensure_admin_remains(None, others)?;
-        state.users.remove(&id);
-        state.sessions.retain(|_, session| session.user_id != id);
-        state.access_tokens.retain(|_, token| token.user_id != id);
-        state.identities.retain(|_, user| *user != id);
-        state.vaults.remove(&id);
-        state.retired.remove(&id);
-        state.totp.remove(&id);
-        state.codes.retain(|(user, _, _)| *user != id);
-        state
-            .mfa_challenges
-            .retain(|_, challenge| challenge.user_id != id);
-        state.mfa_failures.remove(&id);
-        state.passkeys.retain(|key| key.user_id != id);
-        state.ceremonies.retain(|(user, _), _| *user != id);
-        state.records.remove(&id);
-        state
-            .opaque_states
-            .retain(|_, opaque| opaque.user_id != Some(id));
-        state.enrollments.remove(&id);
-        state.signups.remove(&id);
-        Ok(true)
+        self.open()?.delete_user(id, false)
+    }
+
+    async fn reject(&self, id: UserId) -> AuthResult<bool> {
+        self.open()?.delete_user(id, true)
     }
 
     async fn count(&self) -> AuthResult<u64> {

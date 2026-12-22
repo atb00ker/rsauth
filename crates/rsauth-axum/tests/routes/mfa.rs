@@ -5,7 +5,9 @@
 
 use axum::http::StatusCode;
 use jiff::SignedDuration;
-use rsauth_core::{AuthConfig, AuthConfigBuilder, Clock, MfaConfig, Role, totp};
+use rsauth_core::{
+    AuthConfig, AuthConfigBuilder, Clock, MfaConfig, Role, SignupConfig, Signups, totp,
+};
 use serde_json::{Value, json};
 
 use crate::support::{App, PASSWORD, delete, get, patch, post};
@@ -293,4 +295,39 @@ async fn vault_writes_ask_for_a_step_up() {
         .send(post("/auth/vault/disable").token(&token).json(disable))
         .await;
     refused.assert_error(StatusCode::UNAUTHORIZED, "STEP_UP_REQUIRED");
+}
+
+#[tokio::test]
+async fn deciding_on_pending_accounts_asks_for_a_step_up() {
+    let signup = SignupConfig::builder("https://app.example/admin/signup")
+        .build()
+        .expect("valid");
+    let pending = || enabled().registration(Signups::Pending);
+    for config in [pending(), pending().signup(signup)] {
+        let app = App::with(config).await;
+        let token = app.root().await;
+        let secret = enroll(&app, &token).await;
+        let jane = app.register("jane", None).await;
+        assert_eq!(jane.status, StatusCode::CREATED, "{}", jane.body);
+        let id = jane.body["data"]["user"]["id"].as_str().expect("id");
+        app.fakes.clock.advance(SignedDuration::from_mins(11));
+        for action in ["approve", "reject"] {
+            let refused = app
+                .send(post(&format!("/admin/users/{id}/{action}")).token(&token))
+                .await;
+            refused.assert_error(StatusCode::UNAUTHORIZED, "STEP_UP_REQUIRED");
+        }
+        let stepped = app
+            .send(
+                post("/auth/mfa/step-up")
+                    .token(&token)
+                    .json(json!({ "code": code(&app, &secret) })),
+            )
+            .await;
+        assert_eq!(stepped.status, StatusCode::NO_CONTENT, "{}", stepped.body);
+        let rejected = app
+            .send(post(&format!("/admin/users/{id}/reject")).token(&token))
+            .await;
+        assert_eq!(rejected.status, StatusCode::NO_CONTENT, "{}", rejected.body);
+    }
 }

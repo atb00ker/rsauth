@@ -37,7 +37,7 @@ fn details<T>(data: T) -> Details<T> {
     responses(
         (status = 200, description = "A page of accounts and the total count", body = ListResponse<UserResponse>),
         (status = 400, description = "Invalid query (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no `aal2` session while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
     )
 )]
@@ -125,7 +125,7 @@ pub(crate) async fn enroll(
     responses(
         (status = 200, description = "The account", body = DetailsResponse<UserResponse>),
         (status = 400, description = "Malformed id (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no `aal2` session while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
@@ -152,7 +152,7 @@ pub(crate) async fn get(
     responses(
         (status = 200, description = "The updated account", body = DetailsResponse<UserResponse>),
         (status = 400, description = "Invalid input (`VALIDATION_ERROR` with `field`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
         (status = 422, description = "Would leave no enabled administrator (`LAST_ADMINISTRATOR`)", body = ErrorResponse),
@@ -220,7 +220,7 @@ pub(crate) async fn records(
     responses(
         (status = 204, description = "Unlocked"),
         (status = 400, description = "Malformed id (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
@@ -275,7 +275,7 @@ pub(crate) async fn reset_mfa(
     responses(
         (status = 200, description = "The approved account", body = DetailsResponse<UserResponse>),
         (status = 400, description = "Malformed id (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
@@ -288,9 +288,7 @@ pub(crate) async fn approve(
     let id = UserId::from(id);
     let account = match state.auth().signup() {
         Some(signup) => {
-            // The administrator check of `AdminService` first.
-            state.admin().get(&user, id).await?;
-            let decided = signup.approve(id).await?;
+            let decided = signup.approve(&user, id).await?;
             tokio::spawn(decided.notice.send());
             decided.user
         }
@@ -311,7 +309,7 @@ pub(crate) async fn approve(
     responses(
         (status = 204, description = "Rejected and deleted"),
         (status = 400, description = "Malformed id (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator, or the account is not pending (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
@@ -322,13 +320,12 @@ pub(crate) async fn reject(
     IdPath(id): IdPath,
 ) -> Result<StatusCode, HttpError> {
     let id = UserId::from(id);
-    state.admin().get(&user, id).await?;
     match state.auth().signup() {
         Some(signup) => {
-            let decided = signup.reject(id).await?;
+            let decided = signup.reject(&user, id).await?;
             tokio::spawn(decided.notice.send());
         }
-        None => state.auth().reject(id).await?,
+        None => state.admin().reject(&user, id).await?,
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -345,7 +342,7 @@ pub(crate) async fn reject(
     responses(
         (status = 204, description = "Deleted"),
         (status = 400, description = "Malformed id (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
         (status = 409, description = "Other records still refer to the account (`USER_IN_USE`)", body = ErrorResponse),
