@@ -2,7 +2,7 @@
 //! and guard it hands out.
 
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use axum::Router;
 use axum::body::Body;
@@ -31,6 +31,19 @@ fn defaults() -> AuthConfig {
 struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl Capture {
+    /// An empty capture. The first one also installs a silent global subscriber. Without that, a test
+    /// on another thread that reaches a log call first makes `tracing` cache the call as disabled, and
+    /// the capturing subscriber never sees it.
+    fn start() -> Self {
+        static SILENT: Once = Once::new();
+        SILENT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt().with_writer(io::sink).finish();
+            tracing::subscriber::set_global_default(subscriber)
+                .expect("the only global subscriber");
+        });
+        Self::default()
+    }
+
     fn text(&self) -> String {
         String::from_utf8(self.0.lock().expect("capture lock").clone()).expect("utf-8 logs")
     }
@@ -60,7 +73,7 @@ impl<'a> MakeWriter<'a> for Capture {
 
 /// Builds on `fakes` with `config` while capturing the logs.
 async fn build_logged(fakes: &Fakes, config: AuthConfig) -> (RsAuth, String) {
-    let capture = Capture::default();
+    let capture = Capture::start();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
         .with_ansi(false)

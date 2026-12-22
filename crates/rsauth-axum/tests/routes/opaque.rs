@@ -548,7 +548,7 @@ async fn no_route_takes_or_logs_a_password() {
         "routes that take a password: {refusing:?}"
     );
 
-    let capture = Capture::default();
+    let capture = Capture::start();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
         .with_max_level(tracing::Level::TRACE)
