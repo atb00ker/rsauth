@@ -12,7 +12,9 @@ use crate::error::{AuthError, AuthResult};
 pub struct Username(String);
 
 impl Username {
+    /// Shortest username.
     pub const MIN_CHARS: usize = 3;
+    /// Longest username.
     pub const MAX_CHARS: usize = 32;
 
     /// Validates a username. Surrounding whitespace is ignored.

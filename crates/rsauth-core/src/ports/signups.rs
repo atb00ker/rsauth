@@ -7,6 +7,7 @@ use crate::entities::{SignupRequest, Verdict};
 use crate::error::AuthResult;
 use crate::values::{Email, TokenHash, UserId};
 
+/// Storage for the approval requests of pending accounts.
 #[async_trait]
 pub trait SignupRepository: Send + Sync {
     /// Stores the request, in place of the account's earlier one (and its tokens), but only while

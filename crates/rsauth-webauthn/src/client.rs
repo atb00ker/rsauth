@@ -20,7 +20,7 @@ struct Raw {
     top_origin: Option<String>,
 }
 
-/// The fields of client data RsAuth checks.
+/// The fields of client data RSAuth checks.
 pub(crate) struct ClientData {
     pub(crate) kind: String,
     pub(crate) challenge: Vec<u8>,

@@ -97,6 +97,8 @@ zeroize = "1.9.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
 unused_qualifications = "warn"
 
 [workspace.lints.clippy]

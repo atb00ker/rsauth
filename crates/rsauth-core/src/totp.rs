@@ -91,7 +91,7 @@ pub fn base32(bytes: &[u8]) -> String {
 }
 
 /// The `otpauth://totp/` URI authenticator apps scan: label `issuer:account`, the base32
-/// secret, and the parameters of RFC 6238 as RsAuth uses them.
+/// secret, and the parameters of RFC 6238 as RSAuth uses them.
 pub fn uri(issuer: &str, account: &str, secret: &str) -> String {
     let issuer = escape(issuer);
     format!(

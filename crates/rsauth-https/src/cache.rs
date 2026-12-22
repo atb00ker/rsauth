@@ -9,6 +9,7 @@
 //! stored keys stay in use for up to three days after their fetch.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
 
@@ -143,6 +144,12 @@ impl<K: Clone + Send + Sync + 'static> Inner<K> {
 /// The cached key set of one provider.
 pub struct KeyCache<K> {
     inner: Arc<Inner<K>>,
+}
+
+impl<K> fmt::Debug for KeyCache<K> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("KeyCache").finish_non_exhaustive()
+    }
 }
 
 impl<K: Clone + Send + Sync + 'static> KeyCache<K> {

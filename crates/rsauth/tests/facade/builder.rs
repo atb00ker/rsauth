@@ -16,7 +16,7 @@ use tracing_subscriber::fmt::MakeWriter;
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::fixture::SETUP;
-use crate::{AuthConfig, AuthUser, BuildError, ClientInfo, RsAuth};
+use rsauth::{AuthConfig, AuthUser, BuildError, ClientInfo, RsAuth};
 
 /// The defaults with the OPAQUE setup that password sign-in needs.
 fn defaults() -> AuthConfig {
@@ -100,7 +100,7 @@ fn post(path: &str, body: &Value) -> Request<Body> {
 /// Registers `root` over OPAQUE (two round trips, the fake protocol's messages) with
 /// `setup_token`; the status and body of the finish.
 async fn register(router: &Router, setup_token: &str) -> (StatusCode, Value) {
-    let encode = |bytes: Vec<u8>| crate::base64url::encode(&bytes);
+    let encode = |bytes: Vec<u8>| rsauth::base64url::encode(&bytes);
     let start = json!({
         "username": "root",
         "registrationRequest": encode(FakeOpaque::request()),

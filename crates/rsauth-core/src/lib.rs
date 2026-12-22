@@ -1,4 +1,4 @@
-//! RsAuth domain layer: value objects, entities, ports, services, and `AuthError`.
+//! RSAuth domain layer: value objects, entities, ports, services, and `AuthError`.
 //!
 //! Services hold their ports as `Arc<dyn Trait>` (bundled in [`Ports`]). Adapter crates implement
 //! the ports (`rsauth-crypto` for session tokens and keyed hashes, `rsauth-postgres` for
@@ -22,6 +22,7 @@
 pub mod config;
 pub mod entities;
 pub mod error;
+mod name_only_debug;
 mod names;
 pub mod ports;
 pub mod request;

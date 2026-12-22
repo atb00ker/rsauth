@@ -26,6 +26,7 @@ use crate::entities::{
     recovery_code,
 };
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, MfaCrypto, MfaRepository, OpaqueRepository, PasskeyRepository, PasskeyVerifier, Ports,
     SessionRepository, TokenIssuer, UserRepository,
@@ -118,6 +119,8 @@ pub(crate) struct Keys {
     config: WebAuthnConfig,
 }
 
+/// Two-factor authentication, while `AUTH_MFA` is on: the second step of a sign-in, enrollment of
+/// authenticator apps and security keys, recovery codes, and step-up of a session.
 pub struct MfaService {
     repo: Arc<dyn MfaRepository>,
     crypto: Arc<dyn MfaCrypto>,
@@ -145,6 +148,8 @@ pub struct MfaService {
     /// keys registered as sign-in passkeys.
     passkey: bool,
 }
+
+name_only_debug!(MfaService);
 
 impl MfaService {
     /// Needs [`Ports::mfa`] and [`Ports::mfa_crypto`], and while security keys are on
@@ -288,7 +293,7 @@ impl MfaService {
     /// (`MfaLocked`). A disabled account fails with `Forbidden`, and a password challenge whose
     /// password changed after it was issued with `InvalidCode`; both are checked before the
     /// code, again after it, and once more after the session is stored, which withdraws it
-    /// (see [`MfaService::establish`]).
+    /// (see `MfaService::establish`).
     pub async fn verify<'a>(
         &self,
         challenge: &str,

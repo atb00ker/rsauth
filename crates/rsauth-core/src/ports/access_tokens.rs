@@ -7,6 +7,7 @@ use crate::entities::{AccessToken, User};
 use crate::error::AuthResult;
 use crate::values::{AccessTokenId, TokenHash, UserId};
 
+/// Storage for personal access tokens, looked up by token hash.
 #[async_trait]
 pub trait AccessTokenRepository: Send + Sync {
     /// Stores the token unless its account already holds `max` unexpired tokens at the token's

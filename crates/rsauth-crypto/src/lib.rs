@@ -1,4 +1,4 @@
-//! RsAuth crypto adapters that implement `rsauth-core` ports.
+//! RSAuth crypto adapters that implement `rsauth-core` ports.
 //!
 //! - [`RandomTokens`] (`TokenIssuer`): 256-bit session tokens from the OS RNG (base64url, no
 //!   padding) and their SHA-256 hashes, which are the only form ever stored.

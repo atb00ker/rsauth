@@ -13,11 +13,13 @@ use jiff::Timestamp;
 use crate::config::AuthConfig;
 use crate::entities::{Principal, Session, User};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, SessionRepository, TokenIssuer};
 use crate::services::inputs::SignedIn;
 use crate::services::stepup::StepUp;
 use crate::values::{Assurance, AuthMethod, ClientInfo, SessionId};
 
+/// The sessions RSAuth issues: listing, revoking, signing out, and purging.
 pub struct SessionService {
     sessions: Arc<dyn SessionRepository>,
     tokens: Arc<dyn TokenIssuer>,
@@ -26,6 +28,8 @@ pub struct SessionService {
     step: StepUp,
     config: AuthConfig,
 }
+
+name_only_debug!(SessionService);
 
 impl SessionService {
     pub(crate) fn new(ports: &Ports, config: AuthConfig) -> Self {

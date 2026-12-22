@@ -101,7 +101,7 @@ impl Audience {
     }
 }
 
-/// The claims RsAuth reads. Unknown claims are ignored; a known one of the wrong type, or a
+/// The claims RSAuth reads. Unknown claims are ignored; a known one of the wrong type, or a
 /// repeated one, fails the whole token.
 #[derive(Deserialize)]
 pub(crate) struct Claims {

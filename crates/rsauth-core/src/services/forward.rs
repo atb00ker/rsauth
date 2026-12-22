@@ -16,6 +16,7 @@ use std::sync::Arc;
 use crate::config::{ForwardConfig, NewAccounts};
 use crate::entities::{Identity, IdentityKey, Principal, Provider, User};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, IdentityRepository, Ports};
 use crate::services::inputs::SignedIn;
 use crate::services::provision::provision;
@@ -26,6 +27,7 @@ use crate::values::{AuthMethod, ClientInfo};
 /// Longest user or name value accepted, in characters.
 const MAX_VALUE_CHARS: usize = 255;
 
+/// Forward-auth sign-in: exchanges the user a trusted reverse proxy names for a session (ADR-021).
 pub struct ForwardService {
     identities: Arc<dyn IdentityRepository>,
     clock: Arc<dyn Clock>,
@@ -34,6 +36,8 @@ pub struct ForwardService {
     setup: Arc<Setup>,
     config: ForwardConfig,
 }
+
+name_only_debug!(ForwardService);
 
 impl ForwardService {
     /// Needs [`Ports::identities`].

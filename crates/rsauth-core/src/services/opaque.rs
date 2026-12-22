@@ -29,6 +29,7 @@ use crate::entities::{
     RegisterPolicy, Subject, User,
 };
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{OpaqueRepository, OpaqueServer, Ports};
 use crate::services::access_tokens::TokenRevoker;
 use crate::services::guard::LoginGuard;
@@ -49,6 +50,8 @@ const STATE_TTL_SECS: i64 = 60;
 /// record gets an answer keyed by its name, the same every time, like a real record's.
 const UNKNOWN: &[u8] = b"rsauth/opaque/unknown/";
 
+/// Password sign-in over OPAQUE (ADR-011): registration, sign-in, password changes, and
+/// enrollments, each in two round trips. The server never sees a password.
 pub struct OpaqueService {
     ports: Ports,
     records: Arc<dyn OpaqueRepository>,
@@ -69,6 +72,8 @@ pub struct OpaqueService {
     /// Ends the account's access tokens after a password change.
     revoker: TokenRevoker,
 }
+
+name_only_debug!(OpaqueService);
 
 impl OpaqueService {
     /// Prepares OPAQUE: needs [`Ports::opaque_records`], [`Ports::opaque`], and a setup the

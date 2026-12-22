@@ -1040,7 +1040,6 @@ async fn while_keys_are_on_their_ports_are_required() {
         .expect("valid");
     let error = crate::services::AuthService::new(ports, config)
         .await
-        .err()
-        .expect("refuses to start");
+        .expect_err("refuses to start");
     assert!(matches!(error, AuthError::Internal { .. }));
 }

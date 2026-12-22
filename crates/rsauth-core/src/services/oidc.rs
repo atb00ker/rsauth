@@ -18,6 +18,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::config::{NewAccounts, OidcConfig};
 use crate::entities::{Identity, Principal, User};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, IdentityRepository, IdentityVerifier, Ports, ReplayRepository, TokenIssuer,
 };
@@ -32,6 +33,8 @@ const MAX_NONCE_CHARS: usize = 512;
 /// Longest ID token accepted from a client.
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
+/// Sign-in with an ID token: exchanges one from an OpenID Connect provider, Google, or Apple for a
+/// session.
 pub struct OidcService {
     /// The method this instance serves (`oidc`, `google`, or `apple`).
     method: AuthMethod,
@@ -46,6 +49,8 @@ pub struct OidcService {
     /// The ID tokens already exchanged, on any instance, so each is accepted once.
     replays: Arc<dyn ReplayRepository>,
 }
+
+name_only_debug!(OidcService);
 
 impl OidcService {
     /// Serves `method` with the ID token verifier of its port ([`Ports::oidc`],
@@ -95,7 +100,7 @@ impl OidcService {
         &self.config
     }
 
-    /// Exchanges an ID token for an RsAuth session. `nonce` is the value the client sent in its
+    /// Exchanges an ID token for an RSAuth session. `nonce` is the value the client sent in its
     /// authorization request; the token's `nonce` claim must equal it. An invalid token, a
     /// nonce that does not match, or a token already exchanged (on any instance: the record is
     /// in [`ReplayRepository`]) fails with `Unauthorized`; a disabled account with `Forbidden`;

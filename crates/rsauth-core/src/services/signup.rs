@@ -23,6 +23,7 @@ use crate::entities::{
     MAX_NOTE_CHARS, Principal, Purpose, SignupRequest, User, UserPatch, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Mail, Mailer, Ports, SignupRepository, TokenIssuer, UserRepository};
 use crate::services::limiter::RateLimiter;
 use crate::services::shared::escape;
@@ -114,6 +115,8 @@ impl Notice {
     }
 }
 
+/// Self-signup with administrator approval (ADR-014): asks the administrators by mail and applies
+/// their decision.
 pub struct SignupService {
     config: SignupConfig,
     signups: Arc<dyn SignupRepository>,
@@ -126,6 +129,8 @@ pub struct SignupService {
     /// Approval mails in all (`AUTH_SIGNUP_PER_HOUR`), counted under one key.
     total: RateLimiter,
 }
+
+name_only_debug!(SignupService);
 
 /// The key every approval mail counts under in [`SignupService::total`].
 const TOTAL: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);

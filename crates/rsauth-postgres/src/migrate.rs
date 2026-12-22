@@ -7,10 +7,10 @@ use rsauth_core::{AuthError, AuthResult};
 use sqlx::PgPool;
 use sqlx::migrate::Migrator;
 
-/// The Postgres schema that holds every RsAuth table.
+/// The Postgres schema that holds every RSAuth table.
 pub const SCHEMA: &str = "auth";
 
-/// Where the migrator records applied RsAuth migrations.
+/// Where the migrator records applied RSAuth migrations.
 pub const MIGRATIONS_TABLE: &str = "auth._sqlx_migrations";
 
 /// The SQL files in `crates/rsauth-postgres/migrations`, embedded at compile time.
@@ -31,7 +31,7 @@ pub static MIGRATOR: LazyLock<Migrator> = LazyLock::new(|| {
     migrator
 });
 
-/// Applies pending RsAuth migrations. Applications call it in their migrate step before their
+/// Applies pending RSAuth migrations. Applications call it in their migrate step before their
 /// own migrations (which may then reference `auth.users (id)`). Safe to run on every start and
 /// from several processes at once: applied migrations are skipped, and the migrator holds a
 /// Postgres advisory lock while it runs.

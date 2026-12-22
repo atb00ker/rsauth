@@ -1,9 +1,9 @@
-//! Attestation objects (WebAuthn section 6.5) and the statement formats RsAuth accepts:
+//! Attestation objects (WebAuthn section 6.5) and the statement formats RSAuth accepts:
 //! `none`, and `packed` (section 8.2) with self attestation or an `x5c` certificate.
 //!
 //! Attestation is checked for integrity only: a `packed` signature must verify, but the
 //! certificate chain is not checked against trust anchors, so the authenticator model is not
-//! proven. RsAuth asks browsers for `attestation: "none"` and takes no decision on the model.
+//! proven. RSAuth asks browsers for `attestation: "none"` and takes no decision on the model.
 
 use rsauth_core::Rejection;
 

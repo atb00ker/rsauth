@@ -1,4 +1,4 @@
-//! RsAuth end-to-end encryption vault, client side (ADR-007).
+//! RSAuth end-to-end encryption vault, client side (ADR-007).
 //!
 //! A client makes the data key ([`Keys::generate`]), wraps it into one slot per secret (a
 //! passphrase through Argon2id, a recovery key, a security key's PRF output, the OPAQUE export

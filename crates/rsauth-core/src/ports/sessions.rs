@@ -7,6 +7,7 @@ use crate::entities::{Session, User};
 use crate::error::AuthResult;
 use crate::values::{SessionId, TokenHash, UserId};
 
+/// Storage for sessions, looked up by token hash.
 #[async_trait]
 pub trait SessionRepository: Send + Sync {
     async fn insert(&self, session: &Session) -> AuthResult<()>;

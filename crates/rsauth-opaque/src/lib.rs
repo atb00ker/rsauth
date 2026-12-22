@@ -1,4 +1,4 @@
-//! OPAQUE (RFC 9807) for RsAuth (ADR-011): [`Server`] implements the core `OpaqueServer` port
+//! OPAQUE (RFC 9807) for RSAuth (ADR-011): [`Server`] implements the core `OpaqueServer` port
 //! with opaque-ke, and [`Registration`] and [`Login`] are a Rust client of the same cipher
 //! suite, for native applications, tools, and tests. The suite is ristretto255 for the OPRF and
 //! the key exchange, 3DH with SHA-512, and Argon2id key stretching on the client (`t = 3`,

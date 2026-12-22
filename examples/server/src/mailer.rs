@@ -10,22 +10,22 @@ use async_trait::async_trait;
 use rsauth::{AuthResult, Mail, Mailer};
 
 /// The variable that lets [`LogMailer`] write codes and links to the log.
-pub const REVEAL_VARIABLE: &str = "EXAMPLE_DEV_MAIL_LOG";
+pub(crate) const REVEAL_VARIABLE: &str = "EXAMPLE_DEV_MAIL_LOG";
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct LogMailer {
+pub(crate) struct LogMailer {
     /// Whether codes and links go to the log (`EXAMPLE_DEV_MAIL_LOG=true`). Off by default.
     reveal: bool,
 }
 
 impl LogMailer {
     /// A mailer that logs codes and links only when `reveal` is set.
-    pub fn new(reveal: bool) -> Self {
+    pub(crate) fn new(reveal: bool) -> Self {
         Self { reveal }
     }
 
     /// Reads `EXAMPLE_DEV_MAIL_LOG`: only the exact value `true` turns revealing on.
-    pub fn parse(value: Option<&str>) -> Self {
+    pub(crate) fn parse(value: Option<&str>) -> Self {
         Self::new(value.map(str::trim) == Some("true"))
     }
 }

@@ -156,7 +156,7 @@ pub struct EmailConfig {
 impl EmailConfig {
     /// Starts from the defaults with the application page the link opens (`link_url`, for
     /// example `https://app.example/auth/email`) and the server secret (`AUTH_EMAIL_SECRET`).
-    /// The page shows a button that POSTs the token to `/auth/email/verify`; RsAuth appends
+    /// The page shows a button that POSTs the token to `/auth/email/verify`; RSAuth appends
     /// `#token=<token>` as a fragment, so the token never reaches server, proxy, or CDN logs and
     /// is not sent in `Referer`.
     ///
@@ -327,7 +327,7 @@ impl EmailBuilder {
     /// Turns on password recovery by email (`AUTH_PASSWORD_RECOVERY_URL`): the application page
     /// a recovery link opens, with the same rules as the sign-in link page. The page asks for
     /// the new password, POSTs the token to `/auth/password/reset` for an enrollment token, and
-    /// registers the password with OPAQUE (`/auth/opaque/enroll/*`); RsAuth appends
+    /// registers the password with OPAQUE (`/auth/opaque/enroll/*`); RSAuth appends
     /// `#token=<token>` as a fragment. Recovery also needs `password` in `AUTH_METHODS`, which
     /// `AuthConfigBuilder::build` checks.
     #[must_use]

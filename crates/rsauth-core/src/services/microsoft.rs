@@ -12,11 +12,14 @@ use std::sync::Arc;
 use crate::config::{MicrosoftConfig, NewAccounts};
 use crate::entities::{Principal, User};
 use crate::error::{AuthError, AuthResult};
+use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, IdentityRepository, IdentityVerifier, Ports};
 use crate::services::provision::provision;
 use crate::services::setup::Setup;
 use crate::values::AuthMethod;
 
+/// Microsoft sign-in: checks a Microsoft Entra ID access token on every request and finds or
+/// creates its account.
 pub struct MicrosoftService {
     verifier: Arc<dyn IdentityVerifier>,
     identities: Arc<dyn IdentityRepository>,
@@ -25,6 +28,8 @@ pub struct MicrosoftService {
     setup: Arc<Setup>,
     new_accounts: NewAccounts,
 }
+
+name_only_debug!(MicrosoftService);
 
 impl MicrosoftService {
     /// Needs [`Ports::microsoft`] (the token verifier) and [`Ports::identities`].

@@ -1,4 +1,4 @@
-//! RsAuth WebAuthn adapter (ADR-009): the checks of security key and passkey ceremonies, for
+//! RSAuth WebAuthn adapter (ADR-009): the checks of security key and passkey ceremonies, for
 //! two-factor authentication now and passkey sign-in later.
 //!
 //! - [`WebAuthnVerifier`] implements the core `PasskeyVerifier` port. Registration: the client
@@ -6,7 +6,7 @@
 //!   frame), the authenticator data (relying party id hash, user presence, user verification when
 //!   required, backup flags, an attested credential with a supported COSE key), and the
 //!   attestation statement in the formats `none` and `packed` (self attestation, or an `x5c`
-//!   certificate whose key signs; the chain is not checked against trust anchors, since RsAuth
+//!   certificate whose key signs; the chain is not checked against trust anchors, since RSAuth
 //!   takes no decision on the authenticator model). Assertion: the client data (type
 //!   `webauthn.get`), the authenticator data, and the signature with the stored key.
 //! - Algorithms: ES256 (ECDSA P-256 with SHA-256), EdDSA (Ed25519), and RS256 (RSASSA-PKCS1-v1_5

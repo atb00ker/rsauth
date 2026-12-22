@@ -3,6 +3,7 @@
 //! `rsauth.mail.send.failed` with the masked recipient only; the URL and its credentials are
 //! never logged.
 
+use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,12 +13,18 @@ use rsauth_core::{AuthError, AuthResult, Mail, Mailer};
 
 use crate::config::{Delivery, SmtpConfig, mailbox};
 
-/// Sends RsAuth's mail through an SMTP server, or logs it in development mode
+/// Sends RSAuth's mail through an SMTP server, or logs it in development mode
 /// ([`SmtpConfig::log`]).
 pub struct SmtpMailer {
     transport: Option<AsyncSmtpTransport<Tokio1Executor>>,
     from: Mailbox,
     reply_to: Option<Mailbox>,
+}
+
+impl fmt::Debug for SmtpMailer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("SmtpMailer").finish_non_exhaustive()
+    }
 }
 
 impl SmtpMailer {

@@ -2,6 +2,8 @@
 //! password: registration sends a blinded request and then the record the client sealed, and a
 //! login proves the password through the key exchange.
 
+use std::fmt;
+
 use opaque_ke::{
     ClientLogin, ClientLoginFinishParameters, ClientRegistration,
     ClientRegistrationFinishParameters, CredentialResponse, Identifiers, RegistrationResponse,
@@ -36,6 +38,14 @@ pub struct Registration {
     state: ClientRegistration<Suite>,
 }
 
+impl fmt::Debug for Registration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Registration")
+            .finish_non_exhaustive()
+    }
+}
+
 /// The result of [`Registration::finish`].
 #[non_exhaustive]
 pub struct Registered {
@@ -47,6 +57,12 @@ pub struct Registered {
     pub export_key: Zeroizing<Vec<u8>>,
     /// The server's public key, which the record binds.
     pub server_key: Vec<u8>,
+}
+
+impl fmt::Debug for Registered {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Registered").finish_non_exhaustive()
+    }
 }
 
 impl Registration {
@@ -96,18 +112,30 @@ pub struct Login {
     state: ClientLogin<Suite>,
 }
 
+impl fmt::Debug for Login {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Login").finish_non_exhaustive()
+    }
+}
+
 /// The result of [`Login::finish`].
 #[non_exhaustive]
 pub struct LoggedIn {
     /// The message that proves the password to the server (`credentialFinalization`).
     pub finalization: Vec<u8>,
-    /// The key both sides now share (64 bytes); RsAuth issues its own session token instead.
+    /// The key both sides now share (64 bytes); RSAuth issues its own session token instead.
     pub session_key: Zeroizing<Vec<u8>>,
     /// The export key, the same one the registration gave: the key of a vault password slot
     /// (ADR-016). Wiped when dropped; the login's own copy is wiped here.
     pub export_key: Zeroizing<Vec<u8>>,
     /// The server's public key, which a client may pin.
     pub server_key: Vec<u8>,
+}
+
+impl fmt::Debug for LoggedIn {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("LoggedIn").finish_non_exhaustive()
+    }
 }
 
 impl Login {

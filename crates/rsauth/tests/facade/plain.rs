@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use rsauth_core::testing::Fakes;
 
 use crate::fixture::{PASSWORD, SETUP, login, register, sign_in};
-use crate::{AuthConfig, AuthError, ClientInfo, IpRange, Role, RsAuth, bearer, client_ip};
+use rsauth::{AuthConfig, AuthError, ClientInfo, IpRange, Role, RsAuth, bearer, client_ip};
 
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
@@ -84,8 +84,8 @@ async fn the_limiter_answers_429_with_a_wait() {
 async fn exchanges_an_oidc_id_token_without_a_framework() {
     use rsauth_core::testing::{FAKE_ISSUER, FakeVerifier};
 
-    use crate::ports::Ports;
-    use crate::{AuthMethod, BuildError, OidcConfig};
+    use rsauth::ports::Ports;
+    use rsauth::{AuthMethod, BuildError, OidcConfig};
 
     let config = || {
         AuthConfig::builder()
@@ -167,8 +167,8 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
 #[cfg(feature = "forward")]
 #[tokio::test]
 async fn exchanges_a_forward_identity_without_a_framework() {
-    use crate::ports::Ports;
-    use crate::{AuthMethod, BuildError, ForwardConfig};
+    use rsauth::ports::Ports;
+    use rsauth::{AuthMethod, BuildError, ForwardConfig};
 
     let config = || {
         AuthConfig::builder()
@@ -235,14 +235,14 @@ async fn google_fetches_nothing_until_enabled_and_used() {
 
     use rsauth_core::BoxError;
 
-    use crate::ports::Ports;
-    use crate::{AuthMethod, OidcConfig};
+    use rsauth::ports::Ports;
+    use rsauth::{AuthMethod, OidcConfig};
 
     #[derive(Default)]
     struct Counting(AtomicUsize);
 
     #[async_trait::async_trait]
-    impl crate::oidc::DocumentSource for Counting {
+    impl rsauth::oidc::DocumentSource for Counting {
         async fn fetch(&self, _url: &str) -> Result<Vec<u8>, BoxError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err("offline".into())
@@ -325,14 +325,14 @@ async fn apple_fetches_nothing_until_enabled_and_used() {
 
     use rsauth_core::BoxError;
 
-    use crate::ports::Ports;
-    use crate::{AuthMethod, OidcConfig};
+    use rsauth::ports::Ports;
+    use rsauth::{AuthMethod, OidcConfig};
 
     #[derive(Default)]
     struct Counting(AtomicUsize);
 
     #[async_trait::async_trait]
-    impl crate::oidc::DocumentSource for Counting {
+    impl rsauth::oidc::DocumentSource for Counting {
         async fn fetch(&self, _url: &str) -> Result<Vec<u8>, BoxError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err("offline".into())
@@ -407,8 +407,8 @@ async fn apple_fetches_nothing_until_enabled_and_used() {
 async fn signs_in_by_email_without_a_framework() {
     use std::sync::Arc;
 
-    use crate::ports::Ports;
-    use crate::{AuthMethod, BuildError, EmailConfig, Signups};
+    use rsauth::ports::Ports;
+    use rsauth::{AuthMethod, BuildError, EmailConfig, Signups};
     use rsauth_core::testing::FakeMailer;
 
     let config = || {
@@ -491,7 +491,10 @@ async fn the_vault_runs_only_while_it_is_on() {
         .expect("built");
     let vault = auth.vault().expect("vault on");
     assert_eq!(
-        vault.status(crate::UserId::generate()).await.expect("read"),
+        vault
+            .status(rsauth::UserId::generate())
+            .await
+            .expect("read"),
         None
     );
     let mut ports = Fakes::new().ports();
@@ -502,7 +505,7 @@ async fn the_vault_runs_only_while_it_is_on() {
         .build()
         .await
         .expect_err("no storage");
-    assert!(matches!(error, crate::BuildError::VaultUnavailable { .. }));
+    assert!(matches!(error, rsauth::BuildError::VaultUnavailable { .. }));
 }
 
 #[tokio::test]
@@ -530,14 +533,14 @@ async fn access_tokens_run_only_while_they_are_on() {
         .build()
         .await
         .expect_err("no storage");
-    assert!(matches!(error, crate::BuildError::AccessTokensUnavailable));
+    assert!(matches!(error, rsauth::BuildError::AccessTokensUnavailable));
 }
 
 /// Two-factor sign-in by hand: the outcome of the first factor tells the application what to
 /// answer, and the second step finishes it.
 #[tokio::test]
 async fn two_factor_sign_in_runs_without_a_framework() {
-    use crate::{MfaConfig, SignIn};
+    use rsauth::{MfaConfig, SignIn};
     use rsauth_core::{Clock, totp};
 
     let config = AuthConfig::builder()
@@ -600,7 +603,7 @@ async fn two_factor_sign_in_runs_without_a_framework() {
         .verify(step.challenge.expose(), &code(1), &client)
         .await
         .expect("second factor");
-    assert_eq!(signed.session.assurance, crate::Assurance::Aal2);
+    assert_eq!(signed.session.assurance, rsauth::Assurance::Aal2);
     // Without storage for it, the builder refuses to start.
     let mut ports = Fakes::new().ports();
     ports.mfa = None;
@@ -610,7 +613,7 @@ async fn two_factor_sign_in_runs_without_a_framework() {
         .build()
         .await
         .expect_err("no storage");
-    assert!(matches!(error, crate::BuildError::MfaUnavailable { .. }));
+    assert!(matches!(error, rsauth::BuildError::MfaUnavailable { .. }));
 }
 
 /// Security keys by hand: options for the browser, its JSON fields decoded with
@@ -618,8 +621,8 @@ async fn two_factor_sign_in_runs_without_a_framework() {
 /// The verifier is core's `FakeKeys`.
 #[tokio::test]
 async fn security_keys_run_without_a_framework() {
-    use crate::base64url as base64;
-    use crate::{
+    use rsauth::base64url as base64;
+    use rsauth::{
         Assertion, Attestation, MfaConfig, SignIn, WebAuthnConfig, check_credential, check_prf,
     };
     use rsauth_core::testing::FakeKeys;
@@ -694,7 +697,7 @@ async fn security_keys_run_without_a_framework() {
         .verify(step.challenge.expose(), &assertion, &client)
         .await
         .expect("second factor");
-    assert_eq!(signed.session.assurance, crate::Assurance::Aal2);
+    assert_eq!(signed.session.assurance, rsauth::Assurance::Aal2);
     let error = Assertion::decode("not base64!", "e30", "AAAA", "AAAA", None).expect_err("bad id");
     assert_eq!(error.code(), "VALIDATION_ERROR");
     let error = check_credential("public-key", "AQID", "AQIE").expect_err("id is not rawId");
@@ -713,7 +716,7 @@ async fn security_keys_run_without_a_framework() {
         .build()
         .await
         .expect_err("no storage");
-    assert!(matches!(error, crate::BuildError::MfaUnavailable { .. }));
+    assert!(matches!(error, rsauth::BuildError::MfaUnavailable { .. }));
     let mut ports = Fakes::new().ports();
     ports.webauthn = None;
     let built = RsAuth::builder().ports(ports).config(config).build().await;
@@ -722,7 +725,7 @@ async fn security_keys_run_without_a_framework() {
         assert!(auth.mfa().expect("two-factor on").webauthn());
     } else {
         let error = built.expect_err("no verifier");
-        assert!(matches!(error, crate::BuildError::MfaUnavailable { .. }));
+        assert!(matches!(error, rsauth::BuildError::MfaUnavailable { .. }));
     }
 }
 
@@ -732,9 +735,11 @@ async fn security_keys_run_without_a_framework() {
 #[cfg(feature = "contracts")]
 #[tokio::test]
 async fn security_key_json_runs_without_a_framework() {
-    use crate::base64url;
-    use crate::contracts::{WebAuthnCreationOptions, WebAuthnRegistration, WebAuthnRequestOptions};
-    use crate::{Attestation, MfaConfig, WebAuthnConfig};
+    use rsauth::base64url;
+    use rsauth::contracts::{
+        WebAuthnCreationOptions, WebAuthnRegistration, WebAuthnRequestOptions,
+    };
+    use rsauth::{Attestation, MfaConfig, WebAuthnConfig};
     use rsauth_core::testing::FakeKeys;
 
     let relying_party =
@@ -797,7 +802,7 @@ async fn security_key_json_runs_without_a_framework() {
         assert_eq!(error.code(), "VALIDATION_ERROR");
     }
     let mut leaked = browser(&raw_id, "public-key");
-    leaked.client_extension_results.prf = Some(crate::contracts::WebAuthnPrfOutputs {
+    leaked.client_extension_results.prf = Some(rsauth::contracts::WebAuthnPrfOutputs {
         enabled: Some(true),
         results: true,
     });
@@ -841,7 +846,7 @@ fn the_client_and_the_server_agree_on_kdf_bounds() {
     for &m in &memories {
         for &t in &passes {
             for &p in &lanes {
-                let client = crate::vault::KdfParams {
+                let client = rsauth::vault::KdfParams {
                     alg: "argon2id".to_owned(),
                     m,
                     t,
@@ -874,18 +879,18 @@ fn the_client_and_the_server_agree_on_base64() {
         let bytes: Vec<u8> = (0..length)
             .map(|index| (index * 37 + length) as u8)
             .collect();
-        let text = crate::vault::encoding::encode(&bytes);
+        let text = rsauth::vault::encoding::encode(&bytes);
         assert_eq!(text, base64::encode(&bytes));
         assert_eq!(base64::decode(&text).as_deref(), Some(bytes.as_slice()));
         assert_eq!(
-            crate::vault::encoding::decode(&text, "x").ok().as_deref(),
+            rsauth::vault::encoding::decode(&text, "x").ok().as_deref(),
             Some(bytes.as_slice())
         );
     }
     for text in [
         "AQ==", "AQ=", "a+b/", "AR", "AB", "A", " AQ", "AQ\n", "A Q", "AQ.", "\u{e9}",
     ] {
-        let client = crate::vault::encoding::decode(text, "x").ok();
+        let client = rsauth::vault::encoding::decode(text, "x").ok();
         let server = base64::decode(text);
         assert_eq!(client, server, "{text:?}");
     }
@@ -896,10 +901,10 @@ fn the_client_and_the_server_agree_on_base64() {
 #[cfg(all(feature = "vault", feature = "crypto"))]
 #[tokio::test]
 async fn the_client_library_and_the_service_agree() {
-    use crate::vault::{Header, Keys, RecoveryKey, Secret, new_id, prf, unlock};
-    use crate::{NewVault, SlotInput, VaultChange};
+    use rsauth::vault::{Header, Keys, RecoveryKey, Secret, new_id, prf, unlock};
+    use rsauth::{NewVault, SlotInput, VaultChange};
 
-    fn input(slot: &crate::vault::Slot) -> SlotInput {
+    fn input(slot: &rsauth::vault::Slot) -> SlotInput {
         let kind = serde_json::to_value(slot.kind).expect("kind");
         let input = SlotInput::new(
             slot.id.clone(),
@@ -923,7 +928,7 @@ async fn the_client_library_and_the_service_agree() {
     }
 
     /// The stored vault as the server's response carries it.
-    fn header(vault: &crate::Vault) -> Header {
+    fn header(vault: &rsauth::Vault) -> Header {
         Header {
             scheme: vault.scheme.as_str().to_owned(),
             kid: vault.kid.as_str().to_owned(),
@@ -933,7 +938,7 @@ async fn the_client_library_and_the_service_agree() {
             slots: vault
                 .slots
                 .iter()
-                .map(|slot| crate::vault::Slot {
+                .map(|slot| rsauth::vault::Slot {
                     id: slot.id.to_string(),
                     kind: serde_json::from_value(serde_json::json!(slot.kind.as_str()))
                         .expect("kind"),
@@ -962,7 +967,7 @@ async fn the_client_library_and_the_service_agree() {
         .ports(
             fakes
                 .ports()
-                .digest(std::sync::Arc::new(crate::ports::ShaDigest)),
+                .digest(std::sync::Arc::new(rsauth::ports::ShaDigest)),
         )
         .config(config)
         .build()
@@ -1067,8 +1072,8 @@ async fn the_client_library_and_the_service_agree() {
 #[cfg(feature = "passkey")]
 #[tokio::test]
 async fn passkey_sign_in_runs_without_a_framework() {
-    use crate::base64url as base64;
-    use crate::{Assertion, AuthMethod, MfaConfig, WebAuthnConfig, check_credential, check_prf};
+    use rsauth::base64url as base64;
+    use rsauth::{Assertion, AuthMethod, MfaConfig, WebAuthnConfig, check_credential, check_prf};
     use rsauth_core::testing::{FAKE_PRESENT, FakeKeys};
 
     let relying_party =
@@ -1141,5 +1146,5 @@ async fn passkey_sign_in_runs_without_a_framework() {
         .await
         .expect("verifies");
     assert_eq!(caller.method, AuthMethod::Passkey);
-    assert_eq!(caller.assurance, crate::Assurance::Aal2);
+    assert_eq!(caller.assurance, rsauth::Assurance::Aal2);
 }

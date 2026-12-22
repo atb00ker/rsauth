@@ -12,9 +12,13 @@ use crate::encoding::{decode_exact, encode};
 use crate::error::VaultError;
 use crate::{Random, random};
 
+/// Size of a key.
 pub const KEY_BYTES: usize = 32;
+/// Size of a nonce.
 pub const NONCE_BYTES: usize = 24;
+/// Size of an authentication tag.
 pub const TAG_BYTES: usize = 16;
+/// Size of a key id.
 pub const KID_BYTES: usize = 16;
 
 /// A 256-bit key, wiped from memory when dropped. Equality runs in constant time.

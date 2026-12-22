@@ -545,7 +545,7 @@ fn refuses_registrations_that_do_not_match_the_ceremony() {
         verifier.register(&expected(&origins), &framed).err(),
         Some(Rejection::Origin)
     );
-    // Formats RsAuth does not accept, and a `none` statement that is not empty.
+    // Formats RSAuth does not accept, and a `none` statement that is not empty.
     let none = register(&key, &Format::None, Ceremony::default());
     let data = auth_data(RP_ID, UP, 0, Some((CREDENTIAL, &key)));
     for (fmt, statement) in [

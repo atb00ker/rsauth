@@ -1,4 +1,4 @@
-//! RsAuth HTTP adapter for axum.
+//! RSAuth HTTP adapter for axum.
 //!
 //! - [`router`]: the `/auth/*` and `/admin/users` handlers as a `utoipa_axum` `OpenApiRouter`
 //!   with its state applied, so applications merge it into their own router and OpenAPI

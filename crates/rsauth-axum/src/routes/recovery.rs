@@ -4,7 +4,7 @@
 //! `forgot` answers `202` before anything that depends on the address runs, as
 //! `/auth/email/start` does. The link in the mail opens a page of the application, which asks
 //! for the new password, POSTs the token to `reset` for an enrollment, and registers the
-//! password with OPAQUE (`/auth/opaque/enroll/start` and `/finish`); RsAuth serves no HTML and
+//! password with OPAQUE (`/auth/opaque/enroll/start` and `/finish`); RSAuth serves no HTML and
 //! never sees the password.
 
 use axum::Json;

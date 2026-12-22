@@ -34,15 +34,24 @@ pub enum BuildError {
 
     /// Embedded migrations are not applied yet: run `rsauth::migrate` first.
     #[error("Auth schema is out of date: run migrations")]
-    SchemaOutdated { pending: Vec<i64> },
+    SchemaOutdated {
+        /// Versions of the migrations to apply.
+        pending: Vec<i64>,
+    },
 
     /// The database holds migrations this version does not know (a newer version migrated it).
     #[error("Auth schema is newer than this version of rsauth")]
-    SchemaNewer { unknown: Vec<i64> },
+    SchemaNewer {
+        /// Versions this build does not know.
+        unknown: Vec<i64>,
+    },
 
     /// Applied migrations differ from the embedded files, which a release never does.
     #[error("Auth schema does not match this version of rsauth: applied migrations changed")]
-    SchemaChanged { changed: Vec<i64> },
+    SchemaChanged {
+        /// Versions whose checksum differs.
+        changed: Vec<i64>,
+    },
 
     /// The configuration enables a sign-in method this build cannot serve: `microsoft`, `oidc`,
     /// `google`, or `apple` without its feature, custom ports without the storage it needs (identities, the
@@ -50,14 +59,19 @@ pub enum BuildError {
     /// the `crypto` feature, without a keyed hasher).
     #[error("The {method} sign-in method is enabled but {missing}")]
     MethodUnavailable {
+        /// The method's name in `AUTH_METHODS`.
         method: &'static str,
+        /// What is not there.
         missing: &'static str,
     },
 
     /// The vault is on (`AUTH_VAULT`) but custom ports have no vault storage, or (without the
     /// `crypto` feature) no digest.
     #[error("The vault is enabled but {missing}")]
-    VaultUnavailable { missing: &'static str },
+    VaultUnavailable {
+        /// What is not there.
+        missing: &'static str,
+    },
 
     /// Personal access tokens are on (`AUTH_ACCESS_TOKENS`) but custom ports have no storage
     /// for them.
@@ -71,17 +85,26 @@ pub enum BuildError {
     /// (`AUTH_MFA_WEBAUTHN`) but custom ports have no key storage, or (without the `webauthn`
     /// feature) no verifier.
     #[error("Two-factor authentication is enabled but {missing}")]
-    MfaUnavailable { missing: &'static str },
+    MfaUnavailable {
+        /// What is not there.
+        missing: &'static str,
+    },
 
     /// Password sign-in (always OPAQUE) is enabled but custom ports have no OPAQUE storage, or
     /// the rsauth `opaque` feature (the OPAQUE server) is off.
     #[error("Password sign-in (OPAQUE) is enabled but {missing}")]
-    OpaqueUnavailable { missing: &'static str },
+    OpaqueUnavailable {
+        /// What is not there.
+        missing: &'static str,
+    },
 
     /// Self-signup is on (`AUTH_SIGNUP_LINK_URL` is set) but no mailer is set, or custom ports
     /// have no signup storage.
     #[error("Self-signup is enabled but {missing}")]
-    SignupUnavailable { missing: &'static str },
+    SignupUnavailable {
+        /// What is not there.
+        missing: &'static str,
+    },
 
     /// Postgres storage (`pool()`) without the server key that encrypts data at rest
     /// (`AUTH_ENCRYPTION_KEY`,
@@ -119,6 +142,7 @@ pub struct RsAuth {
 }
 
 impl RsAuth {
+    /// Starts with nothing set: [`RsAuthBuilder::build`] needs storage and a configuration.
     pub fn builder() -> RsAuthBuilder {
         RsAuthBuilder::default()
     }
@@ -227,6 +251,7 @@ impl RsAuth {
         &self.limiter
     }
 
+    /// The configuration the library was built with.
     pub fn config(&self) -> &AuthConfig {
         self.auth.config()
     }

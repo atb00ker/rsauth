@@ -1362,9 +1362,6 @@ async fn an_on_vault_needs_its_ports() {
         .vault(true)
         .build()
         .expect("valid");
-    let error = AuthService::new(ports, config)
-        .await
-        .err()
-        .expect("refused");
+    let error = AuthService::new(ports, config).await.expect_err("refused");
     assert_eq!(error.code(), "INTERNAL_ERROR");
 }

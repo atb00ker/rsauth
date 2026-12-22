@@ -25,6 +25,7 @@ impl FromStr for Email {
 }
 
 impl Email {
+    /// Longest address.
     pub const MAX_CHARS: usize = 254;
     const MAX_LOCAL_CHARS: usize = 64;
     const MAX_LABEL_CHARS: usize = 63;

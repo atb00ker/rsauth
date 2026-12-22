@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use rsauth_core::testing::Fakes;
 
-use crate::opaque::{ClientError, Login, Registration as Client, Server, generate_setup};
-use crate::{
+use rsauth::opaque::{ClientError, Login, Registration as Client, Server, generate_setup};
+use rsauth::{
     AuthConfig, AuthError, AuthMethod, BuildError, ClientInfo, OpaqueService, Principal, RsAuth,
     SignedIn,
 };
@@ -49,7 +49,7 @@ async fn register(opaque: &OpaqueService, username: &str, password: &str) -> Sig
         .finish(password, &step.response)
         .expect("finishes");
     assert_eq!(
-        crate::base64url::encode(&registered.server_key),
+        rsauth::base64url::encode(&registered.server_key),
         opaque.server_key()
     );
     opaque
@@ -100,7 +100,7 @@ async fn registers_signs_in_and_changes_the_password_with_the_real_protocol() {
     let auth = build().await;
     let opaque = auth.opaque().expect("OPAQUE on");
     let root = register(opaque, "root", PASSWORD).await;
-    assert!(root.user.role == crate::Role::Administrator);
+    assert!(root.user.role == rsauth::Role::Administrator);
     let signed = login(opaque, "root", PASSWORD).await.expect("signs in");
     assert_eq!(signed.user.id, root.user.id);
     assert!(matches!(
@@ -171,7 +171,7 @@ async fn the_builder_needs_storage_and_a_server_for_opaque() {
         .expect("the built-in server");
     assert_eq!(
         auth.opaque().expect("OPAQUE on").suite(),
-        crate::opaque::SUITE
+        rsauth::opaque::SUITE
     );
     // Password sign-in needs an OPAQUE setup, and without the method there is no OPAQUE
     // service at all.
@@ -179,7 +179,7 @@ async fn the_builder_needs_storage_and_a_server_for_opaque() {
     let others = AuthConfig::builder()
         .methods(vec![AuthMethod::Email])
         .email(
-            crate::EmailConfig::builder(
+            rsauth::EmailConfig::builder(
                 "https://app.example/auth/email",
                 "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
             )
@@ -204,8 +204,8 @@ async fn the_builder_needs_storage_and_a_server_for_opaque() {
 #[cfg(feature = "vault")]
 #[tokio::test]
 async fn a_password_vault_slot_follows_the_password() {
-    use crate::vault::{Header, Keys, RecoveryKey, Secret, Slot, VaultError, new_id, unlock};
-    use crate::{NewVault, SlotInput, Vault, VaultChange};
+    use rsauth::vault::{Header, Keys, RecoveryKey, Secret, Slot, VaultError, new_id, unlock};
+    use rsauth::{NewVault, SlotInput, Vault, VaultChange};
 
     fn input(slot: &Slot) -> SlotInput {
         let input = SlotInput::new(
@@ -264,7 +264,7 @@ async fn a_password_vault_slot_follows_the_password() {
         .expect("valid config");
     let mut ports = Fakes::new()
         .ports()
-        .digest(Arc::new(crate::ports::ShaDigest));
+        .digest(Arc::new(rsauth::ports::ShaDigest));
     ports.opaque = Some(Arc::new(Server::new()));
     let auth = RsAuth::builder()
         .ports(ports)
@@ -304,7 +304,7 @@ async fn a_password_vault_slot_follows_the_password() {
     assert_eq!(*logged.export_key, *registered.export_key);
     assert_eq!(
         logged.export_key.len(),
-        crate::vault::password::EXPORT_KEY_BYTES
+        rsauth::vault::password::EXPORT_KEY_BYTES
     );
 
     let keys = Keys::generate(&mut random);
@@ -424,7 +424,7 @@ async fn a_password_vault_slot_follows_the_password() {
 async fn restart(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Result<RsAuth, BuildError> {
     let mut config = AuthConfig::builder()
         .setup_token(SETUP)
-        .registration(crate::Signups::Open)
+        .registration(rsauth::Signups::Open)
         .opaque_setup(setup);
     if let Some(previous) = previous {
         config = config.opaque_previous(previous);
@@ -444,7 +444,7 @@ async fn prove(
     opaque: &OpaqueService,
     username: &str,
     password: &str,
-) -> (crate::OpaqueSignIn, crate::opaque::LoggedIn) {
+) -> (rsauth::OpaqueSignIn, rsauth::opaque::LoggedIn) {
     let (login, request) = Login::start(password).expect("starts");
     let step = opaque
         .login_start(username, &request, &client())
@@ -483,7 +483,7 @@ async fn a_rotated_setup_moves_records_with_the_real_protocol() {
         "the previous setup answers"
     );
     assert_eq!(
-        Some(crate::base64url::encode(&logged.server_key).as_str()),
+        Some(rsauth::base64url::encode(&logged.server_key).as_str()),
         opaque.previous_key()
     );
     let rekey = proven.rekey.clone().expect("asked to register again");
@@ -498,7 +498,7 @@ async fn a_rotated_setup_moves_records_with_the_real_protocol() {
         .finish(PASSWORD, &step.response)
         .expect("finishes");
     assert_eq!(
-        crate::base64url::encode(&registered.server_key),
+        rsauth::base64url::encode(&registered.server_key),
         opaque.server_key()
     );
     assert_ne!(registered.export_key, first.export_key, "a new export key");
@@ -537,8 +537,8 @@ async fn a_previous_setup_must_be_a_readable_other_one() {
     // Bytes the server cannot read as a setup fail at startup.
     let unreadable = format!(
         "{}:{}",
-        crate::opaque::SUITE,
-        crate::base64url::encode(&[7; 64])
+        rsauth::opaque::SUITE,
+        rsauth::base64url::encode(&[7; 64])
     );
     assert!(
         restart(&fakes, &setup, Some(&unreadable)).await.is_err(),

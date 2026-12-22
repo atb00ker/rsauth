@@ -37,7 +37,7 @@ const MIN_LOCK_MINUTES: u32 = 5;
 const MAX_LOCK_MINUTES: u32 = 1440;
 const MAX_ISSUER_CHARS: usize = 64;
 /// Bytes of an MFA key.
-pub const KEY_BYTES: usize = 32;
+pub(crate) const KEY_BYTES: usize = 32;
 
 /// A 32-byte server key. Redacted in `Debug`.
 #[derive(Clone, Eq, PartialEq)]

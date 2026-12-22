@@ -17,6 +17,7 @@ pub const FAKE_TENANT: &str = "11111111-1111-1111-1111-111111111111";
 /// The issuer of [`FakeVerifier::openid`].
 pub const FAKE_ISSUER: &str = "https://auth.example.com";
 
+/// A provider token verifier that accepts only the tokens a test registers.
 #[derive(Debug, Default)]
 pub struct FakeVerifier {
     tokens: Mutex<HashMap<String, Identity>>,

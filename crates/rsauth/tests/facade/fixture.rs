@@ -3,7 +3,7 @@
 
 use rsauth_core::testing::FakeOpaque;
 
-use crate::{ClientInfo, RsAuth, SignIn, SignedIn};
+use rsauth::{ClientInfo, RsAuth, SignIn, SignedIn};
 
 pub(crate) const SETUP: &str = "a-long-enough-setup-token";
 pub(crate) const PASSWORD: &str = "correct horse battery";
@@ -33,7 +33,7 @@ pub(crate) async fn sign_in(
     username: &str,
     password: &str,
     client: &ClientInfo,
-) -> crate::AuthResult<SignIn> {
+) -> rsauth::AuthResult<SignIn> {
     let opaque = auth.opaque().expect("password sign-in");
     let step = opaque
         .login_start(username, &FakeOpaque::request(), client)

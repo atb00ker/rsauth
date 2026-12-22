@@ -1,4 +1,4 @@
-//! RsAuth OpenID Connect sign-in adapter: checks ID tokens of any standards-compliant provider,
+//! RSAuth OpenID Connect sign-in adapter: checks ID tokens of any standards-compliant provider,
 //! configured by its issuer URL.
 //!
 //! - [`OidcVerifier`] implements the core `IdentityVerifier` port: the signature with a key of

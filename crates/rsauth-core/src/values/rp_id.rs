@@ -7,7 +7,7 @@ use std::fmt;
 use crate::error::{AuthError, AuthResult};
 
 /// Longest relying party id (a DNS name).
-pub const MAX_RP_ID_CHARS: usize = 253;
+pub(crate) const MAX_RP_ID_CHARS: usize = 253;
 
 /// A relying party id: a lowercase domain name with at least one dot, or `localhost` for
 /// development; never an IP address. A vault slot stores the one its credential is bound to, so a

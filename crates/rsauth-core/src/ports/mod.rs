@@ -21,6 +21,7 @@ mod tokens;
 mod users;
 mod vaults;
 
+use crate::name_only_debug::name_only_debug;
 use std::sync::Arc;
 
 pub use crate::ports::access_tokens::AccessTokenRepository;
@@ -107,6 +108,8 @@ pub struct Ports {
     /// Personal access tokens; needed while they are on (`AUTH_ACCESS_TOKENS`, ADR-022).
     pub access_tokens: Option<Arc<dyn AccessTokenRepository>>,
 }
+
+name_only_debug!(Ports);
 
 impl Ports {
     pub fn new(

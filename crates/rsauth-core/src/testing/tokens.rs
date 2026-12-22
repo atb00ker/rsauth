@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::ports::{Digest, KeyedHasher, MfaCrypto, TokenIssuer};
 use crate::values::{SessionToken, TokenHash};
 
+/// A token issuer with predictable tokens (`token-1`, `token-2`, ...).
 #[derive(Debug, Default)]
 pub struct FakeTokens {
     issued: AtomicU64,
