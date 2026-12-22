@@ -2,25 +2,28 @@
 
 How to work on RSAuth itself: the repository layout, the tools, and the checks. Applications that use RSAuth start with the [integration guide](./integration.md) instead.
 
-## Repository Layout
+## Package Map
 
 | Path | Role |
 | --- | --- |
-| `crates/rsauth` | Facade: the only supported Rust surface; features `postgres`, `password`, and `email` (default), `microsoft`, `oidc`, `passkey`, `axum`, `smtp`, `webauthn`, and `vault` (opt-in), `opaque`, `migrate`, `contracts`, `crypto`, `testing`, `ts` |
-| `crates/rsauth-core` | Domain: value objects, entities, ports, services, `AuthError`, request helpers (`bearer`, `client_ip`) |
-| `crates/rsauth-crypto` | Session token issuer, HMAC-SHA256 keyed hasher, digest, and two-factor cipher |
-| `crates/rsauth-microsoft` | Microsoft Entra ID access token verifier and the HTTPS fetch of the tenant's signing keys |
-| `crates/rsauth-oidc` | OpenID Connect ID token verifier and the HTTPS fetch of the provider's discovery document and keys |
-| `crates/rsauth-smtp` | SMTP `Mailer` on lettre (rustls on aws-lc-rs, `AUTH_SMTP_*` settings, a development log mode); depends on the core only |
-| `crates/rsauth-webauthn` | WebAuthn verifier of security keys and passkeys (a second factor) on ring; pure Rust, no IO |
-| `crates/rsauth-opaque` | OPAQUE password authentication (the only password protocol) on `opaque-ke`: the server port and a Rust client; pure Rust, no IO |
-| `crates/rsauth-vault` | Client side of the key vault: data key, slots, seal, proof, recovery keys, record encryption; pure Rust, builds for WebAssembly |
-| `crates/rsauth-postgres` | sqlx repositories and embedded migrations in the `auth` schema |
-| `crates/rsauth-contracts` | Request and response DTOs (serde, utoipa, optional ts-rs) |
-| `crates/rsauth-axum` | Opt-in axum adapter: router, guard layer, extractors, HTTP error responses |
-| `packages/contracts` | npm package `@rsauth/contracts`, installed from git |
-| `examples/server` | Minimal axum application that uses the facade |
-| `docs` | [Design](./design/rsauth.md), [integration guide](./integration.md), and [ADRs](./adr/README.md) |
+| `crates/rsauth-core` | Domain: value objects, entities, `Principal`, ports, services (`AuthService` for what every method shares, `SessionService` for the sessions of password and OpenID Connect sign-in, `MicrosoftService`, `OidcService` (one instance each for `oidc`, `google`, and `apple`), `AdminService`, `AccessTokenService` (personal access tokens with scopes, while `AUTH_ACCESS_TOKENS` is on), `VaultService` (while `AUTH_VAULT` is on), `MfaService` (while `AUTH_MFA` is on: TOTP, recovery codes, security keys while `AUTH_MFA_WEBAUTHN` is on, the second sign-in step, step-up), `OpaqueService` (password sign-in, OPAQUE only, while `password` is enabled), `RecoveryService` (password recovery by email, while `password` and `email` are enabled and `AUTH_PASSWORD_RECOVERY_URL` is set), `SignupService` (self-signup with administrator approval, while `AUTH_SIGNUP_LINK_URL` is set), `PasskeyService` (usernameless passkey sign-in, while `passkey` is enabled), `LoginGuard`, `RateLimiter`), `AuthError` (with `status` and `public_message`), framework-free request helpers (`bearer`, `client_ip`); in-memory fakes under the `testing` feature |
+| `crates/rsauth-crypto` | Session `TokenIssuer`, SHA-256 `Digest`, and `MfaCipher` (XChaCha20-Poly1305 for authenticator secrets, HMAC-SHA1 and HMAC-SHA256 for codes) (implements core ports) |
+| `crates/rsauth-https` | Internal HTTPS fetch of the two provider adapters (`Fetcher`): hyper, rustls on aws-lc-rs with hybrid post-quantum key exchange ([ADR-010](./adr/010-post-quantum-tls.md)), `HTTPS_PROXY`/`NO_PROXY`, `https` only (plus loopback `http` when asked), and `KeyCache`, the signing key cache both adapters share (freshness, cooldown, one refresh task); no other rsauth crate |
+| `crates/rsauth-microsoft` | Microsoft Entra ID access token verifier (implements the core `IdentityVerifier` port) and `HttpsKeys`, the fetch of the tenant's signing keys on `rsauth-https`; token signatures on ring |
+| `crates/rsauth-oidc` | OpenID Connect ID token verifier of `oidc`, `google`, and `apple` (implements the core `IdentityVerifier` port) and `HttpsDocuments`, the fetch of the provider's discovery document and keys on `rsauth-https`; token signatures on ring |
+| `crates/rsauth-webauthn` | Opt-in WebAuthn verifier of security keys and passkeys ([ADR-009](./adr/009-security-keys.md)): implements the core `PasskeyVerifier` port with its own CBOR, COSE, and attestation (`none`, `packed`) parsing on ring; pure, no IO, no OpenSSL, no rsauth crate but the core; the facade exposes it as `rsauth::webauthn` (feature `webauthn`) |
+| `crates/rsauth-opaque` | OPAQUE password authentication, the only password protocol ([ADR-011](./adr/011-opaque-password-authentication.md)): implements the core `OpaqueServer` port on `opaque-ke` (suite `opaque-v1`: ristretto255, 3DH with SHA-512, Argon2id) and holds the Rust client; pure, no IO, no rsauth crate but the core; the facade exposes it as `rsauth::opaque` (feature `opaque`, on by default) |
+| `crates/rsauth-smtp` | Opt-in built-in SMTP mailer ([ADR-013](./adr/013-smtp-mailer.md)): implements the core `Mailer` port with lettre (tokio executor, rustls on aws-lc-rs with hybrid post-quantum key exchange unless the application installed a default provider, bundled Mozilla roots) and reads the `AUTH_SMTP_*` variables (`SmtpConfig`, `SmtpBuilder`, `SmtpMailer`); a development log mode; no database, HTTP, OpenAPI, or other rsauth crate but the core; the facade exposes it as `rsauth::smtp` (feature `smtp`) |
+| `crates/rsauth-vault` | Opt-in client side of the end-to-end encryption key vault ([ADR-007](./adr/007-e2ee-vault.md)): data key, slot wraps, seal, proof, recovery keys, record encryption, and the WebAuthn PRF options and readers of security key slots (`prf`, [ADR-012](./adr/012-vault-security-keys.md)); pure Rust on RustCrypto, no IO, no other rsauth crate, builds for wasm32; the facade exposes it as `rsauth::vault` (feature `vault`) |
+| `crates/rsauth-postgres` | sqlx repositories and embedded migrations in the `auth` schema, tracked in `auth._sqlx_migrations` |
+| `crates/rsauth-contracts` | Request and response DTOs (serde + utoipa; `ts-rs` under the `ts` feature) |
+| `crates/rsauth-axum` | Opt-in axum adapter: router (`OpenApiRouter<S>` with its own state), guard layer, `AuthUser` extractors, `ConnectInfo` client info, `HttpError` responses; route tests in `tests/routes` |
+| `crates/rsauth` | Facade: `RsAuth::builder()` (the composition root, with the startup schema check), `migrate`, curated re-exports; features `postgres`, `password`, and `email` (default), `microsoft`, `oidc`, `google`, `apple`, `passkey`, `axum`, `smtp`, `webauthn`, and `vault` (opt-in), `opaque`, `migrate`, `contracts`, `crypto`, `testing`, `ts`; one feature per sign-in method, forwarded to the core and the axum adapter, so a method left out has no code in the build (`scripts/check-methods.sh`) |
+| `crates/rsauth-vault-wasm` | wasm-bindgen bindings to `rsauth-vault` for `@rsauth/vault`; not published, no other rsauth crate |
+| `packages/contracts` | npm package `@rsauth/contracts`: generated TS types + Zod schemas |
+| `packages/vault` | npm package `@rsauth/vault`: `rsauth-vault` as WebAssembly with a typed wrapper; `make vault` builds `pkg/` (wasm32 target + `wasm-bindgen` CLI) |
+| `examples/server` | Minimal axum application that uses the facade (docs and smoke tests) |
+| `docs` | [Design spec](./design/rsauth.md), [integration guide](./integration.md), [reference](./reference.md) (features, routes, settings; its Rust examples run as doctests of the facade), this development guide, [ADRs](./adr/README.md) |
 
 ## Development
 
@@ -30,7 +33,8 @@ Prerequisites: Rust stable (1.94 or newer), Node.js 22.18 or newer with pnpm 10 
 make install         # pnpm and Cargo dependencies
 make check           # format, lint, type-check, test, boundaries
 pnpm db:start        # local Postgres 18 on port 5433
-make test-db         # tests that need Postgres, one throwaway database each (DATABASE_URL overrides)
+DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
+  cargo test --workspace --all-features -- --ignored   # tests that need Postgres, one throwaway database each
 make contracts       # regenerate TypeScript bindings after changing a contract
 make package         # install @rsauth/contracts from git (HEAD) into a scratch app and type-check it
 make audit           # cargo deny (advisories, licenses, sources) and pnpm audit --prod; needs cargo-deny
@@ -40,15 +44,7 @@ make audit           # cargo deny (advisories, licenses, sources) and pnpm audit
 
 ## Dependency Updates
 
-RSAuth follows the [DotMCP dependency review](https://github.com/atb00ker/dotmcp/blob/main/development/skills/dependency-updates/SKILL.md): a routine update waits at least seven full days after the exact version was published upstream. For a grouped update, count from the newest version it adds, including versions that appear only in a lock file. The date a pull request was opened says nothing about a release's age.
-
-| Ecosystem | Cooldown |
-| --- | --- |
-| npm (pnpm) | `minimumReleaseAge: 10080` (minutes) in `pnpm-workspace.yaml`: pnpm does not resolve a newer version until it is seven days old |
-| npm, Cargo, GitHub Actions (Dependabot) | `cooldown.default-days: 7` in `.github/dependabot.yml` for version updates |
-| Cargo (by hand) | Cargo has no stable setting, so check the publication date on crates.io before running `cargo update` and merge only versions at least seven days old |
-
-A verified Critical CVE that affects a version RSAuth uses is the only exception. Take the smallest update that fixes it, on its own: Dependabot security updates do not wait for the cooldown, and for pnpm add only that package to `minimumReleaseAgeExclude` in the same pull request and remove it once the version is seven days old. The pull request links the official advisory, names the affected and fixed versions, and says how the affected code was verified (`cargo tree -i <crate>` or `pnpm why <package>`, and the tests that cover the affected code). Other updates stay on the routine schedule.
+Routine updates wait seven days after the upstream release; a verified Critical CVE fix skips the wait. See [dependency updates](./dependency-updates.md).
 
 ## Dependency Audits
 
@@ -56,7 +52,7 @@ A verified Critical CVE that affects a version RSAuth uses is the only exception
 
 ## Shared Template
 
-RSAuth follows the conventions of [template-rust-init](https://github.com/atb00ker/template-rust-init) where they fit a library: the toolchain, `rustfmt.toml`, `.editorconfig`, `.nvmrc`, Biome and markdownlint settings, the Rust import and boundary scripts, Dependabot, the husky pre-commit hook with lint-staged, the VS Code settings, and the Claude Code rules, skills, and settings.
+RSAuth follows the conventions of [template-rust-init](https://github.com/atb00ker/template-rust-init) where they fit a library: the Make targets, the toolchain, `rustfmt.toml`, `.editorconfig`, `.nvmrc`, Biome and markdownlint settings, the Rust import and boundary scripts, Dependabot, the `Code quality` and `Security` workflows with path selection, the husky hooks with lint-staged, the VS Code settings, and the Claude Code rules, skills, and settings.
 
 These parts of the template do not apply, because RSAuth is a library that applications add, not an application:
 
@@ -64,9 +60,8 @@ These parts of the template do not apply, because RSAuth is a library that appli
 | --- | --- |
 | `apps/` (API, web, desktop, mobile), `native.mk`, `packages/native` | No application of its own; `examples/server` shows the facade in use |
 | `packages/core`, `packages/database`, `packages/middleware`, `packages/logger` | The `crates/rsauth-*` crates play these roles for authentication |
-| Seed data, `make migrate`, `make migrations` | Applications run the embedded migrations with `rsauth::migrate`; tests use throwaway databases |
+| Seed data, `make setup`, `dev`, `migrate`, `seed`, `migrations` and `build` | Applications run the embedded migrations with `rsauth::migrate`; tests use throwaway databases |
 | Bruno tests, `docs/openapi.md`, deployment guides, `.dockerignore` | No deployable API; axum route tests live in `crates/rsauth-axum/tests/routes` |
 | `document-titles`, `shared-css-styles`, `add-domain`, `architecture`, `api-response-patterns`, `bruno-tests`, `dotted-error-messages`, `undraw-illustrations`, `.claude/launch.json` | Web app, API scaffolding, and app error conventions; RSAuth errors are `AuthError` variants |
 | `rsauth` rule | Tells applications how to use RSAuth |
 | `create-project.mjs` | Creates a project from the template |
-| `code-quality.yml` workflow name | `ci.yml` holds the same lint and Rust jobs plus the method, package, and vault checks |

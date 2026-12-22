@@ -15,7 +15,7 @@ Use [DotMCP compatibility](https://github.com/atb00ker/dotmcp/blob/main/developm
 1. For disposable schemas, edit `20261126170000_baseline.up.sql` and its `.down.sql` together. For persistent installations, preserve the applied baseline and append a migration.
 2. Follow the `postgres-column-alignment` rule.
 3. Change the repositories in `crates/rsauth-postgres/src/` and the startup schema check if the change needs it.
-4. Run `make test-db` when Postgres is up.
+4. Run `cargo test --workspace --all-features -- --ignored` when Postgres is up.
 
 ## From 1.0
 

@@ -6,7 +6,7 @@
 
 # RSAuth
 
-[![CI](https://github.com/atb00ker/rsauth/actions/workflows/ci.yml/badge.svg)](https://github.com/atb00ker/rsauth/actions/workflows/ci.yml)
+[![Code quality](https://github.com/atb00ker/rsauth/actions/workflows/code-quality.yml/badge.svg)](https://github.com/atb00ker/rsauth/actions/workflows/code-quality.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-E07A5F)](./LICENSE)
 ![Rust 1.94 or newer](https://img.shields.io/badge/rust-1.94%2B-E07A5F)
 

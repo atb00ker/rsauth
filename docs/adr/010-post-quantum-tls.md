@@ -42,7 +42,7 @@ The forces:
 ### Neutral
 
 - The facade's default features (`postgres`) build no TLS client and no C, as before.
-- `rsauth-vault` and `rsauth-core` stay pure Rust; `make boundaries` keeps aws-lc out of them, so the WebAssembly build is unaffected.
+- `rsauth-vault` and `rsauth-core` stay pure Rust; `pnpm boundaries` keeps aws-lc out of them, so the WebAssembly build is unaffected.
 
 ## Alternatives Considered
 
