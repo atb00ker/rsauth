@@ -124,6 +124,7 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 - Application data about a person (profile fields, settings, per-application permissions) lives in the application's tables keyed by the user id, for example `user_settings (user_id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE, ...)`.
 - Never write to `auth` tables and never read them directly: they can change in any release, and they hold OPAQUE records and token hashes. Use the services (`auth.service()`, `auth.admin()`) and the HTTP routes. If the application needs account data that the library does not offer, add it to the library as a general capability.
 - Work outside a signed-in request (background jobs, schedulers) reads accounts with `auth.service().user(id)` or, for many at once, `auth.service().users(&ids)`: role, disabled state, username, and display name, without an administrator caller. Select the application's own rows first, then resolve their user ids this way instead of joining `auth.users` for anything but `id`.
+- People who invite or share with each other type a username or an email address: `auth.service().find_user(handle)` answers the account, by verified addresses only. Call it for a signed-in caller after checking that they may invite, since the answer tells whether an account exists, and check `is_disabled()` and `is_pending()` on it.
 - Do not grant read-only reporting roles access to the `auth` schema.
 
 ## 4. Configure
@@ -202,6 +203,7 @@ Every operation is a method on `auth.service()` (`AuthService`, what every sign-
 | Own sessions (devices) | `sessions().list(&principal)`, `sessions().revoke(&principal, id)`, `sessions().revoke_others(&principal)` | signed in |
 | Account administration | `admin().list`, `get`, `invite`, `enroll`, `update`, `unlock`, `delete`, `opaque_records`, each with the caller's `&principal` first | administrator (the service checks) |
 | Accounts for background work | `service().user(id)`, `service().users(&ids)` | the application itself |
+| The account a person names, to invite or share with | `service().find_user(handle)` | the application itself |
 | Cleanup | `service().purge()` | the application itself |
 
 The requests, records, and finalizations are OPAQUE protocol messages from the client (step 16); the server never sees a password. `login_finish` returns an `OpaqueSignIn`: its `outcome` is a `SignIn`, and its `rekey` is a token while the record still uses the previous setup ([Rotate the Setup](#rotate-the-setup)). The `SignIn` is `SignIn::Session(signed)` with the session token (`signed.token.expose()`, sent to the client once and stored only as a hash), the session, and the user, or a second step while `AUTH_MFA` is on (step 15). `register_finish` returns `SignedIn`.

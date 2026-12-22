@@ -6,8 +6,8 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Lockout, Names, NewUser, Page, Reservation, Role, Subject, User, UserId,
-    UserPatch, UserRepository,
+    AuthError, AuthResult, Email, Lockout, Names, NewUser, Page, Reservation, Role, Subject, User,
+    UserId, UserPatch, UserRepository, Username,
 };
 use sqlx::{PgConnection, PgPool};
 
@@ -247,6 +247,32 @@ impl UserRepository for SqlxUserRepository {
         rows.into_iter()
             .map(|row| row.decode(&self.names))
             .collect()
+    }
+
+    async fn find_by_username(&self, username: &Username) -> AuthResult<Option<User>> {
+        let row: Option<UserRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            user_columns!(),
+            " FROM auth.users u WHERE lower(u.username) = $1"
+        ))
+        .bind(username.canonical())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal("rsauth.users.find-by-username.failed"))?;
+        row.map(|row| row.decode(&self.names)).transpose()
+    }
+
+    async fn find_by_email(&self, email: &Email) -> AuthResult<Option<User>> {
+        let row: Option<UserRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            user_columns!(),
+            " FROM auth.users u WHERE lower(u.email) = $1 AND u.email_verified_at IS NOT NULL"
+        ))
+        .bind(email.as_str())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal("rsauth.users.find-by-email.failed"))?;
+        row.map(|row| row.decode(&self.names)).transpose()
     }
 
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)> {

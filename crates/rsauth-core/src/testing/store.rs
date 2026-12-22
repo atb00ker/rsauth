@@ -263,6 +263,24 @@ impl UserRepository for MemoryStore {
         Ok(users)
     }
 
+    async fn find_by_username(&self, username: &Username) -> AuthResult<Option<User>> {
+        let state = self.open()?;
+        let found = state
+            .users
+            .values()
+            .find(|user| user.username.canonical() == username.canonical());
+        Ok(found.cloned())
+    }
+
+    async fn find_by_email(&self, email: &Email) -> AuthResult<Option<User>> {
+        let state = self.open()?;
+        let found = state
+            .users
+            .values()
+            .find(|user| user.verified_email() == Some(email));
+        Ok(found.cloned())
+    }
+
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)> {
         let state = self.open()?;
         let mut users: Vec<User> = state.users.values().cloned().collect();

@@ -4,7 +4,7 @@
 use jiff::SignedDuration;
 use rsauth_core::Signups;
 use rsauth_core::{
-    AuthError, AuthResult, DisplayName, Lockout, OpaqueRepository, Page, RegisterPolicy,
+    AuthError, AuthResult, DisplayName, Email, Lockout, OpaqueRepository, Page, RegisterPolicy,
     Reservation, Role, SessionRepository, Subject, User, UserId, UserPatch, UserRepository,
     Username,
 };
@@ -597,6 +597,38 @@ async fn gets_many_accounts_at_once(pool: PgPool) {
     found.sort_by_key(|user| user.username.canonical());
     assert_eq!(found, [alice, bob]);
     assert!(users.get_many(&[]).await.expect("read").is_empty());
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn finds_an_account_by_username_or_verified_address(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "Alice", Role::User).await;
+    create(&pool, "bob", Role::User).await;
+    let name = |value: &str| Username::new(value).expect("valid username");
+    let email = Email::new("Alice@Example.com").expect("valid address");
+
+    let found = users.find_by_username(&name("aLICE")).await.expect("read");
+    assert_eq!(found, Some(alice.clone()));
+    assert!(
+        users
+            .find_by_username(&name("ali"))
+            .await
+            .expect("read")
+            .is_none()
+    );
+
+    let set = "UPDATE auth.users SET email = 'alice@example.com', email_verified_at = CASE WHEN $2 THEN now() END WHERE id = $1";
+    for verified in [false, true] {
+        sqlx::query(set)
+            .bind(alice.id.as_uuid())
+            .bind(verified)
+            .execute(&pool)
+            .await
+            .expect("address stored");
+        let found = users.find_by_email(&email).await.expect("read");
+        assert_eq!(found.map(|user| user.id), verified.then_some(alice.id));
+    }
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
