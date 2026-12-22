@@ -42,6 +42,7 @@ use crate::services::sessions::SessionService;
     feature = "password"
 ))]
 use crate::services::setup::Setup;
+use crate::services::shared::not_pending;
 use crate::services::signup::SignupService;
 #[cfg(all(feature = "email", feature = "password"))]
 use crate::services::stepup::StepUp;
@@ -236,7 +237,7 @@ impl AuthService {
             _ => None,
         };
         let signup = match config.signup() {
-            Some(settings) => Some(Arc::new(SignupService::new(&ports, settings)?)),
+            Some(settings) => Some(Arc::new(SignupService::new(&ports, &config, settings)?)),
             None => None,
         };
         Ok(Self {
@@ -511,13 +512,8 @@ impl AuthService {
             .get(id)
             .await?
             .ok_or(AuthError::not_found("User"))?;
-        if !user.is_pending() {
-            return Err(AuthError::forbidden(
-                "This account is not waiting for approval.",
-            ));
-        }
-        if !self.users.delete(id).await? {
-            return Err(AuthError::not_found("User"));
+        if !user.is_pending() || !self.users.reject(id).await? {
+            return Err(not_pending());
         }
         tracing::info!(user_id = %id, "rsauth.user.rejected");
         Ok(())

@@ -63,7 +63,7 @@ pub(crate) async fn submit(
     responses(
         (status = 200, description = "The request and what the link decides", body = DetailsResponse<SignupReviewResponse>),
         (status = 400, description = "Malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Unknown, expired, or spent link (`INVALID_CODE`), or no signed-in administrator (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Unknown, expired, or spent link (`INVALID_CODE`), no signed-in administrator (`UNAUTHORIZED`), or no `aal2` session while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "The caller is not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 429, description = "Too many requests from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
@@ -92,7 +92,7 @@ pub(crate) async fn review(
     responses(
         (status = 200, description = "Decided", body = DetailsResponse<SignupDecisionResponse>),
         (status = 400, description = "Malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Unknown, expired, or spent link (`INVALID_CODE`), or no signed-in administrator (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Unknown, expired, or spent link (`INVALID_CODE`), no signed-in administrator (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "The caller is not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 429, description = "Too many requests from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),

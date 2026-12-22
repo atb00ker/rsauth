@@ -226,10 +226,15 @@ export type PrfResult = { credentialId: Uint8Array; output?: Uint8Array; discove
 
 let loading: Promise<unknown> | undefined;
 
-/** Loads the WebAssembly module (once). */
+/** Loads the WebAssembly module (once). A failed load is not kept, so a later call tries again. */
 export function loadVault(source?: VaultSource): Promise<unknown> {
   if (loading === undefined) {
-    loading = init(source === undefined ? undefined : { module_or_path: source });
+    loading = init(source === undefined ? undefined : { module_or_path: source }).catch(
+      (error: unknown) => {
+        loading = undefined;
+        throw error;
+      }
+    );
   }
   return loading;
 }

@@ -107,6 +107,30 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn rejecting_deletes_only_pending_accounts(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let admin = create(&pool, "root", Role::Administrator).await;
+    assert!(!users.reject(admin.id).await.expect("kept"));
+    let jane = pending(&pool).await;
+    let patch = UserPatch {
+        approve: true,
+        ..UserPatch::default()
+    };
+    users
+        .update(jane.id, &patch, at(5))
+        .await
+        .expect("approves");
+    assert!(!users.reject(jane.id).await.expect("kept"));
+    assert!(users.get(jane.id).await.expect("reads").is_some());
+    users.delete(jane.id).await.expect("deletes");
+    let jane = pending(&pool).await;
+    assert!(users.reject(jane.id).await.expect("deletes"));
+    assert!(users.get(jane.id).await.expect("reads").is_none());
+    assert!(!users.reject(jane.id).await.expect("missing"));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn administrators_are_active_ones_with_a_verified_address(pool: PgPool) {
     let signups = SqlxSignupRepository::new(pool.clone());
     let admin = create(&pool, "root", Role::Administrator).await;

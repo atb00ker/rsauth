@@ -1,9 +1,11 @@
-//! Helpers shared by the in-memory limiters.
+//! Helpers the services share.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
+
+use crate::error::AuthError;
 
 /// Most keys an in-memory limiter keeps before it prunes, so a flood of distinct usernames or
 /// addresses cannot grow memory without bound.
@@ -54,6 +56,11 @@ pub(crate) fn escape(value: &str) -> String {
         }
     }
     escaped
+}
+
+/// The answer for an account that does not wait for approval (any more).
+pub(crate) fn not_pending() -> AuthError {
+    AuthError::forbidden("This account is not waiting for approval.")
 }
 
 #[cfg(test)]

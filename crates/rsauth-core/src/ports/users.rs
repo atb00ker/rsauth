@@ -38,6 +38,11 @@ pub trait UserRepository: Send + Sync {
     /// serialization as `update`. `UserInUse` when other records still reference the account.
     async fn delete(&self, id: UserId) -> AuthResult<bool>;
 
+    /// Deletes the user as `delete` does, but only while the account is pending; `false` when
+    /// it is not, or is missing. The check and the deletion are one step, so an account
+    /// approved meanwhile is never deleted.
+    async fn reject(&self, id: UserId) -> AuthResult<bool>;
+
     async fn count(&self) -> AuthResult<u64>;
 
     /// The active administrators ([`User::is_active_administrator`]): approved, enabled

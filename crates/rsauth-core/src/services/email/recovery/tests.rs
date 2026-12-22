@@ -431,3 +431,40 @@ async fn an_unfinished_recovery_keeps_the_password_and_can_start_again() {
         .await
         .expect("new password");
 }
+
+#[tokio::test]
+async fn the_new_password_ends_what_the_old_one_opened_after_the_reset() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    account(&fakes, &auth, "root", JANE).await;
+    forgot(&recovery, JANE).await;
+    let enrollment = recovery
+        .reset_token(&token(&last(&fakes, JANE)), &client())
+        .await
+        .expect("reset");
+    // Someone who knows the old password signs in before the new one is registered.
+    let SignIn::Session(signed) = login(&auth, "root", PASSWORD, &client())
+        .await
+        .expect("old password until the enrollment is used")
+    else {
+        panic!("no second step");
+    };
+    let session = signed.token.expose().to_owned();
+    let stranger = auth.verify(&session).await.expect("session");
+    let tokens = auth.access_tokens().expect("on").clone();
+    let script = tokens
+        .create(
+            &stranger,
+            NewAccessToken::new("script", vec![Scope::Read], 30),
+        )
+        .await
+        .expect("created");
+    enroll(&auth, &enrollment, NEW).await;
+    assert!(auth.verify(&session).await.is_err());
+    assert!(
+        tokens
+            .verify(script.token.expose(), Scope::Read)
+            .await
+            .is_err()
+    );
+}

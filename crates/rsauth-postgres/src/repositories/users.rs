@@ -213,6 +213,38 @@ impl SqlxUserRepository {
         .map_err(internal(key))?;
         Ok(count(others))
     }
+
+    /// Deletes the account under the administrator guard; with `pending` only while it waits for
+    /// approval.
+    async fn remove(&self, id: UserId, pending: bool) -> AuthResult<bool> {
+        const KEY: &str = "rsauth.users.delete.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        advisory_lock(&mut tx, KEY).await?;
+        let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
+            return Ok(false);
+        };
+        if pending && !user.is_pending() {
+            return Ok(false);
+        }
+        let others = Self::other_admins(&mut tx, id, KEY).await?;
+        user.ensure_admin_remains(None, others)?;
+        // The credential and sessions go with it (ON DELETE CASCADE). An application reference
+        // without CASCADE or SET NULL refuses the delete, at once or (deferred) at commit.
+        let in_use = |error: sqlx::Error| {
+            if orphaned(&error) {
+                AuthError::UserInUse
+            } else {
+                AuthError::internal(KEY, error)
+            }
+        };
+        sqlx::query("DELETE FROM auth.users WHERE id = $1")
+            .bind(id.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(in_use)?;
+        tx.commit().await.map_err(in_use)?;
+        Ok(true)
+    }
 }
 
 #[async_trait]
@@ -330,30 +362,11 @@ impl UserRepository for SqlxUserRepository {
     }
 
     async fn delete(&self, id: UserId) -> AuthResult<bool> {
-        const KEY: &str = "rsauth.users.delete.failed";
-        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        advisory_lock(&mut tx, KEY).await?;
-        let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
-            return Ok(false);
-        };
-        let others = Self::other_admins(&mut tx, id, KEY).await?;
-        user.ensure_admin_remains(None, others)?;
-        // The credential and sessions go with it (ON DELETE CASCADE). An application reference
-        // without CASCADE or SET NULL refuses the delete, at once or (deferred) at commit.
-        let in_use = |error: sqlx::Error| {
-            if orphaned(&error) {
-                AuthError::UserInUse
-            } else {
-                AuthError::internal(KEY, error)
-            }
-        };
-        sqlx::query("DELETE FROM auth.users WHERE id = $1")
-            .bind(id.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(in_use)?;
-        tx.commit().await.map_err(in_use)?;
-        Ok(true)
+        self.remove(id, false).await
+    }
+
+    async fn reject(&self, id: UserId) -> AuthResult<bool> {
+        self.remove(id, true).await
     }
 
     async fn count(&self) -> AuthResult<u64> {

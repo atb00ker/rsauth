@@ -18,15 +18,17 @@ use std::sync::Arc;
 
 use jiff::SignedDuration;
 
-use crate::config::SignupConfig;
+use crate::config::{AuthConfig, SignupConfig};
 use crate::entities::{
     MAX_NOTE_CHARS, Principal, Purpose, SignupRequest, User, UserPatch, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Mail, Mailer, Ports, SignupRepository, TokenIssuer, UserRepository};
+use crate::services::admin::administrator;
 use crate::services::limiter::RateLimiter;
-use crate::services::shared::escape;
+use crate::services::shared::{escape, not_pending};
+use crate::services::stepup::StepUp;
 use crate::values::{ClientInfo, Email, Role, UserId};
 
 /// What a pending account tells the administrators ([`SignupService::request`]).
@@ -124,6 +126,8 @@ pub struct SignupService {
     mailer: Arc<dyn Mailer>,
     tokens: Arc<dyn TokenIssuer>,
     clock: Arc<dyn Clock>,
+    /// The step-up check of administrator writes and reads while `AUTH_MFA` is on.
+    step: StepUp,
     /// Requests per client IP (`AUTH_SIGNUP_IP_PER_HOUR`).
     per_ip: RateLimiter,
     /// Approval mails in all (`AUTH_SIGNUP_PER_HOUR`), counted under one key.
@@ -137,7 +141,7 @@ const TOTAL: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 
 impl SignupService {
     /// Needs [`Ports::signups`] and [`Ports::mailer`].
-    pub(crate) fn new(ports: &Ports, config: &SignupConfig) -> AuthResult<Self> {
+    pub(crate) fn new(ports: &Ports, auth: &AuthConfig, config: &SignupConfig) -> AuthResult<Self> {
         let (Some(signups), Some(mailer)) = (ports.signups.clone(), ports.mailer.clone()) else {
             return Err(AuthError::internal(
                 "rsauth.signup.ports-missing",
@@ -152,6 +156,7 @@ impl SignupService {
             mailer,
             tokens: ports.tokens.clone(),
             clock: ports.clock.clone(),
+            step: StepUp::new(ports, auth),
             per_ip: RateLimiter::per(ports.clock.clone(), config.ip_per_hour(), hour),
             total: RateLimiter::per(ports.clock.clone(), config.per_hour(), hour),
         })
@@ -265,9 +270,11 @@ impl SignupService {
 
     /// The request a link's `token` belongs to, for the decision page; spends nothing. An
     /// unknown, expired, or spent token, or one of an account that is no longer pending, is
-    /// `InvalidCode`. `caller` must be a signed-in active administrator (`Unauthorized` without one, `Forbidden` for anyone else).
+    /// `InvalidCode`. `caller` must be a signed-in active administrator
+    /// (`Unauthorized` without one, `Forbidden` for anyone else), whose session is checked as for
+    /// `AdminService::list` while two-factor authentication is on.
     pub async fn review(&self, token: &str, caller: Option<&Principal>) -> AuthResult<Review> {
-        Self::authorize(caller)?;
+        self.step.assure(Self::authorize(caller)?).await?;
         let (user, request, verdict) = self.open(token).await?;
         Ok(Review {
             user,
@@ -276,23 +283,27 @@ impl SignupService {
         })
     }
 
-    /// Carries out what the link's `token` decides, under the rules of
-    /// [`SignupService::review`]: approves the account, or deletes it. The token works once; of
+    /// Carries out what the link's `token` decides, for the callers of
+    /// [`SignupService::review`] with a recent step-up, as every administrator write needs
+    /// (`StepUpRequired`): approves the account, or deletes it. The token works once; of
     /// two concurrent decisions on one request (the approve and the reject link, say), the first
     /// wins and the other is `InvalidCode`. Returns the [`Notice`] that tells the person.
     pub async fn decide(&self, token: &str, caller: Option<&Principal>) -> AuthResult<Decided> {
-        Self::authorize(caller)?;
+        let actor = Self::authorize(caller)?;
+        self.step.check(actor).await?;
         let (user, request, verdict) = self.open(token).await?;
         if !self.signups.delete(user.id).await? {
             return Err(AuthError::InvalidCode);
         }
-        self.carry(user, Some(request), verdict).await
+        self.carry(actor, user, Some(request), verdict).await
     }
 
     /// Approves a pending account and tells the person, for the administration API: as
-    /// `AuthService::approve`, plus the mail and the end of its request. An account that is not
-    /// pending is returned unchanged with no mail. `NotFound` when it does not exist.
-    pub async fn approve(&self, id: UserId) -> AuthResult<Decided> {
+    /// `AdminService::approve`, for the same callers, plus the mail and the end of its request.
+    /// An account that is not pending is returned unchanged with no mail. `NotFound` when it does
+    /// not exist.
+    pub async fn approve(&self, actor: &Principal, id: UserId) -> AuthResult<Decided> {
+        self.admit(actor).await?;
         let user = self.pending(id).await?;
         if !user.is_pending() {
             return Ok(Decided {
@@ -303,19 +314,28 @@ impl SignupService {
         }
         let request = self.signups.get(id).await?;
         self.signups.delete(id).await?;
-        self.carry(user, request, Verdict::Approve).await
+        self.carry(actor, user, request, Verdict::Approve).await
     }
 
-    /// Rejects a pending account: deletes it and tells the person. `Forbidden` for an account
+    /// Rejects a pending account, as `AdminService::reject` for the same callers: deletes it and
+    /// tells the person. `Forbidden` for an account
     /// that is not pending (delete those with `AdminService::delete`), `NotFound` when it does
     /// not exist.
-    pub async fn reject(&self, id: UserId) -> AuthResult<Decided> {
+    pub async fn reject(&self, actor: &Principal, id: UserId) -> AuthResult<Decided> {
+        self.admit(actor).await?;
         let user = self.pending(id).await?;
         if !user.is_pending() {
             return Err(not_pending());
         }
         let request = self.signups.get(id).await?;
-        self.carry(user, request, Verdict::Reject).await
+        self.carry(actor, user, request, Verdict::Reject).await
+    }
+
+    /// The caller check of `AdminService` writes.
+    async fn admit(&self, actor: &Principal) -> AuthResult<()> {
+        actor.require_sign_in()?;
+        administrator(actor)?;
+        self.step.check(actor).await
     }
 
     async fn pending(&self, id: UserId) -> AuthResult<User> {
@@ -328,15 +348,16 @@ impl SignupService {
     /// Applies `verdict` to `user` and builds the mail to the person.
     async fn carry(
         &self,
+        actor: &Principal,
         user: User,
         request: Option<SignupRequest>,
         verdict: Verdict,
     ) -> AuthResult<Decided> {
         let user = if verdict == Verdict::Reject {
-            if !self.users.delete(user.id).await? {
-                return Err(AuthError::not_found("User"));
+            if !self.users.reject(user.id).await? {
+                return Err(not_pending());
             }
-            tracing::info!(user_id = %user.id, "rsauth.user.rejected");
+            tracing::info!(actor_id = %actor.user_id, user_id = %user.id, "rsauth.user.rejected");
             user
         } else {
             let patch = UserPatch {
@@ -344,7 +365,7 @@ impl SignupService {
                 ..UserPatch::default()
             };
             let user = self.users.update(user.id, &patch, self.clock.now()).await?;
-            tracing::info!(user_id = %user.id, "rsauth.user.approved");
+            tracing::info!(actor_id = %actor.user_id, user_id = %user.id, "rsauth.user.approved");
             user
         };
         let to = request
@@ -361,11 +382,12 @@ impl SignupService {
         })
     }
 
-    fn authorize(caller: Option<&Principal>) -> AuthResult<()> {
+    /// The signed-in administrator behind `caller`.
+    fn authorize(caller: Option<&Principal>) -> AuthResult<&Principal> {
         match caller {
             None => Err(AuthError::Unauthorized),
             Some(caller) if caller.require_sign_in().is_err() => Err(AuthError::Unauthorized),
-            Some(caller) if caller.role == Role::Administrator && !caller.pending => Ok(()),
+            Some(caller) if caller.role == Role::Administrator && !caller.pending => Ok(caller),
             Some(_) => Err(AuthError::forbidden(
                 "Only an administrator can decide on account requests.",
             )),
@@ -415,11 +437,8 @@ impl SignupService {
             ("Name", user.display_name.as_str().to_owned()),
             ("Email", address),
             ("Signed up with", request.method.as_str().to_owned()),
-            (
-                "Note",
-                request.note.clone().unwrap_or_else(|| "none".to_owned()),
-            ),
         ];
+        let note = request.note.as_deref().unwrap_or("none");
         let intro = "Someone asked for an account. Open a link to review the request; nothing \
                      changes until you confirm on that page.";
         let closing = format!(
@@ -439,6 +458,11 @@ impl SignupService {
                 escape(value)
             ));
         }
+        text.push_str(&format!("Note:\n{}\n", quote(note)));
+        html.push_str(&format!(
+            "<tr><th align=\"left\">Note</th><td>{}</td></tr>\n",
+            escape(note)
+        ));
         text.push_str(&format!(
             "\nApprove:\n{approve}\n\nReject:\n{reject}\n\n{closing}\n"
         ));
@@ -498,8 +522,14 @@ impl SignupService {
     }
 }
 
-fn not_pending() -> AuthError {
-    AuthError::forbidden("This account is not waiting for approval.")
+/// `note` with every line marked as a quote, so a stranger's text cannot pass for the mail's own
+/// links.
+fn quote(note: &str) -> String {
+    note.replace("\r\n", "\n")
+        .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .map(|line| format!("> {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The trimmed note, `None` when blank.

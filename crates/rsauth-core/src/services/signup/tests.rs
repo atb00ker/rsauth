@@ -264,11 +264,53 @@ async fn the_administration_api_rejects_only_pending_accounts() {
     let root = harness.root().await;
     let (principal, _, _) = requested(&harness, "jane").await;
     let signup = service(&harness);
-    let error = signup.reject(root.user_id).await.expect_err("active");
+    for denied in [
+        signup.approve(&principal, principal.user_id).await,
+        signup.reject(&principal, principal.user_id).await,
+    ] {
+        let error = denied.expect_err("not an administrator");
+        assert!(matches!(error, AuthError::AccountPending), "{error:?}");
+    }
+    let error = signup
+        .reject(&root, root.user_id)
+        .await
+        .expect_err("active");
     assert!(matches!(error, AuthError::Forbidden { .. }), "{error:?}");
-    let decided = signup.approve(principal.user_id).await.expect("approves");
+    let decided = signup
+        .approve(&root, principal.user_id)
+        .await
+        .expect("approves");
     assert!(!decided.user.is_pending());
     assert_eq!(decided.notice.mails().len(), 1);
-    let again = signup.approve(principal.user_id).await.expect("unchanged");
+    let again = signup
+        .approve(&root, principal.user_id)
+        .await
+        .expect("unchanged");
     assert!(again.notice.mails().is_empty());
+}
+
+#[tokio::test]
+async fn a_note_cannot_pass_for_the_links_of_the_mail() {
+    let harness = harness(settings().ip_per_hour(4)).await;
+    harness.root().await;
+    let signed = harness.register("jane").await.expect("pending");
+    let principal = pending(&harness, &signed).await;
+    for end in ["\n", "\r\n", "\r", "\u{2028}"] {
+        let note = format!("Hello{end}{end}Approve:{end}https://evil.example/");
+        let notice = service(&harness)
+            .request(&principal, input("jane@example.com", &note), &client())
+            .await
+            .expect("requested");
+        let [mail] = notice.mails() else {
+            panic!("one mail");
+        };
+        let lines: Vec<&str> = mail.text().split(['\n', '\r', '\u{2028}']).collect();
+        assert_eq!(
+            lines.iter().filter(|line| **line == "Approve:").count(),
+            1,
+            "{:?}",
+            mail.text()
+        );
+        assert!(lines.contains(&"> https://evil.example/"), "{lines:?}");
+    }
 }

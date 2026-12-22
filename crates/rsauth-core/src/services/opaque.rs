@@ -654,8 +654,9 @@ impl OpaqueService {
     /// Finishes an enrollment: spends the enrollment token and stores the record in one
     /// transaction. Fails with a validation error on
     /// `registration` for an unknown, expired, or used state, and on `enrollment` when the
-    /// token was spent, expired, or replaced by a newer one meanwhile. No session: the person
-    /// signs in with the new password next, so a second factor still applies.
+    /// token was spent, expired, or replaced by a newer one meanwhile. Revokes the account's
+    /// sessions, access tokens, and open second-step challenges. No session: the person signs in
+    /// with the new password next, so a second factor still applies.
     pub async fn enroll_finish(&self, registration: &str, upload: &[u8]) -> AuthResult<()> {
         let record = self
             .server
@@ -677,7 +678,12 @@ impl OpaqueService {
         {
             return Err(expired_enrollment());
         }
-        tracing::info!(user_id = %user, protocol = "opaque", "rsauth.password.enrolled");
+        // A recovery keeps the old password until now, so whoever knew it may have signed in
+        // since the reset.
+        let revoked = self.ports.sessions.delete_all(user, None).await?;
+        self.step.revoke(user).await?;
+        self.revoker.revoke(user).await?;
+        tracing::info!(user_id = %user, revoked, protocol = "opaque", "rsauth.password.enrolled");
         Ok(())
     }
 
