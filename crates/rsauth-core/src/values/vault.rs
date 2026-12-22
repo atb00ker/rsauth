@@ -113,6 +113,11 @@ opaque! {
 }
 
 opaque! {
+    /// A replaced data key wrapped under the key that replaced it (ADR-023), opaque to the server.
+    RetiredWrap, WRAP_BYTES
+}
+
+opaque! {
     /// The input a security key's PRF is evaluated on.
     PrfSalt, SALT_BYTES
 }

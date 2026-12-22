@@ -6,11 +6,12 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
     ChangeVaultRequest, CreateVaultRequest, DetailsResponse, DisableVaultRequest, ErrorResponse,
-    RotateVaultRequest, VaultKdf, VaultNextResponse, VaultResponse, VaultSlotKind,
-    VaultSlotRequest, VaultSlotResponse,
+    ListResponse, RotateVaultRequest, VaultKdf, VaultNextResponse, VaultResponse,
+    VaultRetiredKeyResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
 };
 use rsauth_core::{
-    AuthError, KdfInput, KeySlot, NewVault, Rotation, SlotInput, SlotKind, Vault, VaultChange,
+    AuthError, KdfInput, KeySlot, NewVault, RetiredKey, Rotation, SlotInput, SlotKind, Vault,
+    VaultChange,
 };
 
 use crate::error::HttpError;
@@ -147,6 +148,41 @@ pub(crate) async fn next(
     }))
 }
 
+fn to_retired(retired: RetiredKey) -> VaultRetiredKeyResponse {
+    let (next_kid, wrap) = retired.next.unzip();
+    VaultRetiredKeyResponse {
+        kid: retired.kid.as_str().to_owned(),
+        epoch: retired.epoch,
+        next_kid: next_kid.map(|kid| kid.as_str().to_owned()),
+        seal: retired.seal.as_str().to_owned(),
+        wrap: wrap.map(|wrap| wrap.as_str().to_owned()),
+        retired_at: retired.retired_at,
+    }
+}
+
+/// The data keys the caller's vaults no longer use, oldest first (ADR-023). A client whose key is
+/// not the vault's checks here that a holder of that key retired it.
+#[utoipa::path(
+    get,
+    path = "/auth/vault/retired",
+    operation_id = "rsauth_vault_retired",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, description = "The retired keys, also after encryption was turned off", body = ListResponse<VaultRetiredKeyResponse>),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn retired(
+    State(state): State<AuthState>,
+    user: AuthUser,
+) -> Result<Json<ListResponse<VaultRetiredKeyResponse>>, HttpError> {
+    let retired = state.vault()?.retired(&user).await?;
+    let items: Vec<_> = retired.into_iter().map(to_retired).collect();
+    let total = items.len() as u64;
+    Ok(Json(ListResponse { items, total }))
+}
+
 /// Creates the caller's vault. Needs a recent sign-in.
 #[utoipa::path(
     post,
@@ -220,7 +256,7 @@ pub(crate) async fn change(
     request_body = RotateVaultRequest,
     responses(
         (status = 200, description = "The vault under the new key", body = DetailsResponse<VaultResponse>),
-        (status = 400, description = "A bad value or slot set, or the old key id (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "A bad value or slot set, or a key id used before (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
@@ -239,7 +275,13 @@ pub(crate) async fn rotate(
         body.seal,
         body.slots.into_iter().map(to_input).collect(),
     );
-    let rotation = Rotation::new(body.epoch, body.proof, vault);
+    let rotation = Rotation::new(
+        body.epoch,
+        body.proof,
+        vault,
+        body.retired_seal,
+        body.retired_wrap,
+    );
     let vault = state.vault()?.rotate(&user, rotation).await?;
     Ok(Json(to_vault(&vault)?))
 }
@@ -268,7 +310,7 @@ pub(crate) async fn disable(
 ) -> Result<StatusCode, HttpError> {
     state
         .vault()?
-        .disable(&user, body.epoch, &body.proof)
+        .disable(&user, body.epoch, &body.proof, &body.retired_seal)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

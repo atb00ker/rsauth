@@ -208,8 +208,8 @@ pub use rsauth_core::{
 /// The end-to-end encryption vault (ADR-007): [`VaultService`] at `auth.vault()` while
 /// `AUTH_VAULT` is on, its inputs, and what it returns.
 pub use rsauth_core::{
-    KdfInput, KeySlot, NewVault, Rotation, SlotInput, SlotKind, Vault, VaultChange, VaultScheme,
-    VaultService, VaultStatus,
+    KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput, SlotKind, Vault,
+    VaultChange, VaultScheme, VaultService, VaultStatus, admit,
 };
 
 #[cfg(feature = "axum")]
@@ -246,8 +246,8 @@ pub mod ports {
         SignupRepository, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
     };
     pub use rsauth_core::{
-        CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, RpId, Salt, Scheme, Seal,
-        SlotId, VaultRepository, Verifier, Wrap,
+        CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
+        Scheme, Seal, SlotId, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
         Factors, MfaChallenge, MfaCrypto, MfaPurpose, MfaRepository, TotpFactor,
@@ -318,10 +318,11 @@ pub mod opaque {
 #[cfg(feature = "vault")]
 pub mod vault {
     pub use rsauth_vault::{
-        Change, Changes, DataKey, Disable, Header, KdfParams, Keys, Kid, NewVault,
-        RECORD_ALGORITHM, Random, RecoveryKey, Rotation, SCHEME, Secret, Slot, SlotKind,
-        VAULT_SCHEME, VaultError, check_rp_id, encoding, frame, new_id, new_prf_salt, password,
-        prf, unlock,
+        Change, Changes, DataKey, Disable, Envelope, FILE_CHUNK_BYTES, FILE_HEADER_BYTES,
+        FileOpener, FileSealer, Header, KdfParams, Keys, Kid, NewVault, RECORD_ALGORITHM,
+        RECORD_PADDING, Random, RecoveryKey, RetiredKey, Rotation, SCHEME, SEALED_CHUNK_BYTES,
+        Secret, Slot, SlotKind, Standing, VAULT_SCHEME, VaultError, check_rp_id, encoding, frame,
+        new_id, new_prf_salt, password, prf, sealed_size, standing, unlock,
     };
 
     #[cfg(feature = "vault-os")]

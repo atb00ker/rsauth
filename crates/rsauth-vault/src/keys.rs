@@ -103,6 +103,10 @@ pub struct Rotation {
     pub verifier: String,
     pub seal: String,
     pub slots: Vec<Slot>,
+    /// Retires the old key in favor of the new one ([`crate::RetiredKey`]).
+    pub retired_seal: String,
+    /// The old key wrapped under the new one, for records not encrypted again yet.
+    pub retired_wrap: String,
 }
 
 /// Body of `POST /auth/vault/disable`. Holds the proof: keep it out of logs.
@@ -111,6 +115,8 @@ pub struct Rotation {
 pub struct Disable {
     pub epoch: i64,
     pub proof: String,
+    /// Retires the key with none after it ([`crate::RetiredKey`]).
+    pub retired_seal: String,
 }
 
 fn sorted(mut slots: Vec<Slot>) -> Vec<Slot> {
@@ -446,6 +452,7 @@ impl Keys {
         Ok(Disable {
             epoch: header.epoch,
             proof: self.proof(),
+            retired_seal: self.retire(header.epoch, None),
         })
     }
 
@@ -454,6 +461,7 @@ impl Keys {
     /// keeps the vault itself, with no server in between, stores that header and its epoch.
     pub fn rotate(
         &self,
+        source: &mut dyn Random,
         old: &Self,
         header: &Header,
         slots: Vec<Slot>,
@@ -484,6 +492,8 @@ impl Keys {
             verifier,
             seal,
             slots,
+            retired_seal: old.retire(header.epoch, Some(&self.kid)),
+            retired_wrap: self.wrap_retired(source, old)?,
         };
         Ok((rotation, next))
     }

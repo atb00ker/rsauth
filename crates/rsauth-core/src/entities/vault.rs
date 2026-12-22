@@ -4,8 +4,8 @@
 use jiff::Timestamp;
 
 use crate::values::{
-    CredentialId, KdfParams, Kid, Label, PrfSalt, RpId, Salt, Scheme, Seal, SlotId, SlotKind,
-    UserId, VaultScheme, Verifier, Wrap,
+    CredentialId, KdfParams, Kid, Label, PrfSalt, RetiredWrap, RpId, Salt, Scheme, Seal, SlotId,
+    SlotKind, UserId, VaultScheme, Verifier, Wrap,
 };
 
 /// The most slots one vault holds.
@@ -184,6 +184,108 @@ impl Vault {
             kid: self.kid.clone(),
             epoch: self.epoch,
         }
+    }
+}
+
+/// A data key that was replaced or turned off (ADR-023). Clients check `seal` with the key itself,
+/// and open records it still protects through `wrap`; the server can do neither.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct RetiredKey {
+    pub user_id: UserId,
+    pub kid: Kid,
+    /// The epoch of the vault's last header under this key.
+    pub epoch: i64,
+    pub seal: Seal,
+    /// The key that replaced it and this key wrapped under that one; `None` when encryption was
+    /// turned off.
+    pub next: Option<(Kid, RetiredWrap)>,
+    pub retired_at: Timestamp,
+}
+
+impl RetiredKey {
+    /// The key of `vault`, retired with none after it.
+    pub fn new(vault: &Vault, seal: Seal, at: Timestamp) -> Self {
+        Self {
+            user_id: vault.user_id,
+            kid: vault.kid.clone(),
+            epoch: vault.epoch,
+            seal,
+            next: None,
+            retired_at: at,
+        }
+    }
+
+    /// A stored retired key.
+    pub fn stored(
+        user_id: UserId,
+        kid: Kid,
+        epoch: i64,
+        seal: Seal,
+        next: Option<(Kid, RetiredWrap)>,
+        retired_at: Timestamp,
+    ) -> Self {
+        Self {
+            user_id,
+            kid,
+            epoch,
+            seal,
+            next,
+            retired_at,
+        }
+    }
+
+    /// Replaced by `kid`, which wraps it.
+    #[must_use]
+    pub fn replaced(mut self, kid: Kid, wrap: RetiredWrap) -> Self {
+        self.next = Some((kid, wrap));
+        self
+    }
+}
+
+/// Why an application's server refuses a record ([`admit`]). Answer it as a conflict: the client
+/// reads the vault and the retired keys again, then sends the record as they require.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// The account's records are encrypted, and this one is not.
+    Plaintext,
+    /// The record is encrypted under another key than the account's current one.
+    OtherKey,
+    /// The record is encrypted, and the account has no vault.
+    Off,
+}
+
+impl Refusal {
+    /// A stable code for the application's error body.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Plaintext => "ENCRYPTION_REQUIRED",
+            Self::OtherKey => "ENCRYPTION_KEY_REPLACED",
+            Self::Off => "ENCRYPTION_OFF",
+        }
+    }
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Plaintext => "This account is encrypted. Unlock it to save changes.",
+            Self::OtherKey => "The encryption key was replaced. Unlock the account again.",
+            Self::Off => "Encryption is turned off for this account.",
+        })
+    }
+}
+
+/// Whether an application's server may store a record of the account whose
+/// [`crate::VaultService::status`] is `status`: `kid` is the key id of its envelope, `None` for
+/// plaintext. An encrypted account takes only its current key, any other only plaintext.
+pub fn admit(status: Option<&VaultStatus>, kid: Option<&str>) -> Result<(), Refusal> {
+    match (status, kid) {
+        (Some(_), None) => Err(Refusal::Plaintext),
+        (Some(status), Some(kid)) if status.kid.as_str() != kid => Err(Refusal::OtherKey),
+        (None, Some(_)) => Err(Refusal::Off),
+        (Some(_), Some(_)) | (None, None) => Ok(()),
     }
 }
 

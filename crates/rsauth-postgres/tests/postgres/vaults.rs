@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use rsauth_core::{
-    CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Role, RpId, Salt, Scheme, Seal, SlotId,
-    SlotKind, UserId, UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
+    CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RetiredKey, RetiredWrap, Role, RpId,
+    Salt, Scheme, Seal, SlotId, SlotKind, UserId, UserRepository, Vault, VaultRepository,
+    VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -107,6 +108,12 @@ fn vault(user: UserId, byte: u8) -> Vault {
 
 /// The header's scheme is stored, and the column refuses schemes the library does not know
 /// (ADR-018).
+/// The key of `vault`, retired with none after it.
+fn retired(vault: &Vault) -> RetiredKey {
+    let seal = Seal::parse(&encode(&[9; 32]), "seal").expect("seal");
+    RetiredKey::new(vault, seal, at(20))
+}
+
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn vault_schemes_are_stored_and_checked(pool: PgPool) {
@@ -215,21 +222,26 @@ async fn saves_are_guarded_by_the_epoch(pool: PgPool) {
     vaults.insert(&first).await.expect("inserted");
     let mut next = vault(user.id, 2).stamped(2, at(0), at(10));
     next.slots.truncate(1);
-    assert!(!vaults.save(&next, 7).await.expect("stale"));
-    assert!(vaults.save(&next, 1).await.expect("saved"));
+    assert!(!vaults.save(&next, 7, None).await.expect("stale"));
+    assert!(vaults.save(&next, 1, None).await.expect("saved"));
     assert_eq!(
         vaults.find(user.id).await.expect("read"),
         Some(next.clone())
     );
-    assert!(!vaults.save(&next, 1).await.expect("stale now"));
-    assert!(!vaults.delete(user.id, 1, at(0)).await.expect("stale"));
+    assert!(!vaults.save(&next, 1, None).await.expect("stale now"));
+    assert!(!vaults.delete(&retired(&first), at(0)).await.expect("stale"));
     assert!(
         !vaults
-            .delete(user.id, 2, at(9))
+            .delete(&retired(&next), at(9))
             .await
             .expect("another vault")
     );
-    assert!(vaults.delete(user.id, 2, at(0)).await.expect("deleted"));
+    assert!(
+        vaults
+            .delete(&retired(&next), at(0))
+            .await
+            .expect("deleted")
+    );
     assert_eq!(vaults.find(user.id).await.expect("read"), None);
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.vault_slots")
         .fetch_one(&pool)
@@ -248,7 +260,7 @@ async fn one_of_two_concurrent_saves_wins(pool: PgPool) {
     for byte in 2..10u8 {
         let vaults = vaults.clone();
         let next = vault(user.id, byte).stamped(2, at(0), at(1));
-        tasks.spawn(async move { vaults.save(&next, 1).await });
+        tasks.spawn(async move { vaults.save(&next, 1, None).await });
     }
     let mut saved = 0;
     while let Some(result) = tasks.join_next().await {
@@ -301,67 +313,49 @@ async fn a_recreated_vault_is_not_changed_by_a_late_save(pool: PgPool) {
     let late = vault(user.id, 2).stamped(2, old.created_at, at(10));
     assert!(
         vaults
-            .delete(user.id, 1, old.created_at)
+            .delete(&retired(&old), old.created_at)
             .await
             .expect("deleted")
     );
     let new = vault(user.id, 3).stamped(1, at(5), at(5));
     vaults.insert(&new).await.expect("inserted again");
-    assert!(!vaults.save(&late, 1).await.expect("refused"));
+    assert!(!vaults.save(&late, 1, None).await.expect("refused"));
     assert!(
         !vaults
-            .delete(user.id, 1, old.created_at)
+            .delete(&retired(&old), old.created_at)
             .await
             .expect("refused")
     );
     assert_eq!(vaults.find(user.id).await.expect("read"), Some(new));
 }
 
-/// Deleting a vault records its epoch, keeps the highest one, and an account's deletion takes
-/// the record along.
+/// A rotation stores the key it replaced and a deletion the last one, only when they happen, and
+/// an account's deletion takes them along.
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn deleted_vaults_leave_their_epoch(pool: PgPool) {
+async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
-    assert_eq!(vaults.retired(user.id).await.expect("none"), 0);
     let first = vault(user.id, 1).stamped(7, at(0), at(1));
     vaults.insert(&first).await.expect("inserted");
-    // A refused delete records nothing.
-    assert!(
-        !vaults
-            .delete(user.id, 6, first.created_at)
-            .await
-            .expect("refused")
+    let second = vault(user.id, 2).stamped(8, at(0), at(2));
+    let wrap = RetiredWrap::parse(&encode(&[4; 73]), "wrap").expect("wrap");
+    let replaced = retired(&first).replaced(second.kid.clone(), wrap);
+    // Refused writes record nothing.
+    let stale = vaults.save(&second, 6, Some(&replaced)).await;
+    assert!(!stale.expect("refused"));
+    let late = vaults.delete(&retired(&first), at(9)).await;
+    assert!(!late.expect("refused"));
+    assert_eq!(vaults.retired(user.id).await.expect("none"), Vec::new());
+    let rotated = vaults.save(&second, 7, Some(&replaced)).await;
+    assert!(rotated.expect("saved"));
+    let last = retired(&second);
+    assert!(vaults.delete(&last, at(0)).await.expect("deleted"));
+    assert_eq!(
+        vaults.retired(user.id).await.expect("both"),
+        [replaced, last]
     );
-    assert_eq!(vaults.retired(user.id).await.expect("none"), 0);
-    assert!(
-        vaults
-            .delete(user.id, 7, first.created_at)
-            .await
-            .expect("deleted")
-    );
-    assert_eq!(vaults.retired(user.id).await.expect("seven"), 7);
-    // A lower epoch (a client that started at 1) never lowers the record.
-    let second = vault(user.id, 2).stamped(1, at(2), at(2));
-    vaults.insert(&second).await.expect("inserted");
-    assert!(
-        vaults
-            .delete(user.id, 1, second.created_at)
-            .await
-            .expect("deleted")
-    );
-    assert_eq!(vaults.retired(user.id).await.expect("still seven"), 7);
-    let third = vault(user.id, 3).stamped(9, at(3), at(3));
-    vaults.insert(&third).await.expect("inserted");
-    assert!(
-        vaults
-            .delete(user.id, 9, third.created_at)
-            .await
-            .expect("deleted")
-    );
-    assert_eq!(vaults.retired(user.id).await.expect("nine"), 9);
     assert!(users.delete(user.id).await.expect("account deleted"));
-    assert_eq!(vaults.retired(user.id).await.expect("gone"), 0);
+    assert_eq!(vaults.retired(user.id).await.expect("gone"), Vec::new());
 }

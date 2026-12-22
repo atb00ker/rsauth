@@ -41,6 +41,6 @@ pub use crate::values::token::{SessionToken, TokenHash};
 pub use crate::values::username::Username;
 pub use crate::values::vault::{
     ARGON2ID, CredentialId, KdfParams, Kid, Label, MAX_LANES, MAX_MEMORY, MAX_PASSES, MIN_MEMORY,
-    PrfSalt, Proof, STRONG_MEMORY, Salt, Scheme, Seal, SlotId, SlotKind, VaultScheme, Verifier,
-    Wrap,
+    PrfSalt, Proof, RetiredWrap, STRONG_MEMORY, Salt, Scheme, Seal, SlotId, SlotKind, VaultScheme,
+    Verifier, Wrap,
 };

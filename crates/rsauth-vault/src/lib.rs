@@ -6,8 +6,9 @@
 //! ([`Keys::create`]). Any one slot unlocks it again
 //! ([`unlock`]), which also checks the seal, so a server that changes, drops, or rolls back
 //! slots is noticed. Changes carry the proof of key possession ([`Keys::change`],
-//! [`Keys::rotate`], [`Keys::disable`]). Applications encrypt their own data with
-//! [`Keys::encrypt`] under a label of their own. [`prf`] builds the WebAuthn options of security
+//! [`Keys::rotate`], [`Keys::disable`]). Applications encrypt their records with
+//! [`Keys::seal_value`] and their files with [`Keys::file_sealer`] under labels of their own, and
+//! ask [`standing`] on every read of the vault whether they may send anything (ADR-023). [`prf`] builds the WebAuthn options of security
 //! key slots and reads their PRF output from the browser's credential (ADR-012). [`password`]
 //! derives the key of a password slot from OPAQUE's export key (ADR-016).
 //!
@@ -17,26 +18,34 @@
 
 pub mod encoding;
 pub mod error;
+pub mod file;
 pub mod frame;
 pub mod kdf;
 pub mod key;
 pub mod keys;
 pub mod password;
 pub mod prf;
+pub mod record;
 pub mod recovery;
+pub mod retired;
 pub mod slot;
 
 #[cfg(test)]
 mod tests;
 
 pub use crate::error::VaultError;
+pub use crate::file::{
+    FILE_CHUNK_BYTES, FILE_HEADER_BYTES, FileOpener, FileSealer, SEALED_CHUNK_BYTES, sealed_size,
+};
 pub use crate::kdf::KdfParams;
 pub use crate::key::{DataKey, Kid};
 pub use crate::keys::{
     Change, Changes, Disable, Header, Keys, NewVault, RECORD_ALGORITHM, Rotation, VAULT_SCHEME,
     unlock,
 };
+pub use crate::record::{Envelope, RECORD_PADDING};
 pub use crate::recovery::RecoveryKey;
+pub use crate::retired::{RetiredKey, Standing, standing};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};
 
 /// A source of cryptographically secure random bytes: the operating system ([`OsRandom`], feature

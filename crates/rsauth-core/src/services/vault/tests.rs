@@ -37,6 +37,19 @@ fn wrap(byte: u8) -> String {
     format!("{}.{}", encode(&[byte; 24]), encode(&[byte; 48]))
 }
 
+/// An old key wrapped under the new one, as `Keys::rotate` makes it.
+fn wrapped(byte: u8) -> String {
+    encode(&[byte; 73])
+}
+
+/// [`new_vault`] under another key.
+fn fresh_vault(byte: u8) -> NewVault {
+    let mut vault = new_vault();
+    vault.kid = kid(byte);
+    vault.verifier = verifier(byte);
+    vault
+}
+
 fn seal(byte: u8) -> String {
     encode(&[byte; 32])
 }
@@ -477,13 +490,13 @@ async fn changes_need_the_proof() {
     assert!(matches!(error, AuthError::ProofInvalid));
     let error = setup
         .vault
-        .disable(&setup.caller, 1, &proof(9))
+        .disable(&setup.caller, 1, &proof(9), &seal(9))
         .await
         .expect_err("wrong proof");
     assert!(matches!(error, AuthError::ProofInvalid));
     let error = setup
         .vault
-        .disable(&setup.caller, 1, "short")
+        .disable(&setup.caller, 1, "short", &seal(9))
         .await
         .expect_err("bad proof");
     assert_eq!(field(&error), "proof");
@@ -508,7 +521,7 @@ async fn stale_epochs_conflict() {
     assert!(matches!(error, AuthError::VaultConflict));
     let error = setup
         .vault
-        .disable(&setup.caller, 1, &proof(1))
+        .disable(&setup.caller, 1, &proof(1), &seal(9))
         .await
         .expect_err("stale");
     assert!(matches!(error, AuthError::VaultConflict));
@@ -658,6 +671,8 @@ async fn unknown_vault_schemes_are_refused() {
             seal(2),
             vec![recovery(KEY_SLOT, 4)],
         ),
+        seal(7),
+        wrapped(7),
     );
     let error = setup
         .vault
@@ -680,6 +695,8 @@ async fn rotation_replaces_the_key() {
             seal(2),
             vec![recovery(KEY_SLOT, 4)],
         ),
+        seal(7),
+        wrapped(7),
     );
     let error = setup
         .vault
@@ -697,6 +714,8 @@ async fn rotation_replaces_the_key() {
             seal(2),
             vec![recovery(KEY_SLOT, 4)],
         ),
+        seal(7),
+        wrapped(7),
     );
     let vault = setup
         .vault
@@ -709,13 +728,13 @@ async fn rotation_replaces_the_key() {
     // The old key's proof no longer works; the new one does.
     let error = setup
         .vault
-        .disable(&setup.caller, 2, &proof(1))
+        .disable(&setup.caller, 2, &proof(1), &seal(9))
         .await
         .expect_err("old proof");
     assert!(matches!(error, AuthError::ProofInvalid));
     setup
         .vault
-        .disable(&setup.caller, 2, &proof(2))
+        .disable(&setup.caller, 2, &proof(2), &seal(9))
         .await
         .expect("new proof");
 }
@@ -725,7 +744,7 @@ async fn disabling_deletes_the_vault() {
     let setup = created().await;
     setup
         .vault
-        .disable(&setup.caller, 1, &proof(1))
+        .disable(&setup.caller, 1, &proof(1), &seal(9))
         .await
         .expect("disabled");
     assert_eq!(
@@ -739,7 +758,7 @@ async fn disabling_deletes_the_vault() {
     // A new vault can follow, with a new key, above the disabled vault's epoch.
     setup
         .vault
-        .create(&setup.caller, new_vault().epoch(2))
+        .create(&setup.caller, fresh_vault(2).epoch(2))
         .await
         .expect("created again");
 }
@@ -756,7 +775,7 @@ async fn epochs_keep_rising_after_a_vault_is_disabled() {
         .expect("changed");
     setup
         .vault
-        .disable(&setup.caller, 2, &proof(1))
+        .disable(&setup.caller, 2, &proof(1), &seal(9))
         .await
         .expect("disabled");
     assert_eq!(setup.vault.next(&setup.caller).await.expect("next"), 3);
@@ -764,20 +783,20 @@ async fn epochs_keep_rising_after_a_vault_is_disabled() {
     for epoch in [1, 2] {
         let error = setup
             .vault
-            .create(&setup.caller, new_vault().epoch(epoch))
+            .create(&setup.caller, fresh_vault(3).epoch(epoch))
             .await
             .expect_err("not above the retired epoch");
         assert!(matches!(error, AuthError::VaultConflict), "{error:?}");
     }
     let error = setup
         .vault
-        .create(&setup.caller, new_vault().epoch(0))
+        .create(&setup.caller, fresh_vault(3).epoch(0))
         .await
         .expect_err("zero");
     assert_eq!(field(&error), "epoch");
     let vault = setup
         .vault
-        .create(&setup.caller, new_vault().epoch(3))
+        .create(&setup.caller, fresh_vault(3).epoch(3))
         .await
         .expect("created again");
     assert_eq!(vault.epoch, 3);
@@ -785,10 +804,106 @@ async fn epochs_keep_rising_after_a_vault_is_disabled() {
     // The next disable keeps the higher epoch.
     setup
         .vault
-        .disable(&setup.caller, 3, &proof(1))
+        .disable(&setup.caller, 3, &proof(3), &seal(9))
         .await
         .expect("disabled");
     assert_eq!(setup.vault.next(&setup.caller).await.expect("next"), 4);
+}
+
+#[tokio::test]
+async fn retired_keys_keep_their_proof() {
+    let setup = created().await;
+    let vault = |byte| {
+        let mut vault = fresh_vault(byte);
+        vault.epoch = 1;
+        vault
+    };
+    let rotation = Rotation::new(1, proof(1), vault(2), seal(7), wrapped(7));
+    setup
+        .vault
+        .rotate(&setup.caller, rotation)
+        .await
+        .expect("rotated");
+    setup
+        .vault
+        .disable(&setup.caller, 2, &proof(2), &seal(9))
+        .await
+        .expect("disabled");
+    let retired = setup.vault.retired(&setup.caller).await.expect("read");
+    let [first, second] = retired.as_slice() else {
+        panic!("two keys, got {retired:?}");
+    };
+    assert_eq!((first.kid.as_str(), first.epoch), (kid(1).as_str(), 1));
+    assert_eq!(first.seal.as_str(), seal(7));
+    let (next, wrap) = first.next.as_ref().expect("replaced");
+    assert_eq!((next.as_str(), wrap.as_str()), (&*kid(2), &*wrapped(7)));
+    assert_eq!((second.kid.as_str(), second.epoch), (kid(2).as_str(), 2));
+    assert_eq!(second.seal.as_str(), seal(9));
+    assert_eq!(second.next, None);
+    // A used key id would let its retired entry speak for the new key.
+    let error = setup
+        .vault
+        .create(&setup.caller, new_vault().epoch(3))
+        .await
+        .expect_err("used kid");
+    assert_eq!(field(&error), "kid");
+    setup
+        .vault
+        .create(&setup.caller, fresh_vault(3).epoch(3))
+        .await
+        .expect("created again");
+    let rotation = Rotation::new(3, proof(3), vault(2), seal(7), wrapped(7));
+    let error = setup
+        .vault
+        .rotate(&setup.caller, rotation)
+        .await
+        .expect_err("used kid");
+    assert_eq!(field(&error), "vault.kid");
+}
+
+#[tokio::test]
+async fn retirement_values_are_checked() {
+    let setup = created().await;
+    for (sealed, wrap, name) in [
+        ("short".to_owned(), wrapped(7), "retiredSeal"),
+        (seal(7), "short".to_owned(), "retiredWrap"),
+    ] {
+        let rotation = Rotation::new(1, proof(1), fresh_vault(2), sealed, wrap);
+        let error = setup
+            .vault
+            .rotate(&setup.caller, rotation)
+            .await
+            .expect_err("bad value");
+        assert_eq!(field(&error), name);
+    }
+    let error = setup
+        .vault
+        .disable(&setup.caller, 1, &proof(1), "")
+        .await
+        .expect_err("no seal");
+    assert_eq!(field(&error), "retiredSeal");
+    let retired = setup.vault.retired(&setup.caller).await.expect("read");
+    assert_eq!(retired, Vec::new());
+}
+
+#[tokio::test]
+async fn records_must_match_the_vault() {
+    use crate::entities::{Refusal, admit};
+    let setup = setup().await;
+    let (current, other) = (kid(1), kid(2));
+    let user = setup.caller.user_id;
+    let off = setup.vault.status(user).await.expect("read");
+    assert_eq!(admit(off.as_ref(), None), Ok(()));
+    assert_eq!(admit(off.as_ref(), Some(&current)), Err(Refusal::Off));
+    setup
+        .vault
+        .create(&setup.caller, new_vault())
+        .await
+        .expect("created");
+    let on = setup.vault.status(user).await.expect("read");
+    assert_eq!(admit(on.as_ref(), Some(&current)), Ok(()));
+    assert_eq!(admit(on.as_ref(), None), Err(Refusal::Plaintext));
+    assert_eq!(admit(on.as_ref(), Some(&other)), Err(Refusal::OtherKey));
 }
 
 #[tokio::test]
@@ -845,7 +960,7 @@ async fn vaults_are_per_account() {
 fn inputs_hide_the_proof() {
     let change = VaultChange::new(1, "secret-proof-value", seal(1));
     assert!(!format!("{change:?}").contains("secret-proof-value"));
-    let rotation = Rotation::new(1, "secret-proof-value", new_vault());
+    let rotation = Rotation::new(1, "secret-proof-value", new_vault(), seal(7), wrapped(7));
     assert!(!format!("{rotation:?}").contains("secret-proof-value"));
 }
 
@@ -1285,6 +1400,8 @@ async fn rotation_binds_the_new_password_wrap() {
             seal(2),
             vec![recovery(RECOVERY_SLOT, 3), password(PASSWORD_SLOT, 7)],
         ),
+        seal(7),
+        wrapped(7),
     );
     let vault = setup
         .vault
@@ -1308,13 +1425,13 @@ impl VaultRepository for Sealed {
     async fn insert(&self, _: &Vault) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
-    async fn save(&self, _: &Vault, _: i64) -> AuthResult<bool> {
+    async fn save(&self, _: &Vault, _: i64, _: Option<&RetiredKey>) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
-    async fn delete(&self, _: UserId, _: i64, _: Timestamp) -> AuthResult<bool> {
+    async fn delete(&self, _: &RetiredKey, _: Timestamp) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
-    async fn retired(&self, _: UserId) -> AuthResult<i64> {
+    async fn retired(&self, _: UserId) -> AuthResult<Vec<RetiredKey>> {
         panic!("the vault storage was called while the vault is off")
     }
     async fn touch(&self, _: UserId, _: SlotId, _: Timestamp) -> AuthResult<bool> {

@@ -7,8 +7,9 @@ use crate::key::{NONCE_BYTES, TAG_BYTES};
 use crate::keys::record_aad;
 use crate::slot::SCHEME;
 use crate::{
-    DataKey, Header, Keys, Kid, RECORD_ALGORITHM, RecoveryKey, Secret, Slot, SlotKind,
-    VAULT_SCHEME, VaultError, new_id, unlock,
+    DataKey, FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Header, Keys, Kid, RECORD_ALGORITHM,
+    RECORD_PADDING, RecoveryKey, RetiredKey, SEALED_CHUNK_BYTES, Secret, Slot, SlotKind, Standing,
+    VAULT_SCHEME, VaultError, new_id, sealed_size, standing, unlock,
 };
 
 /// A deterministic byte stream: 0, 1, 2, ... from `start`.
@@ -392,7 +393,13 @@ fn rotation_moves_to_a_new_key() {
         .recovery(&mut random, RECOVERY_ID, "", &vault.recovery)
         .expect("slot");
     let (rotation, header) = fresh
-        .rotate(&vault.keys, &vault.header, vec![slot.clone()], Some(1))
+        .rotate(
+            &mut random,
+            &vault.keys,
+            &vault.header,
+            vec![slot.clone()],
+            Some(1),
+        )
         .expect("rotation");
     assert_eq!(
         rotation.proof,
@@ -438,7 +445,7 @@ fn rotation_moves_to_a_new_key() {
     assert!(
         vault
             .keys
-            .rotate(&vault.keys, &vault.header, vec![slot], None)
+            .rotate(&mut random, &vault.keys, &vault.header, vec![slot], None)
             .is_err(),
         "same key id"
     );
@@ -729,8 +736,23 @@ fn matches_the_test_vectors() {
             b"{\"name\":\"a\"}",
         )
         .expect("sealed");
+    let record = vault
+        .keys
+        .seal_json(
+            &mut random,
+            RECORD_LABEL,
+            "widgets",
+            "42",
+            r#"{"name":"a"}"#,
+        )
+        .expect("sealed");
+    let file = vault
+        .keys
+        .seal_file(&mut random, FILE_LABEL, "42", b"a file")
+        .expect("sealed");
+    let after = rotated();
     let actual = json!({
-        "comment": "rsauth-vault test vectors (ADR-007). Random bytes come from a counter stream; the passphrase slot uses m=19456, t=1, p=1.",
+        "comment": "rsauth-vault test vectors (ADR-007, ADR-023). Random bytes come from a counter stream; the passphrase slot uses m=19456, t=1, p=1.",
         "dataKey": encode(vault.keys.key().bytes()),
         "kid": vault.keys.kid().to_string(),
         "passphrase": PASSPHRASE,
@@ -744,6 +766,21 @@ fn matches_the_test_vectors() {
             "plaintext": "{\"name\":\"a\"}",
             "sealed": encode(&sealed),
         },
+        "record": {
+            "label": RECORD_LABEL,
+            "kind": "widgets",
+            "id": "42",
+            "json": "{\"name\":\"a\"}",
+            "envelope": record,
+        },
+        "file": {
+            "label": FILE_LABEL,
+            "id": "42",
+            "plaintext": encode(b"a file"),
+            "sealed": encode(&file),
+        },
+        "turnedOff": disabled(&vault),
+        "replaced": { "keys": *after.fresh.export(), "header": after.header, "retired": after.retired },
     });
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/vectors.json");
     if std::env::var("RSAUTH_VAULT_VECTORS").as_deref() == Ok("write") {
@@ -892,7 +929,7 @@ fn every_operation_refuses_a_rolled_back_header() {
         .expect("slot");
     assert_eq!(
         fresh
-            .rotate(&vault.keys, &vault.header, vec![slot], Some(5))
+            .rotate(&mut random, &vault.keys, &vault.header, vec![slot], Some(5))
             .err(),
         Some(VaultError::Rollback)
     );
@@ -1171,4 +1208,295 @@ fn headers_with_fields_of_another_kind_are_refused() {
             slot.kind.as_str()
         );
     }
+}
+
+const RECORD_LABEL: &str = "my-app/record/v1";
+const FILE_LABEL: &str = "my-app/file/v1";
+
+#[test]
+fn values_open_only_as_the_record_they_were_sealed_as() {
+    let mut random = stream(20);
+    let keys = keys();
+    let value = json!({ "title": "Café", "done": false });
+    let envelope = keys
+        .seal_value(&mut random, RECORD_LABEL, "widgets", "1", &value)
+        .expect("sealed");
+    let open = |label, kind, id| keys.open_value::<Value>(label, kind, id, &envelope);
+    assert_eq!(open(RECORD_LABEL, "widgets", "1"), Ok(value));
+    for (label, kind, id) in [
+        ("my-app/record/v2", "widgets", "1"),
+        (RECORD_LABEL, "gadgets", "1"),
+        (RECORD_LABEL, "widgets", "2"),
+    ] {
+        assert_eq!(open(label, kind, id), Err(VaultError::Damaged));
+    }
+    let other = Keys::new(DataKey::new([7; 32]), Kid::new([8; 16]));
+    assert_eq!(
+        other.open_value::<Value>(RECORD_LABEL, "widgets", "1", &envelope),
+        Err(VaultError::OtherKey)
+    );
+    let mut text = serde_json::to_value(&envelope).expect("json");
+    text["title"] = json!("Café");
+    assert!(
+        serde_json::from_value::<crate::Envelope>(text).is_err(),
+        "an envelope with plaintext beside it is refused"
+    );
+}
+
+#[test]
+fn records_hide_their_size_up_to_the_padding() {
+    let mut random = stream(21);
+    let keys = keys();
+    let mut size = |length: usize| {
+        let json = format!("\"{}\"", "a".repeat(length - 2));
+        let envelope = keys
+            .seal_json(&mut random, RECORD_LABEL, "widgets", "1", &json)
+            .expect("sealed");
+        let opened = keys
+            .open_json(RECORD_LABEL, "widgets", "1", &envelope)
+            .expect("opened");
+        assert_eq!(*opened, json);
+        decode(&envelope.sealed, "sealed").expect("base64url").len()
+    };
+    let small = size(2);
+    assert_eq!(small, 1 + NONCE_BYTES + RECORD_PADDING + TAG_BYTES);
+    assert_eq!(size(RECORD_PADDING), small);
+    assert_eq!(size(RECORD_PADDING + 1), small + RECORD_PADDING);
+}
+
+#[test]
+fn files_open_whole_and_by_chunk() {
+    let mut random = stream(22);
+    let keys = keys();
+    for size in [
+        0,
+        1,
+        FILE_CHUNK_BYTES - 1,
+        FILE_CHUNK_BYTES,
+        FILE_CHUNK_BYTES + 1,
+        3 * FILE_CHUNK_BYTES,
+    ] {
+        let bytes: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+        let sealed = keys
+            .seal_file(&mut random, FILE_LABEL, "1", &bytes)
+            .expect("sealed");
+        assert_eq!(sealed.len() as u64, sealed_size(size as u64), "{size}");
+        let opened = keys.open_file(FILE_LABEL, "1", &sealed).expect("opened");
+        assert_eq!(*opened, bytes, "{size}");
+        assert_eq!(
+            keys.open_file(FILE_LABEL, "2", &sealed),
+            Err(VaultError::Damaged)
+        );
+        let opener = keys
+            .file_opener(
+                FILE_LABEL,
+                "1",
+                &sealed[..FILE_HEADER_BYTES],
+                sealed.len() as u64,
+            )
+            .expect("header");
+        assert_eq!(opener.size(), size as u64);
+        let last = opener.chunks() - 1;
+        let start = FILE_HEADER_BYTES + last as usize * SEALED_CHUNK_BYTES;
+        let chunk = opener.open(last, &sealed[start..]).expect("last chunk");
+        assert_eq!(*chunk, bytes[last as usize * FILE_CHUNK_BYTES..]);
+        assert!(opener.open(last + 1, &sealed[start..]).is_err());
+    }
+}
+
+#[test]
+fn changed_files_do_not_open() {
+    let mut random = stream(23);
+    let keys = keys();
+    let bytes = vec![4; 2 * FILE_CHUNK_BYTES + 5];
+    let sealed = keys
+        .seal_file(&mut random, FILE_LABEL, "1", &bytes)
+        .expect("sealed");
+    let refused = |changed: &[u8], what: &str| {
+        assert_eq!(
+            keys.open_file(FILE_LABEL, "1", changed),
+            Err(VaultError::Damaged),
+            "{what}"
+        );
+    };
+    let first = FILE_HEADER_BYTES + SEALED_CHUNK_BYTES;
+    refused(&[], "empty");
+    refused(&sealed[..FILE_HEADER_BYTES], "header only");
+    refused(&sealed[..first], "cut at a chunk");
+    refused(&sealed[..first + 3], "cut inside a tag");
+    refused(&sealed[..sealed.len() - 1], "cut inside a chunk");
+    refused(&[sealed.as_slice(), &[0]].concat(), "extended");
+    let mut swapped = sealed.clone();
+    let (head, tail) = swapped.split_at_mut(first);
+    head[FILE_HEADER_BYTES..].swap_with_slice(&mut tail[..SEALED_CHUNK_BYTES]);
+    refused(&swapped, "chunks swapped");
+    for position in [0, 4, FILE_HEADER_BYTES, first, sealed.len() - 1] {
+        let mut changed = sealed.clone();
+        changed[position] ^= 1;
+        refused(&changed, "one bit");
+    }
+}
+
+#[test]
+fn a_sealer_takes_full_chunks_and_one_last() {
+    let mut random = stream(24);
+    let mut sealer = keys().file_sealer(&mut random, FILE_LABEL, "1");
+    assert!(sealer.seal(&[1], false).is_err(), "short chunk");
+    assert!(sealer.seal(&[1; FILE_CHUNK_BYTES + 1], true).is_err());
+    sealer.seal(&[1; FILE_CHUNK_BYTES], false).expect("first");
+    assert!(sealer.seal(&[], true).is_err(), "empty last chunk");
+    sealer.seal(&[1], true).expect("last");
+    assert!(sealer.seal(&[1], true).is_err(), "after the last");
+}
+
+/// A key, its successor, and what the server holds after the rotation.
+struct Rotated {
+    old: Vault,
+    fresh: Keys,
+    header: Header,
+    retired: RetiredKey,
+}
+
+fn rotated() -> Rotated {
+    let old = vault();
+    let mut random = stream(90);
+    let fresh = Keys::generate(&mut random);
+    let slot = fresh
+        .recovery(&mut random, RECOVERY_ID, "", &old.recovery)
+        .expect("slot");
+    let (rotation, header) = fresh
+        .rotate(&mut random, &old.keys, &old.header, vec![slot], Some(1))
+        .expect("rotation");
+    let retired = RetiredKey {
+        kid: old.header.kid.clone(),
+        epoch: rotation.epoch,
+        next_kid: Some(rotation.kid),
+        seal: rotation.retired_seal,
+        wrap: Some(rotation.retired_wrap),
+    };
+    Rotated {
+        old,
+        fresh,
+        header,
+        retired,
+    }
+}
+
+fn disabled(vault: &Vault) -> RetiredKey {
+    let body = vault.keys.disable(&vault.header, None).expect("disable");
+    RetiredKey {
+        kid: vault.header.kid.clone(),
+        epoch: body.epoch,
+        next_kid: None,
+        seal: body.retired_seal,
+        wrap: None,
+    }
+}
+
+#[test]
+fn a_rotation_keeps_the_old_key_within_reach() {
+    let Rotated {
+        old,
+        fresh,
+        retired,
+        ..
+    } = rotated();
+    let opened = fresh.open_retired(&retired).expect("old key");
+    assert_eq!(opened.key(), old.keys.key());
+    assert_eq!(opened.kid(), old.keys.kid());
+    assert_eq!(
+        old.keys.open_retired(&retired).err(),
+        Some(VaultError::OtherKey)
+    );
+    let mut moved = retired.clone();
+    moved.kid = Kid::new([1; 16]).to_string();
+    assert_eq!(
+        fresh.open_retired(&moved).err(),
+        Some(VaultError::Damaged),
+        "the wrap names the key it holds"
+    );
+    let mut lost = retired;
+    lost.wrap = None;
+    assert!(fresh.open_retired(&lost).is_err());
+}
+
+#[test]
+fn a_device_follows_the_vault_it_can_check() {
+    let vault = vault();
+    let keys = Some(&vault.keys);
+    let header = Some(&vault.header);
+    assert_eq!(standing(None, 0, None, &[]), Ok(Standing::Off));
+    assert_eq!(standing(None, 0, header, &[]), Ok(Standing::Locked));
+    assert_eq!(standing(keys, 1, header, &[]), Ok(Standing::Unlocked));
+    assert_eq!(standing(keys, 2, header, &[]), Err(VaultError::Rollback));
+    assert_eq!(standing(None, 2, header, &[]), Err(VaultError::Rollback));
+    let mut forged = vault.header.clone();
+    forged.epoch = 9;
+    assert_eq!(standing(keys, 1, Some(&forged), &[]), Err(VaultError::Seal));
+}
+
+#[test]
+fn a_hidden_vault_never_reads_as_off() {
+    let vault = vault();
+    let keys = Some(&vault.keys);
+    assert_eq!(standing(keys, 1, None, &[]), Err(VaultError::Unproven));
+    assert_eq!(
+        standing(None, 1, None, &[]),
+        Err(VaultError::Unproven),
+        "a locked device cannot check any proof"
+    );
+    let proof = disabled(&vault);
+    assert_eq!(
+        standing(keys, 1, None, std::slice::from_ref(&proof)),
+        Ok(Standing::Off)
+    );
+    let mut later = proof.clone();
+    later.epoch = 5;
+    let mut replaced = proof.clone();
+    replaced.next_kid = Some(Kid::new([1; 16]).to_string());
+    let mut unsealed = proof;
+    unsealed.seal = encode(&[0; 32]);
+    for changed in [later, replaced, unsealed] {
+        assert_eq!(
+            standing(keys, 1, None, &[changed]),
+            Err(VaultError::Unproven)
+        );
+    }
+}
+
+#[test]
+fn a_replaced_key_locks_the_device() {
+    let Rotated {
+        old,
+        fresh,
+        header,
+        retired,
+    } = rotated();
+    let list = [retired];
+    let held = Some(&old.keys);
+    assert_eq!(
+        standing(held, 1, Some(&header), &list),
+        Ok(Standing::Locked)
+    );
+    assert_eq!(
+        standing(held, 1, Some(&header), &[]),
+        Err(VaultError::Unproven),
+        "a vault put in place of the real one"
+    );
+    assert_eq!(
+        standing(held, 1, None, &list),
+        Err(VaultError::Unproven),
+        "a rotation does not turn encryption off"
+    );
+    assert_eq!(
+        standing(Some(&fresh), 2, Some(&header), &list),
+        Ok(Standing::Unlocked)
+    );
+    let mut early = header;
+    early.epoch = 1;
+    assert_eq!(
+        standing(held, 1, Some(&early), &list),
+        Err(VaultError::Rollback),
+        "a new vault starts above the key it replaced"
+    );
 }

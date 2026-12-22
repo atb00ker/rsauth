@@ -13,4 +13,12 @@ proof: string,
 /**
  * The new header's scheme: `rsauth/v1`, the only one the server accepts.
  */
-scheme: string, kid: string, verifier: string, seal: string, slots: Array<VaultSlotRequest>, };
+scheme: string, kid: string, verifier: string, seal: string, slots: Array<VaultSlotRequest>, 
+/**
+ * The old key's MAC that retires it in favor of `kid` (ADR-023).
+ */
+retiredSeal: string, 
+/**
+ * The old data key wrapped under the new one.
+ */
+retiredWrap: string, };

@@ -14,8 +14,8 @@ use crate::entities::{
     AccessToken, Added, Attempt, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Factors,
     IdentityKey, Lockout, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
     OpaqueRecord, OpaqueState, Passkey, PasskeyChallenge, Purpose, RegisterPolicy, Removal,
-    Reservation, Session, SignupRequest, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
-    Verdict,
+    Reservation, RetiredKey, Session, SignupRequest, Subject, TotpFactor, User, UserPatch, Vault,
+    VaultStatus, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -42,8 +42,8 @@ struct State {
     replays: HashMap<TokenHash, Timestamp>,
     /// End-to-end encryption vaults, by account.
     vaults: HashMap<UserId, Vault>,
-    /// The epoch of each account's last deleted vault.
-    retired: HashMap<UserId, i64>,
+    /// The keys each account's vaults no longer use, oldest first.
+    retired: HashMap<UserId, Vec<RetiredKey>>,
     /// Authenticators, by account.
     totp: HashMap<UserId, TotpFactor>,
     /// Recovery codes: account, hash, and when it was used.
@@ -1078,36 +1078,45 @@ impl VaultRepository for MemoryStore {
         Ok(true)
     }
 
-    async fn save(&self, vault: &Vault, epoch: i64) -> AuthResult<bool> {
+    async fn save(
+        &self,
+        vault: &Vault,
+        epoch: i64,
+        retired: Option<&RetiredKey>,
+    ) -> AuthResult<bool> {
         let mut state = self.open()?;
         match state.vaults.get_mut(&vault.user_id) {
             Some(stored) if stored.epoch == epoch && stored.created_at == vault.created_at => {
                 *stored = vault.clone();
                 stored.slots.sort_by_key(|slot| slot.id);
+                if let Some(retired) = retired {
+                    let keys = state.retired.entry(retired.user_id).or_default();
+                    keys.push(retired.clone());
+                }
                 Ok(true)
             }
             _ => Ok(false),
         }
     }
 
-    async fn delete(&self, user: UserId, epoch: i64, created_at: Timestamp) -> AuthResult<bool> {
+    async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
         let mut state = self.open()?;
         if state
             .vaults
-            .get(&user)
-            .is_some_and(|stored| stored.epoch == epoch && stored.created_at == created_at)
+            .get(&retired.user_id)
+            .is_some_and(|stored| stored.epoch == retired.epoch && stored.created_at == created_at)
         {
-            state.vaults.remove(&user);
-            let retired = state.retired.entry(user).or_default();
-            *retired = (*retired).max(epoch);
+            state.vaults.remove(&retired.user_id);
+            let keys = state.retired.entry(retired.user_id).or_default();
+            keys.push(retired.clone());
             Ok(true)
         } else {
             Ok(false)
         }
     }
 
-    async fn retired(&self, user: UserId) -> AuthResult<i64> {
-        Ok(self.open()?.retired.get(&user).copied().unwrap_or(0))
+    async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {
+        Ok(self.open()?.retired.get(&user).cloned().unwrap_or_default())
     }
 
     async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {

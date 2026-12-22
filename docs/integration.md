@@ -1215,7 +1215,7 @@ With `AUTH_VAULT=true`, RSAuth stores a per-account key vault so the application
 
 1. Set `AUTH_VAULT=true` on every instance (default `false`: no service, no routes, no table access). The `auth` migrations run with `rsauth::migrate`, whether or not the vault is on.
 2. With the default `postgres` feature nothing else is needed: `RsAuth::builder().pool(pool)` wires the vault storage and the SHA-256 digest. With custom ports, set `Ports::vaults` and `Ports::digest`, or `build()` fails with `BuildError::VaultUnavailable`.
-3. With the `axum` feature, `auth.router()` mounts the vault routes (relative to the mount point, behind the auth guard): `GET`, `POST`, and `PATCH /auth/vault`, `POST /auth/vault/rotate`, `POST /auth/vault/disable`, and `POST /auth/vault/slots/{id}/used`. Without axum, call `auth.vault()` (an `Option<&Arc<VaultService>>`, `None` while the vault is off): `get`, `create`, `change`, `rotate`, `disable`, `used`, and `status`.
+3. With the `axum` feature, `auth.router()` mounts the vault routes (relative to the mount point, behind the auth guard): `GET`, `POST`, and `PATCH /auth/vault`, `POST /auth/vault/rotate`, `POST /auth/vault/disable`, `GET /auth/vault/next` and `/auth/vault/retired`, and `POST /auth/vault/slots/{id}/used`. Without axum, call `auth.vault()` (an `Option<&Arc<VaultService>>`, `None` while the vault is off): `get`, `next`, `retired`, `create`, `change`, `rotate`, `disable`, `used`, and `status`.
 4. In clients, depend on the facade with the `vault` feature:
 
 ```toml
@@ -1311,38 +1311,79 @@ Rotation makes a new data key and key id, and wraps it into a full new slot set,
 let fresh = Keys::generate(&mut random);
 let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
-let (rotation, next) = fresh.rotate(&keys, &header, vec![slot], seen)?; // body of POST /auth/vault/rotate
+let (rotation, next) = fresh.rotate(&mut random, &keys, &header, vec![slot], seen)?; // body of POST /auth/vault/rotate
 ```
 
 `next` is the header the server stores when it accepts the rotation, one epoch above `header`.
 
-Then the application re-encrypts its records under `fresh` and drops the old key. To turn encryption off, `keys.disable(&header, seen)?` builds the body of `POST /auth/vault/disable`; usually the client rewrites its records in plaintext first.
+Then the application re-encrypts its records under `fresh`. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
+
+To turn encryption off, write every record back in plaintext first, through a route of the application that is only for this, since the usual ones refuse plaintext. Then send `keys.disable(&header, seen)?` to `POST /auth/vault/disable`, read the records once more, and write back those that another device encrypted in the meantime. In this order an interruption loses nothing: the vault and its slots are there until every record is readable without them. Disabling first would delete the slots while records still need the key.
+
+### Follow the Vault
+
+Ask `standing` on every read of the vault, before anything is sent. It is the one place that decides whether a device may send plaintext:
+
+```rust
+use rsauth::vault::{RetiredKey, Standing, VaultError, standing};
+
+// `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, needed only
+// when `held` is not the key of the header. `seen`: 0 when this device stored no epoch.
+match standing(held.as_ref(), seen, header.as_ref(), &retired) {
+    Ok(Standing::Off) => { /* records are plaintext; keep the key and the epoch if there are any */ }
+    Ok(Standing::Locked) => { /* send nothing, ask the person to unlock */ }
+    Ok(Standing::Unlocked) => { /* send envelopes only, then store header.epoch */ }
+    Err(VaultError::Unproven) => { /* send nothing; see below */ }
+    Err(error) => { /* the server changed or rolled back the vault: send nothing, show it */ }
+}
+```
+
+`Unproven` means that the server says the key is gone and this device cannot check it. The server may be hiding the vault, or the device was locked or away while the owner turned encryption off. Say that encryption seems to be off and ask the person to confirm. Only then forget the key and the epoch.
+
+Keep the key in the platform's secret store, never in a file or a database. [ADR-023](./adr/023-shared-record-encryption.md#where-a-device-keeps-the-key) names the store of each platform and what to do without one.
 
 ### Encrypt Records
 
-`Keys::seal_record` seals a record with XChaCha20-Poly1305 under the data key, bound to a label of the application's choosing, the key id, the record's kind, and its id, so a ciphertext never opens under another label, key, kind, or record (a server cannot swap two rows):
+`Keys::seal_value` encrypts a record as an envelope `{ kid, sealed }`, to store in place of its JSON. It is bound to a label of the application's choosing, the key id, the record's kind, and its id, so it never opens as another record, and its size is padded:
 
 ```rust
-use rsauth::vault::encoding::encode;
+use rsauth::vault::Envelope;
 
-let sealed = keys.seal_record(&mut random, "my-app/record/v1", "widgets", &widget_id, widget_json.as_bytes())?;
-// Store encode(&sealed) and the key id (keys.kid().to_string()) in the widgets row.
-
-let plain = keys.open_record("my-app/record/v1", "widgets", &widget_id, &sealed)?; // VaultError::Damaged if anything differs
+let envelope: Envelope = keys.seal_value(&mut random, "my-app/record/v1", "widgets", &widget_id, &widget)?;
+let widget: Widget = keys.open_value("my-app/record/v1", "widgets", &widget_id, &envelope)?;
+// VaultError::OtherKey: made with another key. VaultError::Damaged: anything else that differs.
 ```
 
-The sealed value starts with its algorithm id (one byte, `rsauth::vault::RECORD_ALGORITHM`, XChaCha20-Poly1305), then the 24-byte nonce and the ciphertext: store it whole. Opening refuses another algorithm id (`VaultError::UnknownAlgorithm`), so a later algorithm can run beside this one ([ADR-018](./adr/018-crypto-baseline.md)). `Keys::encrypt` and `Keys::decrypt` take the fields themselves; put everything that names the data in them, at least its kind and id.
+Leave outside the envelope only what the server needs, such as the id, the owner, and a version. `Keys::seal_record` and `Keys::encrypt` give the bytes without JSON or padding, for local storage and formats of the application's own. Sealed values start with their algorithm id ([ADR-018](./adr/018-crypto-baseline.md)); opening refuses one it does not know (`VaultError::UnknownAlgorithm`).
 
-On the application's server, ask RSAuth which key is current and refuse everything else while a vault exists:
+Files are sealed in chunks, so they are never whole in memory:
+
+```rust
+use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, SEALED_CHUNK_BYTES};
+
+let mut sealer = keys.file_sealer(&mut random, "my-app/file/v1", &file_id);
+upload(sealer.header());
+upload(&sealer.seal(&first_chunk, false)?); // exactly FILE_CHUNK_BYTES
+upload(&sealer.seal(&last_chunk, true)?);   // the rest
+
+let opener = keys.file_opener("my-app/file/v1", &file_id, &head, sealed_size)?; // the first FILE_HEADER_BYTES
+let chunk = opener.open(index, &sealed_chunk)?; // from FILE_HEADER_BYTES + index * SEALED_CHUNK_BYTES
+// The file is complete only once its last chunk (opener.chunks() - 1) opened.
+```
+
+On the application's server, check the key id of every record a client sends (`None` for plaintext):
 
 ```rust
 if let Some(vault) = auth.vault() {
-    if let Some(status) = vault.status(principal.user_id).await? {
-        // The account is encrypted: reject plaintext widgets and envelopes whose key id is not
-        // status.kid.as_str(), and read status.epoch if the application wants it.
+    let status = vault.status(principal.user_id).await?;
+    if let Err(refusal) = rsauth::admit(status.as_ref(), envelope.as_ref().map(|envelope| envelope.kid.as_str())) {
+        // 409 with refusal.code() (ENCRYPTION_REQUIRED, ENCRYPTION_KEY_REPLACED, ENCRYPTION_OFF): the client
+        // reads the vault again. `refusal` displays a message for the person.
     }
 }
 ```
+
+The key can change between this check and the write. Clients repair it: a device that reads a record under a retired key, or plaintext in an encrypted account, encrypts it again and sends it back.
 
 Rollback of records, deletion, and metadata are outside the vault's protection: put a version and the record id into the associated data fields, and keep them in the application's format.
 

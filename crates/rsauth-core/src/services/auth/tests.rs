@@ -1001,7 +1001,7 @@ async fn password_vault_slots_need_password_sign_in() {
     );
     let epoch = stored.epoch;
     assert!(
-        VaultRepository::save(fakes.store.as_ref(), &stored, epoch)
+        VaultRepository::save(fakes.store.as_ref(), &stored, epoch, None)
             .await
             .expect("saved")
     );
