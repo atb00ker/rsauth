@@ -168,7 +168,7 @@ async fn create(
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn sets_up_signs_in_verifies_and_slides_sessions(pool: PgPool) {
     let fakes = Fakes::new();
     let (auth, _) = services(&pool, &fakes).await;
@@ -221,7 +221,7 @@ async fn sets_up_signs_in_verifies_and_slides_sessions(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn locks_accounts_in_the_database_until_unlocked(pool: PgPool) {
     let fakes = Fakes::new();
     let (auth, admin) = services(&pool, &fakes).await;
@@ -277,7 +277,7 @@ async fn locks_accounts_in_the_database_until_unlocked(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn unknown_usernames_lock_like_accounts_across_instances(pool: PgPool) {
     let fakes = Fakes::new();
     // Two instances on one database, as in a deployment with several servers.

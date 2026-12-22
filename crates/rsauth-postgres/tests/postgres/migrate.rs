@@ -34,7 +34,7 @@ fn embedded() -> Vec<i64> {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn creates_the_auth_schema_and_tracks_it_there(pool: PgPool) {
     migrate(&pool).await.expect("migrated");
     assert_eq!(
@@ -68,7 +68,7 @@ async fn creates_the_auth_schema_and_tracks_it_there(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn migrating_again_changes_nothing(pool: PgPool) {
     migrate(&pool).await.expect("first run");
     let before = tables(&pool).await;
@@ -90,7 +90,7 @@ async fn migrating_again_changes_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_migrations_apply_once(pool: PgPool) {
     let (first, second) = tokio::join!(migrate(&pool), migrate(&pool));
     first.expect("first migrator");
@@ -99,7 +99,7 @@ async fn concurrent_migrations_apply_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn application_migrations_run_afterwards_without_collision(pool: PgPool) {
     migrate(&pool).await.expect("auth migrated");
     // An application migration that reuses the version of the first auth migration and
@@ -125,7 +125,7 @@ async fn application_migrations_run_afterwards_without_collision(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn down_migrations_revert_to_an_empty_schema(pool: PgPool) {
     migrate(&pool).await.expect("migrated");
     MIGRATOR.undo(&pool, 0).await.expect("reverted");
@@ -136,7 +136,7 @@ async fn down_migrations_revert_to_an_empty_schema(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn constraints_reject_unknown_roles_and_assurance_levels(pool: PgPool) {
     let role = sqlx::query(
         "INSERT INTO auth.users (created_at, updated_at, id, username, display_name, role) \
@@ -176,7 +176,7 @@ async fn constraints_reject_unknown_roles_and_assurance_levels(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn schema_status_follows_the_history_table(pool: PgPool) {
     let fresh = schema_status(&pool).await.expect("status before migrating");
     assert_eq!(

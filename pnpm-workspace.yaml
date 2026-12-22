@@ -11,5 +11,5 @@ catalog:
   zod: ^4.6.7
 
 # New versions wait seven days before pnpm resolves them, like Dependabot's cooldown, so a
-# compromised release is likely pulled before it reaches the lock file (docs/dev.md).
+# compromised release is likely pulled before it reaches the lock file.
 minimumReleaseAge: 10080

@@ -58,7 +58,7 @@ fn ceremony(user: UserId, purpose: CeremonyPurpose, binding: &[u8], seed: u8) ->
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     let keys = SqlxPasskeyRepository::new(pool.clone());
     let mfa = SqlxMfaRepository::new(pool.clone());
@@ -132,7 +132,7 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: PgPool) {
     let keys = SqlxPasskeyRepository::new(pool.clone());
     let mfa = SqlxMfaRepository::new(pool.clone());
@@ -227,7 +227,7 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn enrollment_consumes_the_challenge_or_stores_nothing(pool: PgPool) {
     let keys = SqlxPasskeyRepository::new(pool.clone());
     let mfa = SqlxMfaRepository::new(pool.clone());
@@ -292,7 +292,7 @@ async fn enrollment_consumes_the_challenge_or_stores_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
     let keys = Arc::new(SqlxPasskeyRepository::new(pool.clone()));
     let mfa = SqlxMfaRepository::new(pool.clone());
@@ -367,7 +367,7 @@ async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn passkey_sign_in_finds_keys_and_takes_ceremonies_once(pool: PgPool) {
     let keys = Arc::new(SqlxPasskeyRepository::new(pool.clone()));
     let alice = account(&pool, "alice").await;
@@ -420,7 +420,7 @@ async fn passkey_sign_in_finds_keys_and_takes_ceremonies_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_reset_clears_every_factor_of_the_account(pool: PgPool) {
     let keys = SqlxPasskeyRepository::new(pool.clone());
     let mfa = SqlxMfaRepository::new(pool.clone());

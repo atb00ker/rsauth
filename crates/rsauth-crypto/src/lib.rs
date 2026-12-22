@@ -8,7 +8,7 @@
 //!   TOTP codes, HMAC-SHA256 for recovery codes, and OS randomness, for two-factor
 //!   authentication (`AUTH_MFA`).
 //!
-//! This crate must not depend on HTTP or database crates (`make boundaries`).
+//! This crate must not depend on HTTP or database crates (`pnpm boundaries`).
 
 pub mod digest;
 pub mod keyed;

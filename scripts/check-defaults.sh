@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The facade's default features pull in no HTTP, OpenAPI, or mail crate (functions first, ADR-003;
 # the SMTP mailer is opt-in, ADR-013): an application that does not ask for the `axum` or `smtp`
-# feature compiles none of them. Part of `make boundaries` and CI.
+# feature compiles none of them. Part of `make check` and CI.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

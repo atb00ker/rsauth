@@ -15,7 +15,7 @@
 //! `rsauth_core::OidcConfig::apple`. The `rsauth`
 //! facade builds a verifier only for a method (`oidc`, `google`, `apple`) that is compiled in and listed in
 //! `AUTH_METHODS`. This crate
-//! must not depend on database, HTTP framework, or other adapter crates (`make boundaries`).
+//! must not depend on database, HTTP framework, or other adapter crates (`pnpm boundaries`).
 
 mod discovery;
 mod fetch;

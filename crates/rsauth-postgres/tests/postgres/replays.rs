@@ -15,7 +15,7 @@ fn hash(seed: u8) -> TokenHash {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn takes_each_token_once_until_its_record_ends(pool: PgPool) {
     let replays = SqlxReplayRepository::new(pool);
     assert!(replays.take(&hash(1), at(12), at(0)).await.expect("taken"));
@@ -35,7 +35,7 @@ async fn takes_each_token_once_until_its_record_ends(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_takes_let_one_through(pool: PgPool) {
     let replays = Arc::new(SqlxReplayRepository::new(pool));
     let mut tasks = JoinSet::new();

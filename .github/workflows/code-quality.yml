@@ -1,9 +1,11 @@
-name: CI
+name: Code quality
 
+# Pushes to main run too: GitHub shares only the default branch's caches with other branches,
+# so without them every pull request would start with a cold Cargo cache.
 on:
   pull_request:
   push:
-    branches: ["claude/**", "main"]
+    branches: ["main"]
   workflow_dispatch:
 
 concurrency:
@@ -14,10 +16,41 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: CI scope
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    outputs:
+      rust: ${{ steps.scope.outputs.rust }}
+      web: ${{ steps.scope.outputs.web }}
+      markdown: ${{ steps.scope.outputs.markdown }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select checks
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          bash scripts/test-ci-scope.sh
+          bash scripts/ci-scope.sh "$EVENT" "$BASE" >> "$GITHUB_OUTPUT"
+
+  # Cheap checks on the smallest runner (1 vCPU, no Docker, no Rust), so they fail fast.
   lint:
+    name: Lint and web
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.web == 'true' || needs.scope.outputs.markdown == 'true') }}
     runs-on: ubuntu-slim
     timeout-minutes: 10
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,25 +66,41 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        env:
+          WEB: ${{ needs.scope.outputs.web }}
+        run: |
+          if [ "$WEB" = true ]; then
+            pnpm install --frozen-lockfile
+          else
+            pnpm --filter rsauth install --frozen-lockfile
+          fi
 
       - name: Run Biome
+        if: needs.scope.outputs.web == 'true'
         run: pnpm biome ci .
 
       - name: Run markdownlint
+        if: needs.scope.outputs.markdown == 'true'
         run: pnpm check:markdown
 
       # @rsauth/vault needs its WebAssembly build: the vault job checks it.
-      - name: Type check TypeScript
+      - name: Type check
+        if: needs.scope.outputs.web == 'true'
         run: pnpm -r --filter '!rsauth' --filter '!@rsauth/vault' --parallel type-check
 
       - name: Run TypeScript tests
+        if: needs.scope.outputs.web == 'true'
         run: pnpm -r --filter '!rsauth' --filter '!@rsauth/vault' --if-present test
 
       - name: Install the contracts package from git in a scratch app
+        if: needs.scope.outputs.web == 'true'
         run: bash scripts/check-package.sh
 
+  # Everything that needs Rust or Postgres.
   rust:
+    name: Rust and Postgres
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -60,7 +109,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     services:
       postgres:
-        image: postgres:18.1
+        image: postgres:18.1@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f
         env:
           POSTGRES_DB: rsauth
           POSTGRES_USER: postgres
@@ -72,6 +121,10 @@ jobs:
           --health-interval 2s
           --health-retries 10
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,8 +137,20 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Validate lock file
-        run: cargo fetch --locked
+      # Node runs the boundaries script.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Validate lockfiles
+        run: |
+          pnpm --filter rsauth install --frozen-lockfile
+          cargo fetch --locked
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
@@ -98,7 +163,7 @@ jobs:
 
       - name: Enforce dependency boundaries
         run: |
-          node scripts/boundaries.mjs
+          pnpm boundaries
           bash scripts/check-defaults.sh
 
       - name: Build each sign-in method alone
@@ -111,7 +176,7 @@ jobs:
         run: cargo test -p rsauth --locked
 
       - name: Run database tests
-        run: make test-db
+        run: cargo test --workspace --all-features --locked -- --ignored
 
       - name: Check contract bindings are current
         run: |
@@ -119,12 +184,19 @@ jobs:
           git diff --exit-code -- packages/contracts/ts/generated
           test -z "$(git ls-files --others --exclude-standard -- packages/contracts/ts/generated)"
 
+  # The npm package @rsauth/vault: rsauth-vault compiled to WebAssembly, its TypeScript wrapper,
+  # and the Rust test vectors checked from TypeScript.
   vault:
-    # The npm package @rsauth/vault: rsauth-vault compiled to WebAssembly, its TypeScript wrapper,
-    # and the Rust test vectors checked from TypeScript.
+    name: Vault package
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true' || needs.scope.outputs.web == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

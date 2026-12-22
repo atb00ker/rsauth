@@ -44,7 +44,7 @@ async fn pending(pool: &PgPool) -> User {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let signups = SqlxSignupRepository::new(pool.clone());
@@ -106,7 +106,7 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn administrators_are_active_ones_with_a_verified_address(pool: PgPool) {
     let signups = SqlxSignupRepository::new(pool.clone());
     let admin = create(&pool, "root", Role::Administrator).await;

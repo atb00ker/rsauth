@@ -108,7 +108,7 @@ fn vault(user: UserId, byte: u8) -> Vault {
 /// The header's scheme is stored, and the column refuses schemes the library does not know
 /// (ADR-018).
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn vault_schemes_are_stored_and_checked(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "jane", Role::User).await;
@@ -129,7 +129,7 @@ async fn vault_schemes_are_stored_and_checked(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn vaults_round_trip(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
@@ -187,7 +187,7 @@ async fn vaults_round_trip(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_vault_holds_one_password_slot(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
@@ -207,7 +207,7 @@ async fn a_vault_holds_one_password_slot(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn saves_are_guarded_by_the_epoch(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
@@ -239,7 +239,7 @@ async fn saves_are_guarded_by_the_epoch(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn one_of_two_concurrent_saves_wins(pool: PgPool) {
     let vaults = Arc::new(SqlxVaultRepository::new(pool.clone()));
     let user = create(&pool, "alice", Role::User).await;
@@ -263,7 +263,7 @@ async fn one_of_two_concurrent_saves_wins(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn slot_ids_are_unique_per_vault_only(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let alice = create(&pool, "alice", Role::User).await;
@@ -278,7 +278,7 @@ async fn slot_ids_are_unique_per_vault_only(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let vaults = SqlxVaultRepository::new(pool.clone());
@@ -291,7 +291,7 @@ async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
 /// A change that read a vault which was then disabled and created again (back at epoch 1) must
 /// not overwrite the new vault, nor delete it.
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_recreated_vault_is_not_changed_by_a_late_save(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
@@ -320,7 +320,7 @@ async fn a_recreated_vault_is_not_changed_by_a_late_save(pool: PgPool) {
 /// Deleting a vault records its epoch, keeps the highest one, and an account's deletion takes
 /// the record along.
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn deleted_vaults_leave_their_epoch(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let vaults = SqlxVaultRepository::new(pool.clone());

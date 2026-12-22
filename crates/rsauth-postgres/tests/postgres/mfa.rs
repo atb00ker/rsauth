@@ -65,7 +65,7 @@ fn enrollment(user: UserId, seed: u8) -> MfaChallenge {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn enrollment_replaces_unconfirmed_secrets_and_confirms_once(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let user = account(&pool, "alice").await;
@@ -104,7 +104,7 @@ async fn enrollment_replaces_unconfirmed_secrets_and_confirms_once(pool: PgPool)
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_time_step_is_accepted_once_even_in_parallel(pool: PgPool) {
     let repo = Arc::new(SqlxMfaRepository::new(pool.clone()));
     let user = confirmed(&pool, &repo, "alice").await;
@@ -145,7 +145,7 @@ async fn a_time_step_is_accepted_once_even_in_parallel(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool) {
     let repo = Arc::new(SqlxMfaRepository::new(pool.clone()));
     let user = account(&pool, "alice").await;
@@ -220,7 +220,7 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn revoking_challenges_takes_only_the_accounts_own(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let alice = account(&pool, "alice").await;
@@ -253,7 +253,7 @@ async fn revoking_challenges_takes_only_the_accounts_own(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
     let repo = Arc::new(SqlxMfaRepository::new(pool.clone()));
     let user = account(&pool, "alice").await;
@@ -328,7 +328,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn challenges_are_consumed_once_and_purged_after_expiry(pool: PgPool) {
     let repo = Arc::new(SqlxMfaRepository::new(pool.clone()));
     let user = account(&pool, "alice").await;
@@ -378,7 +378,7 @@ async fn challenges_are_consumed_once_and_purged_after_expiry(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let user = account(&pool, "alice").await;
@@ -444,7 +444,7 @@ async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let user = account(&pool, "alice").await;
@@ -471,7 +471,7 @@ async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());

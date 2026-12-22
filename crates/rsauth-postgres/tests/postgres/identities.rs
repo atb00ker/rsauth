@@ -43,7 +43,7 @@ const APPROVE: UserPatch = UserPatch {
 };
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn links_a_pending_account_once(pool: PgPool) {
     let (users, identities) = repositories(&pool);
     let (created, new) = identities
@@ -76,7 +76,7 @@ async fn links_a_pending_account_once(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_first_sign_ins_link_one_account(pool: PgPool) {
     let mut running = JoinSet::new();
     for index in 0..4 {
@@ -106,7 +106,7 @@ async fn concurrent_first_sign_ins_link_one_account(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_first_sign_ins_with_one_username_link_one_account(pool: PgPool) {
     // The same person and the same derived username, as two browser tabs signing in at once.
     let mut running = JoinSet::new();
@@ -129,7 +129,7 @@ async fn concurrent_first_sign_ins_with_one_username_link_one_account(pool: PgPo
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_taken_username_links_nothing(pool: PgPool) {
     let (users, identities) = repositories(&pool);
     create(&pool, "jane", Role::User).await;
@@ -149,7 +149,7 @@ async fn a_taken_username_links_nothing(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn setup_is_claimed_once_across_methods(pool: PgPool) {
     let (users, identities) = repositories(&pool);
     let (jane, _) = identities
@@ -176,7 +176,7 @@ async fn setup_is_claimed_once_across_methods(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn claim_makes_an_approved_administrator(pool: PgPool) {
     let (users, identities) = repositories(&pool);
     let (jane, _) = identities
@@ -196,7 +196,7 @@ async fn claim_makes_an_approved_administrator(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: PgPool) {
     let (users, identities) = repositories(&pool);
     let root = create(&pool, "root", Role::Administrator).await;
@@ -246,7 +246,7 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn deleting_an_account_removes_its_links(pool: PgPool) {
     let (users, identities) = repositories(&pool);
     create(&pool, "root", Role::Administrator).await;
@@ -272,7 +272,7 @@ async fn deleting_an_account_removes_its_links(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
     let fakes = Fakes::new();
     fakes.verifier.accept(
@@ -326,7 +326,7 @@ async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPool) {
     use rsauth_core::testing::FAKE_ISSUER;
     use rsauth_core::{ClientInfo, OidcConfig};
@@ -439,7 +439,7 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn google_links_apart_from_other_providers(pool: PgPool) {
     let (_, identities) = repositories(&pool);
     let google = IdentityKey {

@@ -15,7 +15,7 @@
 //! Pure computation on bytes, on ring and serde: no OpenSSL or other system library, no IO. The
 //! core decides which challenge, relying party, and key apply, and keeps the rules around the
 //! answer (single-use ceremonies, signature counters, lockout). This crate must not depend on
-//! database, HTTP, or other adapter crates (`make boundaries`).
+//! database, HTTP, or other adapter crates (`pnpm boundaries`).
 
 mod attestation;
 mod cbor;

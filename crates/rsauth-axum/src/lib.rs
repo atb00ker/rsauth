@@ -14,7 +14,7 @@
 //!   `ErrorResponse` envelope with the `X-Request-Id` echo.
 //!
 //! This crate talks to `rsauth-core` services only; it must not depend on database or crypto
-//! crates (`make boundaries`).
+//! crates (`pnpm boundaries`).
 
 pub mod error;
 pub mod extract;

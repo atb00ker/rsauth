@@ -10,7 +10,7 @@
 //!
 //! The `rsauth` facade builds this verifier only while `microsoft` is in `AUTH_METHODS`. This
 //! crate must not depend on database, HTTP framework, or other adapter crates
-//! (`make boundaries`).
+//! (`pnpm boundaries`).
 
 mod fetch;
 #[cfg(test)]

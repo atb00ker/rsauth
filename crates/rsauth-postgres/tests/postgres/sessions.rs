@@ -24,7 +24,7 @@ fn ids(sessions: &[Session]) -> HashSet<SessionId> {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn finds_a_session_with_its_user_by_token_hash(pool: PgPool) {
     let (users, sessions) = repositories(&pool);
     let user = create(&pool, "alice", Role::Manager).await;
@@ -68,7 +68,7 @@ async fn finds_a_session_with_its_user_by_token_hash(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn refuses_sessions_of_missing_users_and_duplicate_hashes(pool: PgPool) {
     let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let missing = sessions
@@ -93,7 +93,7 @@ async fn refuses_sessions_of_missing_users_and_duplicate_hashes(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn touch_moves_last_use_and_expiry(pool: PgPool) {
     let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let user = create(&pool, "alice", Role::User).await;
@@ -118,7 +118,7 @@ async fn touch_moves_last_use_and_expiry(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn lists_and_deletes_only_the_owners_sessions(pool: PgPool) {
     let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
@@ -174,7 +174,7 @@ async fn lists_and_deletes_only_the_owners_sessions(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres: run make test-db"]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn purges_sessions_that_expired_at_or_before_the_cutoff(pool: PgPool) {
     let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
     let user = create(&pool, "alice", Role::User).await;

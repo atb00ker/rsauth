@@ -1,8 +1,8 @@
-# Local Postgres for `make test-db` and the example server. Port 5433 on the host, so it can run
+# Local Postgres for the database tests and the example server. Port 5433 on the host, so it can run
 # next to an application's own Postgres on 5432.
 services:
   postgres:
-    image: postgres:18.1
+    image: postgres:18.1@sha256:1090bc3a8ccfb0b55f78a494d76f8d603434f7e4553543d6e807bc7bd6bbd17f
     ports:
       - "127.0.0.1:5433:5432"
     environment:
