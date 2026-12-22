@@ -993,14 +993,18 @@ A Caddy example with Authelia (adapt the names and addresses; Authelia's [proxy 
 
 ```caddyfile
 app.example.com {
- # Never pass identity headers a client wrote.
- request_header -Remote-User
- request_header -Remote-Name
- forward_auth authelia:9091 {
-  uri /api/authz/forward-auth
-  copy_headers Remote-User Remote-Name
- }
- reverse_proxy app:3000
+  # route keeps this order. Outside it, Caddy runs request_header after forward_auth and removes the
+  # headers the portal just set.
+  route {
+    # Never pass identity headers a client wrote.
+    request_header -Remote-User
+    request_header -Remote-Name
+    forward_auth authelia:9091 {
+      uri /api/authz/forward-auth
+      copy_headers Remote-User Remote-Name
+    }
+    reverse_proxy app:3000
+  }
 }
 ```
 
