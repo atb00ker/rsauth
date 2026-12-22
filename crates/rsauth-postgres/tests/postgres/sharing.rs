@@ -1,0 +1,292 @@
+//! `SqlxSharingRepository`: sharing keys and groups round-trip, writes are guarded by the revision
+//! and the epoch (one of two concurrent changes wins), and what an account shares goes with its
+//! vault.
+
+use std::sync::Arc;
+
+use rsauth_core::{
+    AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, Kid, PastKey, PublicKey,
+    RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust,
+    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Update, UserId,
+    UserRepository, Vault, VaultRepository, VaultScheme, Verifier,
+};
+use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
+use sqlx::PgPool;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+use crate::support::{at, create, names};
+
+fn encode(bytes: &[u8]) -> String {
+    rsauth_core::values::base64::encode(bytes)
+}
+
+fn kid(byte: u8) -> Kid {
+    Kid::parse(&encode(&[byte; 16]), "kid").expect("kid")
+}
+
+fn grant(byte: u8) -> SealedGrant {
+    SealedGrant::parse(&encode(&[byte; 1193]), "grant").expect("grant")
+}
+
+fn id() -> GroupId {
+    GroupId::from(Uuid::from_u128(0x0195_a2b4_7c1d_7e3f_8a9b_0000_0000_00a1))
+}
+
+fn key(user_id: UserId, revision: i64, byte: u8) -> SharingKey {
+    SharingKey {
+        user_id,
+        revision,
+        kid: kid(1),
+        public_key: PublicKey {
+            scheme: SHARING_SCHEME.into(),
+            encryption: EncryptionKey::parse(&encode(&[byte; 1216]), "key").expect("key"),
+            signing: SigningKey::parse(&encode(&[byte; 32]), "key").expect("key"),
+        },
+        sealed: SealedIdentity::parse(&encode(&[byte; 73]), "sealed").expect("sealed"),
+        trust: SealedTrust::parse(&encode(&[byte; 90]), "trust").expect("trust"),
+        created_at: at(0),
+        updated_at: at(revision),
+    }
+}
+
+fn update(epoch: i64, key: u8, members: Vec<(UserId, bool, Update)>) -> GroupUpdate {
+    GroupUpdate {
+        id: id(),
+        epoch,
+        kid: kid(key),
+        header: SignedHeader {
+            header: format!("{{\"epoch\": {epoch}}}"),
+            signature: Signature::parse(&encode(&[7; 64]), "signature").expect("signature"),
+        },
+        members: members
+            .into_iter()
+            .map(|(user_id, manager, update)| (GroupMember { user_id, manager }, update))
+            .collect(),
+        past: None,
+        at: at(epoch),
+    }
+}
+
+fn past(kid_: u8, next: u8) -> PastKey {
+    PastKey {
+        kid: kid(kid_),
+        next_kid: kid(next),
+        wrap: RetiredWrap::parse(&encode(&[3; 73]), "wrap").expect("wrap"),
+    }
+}
+
+/// Two accounts with a vault and a sharing key.
+async fn people(pool: &PgPool) -> (UserId, UserId) {
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let mut ids = Vec::new();
+    for (name, byte) in [("ann", 1), ("bob", 2)] {
+        let user = create(pool, name, Role::User).await;
+        let refused = sharing.save(&key(user.id, 1, byte)).await;
+        assert!(!refused.expect("no vault yet"));
+        let vault = Vault::new(
+            user.id,
+            VaultScheme::RsAuthV1,
+            kid(1),
+            Verifier::parse(&encode(&[1; 32]), "verifier").expect("verifier"),
+            Seal::parse(&encode(&[1; 32]), "seal").expect("seal"),
+            Vec::new(),
+            at(0),
+        );
+        assert!(vaults.insert(&vault).await.expect("vault"));
+        assert!(sharing.save(&key(user.id, 1, byte)).await.expect("saved"));
+        ids.push(user.id);
+    }
+    (ids[0], ids[1])
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn sharing_keys_are_guarded_by_their_revision(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    assert_eq!(sharing.find(ann).await.expect("read"), Some(key(ann, 1, 1)));
+    assert!(!sharing.save(&key(ann, 1, 1)).await.expect("exists"));
+    assert!(!sharing.save(&key(ann, 3, 1)).await.expect("skips one"));
+    let mut stale = key(ann, 2, 3);
+    stale.kid = kid(9);
+    assert!(!sharing.save(&stale).await.expect("another data key"));
+    assert!(sharing.save(&key(ann, 2, 3)).await.expect("saved"));
+    assert_eq!(sharing.find(ann).await.expect("read"), Some(key(ann, 2, 3)));
+
+    let found = sharing.public_keys(&[bob, ann]).await.expect("read");
+    assert_eq!(found.len(), 2);
+    sqlx::query("UPDATE auth.users SET disabled_at = now() WHERE id = $1")
+        .bind(bob.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("disabled");
+    let found = sharing.public_keys(&[bob, ann]).await.expect("read");
+    assert_eq!(found, [(ann, key(ann, 2, 3).public_key)]);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn groups_round_trip(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+    assert!(sharing.create_group(&first).await.expect("created"));
+    assert!(!sharing.create_group(&first).await.expect("taken"));
+    assert_eq!(sharing.view(id(), bob, None).await.expect("read"), None);
+
+    let members = vec![
+        (ann, true, Update::Keep),
+        (bob, false, Update::Add(grant(2))),
+    ];
+    let second = update(2, 10, members);
+    assert!(sharing.change_group(&second).await.expect("changed"));
+    assert!(!sharing.change_group(&second).await.expect("same epoch"));
+    let view = sharing.view(id(), bob, None).await.expect("read");
+    let view = view.expect("member");
+    assert_eq!(view.headers.len(), 1, "since bob joined");
+    assert_eq!(view.grant, grant(2));
+    assert_eq!(view.group.header, second.header);
+    let view = sharing.view(id(), ann, Some(1)).await.expect("read");
+    let view = view.expect("member");
+    assert_eq!(view.headers, [first.header, second.header.clone()]);
+    assert_eq!(view.grant, grant(1), "kept");
+    let view = sharing.view(id(), ann, Some(3)).await.expect("read");
+    let view = view.expect("member");
+    assert!(view.headers.is_empty(), "nothing newer");
+    assert_eq!(view.group.header, second.header);
+    assert_eq!(sharing.group(id()).await.expect("read"), Some(view.group));
+
+    let mut third = update(3, 11, vec![(ann, true, Update::Renew(grant(3)))]);
+    third.past = Some(past(10, 11));
+    assert!(sharing.change_group(&third).await.expect("bob removed"));
+    let place = sharing.membership(id(), bob).await.expect("read");
+    assert_eq!(place, None);
+    assert!(sharing.memberships(bob).await.expect("read").is_empty());
+    let view = sharing.view(id(), ann, None).await.expect("read");
+    let view = view.expect("member");
+    assert_eq!((view.grant, view.past), (grant(3), vec![past(10, 11)]));
+    let place = sharing.membership(id(), ann).await.expect("read");
+    let place = place.expect("member");
+    assert_eq!(
+        (place.kid.clone(), place.epoch, place.manager),
+        (kid(11), 3, true)
+    );
+    assert_eq!(sharing.memberships(ann).await.expect("read"), [place]);
+
+    let mut reused = update(4, 10, vec![(ann, true, Update::Renew(grant(4)))]);
+    reused.past = Some(past(11, 10));
+    assert!(!sharing.change_group(&reused).await.expect("an old key"));
+    assert!(sharing.delete_group(id()).await.expect("deleted"));
+    assert!(!sharing.delete_group(id()).await.expect("gone"));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_change_that_does_not_fit_changes_nothing(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let nobody = UserId::from(Uuid::from_u128(1));
+    let first = |who| {
+        let members = vec![
+            (ann, true, Update::Add(grant(1))),
+            (who, false, Update::Add(grant(2))),
+        ];
+        update(1, 10, members)
+    };
+    assert!(!sharing.create_group(&first(nobody)).await.expect("no key"));
+    assert_eq!(sharing.group(id()).await.expect("read"), None);
+    assert!(sharing.create_group(&first(bob)).await.expect("created"));
+    let before = sharing.group(id()).await.expect("read");
+    for (who, change) in [
+        (nobody, Update::Keep),
+        (nobody, Update::Add(grant(5))),
+        (bob, Update::Add(grant(5))),
+    ] {
+        let next = update(2, 10, vec![(ann, true, Update::Keep), (who, true, change)]);
+        assert!(!sharing.change_group(&next).await.expect("refused"));
+    }
+    assert_eq!(sharing.group(id()).await.expect("read"), before);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn one_of_two_concurrent_changes_wins(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
+    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+    assert!(sharing.create_group(&first).await.expect("created"));
+    let mut tasks = JoinSet::new();
+    for byte in 11..19 {
+        let sharing = sharing.clone();
+        tasks.spawn(async move {
+            let mut next = update(2, byte, vec![(ann, true, Update::Renew(grant(byte)))]);
+            next.past = Some(past(10, byte));
+            sharing.change_group(&next).await.expect("decided")
+        });
+    }
+    let won = tasks.join_all().await.into_iter().filter(|won| *won);
+    assert_eq!(won.count(), 1);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn managers_do_not_leave_a_group_behind(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
+    let both = |epoch, change: fn(u8) -> Update| {
+        update(
+            epoch,
+            10,
+            vec![(ann, true, change(1)), (bob, epoch > 1, change(2))],
+        )
+    };
+    let first = both(1, |byte| Update::Add(grant(byte)));
+    assert!(sharing.create_group(&first).await.expect("created"));
+    let error = sharing.leave(id(), ann).await;
+    assert!(matches!(error, Err(AuthError::LastManager)));
+    let second = both(2, |_| Update::Keep);
+    assert!(sharing.change_group(&second).await.expect("two managers"));
+
+    // Both leave at once: the first one goes, the second one is alone and deletes the group.
+    let mut tasks = JoinSet::new();
+    for who in [ann, bob] {
+        let sharing = sharing.clone();
+        tasks.spawn(async move { sharing.leave(id(), who).await.expect("left") });
+    }
+    assert_eq!(tasks.join_all().await, [true, true]);
+    assert_eq!(sharing.group(id()).await.expect("read"), None);
+    assert!(!sharing.leave(id(), ann).await.expect("gone"));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let members = vec![
+        (ann, true, Update::Add(grant(1))),
+        (bob, false, Update::Add(grant(2))),
+    ];
+    let first = update(1, 10, members);
+    assert!(sharing.create_group(&first).await.expect("created"));
+    let vault = VaultRepository::find(&vaults, bob).await.expect("read");
+    let vault = vault.expect("vault");
+    let retired = RetiredKey::new(&vault, vault.seal.clone(), at(5));
+    let deleted = vaults.delete(&retired, vault.created_at).await;
+    assert!(deleted.expect("deleted"));
+    assert_eq!(
+        SharingRepository::find(&sharing, bob).await.expect("read"),
+        None
+    );
+    let group = sharing.group(id()).await.expect("read").expect("stays");
+    assert_eq!(group.members.len(), 1);
+
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    let deleted = users.delete(ann).await;
+    deleted.expect("deleted");
+    let group = sharing.group(id()).await.expect("read").expect("stays");
+    assert!(group.members.is_empty());
+}

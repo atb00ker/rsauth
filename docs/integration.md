@@ -1387,6 +1387,97 @@ The key can change between this check and the write. Clients repair it: a device
 
 Rollback of records, deletion, and metadata are outside the vault's protection: put a version and the record id into the associated data fields, and keep them in the application's format.
 
+### Sharing Encrypted Data
+
+Encrypted accounts share a collection (a list, a project) through a **group**: a key of its own that is encrypted for each member ([ADR-024](./adr/024-sharing-between-encrypted-accounts.md)). `auth.sharing()` and the `/auth/sharing` routes are on with the vault. Each application route that touches a shared record asks who is in the group.
+
+Every account that shares needs a sharing key. Make it when encryption is turned on, and save it again whenever `trust` changes or the data key was rotated:
+
+```rust
+use rsauth::vault::{Identity, OsRandom, Sharing, Trust};
+
+// `account`: the id from GET /auth/me. `keys`: the unlocked vault.
+let identity = Identity::generate(&mut OsRandom, account)?;
+let trust = Trust::new();
+let body = identity.save(&mut OsRandom, &keys, &trust, 0)?; // PUT /auth/sharing
+
+// On another device, or at the next start. `seen`: the highest revision this device stored.
+let sharing: Sharing = get("/auth/sharing").await?;
+let (identity, trust) = sharing.open(&keys, account, seen)?;
+```
+
+`sharing.kid` names the data key that opens it. When that is not the current one, open it with the retired key (`Keys::open_retired`), then save it under the current key.
+
+**Check the other person's key first.** The server hands it out, so a dishonest server could hand out its own:
+
+```rust
+use rsauth::vault::{Familiarity, PublicKey};
+
+let key: PublicKey = get(&format!("/auth/sharing/people/{person}")).await?;
+match trust.familiarity(person, &key)? {
+    Familiarity::New => { /* show key.code(person) and ask the person to accept the key */ }
+    Familiarity::Changed => { /* warn: this is not the key accepted before */ }
+    Familiarity::Accepted | Familiarity::Verified => {}
+}
+trust.accept(person, &key, compared)?; // only when the person said so; then save `trust`
+```
+
+Show both codes on a screen of their own: the other person's, and the account's own (`identity.public().code(account)`), so that two people can read them to each other.
+
+**Create the group and change its members.** Send the change, and keep the returned group and `trust` only after the server took it:
+
+```rust
+use rsauth::vault::{Seat, new_id};
+
+let seat = |account: &str, key, manager| Seat { account: account.to_owned(), key, manager };
+let me = seat(account, identity.public(), true);
+let id = new_id(&mut OsRandom);
+let (group, change) =
+    identity.create_group(&mut OsRandom, &mut trust, &id, &[me.clone(), seat(person, key, false)])?;
+// POST /auth/sharing/groups, then PUT /auth/sharing with the new trust.
+
+// Everybody who should be in the group from now on. Leaving somebody out replaces the key.
+let (group, change) = group.change(&mut OsRandom, &identity, &mut trust, &[me], false)?;
+// PUT /auth/sharing/groups/{id}
+```
+
+`409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read. Adding a member to a group they did not ask for shows them nothing until they accept the manager's key, but list only collections whose invitation they accepted.
+
+**Open the group.** Ask for the headers from the last epoch the account checked:
+
+```rust
+let from = trust.epoch(&id).map_or(String::new(), |epoch| format!("?from={epoch}"));
+let state = get(&format!("/auth/sharing/groups/{id}{from}")).await?;
+let group = identity.open_group(&mut trust, &id, &state)?; // then save `trust`
+
+let envelope = group.keys().seal_value(&mut OsRandom, "my-app/record/v1", "task", task_id, &task)?;
+```
+
+- `Untrusted(account)` and `KeyChanged(account)` name the manager whose key the person has to accept.
+- `Seal`, `Rollback`, and `Unproven` mean that the server changed or withheld something. Write nothing to the group and say so.
+- Seal the collection's name under the group key, with the collection's id as the record id, and show the people from `group.header().members`. The server says which group belongs to a collection, and a wrong one is noticed only this way.
+- A record under an earlier key of the group opens with `group.key(&envelope.kid)?`. Seal it again when it is next written.
+- While `group.departed()` is not empty, somebody left or deleted their account. A manager's device changes the group without them, which replaces the key.
+
+**On the application's server**, store the group's id with the collection, and check each request:
+
+```rust
+let group = GroupId::parse(&collection.group, "group")?;
+let place = auth.sharing().ok_or(off)?.membership(group, principal.user_id).await?;
+let place = place.ok_or(AuthError::not_found("Collection"))?;
+admit(Some(&place.status()), record.kid.as_deref())?; // refuses plaintext and earlier keys
+```
+
+- Every member can encrypt for the group. Viewer and editor roles, invitations, and who may delete are the application's to enforce here.
+- Delete the group with its collection (`SharingService::remove`), also when its members' accounts are gone.
+- Everybody in a shared collection has encryption on. Say so before inviting somebody who has not, and move the collection's records under the group key before the first member joins.
+
+**A value for one account.** `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` encrypts something that only that account opens (`identity.open`), also on a server that receives it for the person. It does not prove who sent it.
+
+After a device was stolen, rotate the vault, replace the sharing key (`trust.replace`), and change every group the account manages with the new key. Members of other groups accept it again.
+
+In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `createGroup`, `openGroup`, `changeGroup`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
+
 ### Web Clients
 
 `@rsauth/contracts` has the vault types and Zod schemas (`vaultBodySchema`, `createVaultRequestSchema`, `changeVaultRequestSchema`, `rotateVaultRequestSchema`, `disableVaultRequestSchema`), the routes (`authRoutes.vault`, `rotateVault`, `disableVault`, `vaultSlotUsed`), and the error codes `VAULT_EXISTS`, `VAULT_MISSING`, `VAULT_CONFLICT`, `PROOF_INVALID`, and `LAST_SLOT`. The cryptography is the package `@rsauth/vault` ([packages/vault](../packages/vault/README.md)): `rsauth-vault` compiled to WebAssembly with a typed wrapper (`generateKeys`, `passphraseSlot`, `recoverySlot`, `securityKeySlot`, `createVault`, `open`, `check`, `change`, `rotate`, `disable`, `encrypt`, `decrypt`, and the security key helpers below), taking randomness from `crypto.getRandomValues`. It installs from git like `@rsauth/contracts` and needs `make vault` (the wasm32 target and the matching `wasm-bindgen` CLI) to build its module. An application that already ships its own WebAssembly module can call `rsauth-vault` from it instead. Request bodies refuse unknown fields, so a body that carries a passphrase or recovery key fails validation instead of reaching storage.

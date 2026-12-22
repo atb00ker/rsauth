@@ -54,13 +54,17 @@ pub use crate::entities::{
     RetiredKey, Session, SignupRequest, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
     Verdict, admit,
 };
+pub use crate::entities::{
+    Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
+    PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Update,
+};
 pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
 pub use crate::ports::{
     AccessTokenRepository, Clock, Digest, EmailRepository, IdentityRepository, IdentityVerifier,
     KeyedHasher, Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer,
     PasskeyRepository, PasskeyVerifier, Ports, ReplayRepository, SessionRepository,
-    SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
+    SharingRepository, SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 #[cfg(feature = "forward")]
@@ -77,16 +81,18 @@ pub use crate::services::PasskeyService;
 pub use crate::services::RecoveryService;
 pub use crate::services::{
     AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided, Enrollment,
-    Invitee, KdfInput, LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken,
-    NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart,
-    RateLimiter, RecordCounts, Review, Rotation, SessionService, SetupStatus, SignIn, SignedIn,
-    SignupInput, SignupService, Slot, SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
+    GroupInput, Invitee, KdfInput, LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary,
+    NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep,
+    PasskeyStart, RateLimiter, RecordCounts, Review, Rotation, SessionService, SetupStatus,
+    SharingInput, SharingService, SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput,
+    TotpSetup, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};
 pub use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName,
-    Email, FactorKind, IpRange, KdfParams, Kid, Label, Page, PasskeyId, Password, PrfSalt, Proof,
-    RetiredWrap, Role, RpId, Salt, Scheme, Scope, Seal, SessionId, SessionToken, SlotId, SlotKind,
+    Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label, Page, PasskeyId,
+    Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt, Scheme, Scope, Seal, SealedGrant,
+    SealedIdentity, SealedTrust, SessionId, SessionToken, Signature, SigningKey, SlotId, SlotKind,
     TokenHash, UserId, Username, VaultScheme, Verifier, Wrap,
 };

@@ -216,6 +216,70 @@ CREATE TABLE auth.vault_retired_keys (
   CONSTRAINT vault_retired_keys_next_check CHECK (num_nulls(next_kid, wrap) IN (0, 2))
 );
 
+-- Sharing between encrypted accounts (ADR-024). Everything here is made by clients: the server
+-- stores public keys, signed headers, and wrapped keys it cannot open.
+
+-- An account's sharing key: the public halves, the private one sealed under the vault's data key
+-- (kid), and what the account knows about others, sealed. revision guards every change. The key
+-- goes with the vault, and the memberships go with the key.
+CREATE TABLE auth.sharing_keys (
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  revision   bigint      NOT NULL CHECK (revision >= 1),
+  user_id    uuid        PRIMARY KEY REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
+  kid        text        NOT NULL,
+  scheme     text        NOT NULL CONSTRAINT sharing_keys_scheme_check
+                         CHECK (scheme IN ('rsauth/sharing/v1')),
+  encryption text        NOT NULL,
+  signing    text        NOT NULL,
+  sealed     text        NOT NULL,
+  trust      text        NOT NULL
+);
+
+-- Groups of accounts that share a key. epoch guards every change; kid names the current key.
+CREATE TABLE auth.sharing_groups (
+  created_at timestamptz NOT NULL,
+  updated_at timestamptz NOT NULL,
+  epoch      bigint      NOT NULL CHECK (epoch >= 1),
+  id         uuid        PRIMARY KEY,
+  kid        text        NOT NULL
+);
+
+-- Every header of a group, as a manager signed it: clients check that each one follows the one
+-- before it.
+CREATE TABLE auth.sharing_headers (
+  created_at timestamptz NOT NULL,
+  epoch      bigint      NOT NULL CHECK (epoch >= 1),
+  group_id   uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
+  header     text        NOT NULL,
+  signature  text        NOT NULL,
+  PRIMARY KEY (group_id, epoch)
+);
+
+-- Who is in a group now, since which epoch, and the current group key wrapped for them.
+CREATE TABLE auth.sharing_members (
+  joined_at    timestamptz NOT NULL,
+  joined_epoch bigint      NOT NULL CHECK (joined_epoch >= 1),
+  group_id     uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
+  user_id      uuid        NOT NULL REFERENCES auth.sharing_keys (user_id) ON DELETE CASCADE,
+  manager      boolean     NOT NULL,
+  sealed       text        NOT NULL,
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE INDEX sharing_members_user_id_idx ON auth.sharing_members (user_id);
+
+-- The earlier keys of a group, each wrapped under the one that replaced it.
+CREATE TABLE auth.sharing_past_keys (
+  retired_at timestamptz NOT NULL,
+  epoch      bigint      NOT NULL CHECK (epoch >= 1),
+  group_id   uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
+  kid        text        NOT NULL,
+  next_kid   text        NOT NULL,
+  wrap       text        NOT NULL,
+  PRIMARY KEY (group_id, kid)
+);
+
 -- Two-factor authentication (ADR-008): every table exists whether or not AUTH_MFA is on.
 
 -- One authenticator app per account. The secret is the XChaCha20-Poly1305 nonce and ciphertext

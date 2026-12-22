@@ -3,7 +3,7 @@
 //! last-administrator guard, cascading deletes, atomic lockout steps for accounts and for
 //! usernames without one, and identity links with first-run setup).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -12,20 +12,21 @@ use jiff::Timestamp;
 
 use crate::entities::{
     AccessToken, Added, Attempt, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Factors,
-    IdentityKey, Lockout, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
-    OpaqueRecord, OpaqueState, Passkey, PasskeyChallenge, Purpose, RegisterPolicy, Removal,
-    Reservation, RetiredKey, Session, SignupRequest, Subject, TotpFactor, User, UserPatch, Vault,
-    VaultStatus, Verdict,
+    Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, Membership, MfaChallenge,
+    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Passkey,
+    PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation,
+    RetiredKey, Session, SharingKey, SignedHeader, SignupRequest, Subject, TotpFactor, Update,
+    User, UserPatch, Vault, VaultStatus, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     AccessTokenRepository, EmailRepository, IdentityRepository, OpaqueRepository,
-    PasskeyRepository, ReplayRepository, SessionRepository, SignupRepository, UserRepository,
-    VaultRepository,
+    PasskeyRepository, ReplayRepository, SessionRepository, SharingRepository, SignupRepository,
+    UserRepository, VaultRepository,
 };
 use crate::values::{
-    AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, Page, PasskeyId, Role, SessionId,
-    SlotId, TokenHash, UserId, Username,
+    AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, GroupId, Kid, Page, PasskeyId, Role,
+    SealedGrant, SessionId, SlotId, TokenHash, UserId, Username,
 };
 
 #[derive(Debug, Default)]
@@ -44,6 +45,10 @@ struct State {
     vaults: HashMap<UserId, Vault>,
     /// The keys each account's vaults no longer use, oldest first.
     retired: HashMap<UserId, Vec<RetiredKey>>,
+    /// Sharing keys, by account.
+    sharing: HashMap<UserId, SharingKey>,
+    /// Sharing groups.
+    groups: HashMap<GroupId, StoredGroup>,
     /// Authenticators, by account.
     totp: HashMap<UserId, TotpFactor>,
     /// Recovery codes: account, hash, and when it was used.
@@ -70,7 +75,73 @@ struct State {
     access_tokens: HashMap<AccessTokenId, AccessToken>,
 }
 
+/// A sharing group with everything in it.
+#[derive(Debug)]
+struct StoredGroup {
+    epoch: i64,
+    kid: Kid,
+    /// With their epochs, oldest first.
+    headers: Vec<(i64, SignedHeader)>,
+    /// Whether the member manages the group, the epoch that added them, and their grant.
+    members: BTreeMap<UserId, (bool, i64, SealedGrant)>,
+    past: Vec<PastKey>,
+}
+
+impl StoredGroup {
+    fn entity(&self, id: GroupId) -> Group {
+        let members = self.members.iter();
+        Group {
+            id,
+            epoch: self.epoch,
+            kid: self.kid.clone(),
+            header: self.headers.last().expect("a group has a header").1.clone(),
+            members: members
+                .map(|(&user_id, &(manager, _, _))| GroupMember { user_id, manager })
+                .collect(),
+        }
+    }
+
+    fn membership(&self, group: GroupId, user: UserId) -> Option<Membership> {
+        self.members.get(&user).map(|&(manager, _, _)| Membership {
+            group,
+            kid: self.kid.clone(),
+            epoch: self.epoch,
+            manager,
+        })
+    }
+
+    /// Applies the members, header, and key of `update`.
+    fn apply(&mut self, update: &GroupUpdate) {
+        let mut before = std::mem::take(&mut self.members);
+        for (member, change) in &update.members {
+            let stored = before.remove(&member.user_id);
+            let since = stored.as_ref().map_or(update.epoch, |(_, since, _)| *since);
+            let grant = match change {
+                Update::Add(grant) | Update::Renew(grant) => Some(grant.clone()),
+                Update::Keep => stored.map(|(_, _, grant)| grant),
+            };
+            if let Some(grant) = grant {
+                self.members
+                    .insert(member.user_id, (member.manager, since, grant));
+            }
+        }
+        self.epoch = update.epoch;
+        self.kid = update.kid.clone();
+        self.headers.push((update.epoch, update.header.clone()));
+        self.past.extend(update.past.clone());
+    }
+}
+
 impl State {
+    /// Deletes an account's vault with its sharing key and memberships.
+    fn delete_vault(&mut self, user: UserId) {
+        self.vaults.remove(&user);
+        self.sharing.remove(&user);
+        for group in self.groups.values_mut() {
+            group.members.remove(&user);
+        }
+    }
+
     fn user(&mut self, id: UserId) -> AuthResult<&mut User> {
         self.users.get_mut(&id).ok_or(AuthError::not_found("User"))
     }
@@ -98,7 +169,7 @@ impl State {
         self.sessions.retain(|_, session| session.user_id != id);
         self.access_tokens.retain(|_, token| token.user_id != id);
         self.identities.retain(|_, user| *user != id);
-        self.vaults.remove(&id);
+        self.delete_vault(id);
         self.retired.remove(&id);
         self.totp.remove(&id);
         self.codes.retain(|(user, _, _)| *user != id);
@@ -1059,6 +1130,144 @@ impl ReplayRepository for MemoryStore {
 }
 
 #[async_trait]
+impl SharingRepository for MemoryStore {
+    async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
+        Ok(self.open()?.sharing.get(&user).cloned())
+    }
+
+    async fn save(&self, key: &SharingKey) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let stored = state
+            .sharing
+            .get(&key.user_id)
+            .map_or(0, |key| key.revision);
+        if stored + 1 != key.revision || !state.vaults.contains_key(&key.user_id) {
+            return Ok(false);
+        }
+        state.sharing.insert(key.user_id, key.clone());
+        Ok(true)
+    }
+
+    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
+        let state = self.open()?;
+        let active = |user: &&UserId| state.users.get(user).is_some_and(User::is_active);
+        let keys = users.iter().filter(active).filter_map(|user| {
+            let key = state.sharing.get(user)?;
+            Some((*user, key.public_key.clone()))
+        });
+        Ok(keys.collect())
+    }
+
+    async fn memberships(&self, user: UserId) -> AuthResult<Vec<Membership>> {
+        let state = self.open()?;
+        let groups = state.groups.iter();
+        let mut found: Vec<_> = groups
+            .filter_map(|(&id, group)| group.membership(id, user))
+            .collect();
+        found.sort_by_key(|membership| membership.group);
+        Ok(found)
+    }
+
+    async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>> {
+        let state = self.open()?;
+        let found = state.groups.get(&group);
+        Ok(found.and_then(|stored| stored.membership(group, user)))
+    }
+
+    async fn group(&self, id: GroupId) -> AuthResult<Option<Group>> {
+        Ok(self.open()?.groups.get(&id).map(|group| group.entity(id)))
+    }
+
+    async fn view(
+        &self,
+        id: GroupId,
+        user: UserId,
+        from: Option<i64>,
+    ) -> AuthResult<Option<GroupView>> {
+        let state = self.open()?;
+        let Some(group) = state.groups.get(&id) else {
+            return Ok(None);
+        };
+        let Some((_, since, grant)) = group.members.get(&user) else {
+            return Ok(None);
+        };
+        let from = from.unwrap_or(*since);
+        let headers = group.headers.iter().filter(|(epoch, _)| *epoch >= from);
+        Ok(Some(GroupView {
+            group: group.entity(id),
+            headers: headers.map(|(_, header)| header.clone()).collect(),
+            grant: grant.clone(),
+            past: group.past.clone(),
+        }))
+    }
+
+    async fn create_group(&self, update: &GroupUpdate) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let mut members = update.members.iter();
+        if state.groups.contains_key(&update.id)
+            || !members.all(|(member, _)| state.sharing.contains_key(&member.user_id))
+        {
+            return Ok(false);
+        }
+        let mut group = StoredGroup {
+            epoch: 0,
+            kid: update.kid.clone(),
+            headers: Vec::new(),
+            members: BTreeMap::new(),
+            past: Vec::new(),
+        };
+        group.apply(update);
+        state.groups.insert(update.id, group);
+        Ok(true)
+    }
+
+    async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let State {
+            groups, sharing, ..
+        } = &mut *state;
+        let Some(group) = groups.get_mut(&update.id) else {
+            return Ok(false);
+        };
+        let as_expected = update.members.iter().all(|(member, change)| {
+            let inside = group.members.contains_key(&member.user_id);
+            let added = matches!(change, Update::Add(_));
+            inside != added && sharing.contains_key(&member.user_id)
+        });
+        let reused = group.past.iter().any(|past| past.kid == update.kid);
+        if group.epoch + 1 != update.epoch || !as_expected || reused {
+            return Ok(false);
+        }
+        group.apply(update);
+        Ok(true)
+    }
+
+    async fn leave(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let Some(stored) = state.groups.get_mut(&group) else {
+            return Ok(false);
+        };
+        if !stored.members.contains_key(&user) {
+            return Ok(false);
+        }
+        if stored.members.len() == 1 {
+            state.groups.remove(&group);
+            return Ok(true);
+        }
+        let mut others = stored.members.iter().filter(|(id, _)| **id != user);
+        if !others.any(|(_, (manager, _, _))| *manager) {
+            return Err(AuthError::LastManager);
+        }
+        stored.members.remove(&user);
+        Ok(true)
+    }
+
+    async fn delete_group(&self, id: GroupId) -> AuthResult<bool> {
+        Ok(self.open()?.groups.remove(&id).is_some())
+    }
+}
+
+#[async_trait]
 impl VaultRepository for MemoryStore {
     async fn find(&self, user: UserId) -> AuthResult<Option<Vault>> {
         Ok(self.open()?.vaults.get(&user).cloned())
@@ -1106,7 +1315,7 @@ impl VaultRepository for MemoryStore {
             .get(&retired.user_id)
             .is_some_and(|stored| stored.epoch == retired.epoch && stored.created_at == created_at)
         {
-            state.vaults.remove(&retired.user_id);
+            state.delete_vault(retired.user_id);
             let keys = state.retired.entry(retired.user_id).or_default();
             keys.push(retired.clone());
             Ok(true)

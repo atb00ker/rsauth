@@ -36,6 +36,7 @@ mod passkey;
 #[cfg(all(feature = "email", feature = "password"))]
 mod recovery;
 mod sessions;
+mod sharing;
 mod signup;
 mod tokens;
 mod vault;
@@ -103,6 +104,10 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `GET /auth/vault/next` and `/auth/vault/retired`, `POST /auth/vault/rotate`,
 ///   `POST /auth/vault/disable`, and
 ///   `POST /auth/vault/slots/{id}/used`.
+/// - Sharing between encrypted accounts, with the vault (signed in): `GET` and
+///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `GET` and `POST /auth/sharing/groups`,
+///   `GET`, `PUT`, and `DELETE /auth/sharing/groups/{id}`, and
+///   `POST /auth/sharing/groups/{id}/leave`.
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
 ///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
 ///   routes admit the tokens with `auth.guard().scope(...)`.
@@ -350,7 +355,7 @@ fn email_routes() -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
     (public, signed_in)
 }
 
-/// The routes of the end-to-end encryption vault, all signed in.
+/// The routes of the end-to-end encryption vault and of sharing, all signed in.
 fn vault_routes() -> OpenApiRouter<AuthState> {
     OpenApiRouter::default()
         .routes(routes!(vault::get, vault::create, vault::change))
@@ -359,6 +364,11 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(vault::rotate))
         .routes(routes!(vault::disable))
         .routes(routes!(vault::used))
+        .routes(routes!(sharing::get, sharing::save))
+        .routes(routes!(sharing::person))
+        .routes(routes!(sharing::groups, sharing::create))
+        .routes(routes!(sharing::group, sharing::change, sharing::delete))
+        .routes(routes!(sharing::leave))
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID

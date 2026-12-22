@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications.
+Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications. Amended by [ADR-024](./024-sharing-between-encrypted-accounts.md): encrypted accounts share through groups with a key of their own.
 
 ## Context
 
@@ -84,7 +84,7 @@ Phones and the first download were not measured. Searchable encryption on the se
 
 ### Sharing
 
-One data key belongs to one account, so an encrypted account cannot share records with another. Sharing needs a key pair for each account and a key for each shared collection. That is a later decision, and until then applications turn sharing off for encrypted accounts.
+One data key belongs to one account. Records that several accounts share are encrypted under the key of a group instead ([ADR-024](./024-sharing-between-encrypted-accounts.md)).
 
 ## Consequences
 

@@ -1,0 +1,112 @@
+# ADR-024: Sharing Between Encrypted Accounts
+
+## Status
+
+Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md).
+
+## Context
+
+One data key belongs to one account ([ADR-007](./007-e2ee-vault.md)), so an encrypted account could not share a record. Applications share lists, projects, and calendars between accounts, and people expect that to work with encryption on.
+
+Password managers solve this with a second key: each shared collection has a key of its own, and that key is encrypted once for each member with the member's public key. Bitwarden's organizations work this way. Two parts of that pattern need care:
+
+- **The server hands out the public keys.** A dishonest server can hand out one of its own and read everything shared with it.
+- **Somebody who leaves keeps the key.** Unless it is replaced, they can read what is written later if they get at the database.
+
+## Decision
+
+### A sharing key for each account
+
+- An account that shares has one random 32-byte seed. HKDF-SHA256 derives two key pairs from it: X-Wing (X25519 with ML-KEM-768) for encryption and Ed25519 for signatures.
+- The seed is sealed under the account's data key and stored on the server, so every device that unlocks the vault has it. After the data key is rotated, the old seal still opens through the retired key, and the client saves the seed again.
+- The public half is `{ scheme, encryption, signing }`. Every signed-in account can read it by account id.
+- Turning encryption off deletes the sharing key. The server refuses it while the account is in a group.
+
+### Checking another person's key
+
+- The code of a key is six groups of five digits, from a hash of the account id and both public keys. Two people compare it over a call or in person.
+- A client accepts a key once, and remembers it in the account's **trust**: the accepted keys, and the last header of each group. Trust is sealed under the sharing key and stored on the server, so all devices of the account share it. Its revision only grows, and a device refuses one below the highest it stored.
+- The library encrypts nothing for a key that was never accepted (`Untrusted`), and refuses a key that differs from the accepted one (`KeyChanged`) until the person accepts it again. Applications show both, and never accept a changed key silently.
+- Accepting without comparing is possible and recorded as such. It protects against a server that turns dishonest later, not against one that was dishonest from the start.
+
+### Groups
+
+A group is a set of accounts with one random key of the same kind as an account's data key. Records and files of the group use the formats of [ADR-023](./023-shared-record-encryption.md) under it.
+
+- **Header.** The group's state is JSON text signed by one of its managers: scheme, group id, epoch, key id, a commitment to the key, the hash of the header before it, the signer, and the members with their key fingerprints. Each header must be signed by a manager of the one before it. A device that checked one header can check all later ones, so the server can neither add a member nor change who manages the group.
+- **Grants.** The group key is encrypted for each member's public key, bound to the group, the key id, and the member. The commitment in the header stops a manager or server from giving members different keys.
+- **First contact.** A device that never saw the group opens it only when its person accepted the key of the manager who signed.
+- **Adding** a member keeps the key and needs one grant. New members can read what the group wrote before.
+- **Removing** a member makes a new key for everybody who stays. The old key is wrapped under the new one, so earlier records stay readable, and records move to the new key as they are next written. The server refuses a change that removes somebody and keeps the key.
+- **Leaving.** The server drops the member at once. The next device of a manager sees that somebody is gone and replaces the key.
+- A member whose sharing key changed counts as removed and added: managers accept the new key, and the group gets a new one.
+- A group has at most 100 members, one account manages at most 1000 groups, and the last manager cannot leave others behind.
+
+### What the server does
+
+The server stores public keys, headers, grants, and wrapped keys. It checks everything that is not cryptography: who may change the group, that the epoch grows by one, that a removal replaces the key, that everybody has the grant they need, and that every new member is an active account with encryption on. It does not check signatures. Clients do, since a server that cheats would not.
+
+An application links each shared collection to a group id. Its server asks who is in the group (`SharingService::membership`) and accepts only records under the group's current key (`admit`), as it does for an account's own records. Invitations, their acceptance, and roles such as viewer and editor stay with the application.
+
+Everybody in a group has encryption on. An encrypted account does not join a plaintext collection, and a collection with one encrypted member is encrypted for all.
+
+### A value for one account
+
+`PublicKey::seal` encrypts a value that only one account can open, for a server that receives data on a person's behalf, such as an incoming message. It does not prove who sent it.
+
+### A stolen device
+
+Rotating the data key does not change the sharing key, which the thief has as well. The person rotates the data key, replaces the sharing key (`Trust::replace`), and renews every group they manage. The other members see the changed key and accept it again.
+
+### Algorithms
+
+- **X-Wing** follows rule 4 of [ADR-018](./018-crypto-baseline.md): grants are stored for years, so an attacker who records them today must not open them with a quantum computer. If ML-KEM or its implementation fails, X25519 still protects them.
+- **Ed25519** alone signs headers. A signature is checked when the group is opened, and a recording does not help a forger later. The scheme id is the path to ML-DSA.
+- `x-wing` and `ml-kem` come from RustCrypto. Their documentation says that they were not independently audited, which is an exception to rule 5 of [ADR-018](./018-crypto-baseline.md). We accept it because the hybrid does not depend on ML-KEM alone, and because the alternatives are worse: aws-lc-rs does not build for `wasm32-unknown-unknown`, and libcrux had only `0.0.x` releases.
+
+## Consequences
+
+### Positive
+
+- Encrypted accounts share without the server reading anything, and without new cryptography in applications.
+- A replaced public key is visible to the people who share with that account.
+- A removed member cannot read what is written afterwards, even with a copy of the database.
+
+### Negative
+
+- People have to accept each other's keys. Without a comparison of the code, the first contact trusts the server.
+- Removing a member needs an unlocked device of a manager. Somebody who leaves keeps a working key until such a device was online, although the server gives them nothing more.
+- The WebAssembly module grows from about 246 to 363 KB compressed.
+
+### Limits
+
+- A removed member keeps what they already read, and the keys for it.
+- The server sees who is in which group, who manages it, and when it changes.
+- A removed manager who works together with a dishonest server can show a false continuation of the group to a device that has not seen the removal.
+- Every member can write with the group key. That a viewer does not write, and who wrote a record, is enforced by the application's server only.
+- A device that stored nothing yet cannot notice that the server serves an older trust or an older header.
+- The server says which group belongs to a collection. Applications seal the collection's name and id under the group key, so that a swapped group is noticed.
+- Every change of a group stores a header, without a limit on their number. Applications limit requests as for their own routes.
+- An account that loses every vault slot loses its groups too, until a manager adds it again with its new key.
+
+## Alternatives Considered
+
+| Alternative | Why rejected |
+| --- | --- |
+| Encrypting each record for every member | Adding or removing a member rewrites every record, and each one grows with the group |
+| Sharing the account's data key | The other person could read everything, and it could not be taken back |
+| Trusting the server's public keys, as a plain organization key does | The server could read whatever is shared, which is what encryption is meant to prevent |
+| Keeping the group key when somebody is removed | They could read everything written later if they get at the stored records |
+| Messaging Layer Security (RFC 9420) | Made for messages that are read once: new members cannot read earlier ones, and every device is a member of its own |
+| Signing every record | Proves who wrote what among members, at the cost of a signature and a check for each record. It can be added later |
+| Hybrid signatures now | ML-DSA adds about 3.3 KB to every header and no protection until forging Ed25519 becomes practical |
+
+## References
+
+- [ADR-007: End-to-End Encryption Key Vault](./007-e2ee-vault.md)
+- [ADR-018: Cryptography Baseline and Post-Quantum Readiness](./018-crypto-baseline.md)
+- [ADR-023: Shared Record Encryption and Key Lifecycle](./023-shared-record-encryption.md)
+- [Bitwarden Security Whitepaper](https://bitwarden.com/help/bitwarden-security-white-paper/)
+- [draft-connolly-cfrg-xwing-kem (X-Wing)](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)
+- [RFC 8032 (Ed25519)](https://www.rfc-editor.org/rfc/rfc8032.html)
+- [Sharing Encrypted Data](../integration.md#sharing-encrypted-data)

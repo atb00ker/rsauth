@@ -19,7 +19,7 @@ use rsauth_core::PasskeyService;
 use rsauth_core::RecoveryService;
 use rsauth_core::{
     AccessTokenService, AdminService, AuthError, AuthMethod, AuthResult, AuthService, IpRange,
-    MfaService, RateLimiter, SessionService, SignupService, VaultService,
+    MfaService, RateLimiter, SessionService, SharingService, SignupService, VaultService,
 };
 
 use crate::guard::Guard;
@@ -157,6 +157,13 @@ impl AuthState {
     /// then).
     pub fn vault(&self) -> AuthResult<&Arc<VaultService>> {
         self.auth.vault().ok_or_else(|| {
+            AuthError::forbidden("End-to-end encryption is not enabled on this server.")
+        })
+    }
+
+    /// Sharing between encrypted accounts; on and off with the vault.
+    pub fn sharing(&self) -> AuthResult<&Arc<SharingService>> {
+        self.auth.sharing().ok_or_else(|| {
             AuthError::forbidden("End-to-end encryption is not enabled on this server.")
         })
     }

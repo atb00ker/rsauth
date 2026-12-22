@@ -115,6 +115,23 @@ pub enum AuthError {
     #[error("At least one way to unlock the encryption key must remain.")]
     LastSlot,
 
+    /// The caller has no sharing key yet. Maps to 404.
+    #[error("Sharing is not set up for this account.")]
+    SharingMissing,
+
+    /// The sharing key or the group changed since the client read it. Read it again, then retry.
+    /// Maps to 409.
+    #[error("This was changed on another device. Reload it and try again.")]
+    SharingConflict,
+
+    /// Encryption cannot be turned off while the account is in a sharing group. Maps to 409.
+    #[error("Leave or delete what you share before you turn off end-to-end encryption.")]
+    SharingActive,
+
+    /// The last manager of a group cannot leave the others behind. Maps to 422.
+    #[error("Make somebody else a manager first, or delete the group.")]
+    LastManager,
+
     /// The first factor was right and the account has a second factor, but the call cannot
     /// continue to it: use the call that returns a `SignIn` outcome (`OpaqueService::login_finish`,
     /// `EmailService::redeem_code`, `EmailService::redeem_token`). Maps to 401.
@@ -231,6 +248,10 @@ impl AuthError {
             Self::VaultConflict => "VAULT_CONFLICT",
             Self::ProofInvalid => "PROOF_INVALID",
             Self::LastSlot => "LAST_SLOT",
+            Self::SharingMissing => "SHARING_MISSING",
+            Self::SharingConflict => "SHARING_CONFLICT",
+            Self::SharingActive => "SHARING_ACTIVE",
+            Self::LastManager => "LAST_MANAGER",
             Self::MfaRequired => "MFA_REQUIRED",
             Self::MfaEnrollmentRequired => "MFA_ENROLLMENT_REQUIRED",
             Self::MfaLocked { .. } => "MFA_LOCKED",
@@ -271,14 +292,16 @@ impl AuthError {
             | Self::MethodDisabled { .. }
             | Self::ProofInvalid => 403,
             Self::Validation { .. } => 400,
-            Self::NotFound { .. } | Self::VaultMissing => 404,
+            Self::NotFound { .. } | Self::VaultMissing | Self::SharingMissing => 404,
             Self::UsernameTaken
             | Self::UserInUse
             | Self::EmailTaken
             | Self::VaultExists
             | Self::VaultConflict
+            | Self::SharingConflict
+            | Self::SharingActive
             | Self::FactorExists => 409,
-            Self::LastAdministrator | Self::LastSlot | Self::LastFactor => 422,
+            Self::LastAdministrator | Self::LastSlot | Self::LastFactor | Self::LastManager => 422,
             Self::RateLimited { .. } | Self::AccountLocked { .. } | Self::MfaLocked { .. } => 429,
             Self::Internal { .. } => 500,
         }
@@ -341,6 +364,10 @@ mod tests {
             (AuthError::VaultConflict, "VAULT_CONFLICT"),
             (AuthError::ProofInvalid, "PROOF_INVALID"),
             (AuthError::LastSlot, "LAST_SLOT"),
+            (AuthError::SharingMissing, "SHARING_MISSING"),
+            (AuthError::SharingConflict, "SHARING_CONFLICT"),
+            (AuthError::SharingActive, "SHARING_ACTIVE"),
+            (AuthError::LastManager, "LAST_MANAGER"),
             (AuthError::MfaRequired, "MFA_REQUIRED"),
             (AuthError::MfaEnrollmentRequired, "MFA_ENROLLMENT_REQUIRED"),
             (
@@ -477,6 +504,10 @@ mod tests {
             (AuthError::VaultConflict, 409),
             (AuthError::ProofInvalid, 403),
             (AuthError::LastSlot, 422),
+            (AuthError::SharingMissing, 404),
+            (AuthError::SharingConflict, 409),
+            (AuthError::SharingActive, 409),
+            (AuthError::LastManager, 422),
             (AuthError::LastAdministrator, 422),
             (AuthError::MfaRequired, 401),
             (AuthError::MfaEnrollmentRequired, 401),

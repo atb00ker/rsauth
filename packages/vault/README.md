@@ -153,6 +153,39 @@ if (count > 0) {
 
 `extendRequestOptions` removes any `extensions.prf` the server put in its options, whatever `count` is, so a key only ever evaluates the vault's own salts. `extendCreationOptions(options, salt)` does the same for the second factor's registration (it replaces the whole `prf` object), so one ceremony makes both the factor and a slot's credential: `const { body, prf } = splitCredential(made)`, post `body` to `/auth/mfa/webauthn/register/finish`, and make the slot from `readCreated(prf)` as above (confirmed with a fresh assertion before it is saved). Never post `credential.toJSON()` itself: the PRF output is the slot's secret, and the server answers `VALIDATION_ERROR` to a body that carries it, so a leak shows in development.
 
+## Sharing
+
+Accounts share records under the key of a group ([ADR-024](../../docs/adr/024-sharing-between-encrypted-accounts.md)). Functions never change what they are given: they return the new `trust`, which goes back to the server with `saveSharing`.
+
+```ts
+import {
+  acceptKey, createGroup, familiarity, generateIdentity, keyCode, newSlotId, newTrust, openGroup,
+  publicKey, saveSharing, sealValue,
+} from "@rsauth/vault";
+
+let identity = generateIdentity(account); // kept with the data key, or read with openSharing
+let trust = newTrust();
+
+// `key`: GET /auth/sharing/people/{id}. Accept it only when the person said so.
+if (familiarity(trust, person, key) !== "verified") {
+  show(keyCode(person, key));
+  trust = acceptKey(trust, person, key, compared);
+}
+const made = createGroup(identity, trust, newSlotId(), [
+  { account, key: publicKey(identity), manager: true },
+  { account: person, key, manager: false },
+]);
+// POST /auth/sharing/groups with made.change, then:
+trust = made.trust;
+await put("/auth/sharing", saveSharing(identity, keys, trust, revision));
+
+// The other person, after accepting the manager's key:
+const { group } = openGroup(identity, trust, id, state); // GET /auth/sharing/groups/{id}
+const envelope = sealValue(group.keys, "my-app/record/v1", "task", taskId, task);
+```
+
+`Untrusted` and `KeyChanged` errors carry the account they are about (`errorAccount(error)`). The steps, and what the application's server checks, are in the [integration guide](../../docs/integration.md#sharing-encrypted-data).
+
 ## The Sign-In Password
 
 With OPAQUE password sign-in, the password a person signs in with can unlock the vault ([ADR-016](../../docs/adr/016-vault-password-slots.md)). `@serenity-kit/opaque` returns a 64-byte `exportKey` from `finishLogin` and `finishRegistration` that the server never sees; a `password` slot wraps the data key under `HKDF-SHA256(exportKey, salt, "rsauth/vault/kek/password/v1")`, with a random salt per slot.
@@ -189,4 +222,4 @@ The data key reaches JavaScript as the `kid.key` text of `generateKeys` and `ope
 pnpm --filter @rsauth/vault test
 ```
 
-The tests check the module against the Rust crate's vectors (`crates/rsauth-vault/vectors.json`), round-trip every operation, and run the security key ceremonies against a fake authenticator.
+The tests check the module against the Rust crate's vectors (`crates/rsauth-vault/vectors.json` and `sharing-vectors.json`), round-trip every operation, and run the security key ceremonies against a fake authenticator.

@@ -107,6 +107,7 @@ impl Fakes {
         .replays(self.store.clone())
         .vaults(self.store.clone())
         .digest(self.tokens.clone())
+        .sharing(self.store.clone())
         .mfa(self.store.clone())
         .mfa_crypto(self.tokens.clone())
         .passkeys(self.store.clone())

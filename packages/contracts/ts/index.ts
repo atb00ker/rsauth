@@ -63,8 +63,18 @@ import type { PasskeyResponse } from "#generated/PasskeyResponse";
 import type { PasswordResetRequest } from "#generated/PasswordResetRequest";
 import type { RecoveryCodesResponse } from "#generated/RecoveryCodesResponse";
 import type { RotateVaultRequest } from "#generated/RotateVaultRequest";
+import type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 import type { SessionResponse } from "#generated/SessionResponse";
 import type { SetupStatusResponse } from "#generated/SetupStatusResponse";
+import type { SharingGrant } from "#generated/SharingGrant";
+import type { SharingGroupQuery } from "#generated/SharingGroupQuery";
+import type { SharingGroupRequest } from "#generated/SharingGroupRequest";
+import type { SharingGroupResponse } from "#generated/SharingGroupResponse";
+import type { SharingHeader } from "#generated/SharingHeader";
+import type { SharingMembership } from "#generated/SharingMembership";
+import type { SharingPastKey } from "#generated/SharingPastKey";
+import type { SharingPublicKey } from "#generated/SharingPublicKey";
+import type { SharingResponse } from "#generated/SharingResponse";
 import type { SignInMethod } from "#generated/SignInMethod";
 import type { SignInResponse } from "#generated/SignInResponse";
 import type { SignupDecisionResponse } from "#generated/SignupDecisionResponse";
@@ -148,8 +158,18 @@ export type { PasskeyResponse } from "#generated/PasskeyResponse";
 export type { PasswordResetRequest } from "#generated/PasswordResetRequest";
 export type { RecoveryCodesResponse } from "#generated/RecoveryCodesResponse";
 export type { RotateVaultRequest } from "#generated/RotateVaultRequest";
+export type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 export type { SessionResponse } from "#generated/SessionResponse";
 export type { SetupStatusResponse } from "#generated/SetupStatusResponse";
+export type { SharingGrant } from "#generated/SharingGrant";
+export type { SharingGroupQuery } from "#generated/SharingGroupQuery";
+export type { SharingGroupRequest } from "#generated/SharingGroupRequest";
+export type { SharingGroupResponse } from "#generated/SharingGroupResponse";
+export type { SharingHeader } from "#generated/SharingHeader";
+export type { SharingMembership } from "#generated/SharingMembership";
+export type { SharingPastKey } from "#generated/SharingPastKey";
+export type { SharingPublicKey } from "#generated/SharingPublicKey";
+export type { SharingResponse } from "#generated/SharingResponse";
 export type { SignInMethod } from "#generated/SignInMethod";
 export type { SignInResponse } from "#generated/SignInResponse";
 export type { SignupDecisionResponse } from "#generated/SignupDecisionResponse";
@@ -252,6 +272,11 @@ export const authRoutes = {
   vaultRetired: "/auth/vault/retired",
   disableVault: "/auth/vault/disable",
   vaultSlotUsed: (id: string) => `/auth/vault/slots/${encodeURIComponent(id)}/used`,
+  sharing: "/auth/sharing",
+  sharingPerson: (id: string) => `/auth/sharing/people/${encodeURIComponent(id)}`,
+  sharingGroups: "/auth/sharing/groups",
+  sharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}`,
+  leaveSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/leave`,
   mfaVerify: "/auth/mfa/verify",
   mfaStepUp: "/auth/mfa/step-up",
   totpBegin: "/auth/mfa/totp/begin",
@@ -304,6 +329,10 @@ export const AUTH_ERROR_CODES = [
   "VAULT_CONFLICT",
   "PROOF_INVALID",
   "LAST_SLOT",
+  "SHARING_MISSING",
+  "SHARING_CONFLICT",
+  "SHARING_ACTIVE",
+  "LAST_MANAGER",
   "MFA_REQUIRED",
   "MFA_ENROLLMENT_REQUIRED",
   "MFA_LOCKED",
@@ -1264,6 +1293,74 @@ export const vaultRetiredKeyResponseSchema = z.object({
   retiredAt: timestamp,
 }) satisfies z.ZodType<VaultRetiredKeyResponse>;
 
+/** An account's public sharing key (ADR-024). */
+export const sharingPublicKeySchema = z.strictObject({
+  scheme: z.string().min(1),
+  encryption: binary,
+  signing: binary,
+}) satisfies z.ZodType<SharingPublicKey>;
+
+/** `PUT /auth/sharing` */
+export const saveSharingRequestSchema = z.strictObject({
+  revision: z.number().int().min(0),
+  proof: base64url,
+  kid: binary,
+  publicKey: sharingPublicKeySchema,
+  sealed: binary,
+  trust: binary,
+}) satisfies z.ZodType<SaveSharingRequest>;
+
+export const sharingResponseSchema = z.object({
+  revision: z.number().int(),
+  kid: z.string(),
+  publicKey: sharingPublicKeySchema,
+  sealed: z.string(),
+  trust: z.string(),
+}) satisfies z.ZodType<SharingResponse>;
+
+/** A group header as a manager signed it: `header` is the exact JSON text. */
+export const sharingHeaderSchema = z.strictObject({
+  header: z.string().min(1).max(65536),
+  signature: binary,
+}) satisfies z.ZodType<SharingHeader>;
+
+export const sharingGrantSchema = z.strictObject({
+  account: z.string().min(1),
+  sealed: binary,
+}) satisfies z.ZodType<SharingGrant>;
+
+/** `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}` */
+export const sharingGroupRequestSchema = z.strictObject({
+  ...sharingHeaderSchema.shape,
+  grants: z.array(sharingGrantSchema).max(100),
+  wrap: binary.optional(),
+}) satisfies z.ZodType<SharingGroupRequest>;
+
+export const sharingMembershipSchema = z.object({
+  id: z.string(),
+  kid: z.string(),
+  epoch: z.number().int(),
+  manager: z.boolean(),
+}) satisfies z.ZodType<SharingMembership>;
+
+/** The query of `GET /auth/sharing/groups/{id}`. */
+export const sharingGroupQuerySchema = z.object({
+  from: z.number().int().min(1).optional(),
+}) satisfies z.ZodType<SharingGroupQuery>;
+
+export const sharingPastKeySchema = z.object({
+  kid: z.string(),
+  nextKid: z.string(),
+  wrap: z.string(),
+}) satisfies z.ZodType<SharingPastKey>;
+
+export const sharingGroupResponseSchema = z.object({
+  headers: z.array(sharingHeaderSchema),
+  grant: z.string(),
+  past: z.array(sharingPastKeySchema),
+  members: z.array(z.string()),
+}) satisfies z.ZodType<SharingGroupResponse>;
+
 /** `GET /auth/setup` */
 export const setupStatusBodySchema = detailsResponseSchema(setupStatusResponseSchema);
 /**
@@ -1316,6 +1413,14 @@ export const userListBodySchema = listResponseSchema(userResponseSchema);
 export const vaultBodySchema = detailsResponseSchema(vaultResponseSchema);
 /** `GET /auth/vault/retired` */
 export const vaultRetiredListBodySchema = listResponseSchema(vaultRetiredKeyResponseSchema);
+/** `GET` and `PUT /auth/sharing` */
+export const sharingBodySchema = detailsResponseSchema(sharingResponseSchema);
+/** `GET /auth/sharing/people/{id}` */
+export const sharingPersonBodySchema = detailsResponseSchema(sharingPublicKeySchema);
+/** `GET /auth/sharing/groups` */
+export const sharingGroupListBodySchema = listResponseSchema(sharingMembershipSchema);
+/** `POST /auth/sharing/groups`, and `GET` and `PUT /auth/sharing/groups/{id}` */
+export const sharingGroupBodySchema = detailsResponseSchema(sharingGroupResponseSchema);
 /** `GET /auth/vault/next` */
 export const vaultNextBodySchema = detailsResponseSchema(
   z.object({ epoch: z.number().int().min(1) }) satisfies z.ZodType<VaultNextResponse>

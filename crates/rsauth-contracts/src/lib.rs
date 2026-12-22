@@ -18,6 +18,7 @@ mod envelopes;
 mod error;
 mod mfa;
 pub mod opaque;
+mod sharing;
 mod signup;
 mod tokens;
 mod user;
@@ -49,6 +50,10 @@ pub use crate::opaque::{
     OpaquePasswordFinishRequest, OpaquePasswordStartRequest, OpaquePasswordStartResponse,
     OpaqueRegisterFinishRequest, OpaqueRegisterStartRequest, OpaqueRegisterStartResponse,
     OpaqueRekeyFinishRequest, OpaqueRekeyStartRequest,
+};
+pub use crate::sharing::{
+    SaveSharingRequest, SharingGrant, SharingGroupQuery, SharingGroupRequest, SharingGroupResponse,
+    SharingHeader, SharingMembership, SharingPastKey, SharingPublicKey, SharingResponse,
 };
 pub use crate::signup::{
     SignupDecisionResponse, SignupReviewResponse, SignupSubmitRequest, SignupTokenRequest,

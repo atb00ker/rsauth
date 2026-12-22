@@ -493,7 +493,7 @@ impl Keys {
             seal,
             slots,
             retired_seal: old.retire(header.epoch, Some(&self.kid)),
-            retired_wrap: self.wrap_retired(source, old)?,
+            retired_wrap: self.wrap_past(source, old)?,
         };
         Ok((rotation, next))
     }

@@ -46,8 +46,16 @@ pub enum VaultError {
     #[error("The record is encrypted with another key.")]
     OtherKey,
 
-    /// A slot uses a scheme other than `rsauth/v1`.
-    #[error("Unknown key slot scheme {0}.")]
+    /// The sharing key of this account (its id) was never accepted ([`crate::Trust::accept`]).
+    #[error("You have not shared with this person before. Compare your codes to be sure.")]
+    Untrusted(String),
+
+    /// The sharing key of this account (its id) is not the one accepted before.
+    #[error("This person's encryption key changed. Compare your codes before you continue.")]
+    KeyChanged(String),
+
+    /// A slot, sharing key, or group uses a scheme this library does not know.
+    #[error("Unknown encryption scheme {0}. Update the app.")]
     UnknownScheme(String),
 
     /// The vault header uses a scheme other than `rsauth/v1` (a newer client made it, or the

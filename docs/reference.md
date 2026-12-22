@@ -219,6 +219,15 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/vault/rotate` | vault | user, proof | Replace the data key and all slots |
 | `POST /auth/vault/disable` | vault | user, proof | Delete the vault |
 | `POST /auth/vault/slots/{id}/used` | vault | user | Record that a slot was used |
+| `GET /auth/sharing` | vault | user | The caller's sharing key and trust, sealed |
+| `PUT /auth/sharing` | vault | user, proof | Store the sharing key or its next revision |
+| `GET /auth/sharing/people/{id}` | vault | user | Another account's public sharing key |
+| `GET /auth/sharing/groups` | vault | user | The caller's groups |
+| `POST /auth/sharing/groups` | vault | user | Create a group |
+| `GET /auth/sharing/groups/{id}` | vault | member | The group's headers, the caller's grant, and the earlier keys |
+| `PUT /auth/sharing/groups/{id}` | vault | manager | Change the members or the key |
+| `DELETE /auth/sharing/groups/{id}` | vault | manager | Delete the group |
+| `POST /auth/sharing/groups/{id}/leave` | vault | member | Leave the group |
 | `GET /auth/tokens` | tokens | user, session | The caller's unexpired personal access tokens, without the secret |
 | `POST /auth/tokens` | tokens | user, session, recent sign-in | Create a token with a name, scopes, and `expiresInDays`; returns the token once |
 | `DELETE /auth/tokens/{id}` | tokens | user, session | Revoke one of the caller's tokens |

@@ -187,7 +187,7 @@ pub(crate) fn check_id(id: &str) -> Result<(), VaultError> {
         Ok(())
     } else {
         Err(VaultError::invalid(
-            "slot id must be a UUID in lowercase hyphenated form",
+            "an id must be a UUID in lowercase hyphenated form",
         ))
     }
 }
