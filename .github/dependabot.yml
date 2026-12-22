@@ -20,6 +20,12 @@ updates:
       rust-dependencies:
         patterns:
           - "*"
+    ignore:
+      # ts-rs 12 and utoipa 6 support only jiff 0.2.
+      - dependency-name: jiff
+        update-types: [version-update:semver-major]
+      - dependency-name: jiff-sqlx
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
     directory: /
