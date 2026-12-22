@@ -2,7 +2,7 @@
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Once};
 
 use axum::Router;
 use axum::body::Body;
@@ -356,6 +356,19 @@ impl Call {
 pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl Capture {
+    /// An empty capture. The first one also installs a silent global subscriber. Without that, a test
+    /// on another thread that reaches a log call first makes `tracing` cache the call as disabled, and
+    /// the capturing subscriber never sees it.
+    pub(crate) fn start() -> Self {
+        static SILENT: Once = Once::new();
+        SILENT.call_once(|| {
+            let subscriber = tracing_subscriber::fmt().with_writer(io::sink).finish();
+            tracing::subscriber::set_global_default(subscriber)
+                .expect("the only global subscriber");
+        });
+        Self::default()
+    }
+
     pub(crate) fn text(&self) -> String {
         String::from_utf8(self.0.lock().expect("capture lock").clone()).expect("utf-8 logs")
     }

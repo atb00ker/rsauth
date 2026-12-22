@@ -211,7 +211,7 @@ async fn the_extractor_without_a_guard_is_a_server_error() {
     let app = App::start().await;
     let (router, _) = application(&app);
     let token = app.root().await;
-    let capture = Capture::default();
+    let capture = Capture::start();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
         .with_ansi(false)
