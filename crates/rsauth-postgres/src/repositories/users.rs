@@ -523,6 +523,18 @@ impl UserRepository for SqlxUserRepository {
         Ok(())
     }
 
+    async fn end_access(&self, user: UserId, at: Timestamp) -> AuthResult<()> {
+        sqlx::query(
+            "UPDATE auth.users SET access_ended_at = GREATEST(access_ended_at, $2) WHERE id = $1",
+        )
+        .bind(user.as_uuid())
+        .bind(at.sql())
+        .execute(&self.pool)
+        .await
+        .map_err(internal("rsauth.users.end-access.failed"))?;
+        Ok(())
+    }
+
     async fn prune(&self, since: Timestamp) -> AuthResult<u64> {
         let done = sqlx::query(concat!(
             "DELETE FROM auth.login_failures WHERE lockout_count = 0 AND locked_until IS NULL ",

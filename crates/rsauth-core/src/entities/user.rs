@@ -29,6 +29,10 @@ pub struct User {
     pub email: Option<Email>,
     /// When the owner proved they read mail sent to [`User::email`].
     pub email_verified_at: Option<Timestamp>,
+    /// When a password change or recovery, or an administrator's change of the account, last
+    /// ended its access tokens. What the application issued before ends too
+    /// ([`User::admits`]).
+    pub access_ended_at: Option<Timestamp>,
 }
 
 impl User {
@@ -51,6 +55,15 @@ impl User {
     /// Whether the account is approved and not disabled, so its owner can use the application.
     pub fn is_active(&self) -> bool {
         !self.is_disabled() && !self.is_pending()
+    }
+
+    /// Whether a lasting credential of the application's own (a password for another program, a
+    /// device key) that this account made at `created_at` still counts: the account is active
+    /// ([`User::is_active`]), and its access has not been ended since
+    /// ([`User::access_ended_at`]). Check it on each use, as RSAuth does for personal access
+    /// tokens.
+    pub fn admits(&self, created_at: Timestamp) -> bool {
+        self.is_active() && self.access_ended_at.is_none_or(|ended| created_at > ended)
     }
 
     /// An active administrator ([`User::is_active`]): the kind the last-administrator guard
@@ -192,6 +205,7 @@ mod tests {
             pending_since: None,
             email: None,
             email_verified_at: None,
+            access_ended_at: None,
         }
     }
 
@@ -235,6 +249,20 @@ mod tests {
         let admitted = open.decide(3).expect("open");
         assert_eq!(admitted.role, Role::User);
         assert!(!admitted.pending);
+    }
+
+    #[test]
+    fn admits_what_was_made_after_access_ended() {
+        let mut account = user(Role::User);
+        let ended = account.created_at + jiff::SignedDuration::from_hours(1);
+        let later = ended + jiff::SignedDuration::from_micros(1);
+        assert!(account.admits(account.created_at));
+        account.access_ended_at = Some(ended);
+        assert!(!account.admits(account.created_at));
+        assert!(!account.admits(ended));
+        assert!(account.admits(later));
+        account.disabled_at = Some(later);
+        assert!(!account.admits(later));
     }
 
     #[test]

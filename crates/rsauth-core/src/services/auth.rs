@@ -236,7 +236,7 @@ impl AuthService {
                 &ports,
                 email.clone(),
                 StepUp::new(&ports, &config),
-                crate::services::access_tokens::TokenRevoker::new(&ports, &config),
+                crate::services::access_tokens::AccessRevoker::new(&ports, &config),
             )?)),
             _ => None,
         };

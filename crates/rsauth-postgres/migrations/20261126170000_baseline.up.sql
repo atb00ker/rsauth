@@ -3,8 +3,9 @@
 -- follow .claude/rules/postgres-column-alignment.md. Binary values the server never reads (vault
 -- wraps, seals) are stored as the base64url text clients send.
 
--- Accounts. `id` is the one stable database contract: application tables may declare
--- `REFERENCES auth.users (id) ON DELETE CASCADE`. pending_since is set while an account waits for
+-- Accounts. `id` is part of the database contract (ADR-025): application tables may declare
+-- `REFERENCES auth.users (id) ON DELETE CASCADE`. access_ended_at is when the account's lasting
+-- credentials last ended, those of the application too. pending_since is set while an account waits for
 -- approval (NULL: approved). email is lowercase; email_verified_at is when its owner proved they
 -- read mail sent there, and only a verified address selects an account for email sign-in.
 -- display_name is sealed (ADR-020): XChaCha20-Poly1305 under a key derived from
@@ -17,6 +18,7 @@ CREATE TABLE auth.users (
   locked_until         timestamptz,
   pending_since        timestamptz,
   email_verified_at    timestamptz,
+  access_ended_at      timestamptz,
   failed_login_count   integer     NOT NULL DEFAULT 0,
   lockout_count        integer     NOT NULL DEFAULT 0,
   id                   uuid        PRIMARY KEY,
@@ -30,11 +32,23 @@ CREATE TABLE auth.users (
 -- Usernames are stored as typed and unique case-insensitively; lookups use the same expression.
 CREATE UNIQUE INDEX users_username_key ON auth.users (lower(username));
 
+-- The accounts with these usernames, for a lookup inside a query or transaction of the application
+-- (part of the database contract, ADR-025).
+CREATE FUNCTION auth.accounts_named(usernames text[])
+RETURNS TABLE (id uuid, is_active boolean)
+LANGUAGE sql STABLE
+AS $$
+  SELECT u.id, u.disabled_at IS NULL AND u.pending_since IS NULL
+  FROM auth.users u
+  WHERE lower(u.username) = ANY (ARRAY(SELECT lower(name) FROM unnest(usernames) AS name))
+$$;
+
 -- One account per verified address, compared case-insensitively.
 CREATE UNIQUE INDEX users_email_key ON auth.users (lower(email))
   WHERE email_verified_at IS NOT NULL;
 
--- Signed-in devices. Only the SHA-256 hash of the bearer token is stored. stepped_up_at is the
+-- Signed-in devices. `id` is part of the database contract (ADR-025): what an application keeps for
+-- one session may declare `REFERENCES auth.sessions (id) ON DELETE CASCADE`. Only the SHA-256 hash of the bearer token is stored. stepped_up_at is the
 -- last step-up of the session to aal2 (NULL until one).
 CREATE TABLE auth.sessions (
   created_at    timestamptz NOT NULL,
@@ -140,7 +154,8 @@ CREATE INDEX email_challenges_expires_at_idx ON auth.email_challenges (expires_a
 -- The end-to-end encryption vault (ADR-007), one per account: the key id of the data key, the
 -- epoch that guards every change, the verifier of the proof of key possession (SHA-256 of the
 -- proof), the client's seal, and the scheme that names how the client derives all of them
--- (ADR-018; a later scheme widens the check).
+-- (ADR-018; a later scheme widens the check). `user_id` is part of the database contract (ADR-025):
+-- records that nobody can read without the vault may declare `REFERENCES auth.vaults (user_id)`.
 CREATE TABLE auth.vaults (
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,

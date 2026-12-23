@@ -15,8 +15,8 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::repositories::shared::internal;
 use crate::repositories::shared::{FromSql, ToSql};
+use crate::repositories::shared::{internal, orphaned};
 
 /// [`VaultRepository`] on Postgres, with runtime-checked queries.
 #[derive(Clone, Debug)]
@@ -355,11 +355,16 @@ impl VaultRepository for SqlxVaultRepository {
     }
 
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(internal("rsauth.vaults.delete.failed"))?;
+        const KEY: &str = "rsauth.vaults.delete.failed";
+        // An application reference refuses the delete, at once or (deferred) at commit.
+        let in_use = |error: sqlx::Error| {
+            if orphaned(&error) {
+                AuthError::VaultInUse
+            } else {
+                AuthError::internal(KEY, error)
+            }
+        };
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         let deleted = sqlx::query(
             "DELETE FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3",
         )
@@ -368,15 +373,13 @@ impl VaultRepository for SqlxVaultRepository {
         .bind(created_at.sql())
         .execute(&mut *tx)
         .await
-        .map_err(internal("rsauth.vaults.delete.failed"))?
+        .map_err(in_use)?
         .rows_affected();
         if deleted == 0 {
             return Ok(false);
         }
         insert_retired(&mut tx, retired).await?;
-        tx.commit()
-            .await
-            .map_err(internal("rsauth.vaults.delete.failed"))?;
+        tx.commit().await.map_err(in_use)?;
         Ok(true)
     }
 

@@ -52,14 +52,17 @@ fakes=$(git -C "$app" ls-files -z -- '*Cargo.toml' | while IFS= read -r -d '' fi
 done)
 [ -z "$fakes" ] || fail "the testing feature is on outside dev-dependencies" "$fakes"
 
-# The id of auth.users is the contract. Its other columns and every other table are RSAuth's own.
+# The database contract (ADR-025). Every other column and table is RSAuth's own.
+contract='auth\.(users|_sqlx_migrations)\b|\bfrom +auth\.accounts_named *\('
+contract+='|\breferences +auth\.sessions *\( *id *\) +on +delete +cascade'
+contract+='|\breferences +auth\.vaults *\( *user_id *\)'
 tables=$({
   search -i '\b(from|join|into|update|references|table) +(only +)?auth\.[a-z_]+' -- '*.sql' "${source[@]}" \
-    | grep -viE 'auth\.(users|_sqlx_migrations)\b' || true
+    | grep -viE "$contract" || true
   search -i '\b(into|update|delete from) +auth\.users\b|auth\.users\b.*\b(username|display_name|role|disabled_at|pending_since)\b' \
     -- '*.sql' "${source[@]}"
 } | outside_tests)
-[ -z "$tables" ] || fail "SQL on RSAuth's tables beyond the id of auth.users" "$tables"
+[ -z "$tables" ] || fail "SQL on RSAuth's tables beyond the database contract" "$tables"
 
 # An application with a server builds RsAuth; a client that only uses the vault stops here.
 if [ -n "$(search 'RsAuth::builder' -- "${source[@]}")" ]; then
@@ -87,7 +90,7 @@ review "streams: does each one check its session and role again?" 'event-stream|
 review "personal access tokens: scope by method, and nothing lasting made with one?" 'ACCESS_TOKEN_PREFIX|access_tokens\(\)|\.scope\(Scope'
 review "callers by identify: is a pending account refused?" '\.identify\('
 review "account lookups: authorized first, and limited per caller?" '\.find_user\('
-review "accounts by id: is_active(), not only is_disabled()?" 'is_disabled\(\)|disabled_at'
+review "accounts by id: is_active(), or admits() for a lasting credential, not only is_disabled()?" 'is_disabled\(\)|disabled_at'
 review "credentials of the application's own: do they end with the session or account?" 'Hmac|hmac::|[Tt]ickets?::|(device|api|share)_(key|token)'
 
 if [ "$failed" -ne 0 ]; then exit 1; fi

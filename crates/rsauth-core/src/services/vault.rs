@@ -643,8 +643,8 @@ impl VaultService {
 
     /// Deletes the caller's vault, proven with the data key; `retired_seal` joins
     /// [`VaultService::retired`] as the proof for the caller's other devices. The caller's
-    /// sharing key goes with it, so this is `SharingActive` while the caller is in a group. Other
-    /// errors as for [`VaultService::change`].
+    /// sharing key goes with it, so this is `SharingActive` while the caller is in a group, and
+    /// `VaultInUse` while the application's records reference the vault. Other errors as for [`VaultService::change`].
     pub async fn disable(
         &self,
         principal: &Principal,

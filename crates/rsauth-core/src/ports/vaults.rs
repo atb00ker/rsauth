@@ -40,7 +40,8 @@ pub trait VaultRepository: Send + Sync {
 
     /// Deletes the vault of `retired`'s user and its slots while it is the one created at
     /// `created_at` and its epoch is `retired`'s, and stores `retired` in the same transaction;
-    /// `false` (and nothing changed) otherwise.
+    /// `false` (and nothing changed) otherwise. `VaultInUse` when other records still
+    /// reference the vault.
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool>;
 
     /// The keys the user's vaults no longer use, by epoch, oldest first. A new vault starts

@@ -238,6 +238,7 @@ impl State {
             pending_since: pending.then_some(user.created_at),
             email: None,
             email_verified_at: None,
+            access_ended_at: None,
         };
         self.users.insert(user.id, user.clone());
         Ok(user)
@@ -469,6 +470,13 @@ impl UserRepository for MemoryStore {
     async fn unlock(&self, user: UserId) -> AuthResult<()> {
         let mut state = self.open()?;
         state.user(user)?.lockout = Lockout::default();
+        Ok(())
+    }
+
+    async fn end_access(&self, user: UserId, at: Timestamp) -> AuthResult<()> {
+        if let Some(user) = self.open()?.users.get_mut(&user) {
+            user.access_ended_at = user.access_ended_at.max(Some(at));
+        }
         Ok(())
     }
 

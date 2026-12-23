@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use rsauth_core::{
-    CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RetiredKey, RetiredWrap, Role, RpId,
-    Salt, Scheme, Seal, SlotId, SlotKind, UserId, UserRepository, Vault, VaultRepository,
-    VaultScheme, Verifier, Wrap,
+    AuthError, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RetiredKey, RetiredWrap,
+    Role, RpId, Salt, Scheme, Seal, SlotId, SlotKind, UserId, UserRepository, Vault,
+    VaultRepository, VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -298,6 +298,39 @@ async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
     vaults.insert(&vault(user.id, 1)).await.expect("inserted");
     assert!(users.delete(user.id).await.expect("deleted"));
     assert_eq!(vaults.find(user.id).await.expect("read"), None);
+}
+
+/// Records that nobody can read without the vault keep it, however the application checks them.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_vault_that_records_reference_stays(pool: PgPool) {
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    sqlx::raw_sql(
+        "CREATE TABLE notes (user_id uuid NOT NULL REFERENCES auth.vaults (user_id)); \
+         CREATE TABLE drafts (user_id uuid NOT NULL REFERENCES auth.vaults (user_id) \
+         DEFERRABLE INITIALLY DEFERRED)",
+    )
+    .execute(&pool)
+    .await
+    .expect("created the application tables");
+    for (name, table) in [("alice", "notes"), ("bob", "drafts")] {
+        let user = create(&pool, name, Role::User).await;
+        let kept = vault(user.id, 1);
+        vaults.insert(&kept).await.expect("inserted");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {table} (user_id) VALUES ($1)"
+        )))
+        .bind(user.id.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("inserted");
+        let error = vaults
+            .delete(&retired(&kept), kept.created_at)
+            .await
+            .expect_err("referenced");
+        assert!(matches!(error, AuthError::VaultInUse), "{error:?}");
+        assert_eq!(vaults.find(user.id).await.expect("read"), Some(kept));
+    }
 }
 
 /// A change that read a vault which was then disabled and created again (back at epoch 1) must
