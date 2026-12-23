@@ -42,6 +42,8 @@ pub(crate) async fn setup(
         oidc: status.oidc.map(to_provider),
         google: status.google.map(to_provider),
         apple: status.apple.map(to_provider),
+        okta: status.okta.map(to_provider),
+        auth0: status.auth0.map(to_provider),
         password_recovery: status.password_recovery,
     }))
 }

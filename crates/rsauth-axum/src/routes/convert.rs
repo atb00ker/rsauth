@@ -112,6 +112,8 @@ mod tests {
             AuthMethod::Oidc,
             AuthMethod::Google,
             AuthMethod::Apple,
+            AuthMethod::Okta,
+            AuthMethod::Auth0,
             AuthMethod::Email,
             AuthMethod::Passkey,
             AuthMethod::Forward,
@@ -136,6 +138,8 @@ mod tests {
                 SignInMethod::Oidc,
                 SignInMethod::Google,
                 SignInMethod::Apple,
+                SignInMethod::Okta,
+                SignInMethod::Auth0,
                 SignInMethod::Email,
                 SignInMethod::Passkey,
                 SignInMethod::Forward

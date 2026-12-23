@@ -15,6 +15,8 @@ mod admin;
 #[cfg(feature = "apple")]
 mod apple;
 mod auth;
+#[cfg(feature = "auth0")]
+mod auth0;
 mod convert;
 #[cfg(feature = "email")]
 mod email;
@@ -27,6 +29,8 @@ mod mfa;
 mod microsoft;
 #[cfg(feature = "oidc")]
 mod oidc;
+#[cfg(feature = "okta")]
+mod okta;
 #[cfg(feature = "password")]
 mod opaque;
 #[cfg(any(feature = "email", feature = "password"))]
@@ -79,10 +83,9 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/opaque/rekey/finish` (signed in), and for administrators
 ///   `POST /admin/users/invite`, `POST /admin/users/{id}/enroll`,
 ///   `POST /admin/users/{id}/unlock`, and `GET /admin/opaque/records`.
-/// - Password, OpenID Connect, Google, Apple, email, passkey, or forward sign-in (the methods
-///   that issue sessions): `POST /auth/logout`
-///   (pending accounts too), `GET /auth/sessions`, `DELETE /auth/sessions/{id}`, and
-///   `POST /auth/sessions/revoke-others`.
+/// - Password, OpenID Connect, Google, Apple, Okta, Auth0, email, passkey, or forward sign-in (the
+///   methods that issue sessions): `POST /auth/logout` (pending accounts too), `GET
+///   /auth/sessions`, `DELETE /auth/sessions/{id}`, and `POST /auth/sessions/revoke-others`.
 /// - Microsoft sign-in: `POST /auth/microsoft/setup` (signed in, pending accounts too, rate
 ///   limited).
 /// - OpenID Connect sign-in: `POST /auth/oidc/session` (public, rate limited) and
@@ -91,6 +94,10 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/google/setup` (signed in, pending accounts too, rate limited).
 /// - Sign in with Apple: `POST /auth/apple/session` (public, rate limited) and
 ///   `POST /auth/apple/setup` (signed in, pending accounts too, rate limited).
+/// - Okta sign-in: `POST /auth/okta/session` (public, rate limited) and
+///   `POST /auth/okta/setup` (signed in, pending accounts too, rate limited).
+/// - Auth0 sign-in: `POST /auth/auth0/session` (public, rate limited) and
+///   `POST /auth/auth0/setup` (signed in, pending accounts too, rate limited).
 /// - Email sign-in: `POST /auth/email/start` and `POST /auth/email/verify` (public, rate
 ///   limited), `POST /auth/email/change` and `POST /auth/email/confirm` (signed in), and
 ///   `POST /auth/email/setup` (signed in, pending accounts too, rate limited).
@@ -265,6 +272,8 @@ fn optional_routes(
 #[cfg_attr(
     not(any(
         feature = "apple",
+        feature = "okta",
+        feature = "auth0",
         feature = "forward",
         feature = "google",
         feature = "oidc",
@@ -289,6 +298,14 @@ fn session_routes(auth: &AuthService) -> OpenApiRouter<AuthState> {
     #[cfg(feature = "apple")]
     if auth.apple().is_some() {
         public = public.routes(routes!(apple::session));
+    }
+    #[cfg(feature = "okta")]
+    if auth.okta().is_some() {
+        public = public.routes(routes!(okta::session));
+    }
+    #[cfg(feature = "auth0")]
+    if auth.auth0().is_some() {
+        public = public.routes(routes!(auth0::session));
     }
     #[cfg(feature = "passkey")]
     if auth.passkey().is_some() {
@@ -372,8 +389,8 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID
-/// Connect, Google, Apple, email, forward): signed in (pending accounts too) and rate limited. The rate limit runs
-/// before the guard, so a flood never reaches token checks.
+/// Connect, Google, Apple, Okta, Auth0, email, forward): signed in (pending accounts too) and rate
+/// limited. The rate limit runs before the guard, so a flood never reaches token checks.
 fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     let routes = OpenApiRouter::default();
     #[cfg(feature = "microsoft")]
@@ -394,6 +411,16 @@ fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     #[cfg(feature = "apple")]
     let routes = match state.auth().apple() {
         Some(_) => routes.routes(routes!(apple::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "okta")]
+    let routes = match state.auth().okta() {
+        Some(_) => routes.routes(routes!(okta::setup)),
+        None => routes,
+    };
+    #[cfg(feature = "auth0")]
+    let routes = match state.auth().auth0() {
+        Some(_) => routes.routes(routes!(auth0::setup)),
         None => routes,
     };
     #[cfg(feature = "email")]
@@ -445,7 +472,8 @@ fn document(openapi: &mut OpenApi) {
                         "Session token from `POST /auth/opaque/login/finish`, \
                          `POST /auth/opaque/register/finish`, \
                          `POST /auth/oidc/session`, `POST /auth/google/session`, \
-                         `POST /auth/apple/session`, or \
+                         `POST /auth/apple/session`, `POST /auth/okta/session`, \
+                         `POST /auth/auth0/session`, or \
                          `POST /auth/email/verify`, or a \
                          Microsoft Entra ID access token, depending on the enabled sign-in \
                          methods.",

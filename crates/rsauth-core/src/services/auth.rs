@@ -1,6 +1,6 @@
 //! `AuthService`: what every sign-in method shares. It holds the services of the enabled methods
 //! ([`OpaqueService`] for passwords, [`MicrosoftService`], [`OidcService`] for OpenID Connect,
-//! Google, and Apple, [`EmailService`],
+//! Google, Apple, Okta, and Auth0, [`EmailService`],
 //! [`PasskeyService`]) and nothing of the others, plus
 //! the [`SessionService`] while a method that issues sessions is enabled. It sends each bearer
 //! token to the one place that issues tokens of its shape, and serves what does not depend on the
@@ -69,6 +69,10 @@ pub struct AuthService {
     google: Option<Arc<OidcService>>,
     #[cfg(feature = "apple")]
     apple: Option<Arc<OidcService>>,
+    #[cfg(feature = "okta")]
+    okta: Option<Arc<OidcService>>,
+    #[cfg(feature = "auth0")]
+    auth0: Option<Arc<OidcService>>,
     #[cfg(feature = "email")]
     email: Option<Arc<EmailService>>,
     #[cfg(all(feature = "email", feature = "password"))]
@@ -91,17 +95,18 @@ impl AuthService {
     /// those: password sign-in (OPAQUE) needs [`Ports::opaque_records`], [`Ports::opaque`], and
     /// `AUTH_OPAQUE_SETUP`, Microsoft sign-in needs
     /// [`Ports::microsoft`] and [`Ports::identities`], and OpenID Connect sign-in [`Ports::oidc`],
-    /// [`Ports::identities`], and [`Ports::replays`], Google and Apple sign-in the same with
-    /// [`Ports::google`] and [`Ports::apple`],
+    /// [`Ports::identities`], and [`Ports::replays`], Google, Apple, Okta, and
+    /// Auth0 sign-in the same with [`Ports::google`], [`Ports::apple`], [`Ports::okta`], and
+    /// [`Ports::auth0`],
     /// and email sign-in [`Ports::emails`],
     /// [`Ports::mailer`], and [`Ports::keyed`]. The vault (`AUTH_VAULT`) needs [`Ports::vaults`],
     /// [`Ports::digest`], and [`Ports::sharing`], and two-factor authentication (`AUTH_MFA`) [`Ports::mfa`] and
     /// [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
     /// security keys on (`AUTH_MFA_WEBAUTHN`, [`Ports::passkeys`], [`Ports::webauthn`]).
     /// Forward-auth sign-in (`forward`) needs [`Ports::identities`].
-    /// Sessions are served while password, OpenID Connect, Google, Apple, email, passkey, or
-    /// forward sign-in is enabled. The setup token is hashed (or generated
-    /// and logged once while no active administrator exists; see `rsauth.setup.token-issued`).
+    /// Sessions are served while password, OpenID Connect, Google, Apple, Okta, Auth0, email,
+    /// passkey, or forward sign-in is enabled. The setup token is hashed (or generated and logged
+    /// once while no active administrator exists; see `rsauth.setup.token-issued`).
     pub async fn new(ports: Ports, config: AuthConfig) -> AuthResult<Self> {
         #[cfg(any(
             feature = "email",
@@ -159,6 +164,28 @@ impl AuthService {
             (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
                 &ports,
                 AuthMethod::Apple,
+                settings,
+                sessions.clone(),
+                setup.clone(),
+            )?)),
+            _ => None,
+        };
+        #[cfg(feature = "okta")]
+        let okta = match (config.okta(), &sessions) {
+            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
+                &ports,
+                AuthMethod::Okta,
+                settings,
+                sessions.clone(),
+                setup.clone(),
+            )?)),
+            _ => None,
+        };
+        #[cfg(feature = "auth0")]
+        let auth0 = match (config.auth0(), &sessions) {
+            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
+                &ports,
+                AuthMethod::Auth0,
                 settings,
                 sessions.clone(),
                 setup.clone(),
@@ -259,6 +286,10 @@ impl AuthService {
             google,
             #[cfg(feature = "apple")]
             apple,
+            #[cfg(feature = "okta")]
+            okta,
+            #[cfg(feature = "auth0")]
+            auth0,
             #[cfg(feature = "email")]
             email,
             #[cfg(all(feature = "email", feature = "password"))]
@@ -308,6 +339,18 @@ impl AuthService {
     /// Sign in with Apple, while `apple` is enabled.
     pub fn apple(&self) -> Option<&Arc<OidcService>> {
         self.apple.as_ref()
+    }
+
+    #[cfg(feature = "okta")]
+    /// Okta sign-in, while `okta` is enabled.
+    pub fn okta(&self) -> Option<&Arc<OidcService>> {
+        self.okta.as_ref()
+    }
+
+    #[cfg(feature = "auth0")]
+    /// Auth0 sign-in, while `auth0` is enabled.
+    pub fn auth0(&self) -> Option<&Arc<OidcService>> {
+        self.auth0.as_ref()
     }
 
     #[cfg(feature = "email")]
@@ -364,8 +407,8 @@ impl AuthService {
         self.forward.as_ref()
     }
 
-    /// The sessions of the methods that issue them (password, OpenID Connect, Google, Apple,
-    /// email, passkey, and forward sign-in: verification, the caller's list, sign-out,
+    /// The sessions of the methods that issue them (password, OpenID Connect, Google, Apple, Okta,
+    /// Auth0, email, passkey, and forward sign-in: verification, the caller's list, sign-out,
     /// revocation), while one is enabled.
     pub fn session_service(&self) -> Option<&Arc<SessionService>> {
         self.sessions.as_ref()
@@ -385,6 +428,8 @@ impl AuthService {
             oidc: self.config.oidc().map(OidcProvider::new),
             google: self.config.google().map(OidcProvider::new),
             apple: self.config.apple().map(OidcProvider::new),
+            okta: self.config.okta().map(OidcProvider::new),
+            auth0: self.config.auth0().map(OidcProvider::new),
             password_recovery: self.recovers(),
         })
     }
@@ -559,6 +604,14 @@ impl AuthService {
         #[cfg(feature = "apple")]
         if let Some(apple) = &self.apple {
             purged += apple.purge().await?;
+        }
+        #[cfg(feature = "okta")]
+        if let Some(okta) = &self.okta {
+            purged += okta.purge().await?;
+        }
+        #[cfg(feature = "auth0")]
+        if let Some(auth0) = &self.auth0 {
+            purged += auth0.purge().await?;
         }
         if let Some(mfa) = &self.mfa {
             purged += mfa.purge().await?;

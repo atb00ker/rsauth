@@ -544,3 +544,73 @@ async fn apple_tokens_link_under_apple() {
     other["iss"] = "appleid.apple.com".into();
     refused(&verifier, &rs256("rsa-1", &other), now).await;
 }
+
+#[tokio::test]
+async fn okta_tokens_link_under_the_issuer() {
+    // The organization itself and one of its custom authorization servers.
+    for (issuer, keys) in [
+        (
+            "https://example.okta.com",
+            "https://example.okta.com/oauth2/v1/keys",
+        ),
+        (
+            "https://example.okta.com/oauth2/default",
+            "https://example.okta.com/oauth2/default/v1/keys",
+        ),
+    ] {
+        let config = OidcConfig::okta(issuer, CLIENT).build().expect("valid");
+        let source = Arc::new(Fixed(vec![
+            (config.discovery_url(), discovery(issuer, keys)),
+            (keys.to_owned(), jwks(&[rsa_jwk("rsa-1"), ec_jwk("ec-1")])),
+        ]));
+        let verifier = OidcVerifier::with_source(&config, source);
+        let now = now();
+        let claims = claims(issuer, now);
+        let identity = verifier
+            .verify(&rs256("rsa-1", &claims), at(now))
+            .await
+            .expect(issuer);
+        assert_eq!(identity.key.provider, Provider::Okta);
+        assert_eq!(identity.key.tenant, issuer);
+        // Okta signs with RS256 only.
+        refused(&verifier, &es256("ec-1", &claims), now).await;
+        // Another authorization server of the same organization.
+        let mut other = claims.clone();
+        other["iss"] = "https://example.okta.com/oauth2/other".into();
+        refused(&verifier, &rs256("rsa-1", &other), now).await;
+    }
+}
+
+#[tokio::test]
+async fn auth0_tokens_link_under_the_domain() {
+    let issuer = "https://example.eu.auth0.com/";
+    let keys = "https://example.eu.auth0.com/.well-known/jwks.json";
+    let config = OidcConfig::auth0("example.eu.auth0.com", CLIENT)
+        .build()
+        .expect("valid");
+    let source = Arc::new(Fixed(vec![
+        (config.discovery_url(), discovery(issuer, keys)),
+        (keys.to_owned(), jwks(&[rsa_jwk("rsa-1"), ec_jwk("ec-1")])),
+    ]));
+    let verifier = OidcVerifier::with_source(&config, source);
+    let now = now();
+    let mut claims = claims(issuer, now);
+    claims["sub"] = "auth0|5f7c8ec7c33c6c004bbafe82".into();
+    let identity = verifier
+        .verify(&rs256("rsa-1", &claims), at(now))
+        .await
+        .expect("valid");
+    assert_eq!(identity.key.provider, Provider::Auth0);
+    assert_eq!(identity.key.tenant, issuer);
+    assert_eq!(identity.key.subject, "auth0|5f7c8ec7c33c6c004bbafe82");
+    refused(&verifier, &es256("ec-1", &claims), now).await;
+    // The issuer without its trailing slash, and another tenant.
+    for other in [
+        "https://example.eu.auth0.com",
+        "https://other.eu.auth0.com/",
+    ] {
+        let mut wrong = claims.clone();
+        wrong["iss"] = other.into();
+        refused(&verifier, &rs256("rsa-1", &wrong), now).await;
+    }
+}

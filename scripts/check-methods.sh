@@ -8,21 +8,23 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # Crates that only some methods need, by method. A crate listed for one method must not appear in
-# the build of a method that does not list it (`oidc`, `google`, and `apple` share the ID token
-# verifier).
+# the build of a method that does not list it (`oidc`, `google`, `apple`, `okta`, and
+# `auth0` share the ID token verifier).
 declare -A crates=(
   [apple]="rsauth-oidc"
+  [auth0]="rsauth-oidc"
   [email]=""
   [forward]=""
   [google]="rsauth-oidc"
   [microsoft]="rsauth-microsoft"
   [oidc]="rsauth-oidc"
+  [okta]="rsauth-oidc"
   [passkey]="rsauth-webauthn"
   [password]="rsauth-opaque opaque-ke"
 )
 
 failed=0
-for method in apple email forward google microsoft oidc passkey password; do
+for method in apple auth0 email forward google microsoft oidc okta passkey password; do
   features="axum,postgres,$method"
   cargo clippy --locked -p rsauth --no-default-features --features "$features" --quiet \
     -- -D warnings

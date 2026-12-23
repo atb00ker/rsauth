@@ -97,13 +97,13 @@ CREATE TABLE auth.login_failures (
 );
 
 -- Links between provider identities and accounts, by the provider's stable ids (for Microsoft
--- the tenant id and the object id; for OpenID Connect, Google, and Apple the issuer URL and the
+-- the tenant id and the object id; for OpenID Connect, Google, Apple, Okta, and Auth0 the issuer URL and the
 -- `sub` claim; for forward auth the configured provider name and the asserted user), never
 -- by the email, which people and directory administrators can change.
 CREATE TABLE auth.identities (
   created_at timestamptz NOT NULL,
   user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
-  provider   text        NOT NULL CHECK (provider IN ('microsoft', 'oidc', 'google', 'apple', 'forward')),
+  provider   text        NOT NULL CHECK (provider IN ('microsoft', 'oidc', 'google', 'apple', 'okta', 'auth0', 'forward')),
   tenant     text        NOT NULL,
   subject    text        NOT NULL,
   PRIMARY KEY (provider, tenant, subject)
@@ -468,7 +468,7 @@ CREATE TABLE auth.signup_requests (
   expires_at   timestamptz NOT NULL,
   user_id      uuid        PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE,
   verified     boolean     NOT NULL DEFAULT false,
-  method       text        NOT NULL CHECK (method IN ('password', 'microsoft', 'oidc', 'google', 'apple', 'email', 'forward')),
+  method       text        NOT NULL CHECK (method IN ('password', 'microsoft', 'oidc', 'google', 'apple', 'okta', 'auth0', 'email', 'forward')),
   email        text        CHECK (char_length(email) BETWEEN 3 AND 254),
   note         text        CHECK (char_length(note) <= 1000),
   approve_hash bytea       NOT NULL UNIQUE CHECK (octet_length(approve_hash) = 32),

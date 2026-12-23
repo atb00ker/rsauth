@@ -56,17 +56,23 @@ pub struct SetupStatus {
     pub google: Option<OidcProvider>,
     /// Where a client signs in with Apple, while `apple` is enabled.
     pub apple: Option<OidcProvider>,
+    /// Where a client signs in with Okta, while `okta` is enabled.
+    pub okta: Option<OidcProvider>,
+    /// Where a client signs in with Auth0, while `auth0` is enabled.
+    pub auth0: Option<OidcProvider>,
     /// Password recovery by email is on (`AUTH_PASSWORD_RECOVERY_URL`), so a sign-in screen
     /// offers "Forgot password".
     pub password_recovery: bool,
 }
 
-/// The provider a client signs in with an ID token at (OpenID Connect, Google, or Apple): what a sign-in screen shows and what the
-/// client's authorization request needs. Nothing in it is secret.
+/// The provider a client signs in with an ID token at (OpenID Connect, Google, Apple, Okta, or
+/// Auth0): what a sign-in screen shows and what the client's authorization request needs. Nothing
+/// in it is secret.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct OidcProvider {
-    /// The provider's name for sign-in screens (`AUTH_OIDC_NAME`, `Google`, or `Apple`).
+    /// The provider's name for sign-in screens (`AUTH_OIDC_NAME`, `Google`, `Apple`, `Okta`, or
+    /// `Auth0`).
     pub name: String,
     /// The issuer URL; its discovery document names the authorization endpoint.
     pub issuer: String,

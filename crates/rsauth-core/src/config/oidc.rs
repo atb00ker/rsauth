@@ -1,7 +1,7 @@
 //! `OidcConfig`: the settings of sign-in with an ID token exchanged once for a session. The
 //! `oidc` method reads them from the `AUTH_OIDC_*` variables (any standards-compliant provider);
-//! `google` starts from [`OidcConfig::google`] (see `crate::config::google`). Each is read only
-//! while its method is in `AUTH_METHODS`.
+//! `google`, `apple`, `okta`, and `auth0` start from presets such as [`OidcConfig::google`] (see
+//! `crate::config::google`). Each is read only while its method is in `AUTH_METHODS`.
 
 use jiff::SignedDuration;
 
@@ -118,7 +118,7 @@ impl OidcConfig {
     }
 
     /// The provider that accounts are linked under: [`Provider::Oidc`] for the `oidc` method,
-    /// [`Provider::Google`] for [`OidcConfig::google`].
+    /// [`Provider::Google`] for [`OidcConfig::google`], and so on for the other presets.
     pub fn provider(&self) -> Provider {
         self.provider
     }
@@ -456,7 +456,7 @@ fn unique(values: Vec<String>) -> Vec<String> {
 
 /// Whether `value` is a domain name: dot-separated labels of 1 to 63 lowercase letters, digits,
 /// and inner hyphens, at most 253 characters.
-fn domain_name(value: &str) -> bool {
+pub(crate) fn domain_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_DOMAIN_CHARS
         && value.split('.').all(|label| {

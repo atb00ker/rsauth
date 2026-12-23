@@ -11,6 +11,7 @@ export type SetupStatusResponse = {
  * No active administrator exists yet: the first one needs the setup token (with
  * `POST /auth/opaque/register/finish`, `POST /auth/microsoft/setup`,
  * `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`,
+ * `POST /auth/okta/setup`, `POST /auth/auth0/setup`,
  * `POST /auth/email/setup`, or `POST /auth/forward/setup`).
  */
 needsSetup: boolean, 
@@ -35,6 +36,14 @@ google?: OidcProviderResponse,
  * The Apple client (Services ID) to sign in with, while `apple` is enabled.
  */
 apple?: OidcProviderResponse, 
+/**
+ * The Okta client to sign in with, while `okta` is enabled.
+ */
+okta?: OidcProviderResponse, 
+/**
+ * The Auth0 client to sign in with, while `auth0` is enabled.
+ */
+auth0?: OidcProviderResponse, 
 /**
  * Password recovery by email is on (`POST /auth/password/forgot` and
  * `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".

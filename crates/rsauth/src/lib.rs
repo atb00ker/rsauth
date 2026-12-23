@@ -15,7 +15,7 @@
 //! | [`OpaqueService`] | `auth.opaque()` | `password` is enabled |
 //! | [`EmailService`] | `auth.email()` | `email` is enabled |
 //! | [`MicrosoftService`] | `auth.microsoft()` | `microsoft` is enabled |
-//! | [`OidcService`] | `auth.oidc()`, `auth.google()`, `auth.apple()` | that method is enabled |
+//! | [`OidcService`] | `auth.oidc()`, `auth.google()`, `auth.apple()`, `auth.okta()`, `auth.auth0()` | that method is enabled |
 //! | [`PasskeyService`] | `auth.passkey()` | `passkey` is enabled |
 //! | [`ForwardService`] | `auth.forward()` | `forward` is enabled |
 //! | [`RecoveryService`] | `auth.recovery()` | `AUTH_PASSWORD_RECOVERY_URL` is set |
@@ -96,8 +96,8 @@
 //!
 //! - `password` (default): passwords over OPAQUE; turns on `opaque`.
 //! - `email` (default): a mailed code and link, sent through a [`Mailer`].
-//! - `microsoft`, `oidc`, `google`, `apple`: provider sign-in, with the HTTPS client that fetches
-//!   the provider's signing keys.
+//! - `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`: provider sign-in, with the HTTPS
+//!   client that fetches the provider's signing keys.
 //! - `passkey`: passkeys without a username; turns on `webauthn`.
 //! - `forward`: the identity a trusted reverse proxy asserts.
 //!
@@ -138,9 +138,15 @@ pub use rsauth_core::ForwardService;
 #[cfg(feature = "microsoft")]
 pub use rsauth_core::MicrosoftService;
 /// Sign-in with an ID token: [`OidcService`] at `auth.oidc()` while `oidc` is enabled (feature
-/// `oidc`), at `auth.google()` while `google` is (feature `google`), and at `auth.apple()`
-/// while `apple` is (feature `apple`).
-#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+/// `oidc`), at `auth.google()` while `google` is (feature `google`), and in the same
+/// way at `auth.apple()`, `auth.okta()`, and `auth.auth0()`.
+#[cfg(any(
+    feature = "apple",
+    feature = "auth0",
+    feature = "google",
+    feature = "oidc",
+    feature = "okta"
+))]
 pub use rsauth_core::OidcService;
 /// Passkey sign-in (ADR-015): [`PasskeyService`] at `auth.passkey()` while `passkey` is enabled
 /// (feature `passkey`), and the start of a sign-in it returns.
@@ -279,8 +285,8 @@ pub mod ports {
 #[cfg(feature = "testing")]
 pub mod testing {
     pub use rsauth_core::testing::{
-        FAKE_ISSUER, FAKE_PRESENT, FAKE_TENANT, FakeClock, FakeKeys, FakeMailer, FakeOpaque,
-        FakeTokens, FakeVerifier, Fakes, MemoryStore,
+        FAKE_AUTH0_DOMAIN, FAKE_ISSUER, FAKE_OKTA_ISSUER, FAKE_PRESENT, FAKE_TENANT, FakeClock,
+        FakeKeys, FakeMailer, FakeOpaque, FakeTokens, FakeVerifier, Fakes, MemoryStore,
     };
 }
 
@@ -292,10 +298,16 @@ pub mod microsoft {
     pub use rsauth_microsoft::{HttpsKeys, KeySource, MicrosoftVerifier};
 }
 
-/// The ID token verifier of OpenID Connect, Google, and Apple sign-in and the sources of the provider's
-/// documents, for [`RsAuthBuilder::oidc_documents`] or custom ports. The builder makes the
-/// default verifiers from the configuration.
-#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+/// The ID token verifier of OpenID Connect, Google, Apple, Okta, and Auth0 sign-in and the sources
+/// of the provider's documents, for [`RsAuthBuilder::oidc_documents`] or custom ports. The builder
+/// makes the default verifiers from the configuration.
+#[cfg(any(
+    feature = "apple",
+    feature = "auth0",
+    feature = "google",
+    feature = "oidc",
+    feature = "okta"
+))]
 pub mod oidc {
     pub use rsauth_oidc::{DocumentSource, HttpsDocuments, OidcVerifier};
 }

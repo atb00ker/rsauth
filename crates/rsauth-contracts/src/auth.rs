@@ -34,6 +34,10 @@ pub enum SignInMethod {
     Google,
     /// A Sign in with Apple identity token exchanged for a session (`POST /auth/apple/session`).
     Apple,
+    /// An Okta ID token exchanged for a session (`POST /auth/okta/session`).
+    Okta,
+    /// An Auth0 ID token exchanged for a session (`POST /auth/auth0/session`).
+    Auth0,
     /// A code or link mailed to the address, redeemed for a session (`POST /auth/email/verify`).
     Email,
     /// A discoverable passkey that verifies the user, without a username
@@ -46,19 +50,21 @@ pub enum SignInMethod {
 
 impl SignInMethod {
     /// Every method.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Password,
         Self::Microsoft,
         Self::Oidc,
         Self::Google,
         Self::Apple,
+        Self::Okta,
+        Self::Auth0,
         Self::Email,
         Self::Passkey,
         Self::Forward,
     ];
 
-    /// The wire value: `password`, `microsoft`, `oidc`, `google`, `apple`, `email`, `passkey`,
-    /// or `forward`.
+    /// The wire value: `password`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`,
+    /// `email`, `passkey`, or `forward`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Password => "password",
@@ -66,6 +72,8 @@ impl SignInMethod {
             Self::Oidc => "oidc",
             Self::Google => "google",
             Self::Apple => "apple",
+            Self::Okta => "okta",
+            Self::Auth0 => "auth0",
             Self::Email => "email",
             Self::Passkey => "passkey",
             Self::Forward => "forward",
@@ -89,6 +97,7 @@ pub struct SetupStatusResponse {
     /// No active administrator exists yet: the first one needs the setup token (with
     /// `POST /auth/opaque/register/finish`, `POST /auth/microsoft/setup`,
     /// `POST /auth/oidc/setup`, `POST /auth/google/setup`, `POST /auth/apple/setup`,
+    /// `POST /auth/okta/setup`, `POST /auth/auth0/setup`,
     /// `POST /auth/email/setup`, or `POST /auth/forward/setup`).
     pub needs_setup: bool,
     /// Who may sign up with a password once the first account exists: nobody (`off`), anyone
@@ -105,6 +114,12 @@ pub struct SetupStatusResponse {
     /// The Apple client (Services ID) to sign in with, while `apple` is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apple: Option<OidcProviderResponse>,
+    /// The Okta client to sign in with, while `okta` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub okta: Option<OidcProviderResponse>,
+    /// The Auth0 client to sign in with, while `auth0` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth0: Option<OidcProviderResponse>,
     /// Password recovery by email is on (`POST /auth/password/forgot` and
     /// `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".
     pub password_recovery: bool,
@@ -135,8 +150,8 @@ impl From<rsauth_core::Signups> for Signups {
     }
 }
 
-/// A provider a server signs in with by ID token, OpenID Connect, Google, or
-/// Apple (`GET /auth/setup`):
+/// A provider a server signs in with by ID token, OpenID Connect, Google, Apple, Okta, or
+/// Auth0 (`GET /auth/setup`):
 /// what the sign-in screen shows, and what the client's authorization request needs (the issuer's discovery document names the
 /// authorization and token endpoints).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
@@ -351,6 +366,8 @@ mod tests {
             oidc: None,
             google: None,
             apple: None,
+            okta: None,
+            auth0: None,
             password_recovery: false,
         };
         assert_eq!(
@@ -391,6 +408,8 @@ mod tests {
             }),
             google: None,
             apple: None,
+            okta: None,
+            auth0: None,
             password_recovery: true,
         };
         assert_eq!(

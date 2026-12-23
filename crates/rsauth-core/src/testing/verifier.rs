@@ -17,6 +17,11 @@ pub const FAKE_TENANT: &str = "11111111-1111-1111-1111-111111111111";
 /// The issuer of [`FakeVerifier::openid`].
 pub const FAKE_ISSUER: &str = "https://auth.example.com";
 
+/// The issuer of [`FakeVerifier::okta`].
+pub const FAKE_OKTA_ISSUER: &str = "https://example.okta.com";
+/// The Auth0 domain of [`FakeVerifier::auth0`].
+pub const FAKE_AUTH0_DOMAIN: &str = "example.auth0.com";
+
 /// A provider token verifier that accepts only the tokens a test registers.
 #[derive(Debug, Default)]
 pub struct FakeVerifier {
@@ -96,6 +101,38 @@ impl FakeVerifier {
             IdentityKey {
                 provider: Provider::Apple,
                 tenant: crate::config::APPLE_ISSUER.to_owned(),
+                subject: subject.to_owned(),
+            },
+            email.map(str::to_owned),
+            None,
+        )
+        .nonce(Some(nonce.to_owned()))
+    }
+
+    /// An Okta identity with the login `username`, for [`Fakes::okta`](crate::testing::Fakes):
+    /// linked under [`FAKE_OKTA_ISSUER`], with the `nonce` claim.
+    pub fn okta(subject: &str, username: Option<&str>, nonce: &str) -> Identity {
+        Identity::new(
+            IdentityKey {
+                provider: Provider::Okta,
+                tenant: FAKE_OKTA_ISSUER.to_owned(),
+                subject: subject.to_owned(),
+            },
+            None,
+            None,
+        )
+        .preferred_username(username.map(str::to_owned))
+        .nonce(Some(nonce.to_owned()))
+    }
+
+    /// An Auth0 identity with `email`, for [`Fakes::auth0`](crate::testing::Fakes): linked under
+    /// the issuer of [`FAKE_AUTH0_DOMAIN`], with the `nonce` claim. Auth0's tokens carry no
+    /// `preferred_username`.
+    pub fn auth0(subject: &str, email: Option<&str>, nonce: &str) -> Identity {
+        Identity::new(
+            IdentityKey {
+                provider: Provider::Auth0,
+                tenant: format!("https://{FAKE_AUTH0_DOMAIN}/"),
                 subject: subject.to_owned(),
             },
             email.map(str::to_owned),

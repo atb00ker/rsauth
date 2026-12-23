@@ -8,10 +8,12 @@ use crate::error::AuthError;
 /// A sign-in method: how a caller proved who they are. `password` signs in with a username and
 /// password and then uses an opaque session token; `microsoft` presents a Microsoft Entra ID
 /// access token on every request; `oidc` exchanges an OpenID Connect ID token once for an opaque
-/// session token, `google` a Google ID token, and `apple` an Apple identity token; `email` redeems a code or link mailed to a verified address for an opaque
-/// session token; `passkey` signs in with a discoverable WebAuthn credential that verifies the
-/// user (ADR-015), a session at `aal2` on its own; `forward` exchanges the identity a trusted
-/// reverse proxy asserts in a header for an opaque session token (ADR-021). More come later, so match with a wildcard arm.
+/// session token, `google` a Google ID token, `apple` an Apple identity token, `okta` an Okta ID
+/// token, and `auth0` an Auth0 ID token; `email` redeems a code or link mailed to a verified
+/// address for an opaque session token; `passkey` signs in with a discoverable WebAuthn credential
+/// that verifies the user (ADR-015), a session at `aal2` on its own; `forward` exchanges the
+/// identity a trusted reverse proxy asserts in a header for an opaque session token (ADR-021). More
+/// come later, so match with a wildcard arm.
 ///
 /// `access_token` marks a caller that presented a personal access token (ADR-022). It is no
 /// sign-in method either: it appears only in [`crate::Principal::method`], and `AUTH_METHODS`
@@ -33,6 +35,10 @@ pub enum AuthMethod {
     Google,
     /// A Sign in with Apple identity token exchanged for a session.
     Apple,
+    /// An Okta ID token exchanged for a session.
+    Okta,
+    /// An Auth0 ID token exchanged for a session.
+    Auth0,
     Email,
     /// A discoverable security key or passkey that verified the user, without a username
     /// (ADR-015). Not a second factor: it signs in on its own, at `aal2`.
@@ -69,6 +75,8 @@ impl AuthMethod {
             Self::Oidc => "oidc",
             Self::Google => "google",
             Self::Apple => "apple",
+            Self::Okta => "okta",
+            Self::Auth0 => "auth0",
             Self::Email => "email",
             Self::Passkey => "passkey",
             Self::Forward => "forward",
@@ -88,6 +96,8 @@ impl AuthMethod {
             Self::Oidc => cfg!(feature = "oidc"),
             Self::Google => cfg!(feature = "google"),
             Self::Apple => cfg!(feature = "apple"),
+            Self::Okta => cfg!(feature = "okta"),
+            Self::Auth0 => cfg!(feature = "auth0"),
             Self::Email => cfg!(feature = "email"),
             Self::Passkey => cfg!(feature = "passkey"),
             Self::Forward => cfg!(feature = "forward"),
@@ -117,12 +127,14 @@ impl FromStr for AuthMethod {
             "oidc" => Ok(Self::Oidc),
             "google" => Ok(Self::Google),
             "apple" => Ok(Self::Apple),
+            "okta" => Ok(Self::Okta),
+            "auth0" => Ok(Self::Auth0),
             "email" => Ok(Self::Email),
             "passkey" => Ok(Self::Passkey),
             "forward" => Ok(Self::Forward),
             _ => Err(AuthError::validation(
                 "method",
-                "Sign-in method must be password, microsoft, oidc, google, apple, email, passkey, or forward.",
+                "Sign-in method must be password, microsoft, oidc, google, apple, okta, auth0, email, passkey, or forward.",
             )),
         }
     }
@@ -199,6 +211,16 @@ mod tests {
             AuthMethod::Apple
         );
         assert_eq!(AuthMethod::Apple.to_string(), "apple");
+        assert_eq!(
+            "okta".parse::<AuthMethod>().expect("known"),
+            AuthMethod::Okta
+        );
+        assert_eq!(AuthMethod::Okta.to_string(), "okta");
+        assert_eq!(
+            "auth0".parse::<AuthMethod>().expect("known"),
+            AuthMethod::Auth0
+        );
+        assert_eq!(AuthMethod::Auth0.to_string(), "auth0");
         assert_eq!(
             "email".parse::<AuthMethod>().expect("known"),
             AuthMethod::Email

@@ -1,6 +1,6 @@
 //! The account of a first sign-in with an identity provider (Microsoft, OpenID Connect, Google,
-//! Apple, or forward auth): created with a username derived from the identity, linked to its
-//! provider-scoped key in one step.
+//! Apple, Okta, Auth0, or forward auth): created with a username derived from the identity, linked
+//! to its provider-scoped key in one step.
 
 use jiff::Timestamp;
 

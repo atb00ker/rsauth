@@ -11,9 +11,9 @@
 //!   `X25519MLKEM768` first, honouring `HTTPS_PROXY`), only from the issuer's origin (or the
 //!   pinned key set URL); [`DocumentSource`] lets an application fetch them another way.
 //!
-//! Google and Apple sign-in use the same verifier with `rsauth_core::OidcConfig::google` and
-//! `rsauth_core::OidcConfig::apple`. The `rsauth`
-//! facade builds a verifier only for a method (`oidc`, `google`, `apple`) that is compiled in and listed in
+//! Google, Apple, Okta, and Auth0 sign-in use the same verifier with the presets of
+//! `rsauth_core::OidcConfig` (`google`, `apple`, `okta`, `auth0`). The `rsauth` facade builds a
+//! verifier only for a method (`oidc` or one of these) that is compiled in and listed in
 //! `AUTH_METHODS`. This crate
 //! must not depend on database, HTTP framework, or other adapter crates (`pnpm boundaries`).
 

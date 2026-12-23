@@ -479,4 +479,21 @@ async fn google_links_apart_from_other_providers(pool: PgPool) {
         .expect("linked");
     assert!(created);
     assert_ne!(third.id, first.id);
+    for (provider, tenant, name) in [
+        (Provider::Okta, "https://example.okta.com", "jane_4"),
+        (Provider::Auth0, "https://example.auth0.com/", "jane_5"),
+    ] {
+        let key = IdentityKey {
+            provider,
+            tenant: tenant.to_owned(),
+            subject: "1045".to_owned(),
+        };
+        let (user, created) = identities
+            .link(&key, new_user(name, Role::User), true)
+            .await
+            .expect("linked");
+        assert!(created);
+        let found = identities.find(&key).await.expect("read").expect("linked");
+        assert_eq!(found.id, user.id);
+    }
 }

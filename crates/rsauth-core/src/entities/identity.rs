@@ -1,6 +1,6 @@
-//! External identities: accounts at an identity provider (Microsoft Entra ID, Google, Apple, or any
-//! OpenID Connect provider) that are linked to local accounts, and what a verified provider token says
-//! about its holder.
+//! External identities: accounts at an identity provider (Microsoft Entra ID, Google, Apple, Okta,
+//! Auth0, or any OpenID Connect provider) that are linked to local accounts, and what a verified
+//! provider token says about its holder.
 
 use std::fmt;
 use std::str::FromStr;
@@ -9,7 +9,7 @@ use crate::error::AuthError;
 use crate::values::{DisplayName, Username};
 
 /// An identity provider whose tokens or assertions RSAuth accepts. Stored as text (`microsoft`,
-/// `oidc`, `google`, `apple`, `forward`); more
+/// `oidc`, `google`, `apple`, `okta`, `auth0`, `forward`); more
 /// providers may come, so match with a wildcard arm.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
@@ -22,6 +22,10 @@ pub enum Provider {
     Google,
     /// Apple (the issuer `https://appleid.apple.com` is the key's `tenant`).
     Apple,
+    /// An Okta organization or authorization server (its issuer URL is the key's `tenant`).
+    Okta,
+    /// An Auth0 tenant (its issuer URL, `https://<domain>/`, is the key's `tenant`).
+    Auth0,
     /// A reverse proxy that asserts the signed-in user in a header (forward auth, ADR-021); the
     /// configured provider name (`AUTH_FORWARD_PROVIDER`) is the key's `tenant`.
     Forward,
@@ -34,6 +38,8 @@ impl Provider {
             Self::Oidc => "oidc",
             Self::Google => "google",
             Self::Apple => "apple",
+            Self::Okta => "okta",
+            Self::Auth0 => "auth0",
             Self::Forward => "forward",
         }
     }
@@ -54,10 +60,12 @@ impl FromStr for Provider {
             "oidc" => Ok(Self::Oidc),
             "google" => Ok(Self::Google),
             "apple" => Ok(Self::Apple),
+            "okta" => Ok(Self::Okta),
+            "auth0" => Ok(Self::Auth0),
             "forward" => Ok(Self::Forward),
             _ => Err(AuthError::validation(
                 "provider",
-                "Identity provider must be microsoft, oidc, google, apple, or forward.",
+                "Identity provider must be microsoft, oidc, google, apple, okta, auth0, or forward.",
             )),
         }
     }
@@ -65,8 +73,9 @@ impl FromStr for Provider {
 
 /// Who someone is at a provider, by the provider's stable ids: never by the email or name, which
 /// people and directory administrators can change. For Microsoft these are the tenant id (`tid`)
-/// and the object id (`oid`); for OpenID Connect, Google, and Apple the issuer (`iss`) and the subject
-/// (`sub`); for forward auth the configured provider name and the user the proxy asserts.
+/// and the object id (`oid`); for OpenID Connect, Google, Apple, Okta, and Auth0 the issuer (`iss`)
+/// and the subject (`sub`); for forward auth the configured provider name and the user the proxy
+/// asserts.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct IdentityKey {
     pub provider: Provider,
