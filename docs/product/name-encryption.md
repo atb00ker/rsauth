@@ -19,7 +19,7 @@ End to end means only the person's own devices hold the key, as with the vault (
 - **Display name: only for people with a vault, and only in their own view.** A client that holds the vault's data key could seal the name as a record and the server would store ciphertext. But:
   - The vault is optional and per person; people without one still need a readable name.
   - Administrators are other people. They would see no name in the user list or in the approval mail of a self-signup, which defeats the purpose of both.
-  - At Microsoft, Google, Apple, and OpenID Connect sign-in the server reads the name from the ID token itself, so it sees the name in plain text there anyway; encrypting it end to end afterwards protects only the stored copy, which server-side encryption also does.
+  - At Microsoft, Google, Apple, Okta, Auth0, and OpenID Connect sign-in the server reads the name from the ID token itself, so it sees the name in plain text there anyway; encrypting it end to end afterwards protects only the stored copy, which server-side encryption also does.
   - WebAuthn registration sends the name to the authenticator; the client would have to fill it in after decrypting.
 
 So end-to-end encryption of names gives little that a cheaper design does not, and costs the administrator features.

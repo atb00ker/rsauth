@@ -878,6 +878,54 @@ AUTH_APPLE_CLIENTS=com.example.app
 
 The client signs the person in with Apple and exchanges the identity token at `POST /auth/apple/session`, with the nonce whose value Apple put in the token's `nonce` claim. On Apple platforms `ASAuthorizationAppleIDProvider` returns the identity token directly; apps usually pass Apple the SHA-256 of a random nonce, and then send RSAuth that hash, since it is what the claim holds. On the web, Sign in with Apple JS with `response_type=code id_token` (popup mode) returns the identity token to the page, so no client secret is needed. The first administrator uses `POST /auth/apple/setup`. Accounts are linked by provider `apple`, the issuer, and `sub`. Apple's tokens carry no name, and the email may be a private relay address, so a new account's username comes from that address or the subject; the application can let the person change their display name. Configuration in code: `OidcConfig::apple(client_id)` and `AuthConfig::builder().apple(...)`.
 
+### Sign In With Okta
+
+Okta has its own method, `okta`, next to `oidc`. It is off unless the build has the facade feature `okta` and `AUTH_METHODS` lists `okta`; until then RSAuth never contacts Okta, and even with it on nothing is fetched before the first ID token arrives. RS256 and the key set on the issuer's origin are fixed.
+
+In the Okta admin console, create an app integration of type OIDC, "Single-Page Application" for the web app (with its redirect URI and trusted origin) and "Native Application" for mobile apps, and assign it to the people who may sign in. Then:
+
+```sh
+AUTH_METHODS=password,okta
+AUTH_OKTA_ISSUER=https://example.okta.com
+AUTH_OKTA_CLIENT_ID=<web client id>
+# The client ids of the mobile apps, whose ID tokens name them in `aud`.
+AUTH_OKTA_CLIENTS=<native client id>
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_OKTA_ISSUER` | required | The issuer URL the client signs in with, exactly as its ID tokens write `iss`: the organization (`https://example.okta.com`, or its custom domain) or a custom authorization server (`https://example.okta.com/oauth2/default`); returned by `GET /auth/setup` |
+| `AUTH_OKTA_CLIENT_ID` | required | The client id of the app integration; returned by `GET /auth/setup` |
+| `AUTH_OKTA_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
+| `AUTH_OKTA_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Okta sign-in creates |
+
+The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`; Okta's SDKs do this) and exchanges the ID token with that nonce at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
+
+### Sign In With Auth0
+
+Auth0 has its own method, `auth0`, next to `oidc`. It is off unless the build has the facade feature `auth0` and `AUTH_METHODS` lists `auth0`; until then RSAuth never contacts Auth0, and even with it on nothing is fetched before the first ID token arrives. The issuer (`https://<domain>/`), the key set on the same origin, and RS256 are fixed.
+
+In the Auth0 dashboard, create an application of type "Single Page Application" for the web app (with its callback URL and web origin) and "Native" for mobile apps. Keep the application's JSON Web Token signature algorithm at RS256, the default; tokens signed with HS256 are refused. Then:
+
+```sh
+AUTH_METHODS=password,auth0
+AUTH_AUTH0_DOMAIN=example.eu.auth0.com
+AUTH_AUTH0_CLIENT_ID=<web client id>
+# The client ids of the mobile apps, whose ID tokens name them in `aud`.
+AUTH_AUTH0_CLIENTS=<native client id>
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_AUTH0_DOMAIN` | required | The domain the client signs in with, as the application's settings show it, or the tenant's custom domain; without a scheme or path |
+| `AUTH_AUTH0_CLIENT_ID` | required | The client id of the application; returned by `GET /auth/setup` |
+| `AUTH_AUTH0_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
+| `AUTH_AUTH0_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Auth0 sign-in creates |
+
+The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`) and exchanges the ID token with that nonce at `POST /auth/auth0/session`; then it uses the session token like any other. Auth0's SDKs create the nonce themselves; it is the `nonce` claim of the ID token they return. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
+
+An Auth0 tenant may let anyone sign up (a database connection with sign-ups on, or a social connection). Keep `AUTH_AUTH0_NEW_ACCOUNTS=pending` for such a tenant, or everyone who signs up there gets an active account here.
+
 ### Sign In From the Web App
 
 The web app starts the flow with a fresh `state`, `nonce`, and PKCE verifier, keeps them until the callback, and sends the nonce with the ID token. A certified OpenID Connect client library can run the redirect and token steps instead, as long as it lets the app read the nonce it sent. Without a library:
@@ -1136,6 +1184,54 @@ The mails name the product from `AUTH_PRODUCT_NAME`. The mailer installs no rust
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent the sign-in must be to start an address change (1 to 1440) |
 
 Configuration in code: `EmailConfig::builder(link_url, secret)` (and `previous_secret` during a rotation) and `AuthConfig::builder().email(...)`; the builder also sets `max_attempts`, the wrong codes that end a challenge (default 5). Failed redemptions also count toward `AUTH_IP_FAILURE_LIMIT`, as wrong passwords do.
+
+### Sign In With Okta
+
+Okta has its own method, `okta`, next to `oidc`. It is off unless the build has the facade feature `okta` and `AUTH_METHODS` lists `okta`; until then RSAuth never contacts Okta, and even with it on nothing is fetched before the first ID token arrives. RS256 and the key set on the issuer's origin are fixed.
+
+In the Okta admin console, create an app integration of type OIDC, "Single-Page Application" for the web app (with its redirect URI and trusted origin) and "Native Application" for mobile apps, and assign it to the people who may sign in. Then:
+
+```sh
+AUTH_METHODS=password,okta
+AUTH_OKTA_ISSUER=https://example.okta.com
+AUTH_OKTA_CLIENT_ID=<web client id>
+# The client ids of the mobile apps, whose ID tokens name them in `aud`.
+AUTH_OKTA_CLIENTS=<native client id>
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_OKTA_ISSUER` | required | The issuer URL the client signs in with, exactly as its ID tokens write `iss`: the organization (`https://example.okta.com`, or its custom domain) or a custom authorization server (`https://example.okta.com/oauth2/default`); returned by `GET /auth/setup` |
+| `AUTH_OKTA_CLIENT_ID` | required | The client id of the app integration; returned by `GET /auth/setup` |
+| `AUTH_OKTA_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
+| `AUTH_OKTA_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Okta sign-in creates |
+
+The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`; Okta's SDKs do this) and exchanges the ID token with that nonce at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
+
+### Sign In With Auth0
+
+Auth0 has its own method, `auth0`, next to `oidc`. It is off unless the build has the facade feature `auth0` and `AUTH_METHODS` lists `auth0`; until then RSAuth never contacts Auth0, and even with it on nothing is fetched before the first ID token arrives. The issuer (`https://<domain>/`), the key set on the same origin, and RS256 are fixed.
+
+In the Auth0 dashboard, create an application of type "Single Page Application" for the web app (with its callback URL and web origin) and "Native" for mobile apps. Keep the application's JSON Web Token signature algorithm at RS256, the default; tokens signed with HS256 are refused. Then:
+
+```sh
+AUTH_METHODS=password,auth0
+AUTH_AUTH0_DOMAIN=example.eu.auth0.com
+AUTH_AUTH0_CLIENT_ID=<web client id>
+# The client ids of the mobile apps, whose ID tokens name them in `aud`.
+AUTH_AUTH0_CLIENTS=<native client id>
+```
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AUTH_AUTH0_DOMAIN` | required | The domain the client signs in with, as the application's settings show it, or the tenant's custom domain; without a scheme or path |
+| `AUTH_AUTH0_CLIENT_ID` | required | The client id of the application; returned by `GET /auth/setup` |
+| `AUTH_AUTH0_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
+| `AUTH_AUTH0_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Auth0 sign-in creates |
+
+The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`) and exchanges the ID token with that nonce at `POST /auth/auth0/session`; then it uses the session token like any other. Auth0's SDKs create the nonce themselves; it is the `nonce` claim of the ID token they return. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
+
+An Auth0 tenant may let anyone sign up (a database connection with sign-ups on, or a social connection). Keep `AUTH_AUTH0_NEW_ACCOUNTS=pending` for such a tenant, or everyone who signs up there gets an active account here.
 
 ### Sign In From the Web App
 

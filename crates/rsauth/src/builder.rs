@@ -1,6 +1,6 @@
 //! `RsAuth::builder()`: the composition root. Wires the crypto and Postgres adapters (or the
-//! ports a caller supplies) into the core services, and the Microsoft, OpenID Connect, Google, and
-//! Apple verifiers only while their sign-in method is enabled.
+//! ports a caller supplies) into the core services, and the Microsoft, OpenID Connect, Google,
+//! Apple, Okta, and Auth0 verifiers only while their sign-in method is enabled.
 
 use std::fmt;
 use std::sync::Arc;
@@ -11,7 +11,13 @@ use rsauth_core::EmailService;
 use rsauth_core::ForwardService;
 #[cfg(feature = "microsoft")]
 use rsauth_core::MicrosoftService;
-#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+#[cfg(any(
+    feature = "apple",
+    feature = "auth0",
+    feature = "google",
+    feature = "oidc",
+    feature = "okta"
+))]
 use rsauth_core::OidcService;
 #[cfg(feature = "password")]
 use rsauth_core::OpaqueService;
@@ -54,9 +60,9 @@ pub enum BuildError {
     },
 
     /// The configuration enables a sign-in method this build cannot serve: `microsoft`, `oidc`,
-    /// `google`, or `apple` without its feature, custom ports without the storage it needs (identities, the
-    /// record of exchanged ID tokens, email challenges), or `email` without a mailer (or, without
-    /// the `crypto` feature, without a keyed hasher).
+    /// `google`, `apple`, `okta`, or `auth0` without its feature, custom ports without the storage
+    /// it needs (identities, the record of exchanged ID tokens, email challenges), or `email`
+    /// without a mailer (or, without the `crypto` feature, without a keyed hasher).
     #[error("The {method} sign-in method is enabled but {missing}")]
     MethodUnavailable {
         /// The method's name in `AUTH_METHODS`.
@@ -188,6 +194,20 @@ impl RsAuth {
         self.auth.apple()
     }
 
+    #[cfg(feature = "okta")]
+    /// Okta sign-in (exchanging an Okta ID token for a session, first-run setup),
+    /// while `okta` is enabled.
+    pub fn okta(&self) -> Option<&Arc<OidcService>> {
+        self.auth.okta()
+    }
+
+    #[cfg(feature = "auth0")]
+    /// Auth0 sign-in (exchanging an Auth0 ID token for a session, first-run setup),
+    /// while `auth0` is enabled.
+    pub fn auth0(&self) -> Option<&Arc<OidcService>> {
+        self.auth.auth0()
+    }
+
     #[cfg(feature = "email")]
     /// Email sign-in (a code and a link mailed to the address, first-run setup, adding an
     /// address), while `email` is enabled.
@@ -317,7 +337,13 @@ pub struct RsAuthBuilder {
     microsoft_keys: Option<Arc<dyn rsauth_microsoft::KeySource>>,
     #[cfg(feature = "testing")]
     verifier: Option<Arc<dyn rsauth_core::IdentityVerifier>>,
-    #[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+    #[cfg(any(
+        feature = "apple",
+        feature = "auth0",
+        feature = "google",
+        feature = "oidc",
+        feature = "okta"
+    ))]
     oidc_documents: Option<Arc<dyn rsauth_oidc::DocumentSource>>,
     #[cfg(feature = "testing")]
     oidc_verifier: Option<Arc<dyn rsauth_core::IdentityVerifier>>,
@@ -325,6 +351,10 @@ pub struct RsAuthBuilder {
     google_verifier: Option<Arc<dyn rsauth_core::IdentityVerifier>>,
     #[cfg(feature = "testing")]
     apple_verifier: Option<Arc<dyn rsauth_core::IdentityVerifier>>,
+    #[cfg(feature = "testing")]
+    okta_verifier: Option<Arc<dyn rsauth_core::IdentityVerifier>>,
+    #[cfg(feature = "testing")]
+    auth0_verifier: Option<Arc<dyn rsauth_core::IdentityVerifier>>,
     #[cfg(feature = "testing")]
     webauthn_verifier: Option<Arc<dyn rsauth_core::PasskeyVerifier>>,
 }
@@ -421,6 +451,26 @@ impl RsAuthBuilder {
         self
     }
 
+    /// Replaces the Okta ID token verifier altogether, also with [`RsAuthBuilder::pool`],
+    /// like [`RsAuthBuilder::oidc_verifier`] (feature `testing`). Used only while Okta sign-in
+    /// is enabled.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn okta_verifier(mut self, verifier: Arc<dyn rsauth_core::IdentityVerifier>) -> Self {
+        self.okta_verifier = Some(verifier);
+        self
+    }
+
+    /// Replaces the Auth0 ID token verifier altogether, also with [`RsAuthBuilder::pool`],
+    /// like [`RsAuthBuilder::oidc_verifier`] (feature `testing`). Used only while Auth0 sign-in
+    /// is enabled.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn auth0_verifier(mut self, verifier: Arc<dyn rsauth_core::IdentityVerifier>) -> Self {
+        self.auth0_verifier = Some(verifier);
+        self
+    }
+
     /// Replaces the WebAuthn verifier altogether, also with [`RsAuthBuilder::pool`]: for
     /// integration tests against a real database that register keys without an authenticator,
     /// such as with `rsauth::testing::FakeKeys` (feature `testing`, so production builds cannot
@@ -432,11 +482,17 @@ impl RsAuthBuilder {
         self
     }
 
-    /// Where OpenID Connect, Google, and Apple sign-in get the provider's discovery document and key
-    /// set, instead of the built-in HTTPS client ([`crate::oidc::HttpsDocuments`]): a client of
-    /// the application's own, or fixed documents (asked by URL). Used only while one of those
-    /// methods is enabled.
-    #[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+    /// Where OpenID Connect, Google, Apple, Okta, and Auth0 sign-in get the provider's discovery
+    /// document and key set, instead of the built-in HTTPS client
+    /// ([`crate::oidc::HttpsDocuments`]): a client of the application's own, or fixed documents
+    /// (asked by URL). Used only while one of those methods is enabled.
+    #[cfg(any(
+        feature = "apple",
+        feature = "auth0",
+        feature = "google",
+        feature = "oidc",
+        feature = "okta"
+    ))]
     #[must_use]
     pub fn oidc_documents(mut self, source: Arc<dyn rsauth_oidc::DocumentSource>) -> Self {
         self.oidc_documents = Some(source);
@@ -451,8 +507,8 @@ impl RsAuthBuilder {
     /// Needs a reachable database (the schema check, and an administrator count without a
     /// configured setup token, run here without retries): with a lazy pool, call it once the
     /// database answers. Microsoft's signing keys are fetched on the first Microsoft token, and
-    /// the OpenID Connect provider's, Google's, or Apple's metadata and keys on the first ID token of that
-    /// method, not here.
+    /// the OpenID Connect provider's, Google's, Apple's, Okta's, or Auth0's metadata and keys on
+    /// the first ID token of that method, not here.
     pub async fn build(self) -> Result<RsAuth, BuildError> {
         let config = self.config.unwrap_or_default();
         let ports = match self.storage {
@@ -489,6 +545,16 @@ impl RsAuthBuilder {
             _ => ports,
         };
         #[cfg(feature = "testing")]
+        let ports = match self.okta_verifier {
+            Some(verifier) if config.enabled(AuthMethod::Okta) => ports.okta(verifier),
+            _ => ports,
+        };
+        #[cfg(feature = "testing")]
+        let ports = match self.auth0_verifier {
+            Some(verifier) if config.enabled(AuthMethod::Auth0) => ports.auth0(verifier),
+            _ => ports,
+        };
+        #[cfg(feature = "testing")]
         let ports = match self.webauthn_verifier {
             Some(verifier) if webauthn(&config) => ports.webauthn(verifier),
             _ => ports,
@@ -502,7 +568,13 @@ impl RsAuthBuilder {
         let ports = defaults(ports, &config);
         #[cfg(feature = "microsoft")]
         let ports = microsoft_ports(ports, &config, self.microsoft_keys)?;
-        #[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+        #[cfg(any(
+            feature = "apple",
+            feature = "auth0",
+            feature = "google",
+            feature = "oidc",
+            feature = "okta"
+        ))]
         let ports = id_token_ports(ports, &config, self.oidc_documents)?;
         check(&ports, &config)?;
         let limiter = RateLimiter::new(ports.clock.clone(), config.rate_limit_per_minute());
@@ -578,6 +650,16 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
             AuthMethod::Apple,
             ports.apple.is_some(),
             "the rsauth `apple` feature is off",
+        ),
+        (
+            AuthMethod::Okta,
+            ports.okta.is_some(),
+            "the rsauth `okta` feature is off",
+        ),
+        (
+            AuthMethod::Auth0,
+            ports.auth0.is_some(),
+            "the rsauth `auth0` feature is off",
         ),
     ];
     for (method, verifier, off) in id_tokens {
@@ -761,11 +843,12 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 }
 
 /// The Postgres repositories with the default crypto adapters, plus identity storage while
-/// Microsoft, OpenID Connect, Google, or Apple sign-in is enabled, the record of exchanged ID
-/// tokens while OpenID Connect, Google, or Apple sign-in is, email storage while email sign-in is, vault and sharing storage while the
-/// vault is on, two-factor storage while `AUTH_MFA` is on, security key storage while
-/// `AUTH_MFA_WEBAUTHN` is on too, OPAQUE storage while password sign-in is enabled, and signup
-/// requests while `AUTH_SIGNUP_LINK_URL` is set.
+/// Microsoft, OpenID Connect, Google, Apple, Okta, or Auth0 sign-in is enabled, the record of
+/// exchanged ID tokens while OpenID Connect, Google, Apple, Okta, or Auth0 sign-in is, email
+/// storage while email sign-in is, vault and sharing storage while the vault is on, two-factor
+/// storage while `AUTH_MFA` is on, security key storage while `AUTH_MFA_WEBAUTHN` is on too, OPAQUE
+/// storage while password sign-in is enabled, and signup requests while `AUTH_SIGNUP_LINK_URL` is
+/// set.
 #[cfg(feature = "postgres")]
 fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::Names) -> Ports {
     let ports = Ports::new(
@@ -839,10 +922,18 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     } else {
         ports
     };
-    #[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+    #[cfg(any(
+        feature = "apple",
+        feature = "auth0",
+        feature = "google",
+        feature = "oidc",
+        feature = "okta"
+    ))]
     let ports = if config.enabled(AuthMethod::Oidc)
         || config.enabled(AuthMethod::Google)
         || config.enabled(AuthMethod::Apple)
+        || config.enabled(AuthMethod::Okta)
+        || config.enabled(AuthMethod::Auth0)
     {
         ports.replays(Arc::new(rsauth_postgres::SqlxReplayRepository::new(
             pool.clone(),
@@ -852,15 +943,19 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     };
     #[cfg(any(
         feature = "apple",
+        feature = "auth0",
         feature = "forward",
         feature = "google",
         feature = "microsoft",
-        feature = "oidc"
+        feature = "oidc",
+        feature = "okta"
     ))]
     let ports = if config.enabled(AuthMethod::Microsoft)
         || config.enabled(AuthMethod::Oidc)
         || config.enabled(AuthMethod::Google)
         || config.enabled(AuthMethod::Apple)
+        || config.enabled(AuthMethod::Okta)
+        || config.enabled(AuthMethod::Auth0)
         || config.enabled(AuthMethod::Forward)
     {
         ports.identities(Arc::new(rsauth_postgres::SqlxIdentityRepository::new(
@@ -894,10 +989,17 @@ fn microsoft_ports(
     Ok(ports.microsoft(Arc::new(verifier)))
 }
 
-/// `ports` with the ID token verifiers of the enabled methods (OpenID Connect, Google, Apple) that the
-/// ports have none of: on the documents from `source`, or fetched over HTTPS. A method left out
-/// of the build or of `AUTH_METHODS` gets no verifier, so nothing ever contacts its provider.
-#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+/// `ports` with the ID token verifiers of the enabled methods (OpenID Connect, Google, Apple,
+/// Okta, Auth0) that the ports have none of: on the documents from `source`, or fetched over HTTPS.
+/// A method left out of the build or of `AUTH_METHODS` gets no verifier, so nothing ever contacts
+/// its provider.
+#[cfg(any(
+    feature = "apple",
+    feature = "auth0",
+    feature = "google",
+    feature = "oidc",
+    feature = "okta"
+))]
 fn id_token_ports(
     ports: Ports,
     config: &AuthConfig,
@@ -922,6 +1024,16 @@ fn id_token_ports(
     #[cfg(feature = "apple")]
     let ports = match config.apple() {
         Some(settings) if ports.apple.is_none() => ports.apple(verifier(settings)?),
+        _ => ports,
+    };
+    #[cfg(feature = "okta")]
+    let ports = match config.okta() {
+        Some(settings) if ports.okta.is_none() => ports.okta(verifier(settings)?),
+        _ => ports,
+    };
+    #[cfg(feature = "auth0")]
+    let ports = match config.auth0() {
+        Some(settings) if ports.auth0.is_none() => ports.auth0(verifier(settings)?),
         _ => ports,
     };
     Ok(ports)

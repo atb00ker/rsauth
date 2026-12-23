@@ -9,7 +9,13 @@ use rsauth_core::EmailService;
 use rsauth_core::ForwardService;
 #[cfg(feature = "microsoft")]
 use rsauth_core::MicrosoftService;
-#[cfg(any(feature = "apple", feature = "google", feature = "oidc"))]
+#[cfg(any(
+    feature = "apple",
+    feature = "auth0",
+    feature = "google",
+    feature = "oidc",
+    feature = "okta"
+))]
 use rsauth_core::OidcService;
 #[cfg(feature = "password")]
 use rsauth_core::OpaqueService;
@@ -118,6 +124,28 @@ impl AuthState {
             .map(AsRef::as_ref)
             .ok_or(AuthError::MethodDisabled {
                 method: AuthMethod::Apple.as_str(),
+            })
+    }
+
+    #[cfg(feature = "okta")]
+    /// Okta sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
+    pub fn okta(&self) -> AuthResult<&OidcService> {
+        self.auth
+            .okta()
+            .map(AsRef::as_ref)
+            .ok_or(AuthError::MethodDisabled {
+                method: AuthMethod::Okta.as_str(),
+            })
+    }
+
+    #[cfg(feature = "auth0")]
+    /// Auth0 sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
+    pub fn auth0(&self) -> AuthResult<&OidcService> {
+        self.auth
+            .auth0()
+            .map(AsRef::as_ref)
+            .ok_or(AuthError::MethodDisabled {
+                method: AuthMethod::Auth0.as_str(),
             })
     }
 

@@ -75,6 +75,12 @@ pub struct Ports {
     /// The Apple identity token verifier; needed for Sign in with Apple (the `rsauth` facade
     /// builds the default one from the configuration when it is not set).
     pub apple: Option<Arc<dyn IdentityVerifier>>,
+    /// The Okta ID token verifier; needed for Okta sign-in (the `rsauth` facade
+    /// builds the default one from the configuration when it is not set).
+    pub okta: Option<Arc<dyn IdentityVerifier>>,
+    /// The Auth0 ID token verifier; needed for Auth0 sign-in (the `rsauth` facade
+    /// builds the default one from the configuration when it is not set).
+    pub auth0: Option<Arc<dyn IdentityVerifier>>,
     /// Challenges and verified addresses; needed for email sign-in.
     pub emails: Option<Arc<dyn EmailRepository>>,
     /// The application's mail delivery; needed for email sign-in.
@@ -133,6 +139,8 @@ impl Ports {
             oidc: None,
             google: None,
             apple: None,
+            okta: None,
+            auth0: None,
             emails: None,
             mailer: None,
             keyed: None,
@@ -204,6 +212,20 @@ impl Ports {
     #[must_use]
     pub fn apple(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
         self.apple = Some(verifier);
+        self
+    }
+
+    /// The Okta ID token verifier.
+    #[must_use]
+    pub fn okta(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
+        self.okta = Some(verifier);
+        self
+    }
+
+    /// The Auth0 ID token verifier.
+    #[must_use]
+    pub fn auth0(mut self, verifier: Arc<dyn IdentityVerifier>) -> Self {
+        self.auth0 = Some(verifier);
         self
     }
 

@@ -1,9 +1,9 @@
 //! `OidcService`: the sign-in methods that exchange an ID token for a session, one instance per
-//! method: `oidc` (any OpenID Connect provider), `google`, and `apple`. The application's front end signs
-//! the person in at the provider (authorization code flow with PKCE, or the provider's own SDK)
-//! and hands the ID token it got, with the nonce it started the flow with, to
-//! [`OidcService::sign_in`]. The [`IdentityVerifier`] checks the token; the account linked to
-//! the provider, issuer, and subject is loaded, or created on the first sign-in (pending unless
+//! method: `oidc` (any OpenID Connect provider), `google`, `apple`, `okta`, and `auth0`. The
+//! application's front end signs the person in at the provider (authorization code flow with PKCE,
+//! or the provider's own SDK) and hands the ID token it got, with the nonce it started the flow
+//! with, to [`OidcService::sign_in`]. The [`IdentityVerifier`] checks the token; the account linked
+//! to the provider, issuer, and subject is loaded, or created on the first sign-in (pending unless
 //! the method's `NEW_ACCOUNTS` setting is `active`); and an RSAuth session is issued, which the
 //! client then uses like a password session.
 //!
@@ -33,10 +33,10 @@ const MAX_NONCE_CHARS: usize = 512;
 /// Longest ID token accepted from a client.
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
-/// Sign-in with an ID token: exchanges one from an OpenID Connect provider, Google, or Apple for a
-/// session.
+/// Sign-in with an ID token: exchanges one from an OpenID Connect provider, Google, Apple, Okta, or
+/// Auth0 for a session.
 pub struct OidcService {
-    /// The method this instance serves (`oidc`, `google`, or `apple`).
+    /// The method this instance serves (`oidc`, `google`, `apple`, `okta`, or `auth0`).
     method: AuthMethod,
     verifier: Arc<dyn IdentityVerifier>,
     identities: Arc<dyn IdentityRepository>,
@@ -54,7 +54,8 @@ name_only_debug!(OidcService);
 
 impl OidcService {
     /// Serves `method` with the ID token verifier of its port ([`Ports::oidc`],
-    /// [`Ports::google`], or [`Ports::apple`]); needs [`Ports::identities`] and [`Ports::replays`] too.
+    /// [`Ports::google`], [`Ports::apple`], [`Ports::okta`], or [`Ports::auth0`]); needs
+    /// [`Ports::identities`] and [`Ports::replays`] too.
     pub(crate) fn new(
         ports: &Ports,
         method: AuthMethod,
@@ -65,6 +66,8 @@ impl OidcService {
         let verifier = match method {
             AuthMethod::Google => ports.google.clone(),
             AuthMethod::Apple => ports.apple.clone(),
+            AuthMethod::Okta => ports.okta.clone(),
+            AuthMethod::Auth0 => ports.auth0.clone(),
             _ => ports.oidc.clone(),
         };
         let (Some(verifier), Some(identities), Some(replays)) =
@@ -277,7 +280,11 @@ impl OidcService {
 
 #[cfg(all(test, feature = "apple"))]
 mod apple;
+#[cfg(all(test, feature = "auth0"))]
+mod auth0;
 #[cfg(all(test, feature = "google"))]
 mod google;
+#[cfg(all(test, feature = "okta"))]
+mod okta;
 #[cfg(all(test, feature = "oidc"))]
 mod tests;

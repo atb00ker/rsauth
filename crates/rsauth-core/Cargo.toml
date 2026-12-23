@@ -13,17 +13,19 @@ repository.workspace = true
 # and `AUTH_METHODS` cannot enable it. Inner crates take the core with `default-features = false`
 # (the workspace dependency) and the facade picks the methods; the defaults serve this crate's own
 # tests.
-default = ["apple", "email", "forward", "google", "microsoft", "oidc", "passkey", "password"]
+default = ["apple", "auth0", "email", "forward", "google", "microsoft", "oidc", "okta", "passkey", "password"]
 apple = ["id-token"]
+auth0 = ["id-token"]
 email = []
 forward = []
 google = ["id-token"]
 microsoft = []
 oidc = ["id-token"]
+okta = ["id-token"]
 passkey = []
 password = []
-# What the methods that exchange an ID token for a session share (`oidc`, `google`, `apple`); not a
-# method.
+# What the methods that exchange an ID token for a session share (`oidc`, `google`, `apple`,
+# `okta`, `auth0`); not a method.
 id-token = []
 # In-memory fakes of every port, for unit tests in this workspace and in applications.
 testing = []

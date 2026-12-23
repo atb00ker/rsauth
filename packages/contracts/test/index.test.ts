@@ -395,6 +395,10 @@ test("the OpenID Connect session request needs a token and a nonce", () => {
   assert.equal(authRoutes.googleSetup, "/auth/google/setup");
   assert.equal(authRoutes.appleSession, "/auth/apple/session");
   assert.equal(authRoutes.appleSetup, "/auth/apple/setup");
+  assert.equal(authRoutes.oktaSession, "/auth/okta/session");
+  assert.equal(authRoutes.oktaSetup, "/auth/okta/setup");
+  assert.equal(authRoutes.auth0Session, "/auth/auth0/session");
+  assert.equal(authRoutes.auth0Setup, "/auth/auth0/setup");
   assert.equal(oidcSessionRequestSchema.safeParse({ idToken: "a.b.c", nonce: "" }).success, false);
   assert.equal(oidcSessionRequestSchema.safeParse({ idToken: "", nonce: "n" }).success, false);
   assert.equal(oidcSessionRequestSchema.safeParse({ idToken: "a.b.c", nonce: "n" }).success, true);

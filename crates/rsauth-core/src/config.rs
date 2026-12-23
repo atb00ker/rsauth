@@ -4,6 +4,7 @@
 //! are not even read.
 
 mod apple;
+mod auth0;
 mod email;
 mod encryption;
 mod forward;
@@ -11,6 +12,7 @@ mod google;
 mod mfa;
 mod microsoft;
 mod oidc;
+mod okta;
 mod opaque;
 mod signup;
 mod webauthn;
@@ -103,6 +105,14 @@ const ORDER: &[&str] = &[
     apple::CLIENT_ID,
     apple::CLIENTS,
     apple::NEW_ACCOUNTS,
+    okta::ISSUER,
+    okta::CLIENT_ID,
+    okta::CLIENTS,
+    okta::NEW_ACCOUNTS,
+    auth0::DOMAIN,
+    auth0::CLIENT_ID,
+    auth0::CLIENTS,
+    auth0::NEW_ACCOUNTS,
     email::LINK_URL,
     email::SECRET,
     email::SECRET_PREVIOUS,
@@ -155,6 +165,20 @@ const ORDER: &[&str] = &[
     apple::ALIASES,
     apple::DOMAINS,
     apple::MAX_AGE,
+    okta::NAME,
+    okta::ALGORITHMS,
+    okta::CLOCK_SKEW,
+    okta::KEYS_URL,
+    okta::ALIASES,
+    okta::DOMAINS,
+    okta::MAX_AGE,
+    auth0::NAME,
+    auth0::ALGORITHMS,
+    auth0::CLOCK_SKEW,
+    auth0::KEYS_URL,
+    auth0::ALIASES,
+    auth0::HOSTED_DOMAINS,
+    auth0::MAX_AGE,
 ];
 
 /// Longest session lifetimes accepted (about ten years), which keeps date arithmetic in range.
@@ -192,6 +216,8 @@ pub struct AuthConfig {
     oidc: Option<OidcConfig>,
     google: Option<OidcConfig>,
     apple: Option<OidcConfig>,
+    okta: Option<OidcConfig>,
+    auth0: Option<OidcConfig>,
     email: Option<EmailConfig>,
     forward: Option<ForwardConfig>,
     signup: Option<SignupConfig>,
@@ -233,6 +259,8 @@ impl Default for AuthConfig {
             oidc: None,
             google: None,
             apple: None,
+            okta: None,
+            auth0: None,
             email: None,
             forward: None,
             signup: None,
@@ -381,6 +409,10 @@ impl AuthConfig {
                     oidc::CLIENT_ID,
                     google::CLIENT_ID,
                     apple::CLIENT_ID,
+                    okta::ISSUER,
+                    okta::CLIENT_ID,
+                    auth0::DOMAIN,
+                    auth0::CLIENT_ID,
                     email::LINK_URL,
                     email::SECRET,
                     forward::PROVIDER,
@@ -460,6 +492,20 @@ impl AuthConfig {
             .filter(|_| self.enabled(AuthMethod::Apple))
     }
 
+    /// The Okta sign-in settings, while `okta` is enabled.
+    pub fn okta(&self) -> Option<&OidcConfig> {
+        self.okta
+            .as_ref()
+            .filter(|_| self.enabled(AuthMethod::Okta))
+    }
+
+    /// The Auth0 sign-in settings, while `auth0` is enabled.
+    pub fn auth0(&self) -> Option<&OidcConfig> {
+        self.auth0
+            .as_ref()
+            .filter(|_| self.enabled(AuthMethod::Auth0))
+    }
+
     /// The self-signup settings (`AUTH_SIGNUP_LINK_URL` and the rest, ADR-014), while set.
     pub fn signup(&self) -> Option<&SignupConfig> {
         self.signup.as_ref()
@@ -488,13 +534,15 @@ impl AuthConfig {
     }
 
     /// Whether a sign-in method that issues RSAuth sessions (`password`, `oidc`, `google`,
-    /// `apple`, `email`, `passkey`, or `forward`) is enabled: only then are session tokens looked up and sessions
-    /// managed.
+    /// `apple`, `okta`, `auth0`, `email`, `passkey`, or `forward`) is enabled: only then are
+    /// session tokens looked up and sessions managed.
     pub fn sessions(&self) -> bool {
         self.enabled(AuthMethod::Password)
             || self.enabled(AuthMethod::Oidc)
             || self.enabled(AuthMethod::Google)
             || self.enabled(AuthMethod::Apple)
+            || self.enabled(AuthMethod::Okta)
+            || self.enabled(AuthMethod::Auth0)
             || self.enabled(AuthMethod::Email)
             || self.enabled(AuthMethod::Passkey)
             || self.enabled(AuthMethod::Forward)
@@ -626,6 +674,8 @@ impl fmt::Debug for AuthConfig {
             .field("oidc", &self.oidc())
             .field("google", &self.google())
             .field("apple", &self.apple())
+            .field("okta", &self.okta())
+            .field("auth0", &self.auth0())
             .field("email", &self.email())
             .field("forward", &self.forward())
             .field("registration", &self.registration)
@@ -729,6 +779,20 @@ impl AuthConfigBuilder {
     /// [`AuthMethod::Apple`] is enabled.
     pub fn apple(mut self, apple: OidcConfig) -> Self {
         self.config.apple = Some(apple);
+        self
+    }
+
+    /// The Okta sign-in settings ([`OidcConfig::okta`]), used while
+    /// [`AuthMethod::Okta`] is enabled.
+    pub fn okta(mut self, okta: OidcConfig) -> Self {
+        self.config.okta = Some(okta);
+        self
+    }
+
+    /// The Auth0 sign-in settings ([`OidcConfig::auth0`]), used while
+    /// [`AuthMethod::Auth0`] is enabled.
+    pub fn auth0(mut self, auth0: OidcConfig) -> Self {
+        self.config.auth0 = Some(auth0);
         self
     }
 
@@ -869,6 +933,16 @@ impl AuthConfigBuilder {
                 .apple
                 .as_ref()
                 .is_some_and(|apple| apple.provider() == Provider::Apple);
+        let okta = !config.enabled(AuthMethod::Okta)
+            || config
+                .okta
+                .as_ref()
+                .is_some_and(|okta| okta.provider() == Provider::Okta);
+        let auth0 = !config.enabled(AuthMethod::Auth0)
+            || config
+                .auth0
+                .as_ref()
+                .is_some_and(|auth0| auth0.provider() == Provider::Auth0);
         let email = !config.enabled(AuthMethod::Email) || config.email.is_some();
         let forward = !config.enabled(AuthMethod::Forward) || config.forward.is_some();
         // Sign-in passkeys are security keys registered for sign-in (ADR-015).
@@ -909,6 +983,10 @@ impl AuthConfigBuilder {
             (oidc::CLIENT_ID, oidc),
             (google::CLIENT_ID, google),
             (apple::CLIENT_ID, apple),
+            (okta::ISSUER, okta),
+            (okta::CLIENT_ID, okta),
+            (auth0::DOMAIN, auth0),
+            (auth0::CLIENT_ID, auth0),
             (email::LINK_URL, email),
             (forward::PROVIDER, forward),
             (forward::PROXIES, forward),
@@ -975,6 +1053,8 @@ struct Settings {
     oidc: Option<OidcConfig>,
     google: Option<OidcConfig>,
     apple: Option<OidcConfig>,
+    okta: Option<OidcConfig>,
+    auth0: Option<OidcConfig>,
     email: Option<EmailConfig>,
     forward: Option<ForwardConfig>,
 }
@@ -994,6 +1074,10 @@ impl Settings {
                 .flatten(),
             apple: on(AuthMethod::Apple)
                 .then(|| apple::parse(reader))
+                .flatten(),
+            okta: on(AuthMethod::Okta).then(|| okta::parse(reader)).flatten(),
+            auth0: on(AuthMethod::Auth0)
+                .then(|| auth0::parse(reader))
                 .flatten(),
             email: on(AuthMethod::Email)
                 .then(|| EmailConfig::parse(reader))
@@ -1016,6 +1100,12 @@ impl Settings {
         }
         if let Some(apple) = self.apple {
             builder = builder.apple(apple);
+        }
+        if let Some(okta) = self.okta {
+            builder = builder.okta(okta);
+        }
+        if let Some(auth0) = self.auth0 {
+            builder = builder.auth0(auth0);
         }
         if let Some(email) = self.email {
             builder = builder.email(email);
@@ -1952,6 +2042,97 @@ mod tests {
             .build()
             .expect_err("not apple");
         assert_eq!(error.fields, ["AUTH_APPLE_CLIENT_ID"]);
+    }
+
+    #[test]
+    fn reads_every_okta_and_auth0_variable() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_METHODS", "okta,auth0"),
+            (
+                "AUTH_OKTA_ISSUER",
+                "https://example.okta.com/oauth2/default",
+            ),
+            ("AUTH_OKTA_CLIENT_ID", "okta-web"),
+            ("AUTH_OKTA_CLIENTS", "okta-app"),
+            ("AUTH_OKTA_NEW_ACCOUNTS", "active"),
+            ("AUTH_AUTH0_DOMAIN", "example.eu.auth0.com"),
+            ("AUTH_AUTH0_CLIENT_ID", "auth0-web"),
+            ("AUTH_AUTH0_CLIENTS", "auth0-app"),
+            ("AUTH_AUTH0_NEW_ACCOUNTS", "active"),
+        ]))
+        .expect("valid");
+        assert!(config.sessions());
+        let okta = config.okta().expect("enabled");
+        assert_eq!(okta.provider(), Provider::Okta);
+        assert_eq!(okta.issuer(), "https://example.okta.com/oauth2/default");
+        assert_eq!(okta.clients(), ["okta-web", "okta-app"]);
+        assert_eq!(okta.new_accounts(), NewAccounts::Active);
+        let auth0 = config.auth0().expect("enabled");
+        assert_eq!(auth0.provider(), Provider::Auth0);
+        assert_eq!(auth0.issuer(), "https://example.eu.auth0.com/");
+        assert_eq!(auth0.clients(), ["auth0-web", "auth0-app"]);
+        assert_eq!(auth0.new_accounts(), NewAccounts::Active);
+    }
+
+    #[test]
+    fn okta_and_auth0_are_off_unless_listed_and_need_their_settings() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_OKTA_ISSUER", "https://example.okta.com"),
+            ("AUTH_OKTA_CLIENT_ID", "web"),
+            ("AUTH_AUTH0_DOMAIN", "example.auth0.com"),
+            ("AUTH_AUTH0_CLIENT_ID", "web"),
+        ]))
+        .expect("valid");
+        assert!(config.okta().is_none());
+        assert!(config.auth0().is_none());
+        assert_eq!(
+            fields(&[("AUTH_METHODS", "auth0,okta")]),
+            [
+                "AUTH_OKTA_ISSUER",
+                "AUTH_OKTA_CLIENT_ID",
+                "AUTH_AUTH0_DOMAIN",
+                "AUTH_AUTH0_CLIENT_ID"
+            ]
+        );
+        assert_eq!(
+            fields(&[
+                ("AUTH_METHODS", "okta,auth0"),
+                ("AUTH_OKTA_ISSUER", "example.okta.com"),
+                ("AUTH_OKTA_CLIENT_ID", "web"),
+                ("AUTH_OKTA_NEW_ACCOUNTS", "maybe"),
+                ("AUTH_AUTH0_DOMAIN", "https://example.auth0.com/"),
+                ("AUTH_AUTH0_CLIENT_ID", "web"),
+                ("AUTH_AUTH0_CLIENTS", "a b"),
+            ]),
+            [
+                "AUTH_OKTA_ISSUER",
+                "AUTH_OKTA_NEW_ACCOUNTS",
+                "AUTH_AUTH0_DOMAIN",
+                "AUTH_AUTH0_CLIENTS"
+            ]
+        );
+        // Each method takes only its own provider's settings.
+        let okta = OidcConfig::okta("https://example.okta.com", "web")
+            .build()
+            .expect("valid");
+        let auth0 = OidcConfig::auth0("example.auth0.com", "web")
+            .build()
+            .expect("valid");
+        let error = AuthConfig::builder()
+            .methods(vec![AuthMethod::Okta, AuthMethod::Auth0])
+            .okta(auth0)
+            .auth0(okta)
+            .build()
+            .expect_err("swapped");
+        assert_eq!(
+            error.fields,
+            [
+                "AUTH_OKTA_ISSUER",
+                "AUTH_OKTA_CLIENT_ID",
+                "AUTH_AUTH0_DOMAIN",
+                "AUTH_AUTH0_CLIENT_ID"
+            ]
+        );
     }
 
     #[test]

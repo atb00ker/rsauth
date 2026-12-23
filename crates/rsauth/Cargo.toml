@@ -50,6 +50,14 @@ google = ["dep:rsauth-oidc", "rsauth-core/google", "rsauth-axum?/google"]
 # issuer and algorithm fixed. Off by default; whether it runs is decided at startup
 # (`AUTH_METHODS`), and nothing is fetched from Apple before the first identity token.
 apple = ["dep:rsauth-oidc", "rsauth-core/apple", "rsauth-axum?/apple"]
+# Okta sign-in: its service and routes, on the ID token verifier of `oidc` for an Okta organization.
+# Off by default; whether it runs is decided at startup (`AUTH_METHODS`), and nothing is fetched
+# before the first ID token.
+okta = ["dep:rsauth-oidc", "rsauth-core/okta", "rsauth-axum?/okta"]
+# Auth0 sign-in: its service and routes, on the ID token verifier of `oidc` for an Auth0 tenant.
+# Off by default; whether it runs is decided at startup (`AUTH_METHODS`), and nothing is fetched
+# before the first ID token.
+auth0 = ["dep:rsauth-oidc", "rsauth-core/auth0", "rsauth-axum?/auth0"]
 # OPAQUE, the only password protocol (ADR-011): the server on opaque-ke (ristretto255, 3DH,
 # SHA-512) and a Rust client of the same suite (`rsauth::opaque`). `password` turns it on; a
 # client alone (in WebAssembly) takes `opaque` without `password`.

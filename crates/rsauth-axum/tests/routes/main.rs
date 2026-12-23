@@ -4,6 +4,7 @@
 mod admin;
 mod apple;
 mod auth;
+mod auth0;
 mod email;
 mod forward;
 mod google;
@@ -12,6 +13,7 @@ mod merge;
 mod methods;
 mod mfa;
 mod oidc;
+mod okta;
 mod opaque;
 mod passkey;
 mod recovery;

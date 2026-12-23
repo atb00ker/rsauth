@@ -34,7 +34,9 @@ pub use crate::testing::mailer::FakeMailer;
 pub use crate::testing::opaque::FakeOpaque;
 pub use crate::testing::store::MemoryStore;
 pub use crate::testing::tokens::FakeTokens;
-pub use crate::testing::verifier::{FAKE_ISSUER, FAKE_TENANT, FakeVerifier};
+pub use crate::testing::verifier::{
+    FAKE_AUTH0_DOMAIN, FAKE_ISSUER, FAKE_OKTA_ISSUER, FAKE_TENANT, FakeVerifier,
+};
 
 use crate::ports::Ports;
 
@@ -51,6 +53,10 @@ pub struct Fakes {
     pub google: Arc<FakeVerifier>,
     /// Checks Apple identity tokens (used only while the configuration enables `apple`).
     pub apple: Arc<FakeVerifier>,
+    /// Checks Okta ID tokens (used only while the configuration enables `okta`).
+    pub okta: Arc<FakeVerifier>,
+    /// Checks Auth0 ID tokens (used only while the configuration enables `auth0`).
+    pub auth0: Arc<FakeVerifier>,
     /// Keeps the mail of email sign-in (used only while the configuration enables `email`).
     pub mailer: Arc<FakeMailer>,
     /// Checks security key responses (used only while security keys are a second factor).
@@ -79,16 +85,15 @@ impl Fakes {
     }
 
     /// The fakes as service ports. `store` serves as every repository, `verifier` checks
-    /// Microsoft tokens, `oidc` OpenID Connect ID tokens, `google` Google ID tokens, and
-    /// `apple` Apple identity tokens
-    /// (`store` records the exchanged
-    /// ones), and `mailer` keeps the mail of email sign-in, whose codes `tokens` hashes (each
-    /// used only while the configuration enables its method). `store` also keeps vaults, whose
-    /// proofs `tokens` hashes (used only while the vault is on), and second factors, whose
-    /// cipher and MACs `tokens` fakes (used only while `AUTH_MFA` is on), and security keys,
-    /// whose responses `keys` checks (used only while `AUTH_MFA_WEBAUTHN` is on), and OPAQUE records,
-    /// whose protocol `opaque` fakes (used only while password sign-in is enabled), and personal
-    /// access tokens (used only while `AUTH_ACCESS_TOKENS` is on).
+    /// Microsoft tokens, `oidc` OpenID Connect ID tokens, `google` Google ID tokens,
+    /// `apple` Apple identity tokens, `okta` Okta ID tokens, and `auth0` Auth0 ID tokens (`store`
+    /// records the exchanged ones), and `mailer` keeps the mail of email sign-in, whose codes
+    /// `tokens` hashes (each used only while the configuration enables its method). `store` also
+    /// keeps vaults, whose proofs `tokens` hashes (used only while the vault is on), and second
+    /// factors, whose cipher and MACs `tokens` fakes (used only while `AUTH_MFA` is on), and
+    /// security keys, whose responses `keys` checks (used only while `AUTH_MFA_WEBAUTHN` is on),
+    /// and OPAQUE records, whose protocol `opaque` fakes (used only while password sign-in is
+    /// enabled), and personal access tokens (used only while `AUTH_ACCESS_TOKENS` is on).
     pub fn ports(&self) -> Ports {
         Ports::new(
             self.store.clone(),
@@ -101,6 +106,8 @@ impl Fakes {
         .oidc(self.oidc.clone())
         .google(self.google.clone())
         .apple(self.apple.clone())
+        .okta(self.okta.clone())
+        .auth0(self.auth0.clone())
         .emails(self.store.clone())
         .mailer(self.mailer.clone())
         .keyed(self.tokens.clone())

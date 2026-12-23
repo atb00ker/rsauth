@@ -224,19 +224,28 @@ async fn exchanges_a_forward_identity_without_a_framework() {
     ));
 }
 
-/// Google sign-in contacts Google only once the method is enabled and an ID token arrives:
-/// building with `google` compiled in but not in `AUTH_METHODS` builds no verifier, and building
-/// with it enabled fetches nothing until the first token.
-#[cfg(feature = "google")]
-#[tokio::test]
-async fn google_fetches_nothing_until_enabled_and_used() {
+/// The provider of `method` is contacted only once the method is enabled and an ID token arrives:
+/// building with the method compiled in but not in `AUTH_METHODS` builds no verifier, and building
+/// with it enabled fetches nothing until the first token. `set` configures the method and
+/// `service` reads its service.
+#[cfg(any(
+    feature = "apple",
+    feature = "auth0",
+    feature = "google",
+    feature = "okta"
+))]
+async fn fetches_nothing_until_enabled_and_used(
+    method: rsauth::AuthMethod,
+    set: fn(rsauth::AuthConfigBuilder) -> rsauth::AuthConfigBuilder,
+    service: fn(&RsAuth) -> Option<&std::sync::Arc<rsauth::OidcService>>,
+) {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use rsauth_core::BoxError;
 
+    use rsauth::AuthMethod;
     use rsauth::ports::Ports;
-    use rsauth::{AuthMethod, OidcConfig};
 
     #[derive(Default)]
     struct Counting(AtomicUsize);
@@ -260,11 +269,6 @@ async fn google_fetches_nothing_until_enabled_and_used() {
         .identities(fakes.store.clone())
         .replays(fakes.store.clone())
     };
-    let google = || {
-        OidcConfig::google("web.apps.googleusercontent.com")
-            .build()
-            .expect("valid")
-    };
     let source = Arc::new(Counting::default());
     let off = RsAuth::builder()
         .ports(
@@ -273,10 +277,9 @@ async fn google_fetches_nothing_until_enabled_and_used() {
                 .opaque(fakes.opaque.clone()),
         )
         .config(
-            AuthConfig::builder()
+            set(AuthConfig::builder())
                 .methods(vec![AuthMethod::Password])
                 .opaque_setup(Fakes::SETUP)
-                .google(google())
                 .build()
                 .expect("valid"),
         )
@@ -284,13 +287,12 @@ async fn google_fetches_nothing_until_enabled_and_used() {
         .build()
         .await
         .expect("built");
-    assert!(off.google().is_none());
+    assert!(service(&off).is_none());
     let enabled = RsAuth::builder()
         .ports(bare())
         .config(
-            AuthConfig::builder()
-                .methods(vec![AuthMethod::Google])
-                .google(google())
+            set(AuthConfig::builder())
+                .methods(vec![method])
                 .build()
                 .expect("valid"),
         )
@@ -301,9 +303,8 @@ async fn google_fetches_nothing_until_enabled_and_used() {
     assert_eq!(source.0.load(Ordering::SeqCst), 0, "nothing fetched yet");
     let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
     let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln";
-    let error = enabled
-        .google()
-        .expect("google")
+    let error = service(&enabled)
+        .expect("enabled")
         .sign_in(token, "nonce-1", &client)
         .await
         .expect_err("offline");
@@ -314,90 +315,72 @@ async fn google_fetches_nothing_until_enabled_and_used() {
     );
 }
 
-/// Sign in with Apple contacts Apple only once the method is enabled and an ID token arrives:
-/// building with `apple` compiled in but not in `AUTH_METHODS` builds no verifier, and building
-/// with it enabled fetches nothing until the first token.
+#[cfg(feature = "google")]
+#[tokio::test]
+async fn google_fetches_nothing_until_enabled_and_used() {
+    fetches_nothing_until_enabled_and_used(
+        rsauth::AuthMethod::Google,
+        |builder| {
+            builder.google(
+                rsauth::OidcConfig::google("web.apps.googleusercontent.com")
+                    .build()
+                    .expect("valid"),
+            )
+        },
+        RsAuth::google,
+    )
+    .await;
+}
+
 #[cfg(feature = "apple")]
 #[tokio::test]
 async fn apple_fetches_nothing_until_enabled_and_used() {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    fetches_nothing_until_enabled_and_used(
+        rsauth::AuthMethod::Apple,
+        |builder| {
+            builder.apple(
+                rsauth::OidcConfig::apple("com.example.web")
+                    .build()
+                    .expect("valid"),
+            )
+        },
+        RsAuth::apple,
+    )
+    .await;
+}
 
-    use rsauth_core::BoxError;
+#[cfg(feature = "okta")]
+#[tokio::test]
+async fn okta_fetches_nothing_until_enabled_and_used() {
+    fetches_nothing_until_enabled_and_used(
+        rsauth::AuthMethod::Okta,
+        |builder| {
+            builder.okta(
+                rsauth::OidcConfig::okta("https://example.okta.com", "web")
+                    .build()
+                    .expect("valid"),
+            )
+        },
+        RsAuth::okta,
+    )
+    .await;
+}
 
-    use rsauth::ports::Ports;
-    use rsauth::{AuthMethod, OidcConfig};
-
-    #[derive(Default)]
-    struct Counting(AtomicUsize);
-
-    #[async_trait::async_trait]
-    impl rsauth::oidc::DocumentSource for Counting {
-        async fn fetch(&self, _url: &str) -> Result<Vec<u8>, BoxError> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Err("offline".into())
-        }
-    }
-
-    let fakes = Fakes::new();
-    let bare = || {
-        Ports::new(
-            fakes.store.clone(),
-            fakes.store.clone(),
-            fakes.tokens.clone(),
-            fakes.clock.clone(),
-        )
-        .identities(fakes.store.clone())
-        .replays(fakes.store.clone())
-    };
-    let apple = || OidcConfig::apple("com.example.web").build().expect("valid");
-    let source = Arc::new(Counting::default());
-    let off = RsAuth::builder()
-        .ports(
-            bare()
-                .opaque_records(fakes.store.clone())
-                .opaque(fakes.opaque.clone()),
-        )
-        .config(
-            AuthConfig::builder()
-                .methods(vec![AuthMethod::Password])
-                .opaque_setup(Fakes::SETUP)
-                .apple(apple())
-                .build()
-                .expect("valid"),
-        )
-        .oidc_documents(source.clone())
-        .build()
-        .await
-        .expect("built");
-    assert!(off.apple().is_none());
-    let enabled = RsAuth::builder()
-        .ports(bare())
-        .config(
-            AuthConfig::builder()
-                .methods(vec![AuthMethod::Apple])
-                .apple(apple())
-                .build()
-                .expect("valid"),
-        )
-        .oidc_documents(source.clone())
-        .build()
-        .await
-        .expect("built");
-    assert_eq!(source.0.load(Ordering::SeqCst), 0, "nothing fetched yet");
-    let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
-    let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln";
-    let error = enabled
-        .apple()
-        .expect("apple")
-        .sign_in(token, "nonce-1", &client)
-        .await
-        .expect_err("offline");
-    assert!(matches!(error, AuthError::Internal { .. }), "{error:?}");
-    assert!(
-        source.0.load(Ordering::SeqCst) > 0,
-        "the first token fetches"
-    );
+#[cfg(feature = "auth0")]
+#[tokio::test]
+async fn auth0_fetches_nothing_until_enabled_and_used() {
+    fetches_nothing_until_enabled_and_used(
+        rsauth::AuthMethod::Auth0,
+        |builder| {
+            builder.auth0(
+                rsauth::OidcConfig::auth0("example.auth0.com", "web")
+                    .build()
+                    .expect("valid"),
+            )
+        },
+        RsAuth::auth0,
+    )
+    .await;
 }
 
 /// Email sign-in without a framework: start, answer, deliver, then redeem the mailed code for

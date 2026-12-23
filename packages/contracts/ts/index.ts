@@ -259,6 +259,10 @@ export const authRoutes = {
   googleSetup: "/auth/google/setup",
   appleSession: "/auth/apple/session",
   appleSetup: "/auth/apple/setup",
+  oktaSession: "/auth/okta/session",
+  oktaSetup: "/auth/okta/setup",
+  auth0Session: "/auth/auth0/session",
+  auth0Setup: "/auth/auth0/setup",
   emailStart: "/auth/email/start",
   emailVerify: "/auth/email/verify",
   emailChange: "/auth/email/change",
@@ -363,6 +367,8 @@ export const SIGN_IN_METHODS = [
   "oidc",
   "google",
   "apple",
+  "okta",
+  "auth0",
   "email",
   "passkey",
   "forward",
@@ -525,6 +531,10 @@ export const setupStatusResponseSchema = z.object({
   google: oidcProviderResponseSchema.optional(),
   /** The Apple client (Services ID), while the server enables `apple`. */
   apple: oidcProviderResponseSchema.optional(),
+  /** The Okta client, while the server enables `okta`. */
+  okta: oidcProviderResponseSchema.optional(),
+  /** The Auth0 client, while the server enables `auth0`. */
+  auth0: oidcProviderResponseSchema.optional(),
   /** Password recovery by email is on (`/auth/password/forgot` and `/reset`). */
   passwordRecovery: z.boolean(),
 }) satisfies z.ZodType<SetupStatusResponse>;
