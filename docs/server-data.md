@@ -1,0 +1,82 @@
+# Data on the Server
+
+What RSAuth stores in the `auth` schema, field by field, and who can read it. This page follows the migrations and the code as of December 2026. An application documents its own tables itself and links here for accounts.
+
+| Term | Meaning |
+| --- | --- |
+| Readable | Anybody with the database, a backup or the running server can read it |
+| Sealed by the server | Encrypted in the database with a key that the server has. It protects a copied database, not against whoever runs the server |
+| Hashed | The server can compare a value but cannot read it back |
+| End to end | Encrypted on the person's device. The server never has the key |
+
+## Why Accounts Are Not Encrypted End to End
+
+The server decides who may sign in, and it has to do that before anybody has unlocked anything. It looks a person up by username or email address, counts failed attempts, ends sessions, sends recovery mail and lets administrators manage people. None of that works with a key that only the person has. RSAuth therefore keeps account data to what those jobs need, and stores secrets hashed or sealed.
+
+The [vault](adr/007-e2ee-vault.md) is the part that is end to end. It holds the keys for the data of the application.
+
+## Accounts and Sign-In
+
+| Table | Fields | Protection | Why |
+| --- | --- | --- | --- |
+| `users` | `username`, `email`, `email_verified_at` | Readable | Looked up before sign-in, and used for recovery and approval mail |
+| `users` | `display_name` | Sealed by the server with `AUTH_ENCRYPTION_KEY` | Identity providers supply it and administrators read it, so it cannot be end to end ([ADR-020](adr/020-sealed-display-names.md)) |
+| `users` | `role`, created, changed, disabled, pending and access-ended times | Readable | Authorization |
+| `users` | Failed sign-ins, lockouts and their times | Readable | Brute-force protection |
+| `login_failures` | Usernames that were tried and have no account, with their lockout | Readable | An unknown name must behave like a known one |
+| `identities` | Provider, tenant and subject | Readable | Finds the account of a provider's sign-in |
+| `sessions` | Token | Hashed (SHA-256) | |
+| `sessions` | IP address, user agent, methods, assurance, times | Readable | People recognize and end their own sessions |
+| `access_tokens` | Token | Hashed | |
+| `access_tokens` | Name, scopes, times | Readable | People recognize and end their own tokens |
+| `opaque_credentials` | OPAQUE record, identifier, server key, suite | The password never reaches the server | With the database and `AUTH_OPAQUE_SETUP` together, somebody can still guess weak passwords |
+| `opaque_states` | Username, IP address and state of a sign-in under way | Readable, short-lived | Two steps of one exchange |
+| `opaque_enrollments` | Token | Hashed | |
+| `email_challenges` | Email address, purpose, attempts | Readable, short-lived | Sends and checks a code |
+| `email_challenges` | Code and token | Hashed | |
+| `oidc_exchanges` | Token | Hashed | Refuses a second use |
+| `signup_requests` | Email address, the person's note, method | Readable until somebody decides, then deleted | An administrator reads it to decide |
+
+## Second Factors
+
+| Table | Fields | Protection | Why |
+| --- | --- | --- | --- |
+| `totp_factors` | Secret | Sealed by the server with `AUTH_MFA_KEY` | The server has to calculate the same code |
+| `recovery_codes` | Code | Hashed with a key (HMAC) | |
+| `passkeys` | Public key, credential id, counter, model of the authenticator, transports, flags | Readable | Public by design. The private key stays in the authenticator |
+| `passkeys` | `label` | Readable | People tell their keys apart before unlocking |
+| `mfa_challenges`, `mfa_failures`, `webauthn_challenges`, `passkey_challenges` | State of a check under way | Readable, short-lived | |
+
+## Vault and Sharing
+
+The server stores these for data that the application encrypts end to end. It cannot open any of it.
+
+| Table | End to end | Readable |
+| --- | --- | --- |
+| `vaults` | The key itself, which is only there wrapped in the slots | Key id, version of the vault, scheme, and the value that checks the proof of a change |
+| `vault_slots` | The wrapped key | Kind of the slot (passphrase, recovery key, security key, password), its `label`, key derivation settings and salts, credential id and site of a security key, last use |
+| `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions |
+| `sharing_keys` | Private sharing key, and the list of accepted people | Public keys and revision |
+| `sharing_groups`, `sharing_headers` | | Which groups exist, and the signed list of members |
+| `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in the group, who manages it, and since when |
+
+Records and files that an application seals with the [record format](adr/023-shared-record-encryption.md) show the id of their key and their size. Records are padded in steps of 256 bytes. Files are not padded, so their size is exact within the known overhead.
+
+## What Encryption Does Not Hide
+
+- That an account has a vault, which ways to unlock it has, how they are labeled and when each was last used.
+- Who shares a group with whom, and since when.
+- Which key sealed a record, and so when a key was replaced.
+- Sign-in times, IP addresses and devices.
+
+## Limits
+
+- **A password slot can be guessed.** Whoever has the database and `AUTH_OPAQUE_SETUP` can try passwords without the server noticing. A recovery key, a long passphrase or a security key does not have this weakness.
+- **First contact is trust on first use.** A server can hand out a wrong sharing key until two people compare their codes.
+- **Deletion and withholding** cannot be prevented by encryption. Devices notice some of it ([ADR-023](adr/023-shared-record-encryption.md), [ADR-024](adr/024-sharing-between-encrypted-accounts.md)).
+- **`AUTH_ENCRYPTION_KEY` has no rotation yet.** Losing it makes display names unreadable.
+- **Backups** hold everything above as it was on that day, until they are deleted.
+
+## Logs
+
+RSAuth never logs passwords, tokens or hashes. It logs events with ids under `rsauth.*` keys. What a request log holds is up to the application.
