@@ -1930,6 +1930,8 @@ A start fails with `400 VALIDATION_ERROR` on `rekey` for an unknown, expired, or
 
 ## Checklist
 
+This list covers the adoption. Once it runs, and again when its sign-in, tokens, or streams change, check the result with the [integration review](./integration-review.md) and `scripts/check-integration.sh`.
+
 - [ ] `rsauth` from git, pinned by `rev` or `tag`, with only the needed features (`axum` only for axum applications); one copy of `sqlx` (and of `axum` and `utoipa`) in `cargo tree -d`.
 - [ ] Migrate step runs `rsauth::migrate` before the application's migrations, in deployments and in database tests.
 - [ ] Application tables reference `auth.users (id)` and never read or write other `auth` tables.
