@@ -37,12 +37,11 @@ serde_json = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-uuid = { workspace = true, features = ["v7"] }
+uuid = { workspace = true }
 
-# Browser clients (the `vault` feature of the facade in WebAssembly) take uuid's randomness from
-# the JavaScript runtime.
-[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-uuid = { workspace = true, features = ["js"] }
+# WebAssembly clients make no ids, and uuid would need a random source there.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 # `sync` for the semaphore that holds password checks back in the concurrency tests.

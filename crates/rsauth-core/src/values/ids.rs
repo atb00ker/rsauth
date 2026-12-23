@@ -5,6 +5,18 @@ use std::fmt;
 
 use uuid::Uuid;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn fresh() -> Uuid {
+    Uuid::now_v7()
+}
+
+/// Only the server makes ids. The clients built for WebAssembly bring their own randomness, and
+/// taking it from the JavaScript runtime here would keep them out of every other host.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn fresh() -> Uuid {
+    unreachable!("a client makes no ids")
+}
+
 macro_rules! identifier {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
@@ -14,7 +26,7 @@ macro_rules! identifier {
         impl $name {
             /// A new time-ordered (v7) identifier.
             pub fn generate() -> Self {
-                Self(Uuid::now_v7())
+                Self(fresh())
             }
 
             pub fn as_uuid(&self) -> Uuid {
