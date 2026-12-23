@@ -266,7 +266,7 @@ impl OidcBuilder {
 
     /// Other client ids to accept besides the main one, at most 16, each 1 to 256 characters
     /// without whitespace, control characters, or commas: the other apps of the same deployment
-    /// (for Google, the Android and iOS clients whose tokens name the web client in `aud` and
+    /// (for Google, the Android client, whose tokens name the web client in `aud` and
     /// themselves in `azp`). Duplicates and the main one are dropped.
     #[must_use]
     pub fn clients(mut self, clients: Vec<String>) -> Self {
