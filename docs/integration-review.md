@@ -1,0 +1,86 @@
+# Integration Review
+
+RSAuth being safe does not make an application that uses it safe. This is the check of the part in between: what an application does with RSAuth's sessions, tokens, roles, and settings. Run it before the first release of an application, when it changes its sign-in, adds a kind of credential, a stream, or a background job, and when it moves to a newer RSAuth.
+
+It has two parts. The script finds what a search can prove. The list is read against the code by a person or an assistant. The [integration guide](./integration.md) explains how to build each part, and its [checklist](./integration.md#checklist) covers the first adoption.
+
+## Run the Script
+
+From a checkout of RSAuth, with the path to the application's checkout:
+
+```bash
+bash scripts/check-integration.sh ../my-app
+```
+
+It reads tracked files, changes nothing, and runs none of the application's code. `FAIL` is a mistake, and the script then exits with 1. `REVIEW` names the files to read for a question in the list below. A clean run says nothing about those questions.
+
+| The script fails when | Because |
+| --- | --- |
+| `rsauth` has no `rev` or `tag`, or one this checkout does not know | Nobody can tell which security fixes the application has |
+| An inner crate is a dependency | Only the facade keeps its contract |
+| The `testing` feature is on outside `dev-dependencies` | Its fakes accept made-up credentials |
+| SQL uses an `auth` table beyond the id of `auth.users` | It goes around RSAuth's checks and breaks on an upgrade |
+| Nothing calls `purge` | Ended sessions and old records stay in the database |
+| Nothing passes the peer address on | The limits per address do not work |
+| A tracked sample file has a value for a secret that the server's code does not name | A deployment made from the sample runs with a public secret |
+
+## Read the Code
+
+Answer each question with a place in the code or a test. "The client does not do that" is no answer: assume a client that sends whatever it likes.
+
+### Settings
+
+- [ ] The server refuses every secret of its sample files outside local development: `AUTH_SETUP_TOKEN`, `AUTH_ENCRYPTION_KEY`, `AUTH_OPAQUE_SETUP` and its `_PREVIOUS`, `AUTH_EMAIL_SECRET`, and `AUTH_MFA_KEY`. RSAuth cannot know that a value is public. With a known setup token, a stranger becomes the first administrator.
+- [ ] `AUTH_SMTP_LOG`, `AUTH_SMTP_ALLOW_PLAIN`, and any switch that turns sign-in off work only in local development.
+- [ ] `AUTH_TRUSTED_PROXIES` names the proxy and nothing wider, and the server's own port is not reachable around it.
+- [ ] An application that depends on a setting, such as `AUTH_VAULT` for encrypted accounts, refuses to start without it.
+
+### Every Request
+
+- [ ] The guard is in front of every route, also unknown paths, other methods, exports, files, and tool servers. Each route without it has a written reason, and a test walks the OpenAPI document and expects `401` from the rest.
+- [ ] The caller comes from RSAuth on each request. No role, account id, or pending state is taken from the request or kept from an earlier one.
+- [ ] Code that calls `identify` in place of `verify` refuses `pending` accounts itself.
+- [ ] Each role maps to the application's own levels by name. A role RSAuth adds later gets the least access.
+- [ ] Each query is limited to the caller's own data, or checks the membership that allows more. A test tries the record of another account.
+
+### Personal Access Tokens
+
+- [ ] The scope follows what a request does. Tools that take reads and writes by the same method check the scope in each tool.
+- [ ] Routes for administration, devices, encryption, and other credentials take sessions only (`Principal::require_sign_in`, or a guard without a scope).
+- [ ] A token cannot make anything that gives access for longer than the token itself, such as an application password or a new key.
+
+### Credentials of the Application
+
+Tickets in addresses, passwords for other programs, device keys, editor grants, and push registrations are credentials too, and RSAuth does not know them.
+
+- [ ] A ticket or grant made in a session ends with that session. Keep or seal the token it was made with, and call `verify` again on each use. A signed account id with an end date outlives signing out, a revoked session, and a new password.
+- [ ] One that is meant to last is random, stored hashed or sealed, limited to one purpose, shown in a list, and can be removed. Its use checks `User::is_active()`, which also covers pending accounts.
+- [ ] The documentation says which of them survive a password recovery, and where a person removes them after a break-in.
+
+### What Goes On Without a Request
+
+- [ ] Each live stream and socket checks its session and role again while it is open, at least every few seconds or before each event, and ends when that fails. The guard ran only once, when it opened.
+- [ ] Background jobs, reminders, and push messages skip accounts that are not active.
+- [ ] A server between a person and the application, such as a tool server with its own sign-in, holds a session of that person and ends its own tokens when the session ends.
+
+### Finding Other Accounts
+
+- [ ] A route that calls `find_user` first checks that the caller may invite, then counts the lookup against a limit for each caller. The answer tells whether an account exists.
+- [ ] Lists and errors show no accounts that the caller has no relation to.
+
+### Encrypted Accounts
+
+- [ ] Every write calls `rsauth::admit` in the same step that stores the record, also imports, tools, and jobs.
+- [ ] No feature quietly stores or logs the plaintext of an encrypted account, such as search, previews, notifications, and exports.
+
+### Web and Native Clients
+
+- [ ] Links for enrollment, recovery, and sign-in carry the token in the fragment. The page removes it from the address before it does anything else.
+- [ ] OpenID Connect sign-in checks `state` and `iss`, sends the nonce, and uses each of them once.
+- [ ] Session tokens never appear in addresses or logs. Signing out calls the server, then clears the stored token and the account's data.
+- [ ] A browser session in a cookie has `HttpOnly`, `Secure`, and `SameSite`, and changes need a CSRF defense.
+- [ ] The client acts on `rekey` after a sign-in, or the operator knows that the OPAQUE setup cannot be rotated without locking people out.
+
+## Record the Result
+
+Fix what is wrong with a test that fails first. The tests worth having in every application: signed out, pending, disabled, another account, a token without the scope, and for each ticket and stream, the same request after signing out. When something is missing in RSAuth, open an issue here and do not work around it with SQL on the `auth` tables.
