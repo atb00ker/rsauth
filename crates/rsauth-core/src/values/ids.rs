@@ -55,7 +55,7 @@ macro_rules! identifier {
 }
 
 identifier! {
-    /// Identifies an account. Stored as `auth.users.id`, the one stable database contract.
+    /// Identifies an account. Stored as `auth.users.id`, part of the database contract.
     UserId
 }
 

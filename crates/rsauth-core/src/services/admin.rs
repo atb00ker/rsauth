@@ -20,7 +20,7 @@ use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
 };
-use crate::services::access_tokens::TokenRevoker;
+use crate::services::access_tokens::AccessRevoker;
 use crate::services::inputs::{Enrollment, Invitee, RecordCounts, UserChanges};
 use crate::services::setups::Setups;
 use crate::services::shared::not_pending;
@@ -47,7 +47,7 @@ pub struct AdminService {
     /// The step-up check of administrator writes and reads while `AUTH_MFA` is on.
     step: StepUp,
     /// Ends the account's access tokens with its sessions.
-    revoker: TokenRevoker,
+    revoker: AccessRevoker,
 }
 
 name_only_debug!(AdminService);
@@ -67,7 +67,7 @@ impl AdminService {
         };
         Self {
             step,
-            revoker: TokenRevoker::new(&ports, config),
+            revoker: AccessRevoker::new(&ports, config),
             setups,
             password,
             records: if password { ports.opaque_records } else { None },
@@ -117,13 +117,13 @@ impl AdminService {
             return self.fetch(id).await;
         }
         let UserChanges { patch } = changes;
-        let user = self.users.update(id, &patch, self.clock.now()).await?;
+        let mut user = self.users.update(id, &patch, self.clock.now()).await?;
         let revoked = match &self.sessions {
             Some(sessions) => sessions.delete_all(id, None).await?,
             None => 0,
         };
         self.step.revoke(id).await?;
-        self.revoker.revoke(id).await?;
+        user.access_ended_at = Some(self.revoker.revoke(id).await?);
         tracing::info!(
             actor_id = %actor.user_id,
             user_id = %id,
@@ -196,7 +196,7 @@ impl AdminService {
             None => 0,
         };
         self.step.revoke(id).await?;
-        self.revoker.revoke(id).await?;
+        user.access_ended_at = Some(self.revoker.revoke(id).await?);
         tracing::info!(
             user_id = %id,
             by = %actor.user_id,

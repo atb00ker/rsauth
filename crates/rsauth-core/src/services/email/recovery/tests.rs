@@ -158,6 +158,12 @@ async fn a_link_resets_to_an_enrollment_once_and_revokes_every_session() {
         .create(&jane, NewAccessToken::new("script", vec![Scope::Read], 30))
         .await
         .expect("created");
+    let made = Clock::now(fakes.clock.as_ref());
+    let admitted = async |created_at| {
+        let user = auth.user(jane.user_id).await.expect("read");
+        user.expect("exists").admits(created_at)
+    };
+    assert!(admitted(made).await);
     forgot(&recovery, JANE).await;
     let mail = last(&fakes, JANE);
     assert_eq!(mail.purpose(), Purpose::Recover);
@@ -175,6 +181,8 @@ async fn a_link_resets_to_an_enrollment_once_and_revokes_every_session() {
         enrollment.expires_at,
         Clock::now(fakes.clock.as_ref()) + SignedDuration::from_mins(15)
     );
+    assert_eq!(enrollment.user.access_ended_at, Some(made));
+    assert!(!admitted(made).await);
     // Every session and access token is gone; the old password works until the new one is
     // registered.
     assert!(auth.verify(&session).await.is_err());
@@ -188,7 +196,11 @@ async fn a_link_resets_to_an_enrollment_once_and_revokes_every_session() {
         .await
         .expect("old password until the enrollment is used");
     // The client registers the new password with the enrollment, and signs in with it.
+    fakes.clock.advance(SignedDuration::from_mins(1));
+    let meanwhile = Clock::now(fakes.clock.as_ref());
+    assert!(admitted(meanwhile).await);
     enroll(&auth, &enrollment, NEW).await;
+    assert!(!admitted(meanwhile).await);
     login(&auth, "root", NEW, &client())
         .await
         .expect("new password");

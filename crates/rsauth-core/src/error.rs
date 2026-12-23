@@ -128,6 +128,13 @@ pub enum AuthError {
     #[error("Leave or delete what you share before you turn off end-to-end encryption.")]
     SharingActive,
 
+    /// Encryption cannot be turned off while the application's records still refer to the vault
+    /// (a foreign key that references `auth.vaults (user_id)`). Maps to 409.
+    #[error(
+        "Encrypted data still needs this key. Delete the data before you turn off end-to-end encryption."
+    )]
+    VaultInUse,
+
     /// The last manager of a group cannot leave the others behind. Maps to 422.
     #[error("Make somebody else a manager first, or delete the group.")]
     LastManager,
@@ -251,6 +258,7 @@ impl AuthError {
             Self::SharingMissing => "SHARING_MISSING",
             Self::SharingConflict => "SHARING_CONFLICT",
             Self::SharingActive => "SHARING_ACTIVE",
+            Self::VaultInUse => "VAULT_IN_USE",
             Self::LastManager => "LAST_MANAGER",
             Self::MfaRequired => "MFA_REQUIRED",
             Self::MfaEnrollmentRequired => "MFA_ENROLLMENT_REQUIRED",
@@ -300,6 +308,7 @@ impl AuthError {
             | Self::VaultConflict
             | Self::SharingConflict
             | Self::SharingActive
+            | Self::VaultInUse
             | Self::FactorExists => 409,
             Self::LastAdministrator | Self::LastSlot | Self::LastFactor | Self::LastManager => 422,
             Self::RateLimited { .. } | Self::AccountLocked { .. } | Self::MfaLocked { .. } => 429,
@@ -367,6 +376,7 @@ mod tests {
             (AuthError::SharingMissing, "SHARING_MISSING"),
             (AuthError::SharingConflict, "SHARING_CONFLICT"),
             (AuthError::SharingActive, "SHARING_ACTIVE"),
+            (AuthError::VaultInUse, "VAULT_IN_USE"),
             (AuthError::LastManager, "LAST_MANAGER"),
             (AuthError::MfaRequired, "MFA_REQUIRED"),
             (AuthError::MfaEnrollmentRequired, "MFA_ENROLLMENT_REQUIRED"),
@@ -507,6 +517,7 @@ mod tests {
             (AuthError::SharingMissing, 404),
             (AuthError::SharingConflict, 409),
             (AuthError::SharingActive, 409),
+            (AuthError::VaultInUse, 409),
             (AuthError::LastManager, 422),
             (AuthError::LastAdministrator, 422),
             (AuthError::MfaRequired, 401),

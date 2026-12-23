@@ -77,6 +77,10 @@ pub trait UserRepository: Send + Sync {
     /// the user is missing.
     async fn unlock(&self, user: UserId) -> AuthResult<()>;
 
+    /// Sets [`User::access_ended_at`] to `at`, unless a later time is stored. Nothing happens for
+    /// a missing user.
+    async fn end_access(&self, user: UserId, at: Timestamp) -> AuthResult<()>;
+
     /// Deletes the stored state of usernames without an account that [`Lockout::is_stale`] at
     /// the window start `since`; returns how many.
     async fn prune(&self, since: Timestamp) -> AuthResult<u64>;

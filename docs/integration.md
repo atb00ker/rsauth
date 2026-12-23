@@ -107,7 +107,7 @@ async fn widgets_follow_their_owner(pool: PgPool) {
 
 ## 3. Reference `auth.users` From Your Tables
 
-`auth.users (id uuid primary key)` is the one stable database contract: no release renames, retypes, or drops it. Application tables reference it, with column order following the alignment rule (8-byte, 4-byte, `uuid`, `boolean`, variable length):
+`auth.users (id uuid primary key)` is the heart of the database contract: no release renames, retypes, or drops it. Application tables reference it, with column order following the alignment rule (8-byte, 4-byte, `uuid`, `boolean`, variable length):
 
 ```sql
 CREATE TABLE widgets (
@@ -122,7 +122,10 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 
 - `ON DELETE CASCADE` removes the application's rows when an administrator deletes the account; use `ON DELETE SET NULL` on a nullable column for rows that outlive their author. A reference without either (Postgres' default `NO ACTION`, or `RESTRICT`) blocks deleting the account: `DELETE /admin/users/{id}` then answers `409 USER_IN_USE`, and the administrator can disable the account instead.
 - Application data about a person (profile fields, settings, per-application permissions) lives in the application's tables keyed by the user id, for example `user_settings (user_id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE, ...)`.
-- Never write to `auth` tables and never read them directly: they can change in any release, and they hold OPAQUE records and token hashes. Use the services (`auth.service()`, `auth.admin()`) and the HTTP routes. If the application needs account data that the library does not offer, add it to the library as a general capability.
+- What belongs to one session, such as a push registration, references it: `session_id uuid NOT NULL REFERENCES auth.sessions (id) ON DELETE CASCADE`, with an index. `Principal::session_id` is the id. The row goes when the person signs out, the session is revoked, or `purge` deletes it after its end. Always use `ON DELETE CASCADE`: any other reference makes signing out fail.
+- Records that nobody can read without the account's vault reference it: `REFERENCES auth.vaults (user_id)`. Turning encryption off then answers `409 VAULT_IN_USE` until they are gone. Add `REFERENCES auth.users (id) ON DELETE CASCADE` on the same column, so that deleting the account still deletes them.
+- To resolve usernames inside a query or transaction of your own, such as the people a text mentions, use `SELECT id FROM auth.accounts_named($1) WHERE is_active` with an array of usernames. It compares them case-insensitively and leaves out unknown ones. Do not tell the caller what it found for people they have no relation to.
+- These three and `auth.users (id)` are the whole database contract ([ADR-025](./adr/025-what-applications-may-rely-on.md)). Never write to `auth` tables and never read them directly: they can change in any release, and they hold OPAQUE records and token hashes. Use the services (`auth.service()`, `auth.admin()`) and the HTTP routes. If the application needs account data that the library does not offer, add it to the library as a general capability.
 - Work outside a signed-in request (background jobs, schedulers) reads accounts with `auth.service().user(id)` or, for many at once, `auth.service().users(&ids)`: role, disabled state, username, and display name, without an administrator caller. Select the application's own rows first, then resolve their user ids this way instead of joining `auth.users` for anything but `id`.
 - People who invite or share with each other type a username or an email address: `auth.service().find_user(handle)` answers the account, by verified addresses only. A disabled or pending account is not found, like one that does not exist. The answer still tells whether an active account exists, so call it for a signed-in caller after checking that they may invite, and limit how often each caller may ask. Show the caller only the handle they typed: the account carries the person's other handle too.
 - Do not grant read-only reporting roles access to the `auth` schema.
@@ -443,6 +446,15 @@ let mcp_writes = OpenApiRouter::new()
 A scoped guard admits only access tokens: a browser session gets `401` there, and a token without the scope `403`. Every other guard, and every RSAuth route, refuses access tokens. The token and its account are loaded on every request, so revocation, expiry, and a disabled or deleted account take effect at once, and `user.role` is the account's current role. `user.access` names the token (`token_id`) and its `scopes`; which projects or records the account may reach stays the application's rule. Without axum, call `auth.access_tokens()?.verify(token, Scope::Read)` for those routes. RSAuth's own services refuse a token caller (`401`) whichever route hands it on, so a service route cannot administer accounts or touch the vault, sessions, password, or factors with it; `Principal::require_sign_in` gives the application's own session-only code the same check.
 
 A password change or recovery, an administrator's password reset or change of the account, and an administrator's reset of second factors revoke the account's tokens with its sessions; deleting the account deletes them. Signing out and revoking other sessions leave tokens alone, so a person who suspects a leak also revokes tokens from the token list.
+
+An application's own lasting credentials, such as a password for another program, follow the same rule with `User::admits`. Store when each was made (`jiff::Timestamp::now()` of the server, not rounded down), and check it on every use:
+
+```rust
+let user = auth.service().user(credential.user_id).await?;
+let admitted = user.is_some_and(|user| user.admits(credential.created_at));
+```
+
+It is `false` for a disabled or pending account, and for a credential from before the account's access was last ended (`User::access_ended_at`), also with `AUTH_ACCESS_TOKENS` off.
 
 ## 9. Test the Application
 
@@ -1934,7 +1946,8 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 
 - [ ] `rsauth` from git, pinned by `rev` or `tag`, with only the needed features (`axum` only for axum applications); one copy of `sqlx` (and of `axum` and `utoipa`) in `cargo tree -d`.
 - [ ] Migrate step runs `rsauth::migrate` before the application's migrations, in deployments and in database tests.
-- [ ] Application tables reference `auth.users (id)` and never read or write other `auth` tables.
+- [ ] Application tables use only the database contract (step 3) and never read or write other `auth` tables.
+- [ ] Each use of an application's own lasting credential checks `User::admits`.
 - [ ] `AUTH_ENCRYPTION_KEY` from the secret store, the same on every instance and backed up with the database; nothing reads `auth.users.display_name` in SQL.
 - [ ] `AUTH_*` variables documented; `AUTH_METHODS` lists only the sign-in methods the deployment uses; `AUTH_SETUP_TOKEN` set when several instances run; proxies listed in `AUTH_TRUSTED_PROXIES`.
 - [ ] With Microsoft or OpenID Connect sign-in: a C compiler in the build image (aws-lc-rs); one rustls provider installed at startup if the application builds rustls configurations without `builder_with_provider`.

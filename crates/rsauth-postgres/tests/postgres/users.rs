@@ -633,6 +633,49 @@ async fn finds_an_account_by_username_or_verified_address(pool: PgPool) {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn keeps_the_latest_end_of_access(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "alice", Role::User).await;
+    let bob = create(&pool, "bob", Role::User).await;
+    assert_eq!(alice.access_ended_at, None);
+    for (end, kept) in [(5, 5), (9, 9), (7, 9)] {
+        users.end_access(alice.id, at(end)).await.expect("stored");
+        let stored = stored(&users, alice.id).await;
+        assert_eq!(stored.access_ended_at, Some(at(kept)));
+    }
+    assert_eq!(stored(&users, bob.id).await, bob);
+    users
+        .end_access(UserId::generate(), at(1))
+        .await
+        .expect("nothing to do");
+}
+
+/// The lookup that applications use inside their own queries (ADR-025).
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn finds_accounts_by_name_in_sql(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "Alice", Role::User).await;
+    let bob = create(&pool, "bob", Role::User).await;
+    create(&pool, "carol", Role::User).await;
+    users
+        .update(bob.id, &DISABLE, at(1))
+        .await
+        .expect("disabled");
+    let found: Vec<(uuid::Uuid, bool)> =
+        sqlx::query_as("SELECT id, is_active FROM auth.accounts_named($1) ORDER BY is_active")
+            .bind(["aLICE", "BOB", "nobody"])
+            .fetch_all(&pool)
+            .await
+            .expect("read");
+    assert_eq!(
+        found,
+        [(bob.id.as_uuid(), false), (alice.id.as_uuid(), true)]
+    );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn refuses_to_delete_an_account_other_rows_still_reference(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     create(&pool, "admin", Role::Administrator).await;

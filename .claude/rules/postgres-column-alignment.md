@@ -26,7 +26,7 @@ The Rust row structs (`sqlx::FromRow`) map columns by name, so their field order
 - Every table lives in the `auth` schema and is created with a schema-qualified name (`auth.widgets`).
 - Use `text` plus a `CHECK` constraint instead of enum types, so adding a value later is a plain migration.
 - Before 1.0 there is no backward compatibility and one baseline migration, edited in place (see the `migrations` rule). After 1.0, committed migrations are append-only once a release tag includes them (sqlx checksums applied files) and breaking changes ship as expand, then contract; see "Upgrades and Compatibility" in `docs/design/rsauth.md`.
-- `auth.users (id uuid primary key)` is the one stable contract applications reference. Never rename, retype, or drop it.
+- `auth.users (id)`, `auth.sessions (id)`, `auth.vaults (user_id)`, and `auth.accounts_named` are the stable contract applications use (ADR-025). Never rename, retype, or drop them.
 
 ## Example
 

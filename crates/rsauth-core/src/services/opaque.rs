@@ -31,7 +31,7 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{OpaqueRepository, OpaqueServer, Ports};
-use crate::services::access_tokens::TokenRevoker;
+use crate::services::access_tokens::AccessRevoker;
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::{OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, SignedIn};
 use crate::services::mfa::MfaService;
@@ -70,7 +70,7 @@ pub struct OpaqueService {
     /// The step-up check of password changes.
     step: StepUp,
     /// Ends the account's access tokens after a password change.
-    revoker: TokenRevoker,
+    revoker: AccessRevoker,
 }
 
 name_only_debug!(OpaqueService);
@@ -100,7 +100,7 @@ impl OpaqueService {
             ));
         };
         let step = StepUp::new(&ports, &config);
-        let revoker = TokenRevoker::new(&ports, &config);
+        let revoker = AccessRevoker::new(&ports, &config);
         Ok(Self {
             revoker,
             ports,

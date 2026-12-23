@@ -25,4 +25,5 @@ DROP TABLE auth.identities;
 DROP TABLE auth.login_failures;
 DROP TABLE auth.access_tokens;
 DROP TABLE auth.sessions;
+DROP FUNCTION auth.accounts_named(text[]);
 DROP TABLE auth.users;

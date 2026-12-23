@@ -20,7 +20,7 @@ macro_rules! user_columns {
     () => {
         "u.id, u.username, u.display_name, u.role, u.disabled_at, u.created_at, u.updated_at, \
          u.failed_login_count, u.lockout_count, u.last_failed_login_at, u.locked_until, \
-         u.pending_since, u.email, u.email_verified_at"
+         u.pending_since, u.email, u.email_verified_at, u.access_ended_at"
     };
 }
 pub(crate) use user_columns;
@@ -89,6 +89,7 @@ pub(crate) struct UserRow {
     pending_since: Option<jiff_sqlx::Timestamp>,
     email: Option<String>,
     email_verified_at: Option<jiff_sqlx::Timestamp>,
+    access_ended_at: Option<jiff_sqlx::Timestamp>,
 }
 
 impl UserRow {
@@ -107,6 +108,7 @@ impl UserRow {
             pending_since: self.pending_since.jiff(),
             email: self.email.map(Email::stored),
             email_verified_at: self.email_verified_at.jiff(),
+            access_ended_at: self.access_ended_at.jiff(),
         })
     }
 }

@@ -19,7 +19,7 @@ It reads tracked files, changes nothing, and runs none of the application's code
 | `rsauth` has no `rev` or `tag`, or one this checkout does not know | Nobody can tell which security fixes the application has |
 | An inner crate is a dependency | Only the facade keeps its contract |
 | The `testing` feature is on outside `dev-dependencies` | Its fakes accept made-up credentials |
-| SQL uses an `auth` table beyond the id of `auth.users` | It goes around RSAuth's checks and breaks on an upgrade |
+| SQL uses more of `auth` than the [database contract](./adr/025-what-applications-may-rely-on.md) | It goes around RSAuth's checks and breaks on an upgrade |
 | Nothing calls `purge` | Ended sessions and old records stay in the database |
 | Nothing passes the peer address on | The limits per address do not work |
 | A tracked sample file has a value for a secret that the server's code does not name | A deployment made from the sample runs with a public secret |
@@ -54,8 +54,9 @@ Answer each question with a place in the code or a test. "The client does not do
 Tickets in addresses, passwords for other programs, device keys, editor grants, and push registrations are credentials too, and RSAuth does not know them.
 
 - [ ] A ticket or grant made in a session ends with that session. Keep or seal the token it was made with, and call `verify` again on each use. A signed account id with an end date outlives signing out, a revoked session, and a new password.
-- [ ] One that is meant to last is random, stored hashed or sealed, limited to one purpose, shown in a list, and can be removed. Its use checks `User::is_active()`, which also covers pending accounts.
-- [ ] The documentation says which of them survive a password recovery, and where a person removes them after a break-in.
+- [ ] One that is meant to last is random, stored hashed or sealed, limited to one purpose, shown in a list, and can be removed. Its use checks `User::admits(created_at)`, which refuses disabled and pending accounts and what was made before a password change or recovery.
+- [ ] What belongs to one session, such as a push registration, references `auth.sessions (id)` with `ON DELETE CASCADE`.
+- [ ] The documentation names any that still works after a password recovery, such as a public link, and where a person removes it after a break-in.
 
 ### What Goes On Without a Request
 
@@ -71,6 +72,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 ### Encrypted Accounts
 
 - [ ] Every write calls `rsauth::admit` in the same step that stores the record, also imports, tools, and jobs.
+- [ ] Records that nobody can read without the vault reference `auth.vaults (user_id)`, so that encryption cannot be turned off under them.
 - [ ] No feature quietly stores or logs the plaintext of an encrypted account, such as search, previews, notifications, and exports.
 
 ### Web and Native Clients
