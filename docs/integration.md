@@ -835,13 +835,13 @@ The facade feature `oidc` (opt-in) holds the verifier: `features = ["axum", "oid
 
 Google has its own method, `google`, next to `oidc`, so a deployment can offer Google and another OpenID Connect provider at once. It is off unless the build has the facade feature `google` and `AUTH_METHODS` lists `google`; until then RSAuth never contacts Google, and even with it on nothing is fetched before the first ID token arrives. Google's issuer (`https://accounts.google.com`, also written `accounts.google.com`), its key set URL, and RS256 are fixed.
 
-Create an OAuth client of type "Web application" in the Google Cloud console with the web app's origin, plus Android and iOS clients for the mobile apps, then:
+Create an OAuth client of type "Web application" in the Google Cloud console with the web app's origin, plus an Android client for the mobile app, then:
 
 ```sh
 AUTH_METHODS=password,google
 AUTH_GOOGLE_CLIENT_ID=<web client id>.apps.googleusercontent.com
-# The Android and iOS clients of the same project, if their tokens name themselves in `aud`.
-AUTH_GOOGLE_CLIENTS=<ios client id>.apps.googleusercontent.com
+# The Android client of the same project, if its tokens name themselves in `aud`.
+AUTH_GOOGLE_CLIENTS=<android client id>.apps.googleusercontent.com
 # Only Google Workspace accounts of these domains; leave empty to allow every Google account.
 AUTH_GOOGLE_HOSTED_DOMAINS=example.com
 ```
@@ -853,7 +853,7 @@ AUTH_GOOGLE_HOSTED_DOMAINS=example.com
 | `AUTH_GOOGLE_HOSTED_DOMAINS` | empty | Domains the `hd` claim must name (at most 32, any letter case); set, consumer accounts (no `hd`) and other domains are refused |
 | `AUTH_GOOGLE_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Google sign-in creates |
 
-The client signs the person in with Google itself and exchanges the ID token, with the nonce it asked Google to include, at `POST /auth/google/session`; then it uses the session token like any other. On the web, Google Identity Services returns the ID token (`credential`) to the page directly, so no client secret or token proxy is needed. On Android, Credential Manager's Google ID option with the web client id as `serverClientId` returns a token whose `aud` is the web client and `azp` the Android client. On iOS, Google Sign-In with `serverClientID` set to the web client does the same. The first administrator uses `POST /auth/google/setup` with the setup token. Accounts are linked by provider `google`, the issuer, and the `sub` claim; the email only seeds the username. Configuration in code: `OidcConfig::google(client_id)` and `AuthConfig::builder().google(...)`.
+The client signs the person in with Google itself and exchanges the ID token, with the nonce it asked Google to include, at `POST /auth/google/session`; then it uses the session token like any other. On the web, Google Identity Services returns the ID token (`credential`) to the page directly, so no client secret or token proxy is needed. On Android, Credential Manager's Google ID option with the web client id as `serverClientId` returns a token whose `aud` is the web client and `azp` the Android client. The first administrator uses `POST /auth/google/setup` with the setup token. Accounts are linked by provider `google`, the issuer, and the `sub` claim; the email only seeds the username. Configuration in code: `OidcConfig::google(client_id)` and `AuthConfig::builder().google(...)`.
 
 `AUTH_GOOGLE_HOSTED_DOMAINS` checks the `hd` claim, which Google sets for Workspace and Cloud Identity accounts only. The `hd` request parameter of Google's sign-in only preselects an account and is no check: the server's `hd` check is.
 

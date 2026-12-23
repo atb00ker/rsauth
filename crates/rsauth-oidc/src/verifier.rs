@@ -25,7 +25,7 @@ const MAX_HINT_CHARS: usize = 320;
 ///   header's `kid` names in the provider's key set;
 /// - `iss` the configured issuer, exactly, or one of [`OidcConfig::aliases`];
 /// - `aud` contains one of [`OidcConfig::clients`]; with several audiences `azp` must be set, and
-///   an `azp` that is present must always be one of them (Google's Android and iOS tokens name
+///   an `azp` that is present must always be one of them (Google's Android tokens name
 ///   the web client in `aud` and their own client in `azp`);
 /// - `exp`, `nbf`, and `iat` with [`OidcConfig::clock_skew`], and `iat` no older than
 ///   [`OidcConfig::max_age`];

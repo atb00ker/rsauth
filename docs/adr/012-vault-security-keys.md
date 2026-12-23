@@ -75,7 +75,7 @@ As reported in late 2026 (issue #10); not tested on hardware by this change, to 
 | Firefox (latest), desktop | `navigator.credentials` | Yes (Linux included) | Windows Hello (with the same update), macOS |
 | Safari (latest) | `navigator.credentials` | Reported partial (WebKit bugs) | iCloud Keychain |
 | Chromium and Firefox, Android | `navigator.credentials` | Yes | Google Password Manager and other providers |
-| Native apps (Windows, macOS, Linux, Android, iOS) | Windows WebAuthn API, `ASAuthorization`, CTAP2 over HID, Credential Manager | Later | Later |
+| Native apps (Windows, macOS, Linux, Android) | Windows WebAuthn API, `ASAuthorization`, CTAP2 over HID, Credential Manager | Later | Later |
 
 ### Native Authenticators
 

@@ -1,7 +1,7 @@
 //! `/auth/google/*`: the routes of Google sign-in. Mounted only while `google` is enabled.
 //!
 //! The client signs the person in with Google itself (Google Identity Services on the web,
-//! Credential Manager on Android, Google Sign-In on iOS) and exchanges the ID token it got for an
+//! Credential Manager on Android) and exchanges the ID token it got for an
 //! RSAuth session here; afterwards it sends the session token as `Authorization: Bearer`, like a
 //! password session.
 

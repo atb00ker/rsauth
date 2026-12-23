@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Applications want "Sign in with Google" and "Sign in with Apple" buttons next to Microsoft and their own OpenID Connect provider. Both are OpenID Connect providers, but as the `oidc` method each would take the single provider slot of a deployment, need settings copied by hand (issuer, alias, key set URL, name), and accept only one client id, while mobile apps present tokens for other client ids: Google's Android and iOS tokens name the web client in `aud` and their own client in `azp`, and Apple's tokens name the bundle id of an app or the Services ID of the web.
+Applications want "Sign in with Google" and "Sign in with Apple" buttons next to Microsoft and their own OpenID Connect provider. Both are OpenID Connect providers, but as the `oidc` method each would take the single provider slot of a deployment, need settings copied by hand (issuer, alias, key set URL, name), and accept only one client id, while mobile apps present tokens for other client ids: Google's Android tokens name the web client in `aud` and their own client in `azp`, and Apple's tokens name the bundle id of an app or the Services ID of the web.
 
 Operators also require that a provider is never contacted unless they asked for it: not built in, or not enabled, means no request to that provider.
 

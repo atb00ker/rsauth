@@ -43,7 +43,7 @@ const ALGORITHM: &str = "RS256";
 
 impl OidcConfig {
     /// Google sign-in for the OAuth client `client_id` (the web client of the Google Cloud
-    /// project, which Android and iOS tokens name in `aud`): issuer [`GOOGLE_ISSUER`] (and
+    /// project, which Android tokens name in `aud`): issuer [`GOOGLE_ISSUER`] (and
     /// `accounts.google.com`), keys at [`GOOGLE_KEYS_URL`], RS256 only, name `Google`.
     /// Accounts are linked under [`Provider::Google`] and the token's `sub`.
     pub fn google(client_id: impl Into<String>) -> OidcBuilder {
