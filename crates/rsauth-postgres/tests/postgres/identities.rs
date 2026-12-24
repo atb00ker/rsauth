@@ -40,6 +40,7 @@ const APPROVE: UserPatch = UserPatch {
     role: None,
     disabled: None,
     approve: true,
+    end_access: false,
 };
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

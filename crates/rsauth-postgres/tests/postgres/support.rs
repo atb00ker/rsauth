@@ -92,10 +92,18 @@ pub(crate) async fn insert(pool: &PgPool, username: &str, role: Role) -> User {
 /// Creates an account the way an administrator would: with an enrollment and no password yet.
 pub(crate) async fn create(pool: &PgPool, username: &str, role: Role) -> User {
     let user = insert(pool, username, role).await;
-    SqlxOpaqueRepository::new(pool.clone(), names())
-        .offer(&enrollment(user.id))
-        .await
-        .expect("offered");
+    let offer = enrollment(user.id);
+    sqlx::query(
+        "INSERT INTO auth.opaque_enrollments (created_at, expires_at, user_id, token_hash) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(jiff_sqlx::Timestamp::from(offer.created_at))
+    .bind(jiff_sqlx::Timestamp::from(offer.expires_at))
+    .bind(user.id.as_uuid())
+    .bind(offer.token_hash.as_bytes().as_slice())
+    .execute(pool)
+    .await
+    .expect("offered");
     user
 }
 

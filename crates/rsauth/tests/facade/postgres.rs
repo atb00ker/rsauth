@@ -1156,7 +1156,8 @@ async fn change(router: &Router, token: &str, new: &str) -> (StatusCode, Value) 
 }
 
 /// A new password and the end of the old access are one transaction: when its last statement
-/// fails, the old password, the other session, and the access token all stay.
+/// fails, the old password, the other session, and the access token all stay. The same holds for
+/// an administrator's change and password reset.
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
@@ -1180,6 +1181,7 @@ async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
     let (status, body) = register(&router, "root", Some(SETUP)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let root = body["data"]["token"].as_str().expect("token").to_owned();
+    let id = body["data"]["user"]["id"].as_str().expect("id").to_owned();
     let other = token(&router, "root", PASSWORD).await;
     let (status, body) = send(
         &router,
@@ -1205,6 +1207,15 @@ async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
     let (status, body) = change(&router, &root, NEW).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     assert!(login(&router, "root", NEW).await.is_none(), "not stored");
+    let account = format!("/api/admin/users/{id}");
+    let renamed = Some(json!({ "displayName": "renamed" }));
+    let (status, body) = send(&router, "PATCH", &account, Some(&root), renamed).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let (_, body) = send(&router, "GET", &account, Some(&root), None).await;
+    assert_eq!(body["data"]["displayName"], "root");
+    let reset = format!("{account}/enroll");
+    let (status, body) = send(&router, "POST", &reset, Some(&root), None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     let (status, _) = send(&router, "GET", "/api/widgets", Some(&other), None).await;
     assert_eq!(status, StatusCode::OK, "the other session stays");
     let tokens: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.access_tokens")

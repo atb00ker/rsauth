@@ -45,8 +45,6 @@ use crate::services::setup::Setup;
 use crate::services::shared::not_pending;
 use crate::services::sharing::SharingService;
 use crate::services::signup::SignupService;
-#[cfg(all(feature = "email", feature = "password"))]
-use crate::services::stepup::StepUp;
 use crate::services::vault::VaultService;
 #[cfg(any(feature = "id-token", feature = "password"))]
 use crate::values::AuthMethod;
@@ -259,12 +257,9 @@ impl AuthService {
         // Password recovery needs both methods: `email` mails, `password` is what it resets.
         #[cfg(all(feature = "email", feature = "password"))]
         let recovery = match (&email, &opaque) {
-            (Some(email), Some(_)) if config.recovery() => Some(Arc::new(RecoveryService::new(
-                &ports,
-                email.clone(),
-                StepUp::new(&ports, &config),
-                crate::services::access_tokens::AccessRevoker::new(&ports, &config),
-            )?)),
+            (Some(email), Some(_)) if config.recovery() => {
+                Some(Arc::new(RecoveryService::new(&ports, email.clone())?))
+            }
             _ => None,
         };
         let signup = match config.signup() {

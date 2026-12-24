@@ -115,10 +115,11 @@ pub trait OpaqueRepository: Send + Sync {
     ) -> AuthResult<Option<u64>>;
 
     /// Moves the account's record to the current setup after a sign-in under the previous one
-    /// (ADR-017): checks `caller` ([`Caller::admit`]) and replaces it with `record` (keeping `created_at`) only while it is still the
-    /// record the sign-in proved (of `record.suite`, with the server key `from` and the
-    /// credential identifier `proved`), under the account's row lock; `false` (nothing changed)
-    /// when the record changed meanwhile or is gone. Pending enrollments stay.
+    /// (ADR-017): checks `caller` ([`Caller::admit`]) and replaces it with `record` (keeping
+    /// `created_at`) only while it is still the record the sign-in proved (of `record.suite`,
+    /// with the server key `from` and the credential identifier `proved`), under the account's
+    /// row lock; `false` (nothing changed) when the record changed meanwhile or is gone. Pending
+    /// enrollments stay.
     async fn rekey(
         &self,
         caller: &Caller,
@@ -127,8 +128,8 @@ pub trait OpaqueRepository: Send + Sync {
         record: NewRecord,
     ) -> AuthResult<bool>;
 
-    /// Creates an account an administrator invites (`caller`, checked with [`Caller::admit`]): no credential, only `enrollment` (for
-    /// `user.id`), in one transaction. `UsernameTaken` when the username is in use.
+    /// Creates an account an administrator invites (`caller`, checked with [`Caller::admit`]): no
+    /// credential, only `enrollment` (for `user.id`), in one transaction. `UsernameTaken` when the username is in use.
     async fn invite(
         &self,
         caller: &Caller,
@@ -136,16 +137,19 @@ pub trait OpaqueRepository: Send + Sync {
         enrollment: &OpaqueEnrollment,
     ) -> AuthResult<User>;
 
-    /// An administrator's reset to an enrollment: checks `caller` ([`Caller::admit`]), deletes the account's record and stores
-    /// `enrollment` in place of any earlier one, in one transaction.
-    /// `NotFound` when the account is missing.
-    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<()>;
+    /// An administrator's reset to an enrollment, in one transaction: checks `caller`
+    /// ([`Caller::admit`]), deletes the account's record, stores `enrollment` in place of any
+    /// earlier one, and ends the account's access as [`OpaqueRepository::enroll`] does, at
+    /// `enrollment.created_at`. Returns how many sessions ended. `NotFound` when the account is
+    /// missing.
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<u64>;
 
     /// A password recovery's enrollment: stores `enrollment` in place of any earlier one and
     /// keeps the account's password until the enrollment is used (`enroll`), so a recovery
-    /// the person does not finish leaves the account as it was. `NotFound` when the account
-    /// is missing.
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<()>;
+    /// the person does not finish locks nobody out. Ends the account's access in the same
+    /// transaction, as [`OpaqueRepository::reset`] does, and returns how many sessions ended.
+    /// `NotFound` when the account is missing.
+    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<u64>;
 
     /// The account and its enrollment stored under `hash`, if it has not expired at `at`.
     async fn enrollment(

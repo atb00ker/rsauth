@@ -442,6 +442,9 @@ impl UserRepository for MemoryStore {
         let updated = user.patched(patch, at);
         user.ensure_admin_remains(Some(&updated), others)?;
         *user = updated.clone();
+        if patch.end_access {
+            state.end_access(id, None, at);
+        }
         Ok(updated)
     }
 
@@ -720,23 +723,23 @@ impl OpaqueRepository for MemoryStore {
         Ok(user)
     }
 
-    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = enrollment.user_id;
         state.user(user)?;
         state.records.remove(&user);
         state.enrollments.insert(user, enrollment.clone());
-        Ok(())
+        Ok(state.end_access(user, None, enrollment.created_at))
     }
 
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
         let mut state = self.open()?;
         state.user(enrollment.user_id)?;
         state
             .enrollments
             .insert(enrollment.user_id, enrollment.clone());
-        Ok(())
+        Ok(state.end_access(enrollment.user_id, None, enrollment.created_at))
     }
 
     async fn enrollment(
@@ -880,13 +883,6 @@ impl AccessTokenRepository for MemoryStore {
             .filter(|token| token.user_id == user)
             .cloned()
             .collect())
-    }
-
-    async fn delete_all(&self, user: UserId) -> AuthResult<u64> {
-        let mut state = self.open()?;
-        let before = state.access_tokens.len();
-        state.access_tokens.retain(|_, token| token.user_id != user);
-        Ok((before - state.access_tokens.len()) as u64)
     }
 
     async fn delete(&self, user: UserId, id: AccessTokenId) -> AuthResult<bool> {
