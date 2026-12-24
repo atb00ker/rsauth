@@ -5,9 +5,7 @@
 //! before any password code runs. The server never sees a password (ADR-011): administrators
 //! invite accounts and reset passwords with enrollments ([`AdminService::invite`],
 //! [`AdminService::enroll`]), a single-use token with which the person registers an OPAQUE
-//! password. Sessions belong to the methods that issue them (password, OpenID Connect, and
-//! email sign-in): changes revoke them only while one of those is enabled (while none is, no
-//! session verifies anyway).
+//! password.
 
 use std::sync::Arc;
 
@@ -17,13 +15,10 @@ use crate::config::AuthConfig;
 use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{
-    Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
-};
-use crate::services::access_tokens::AccessRevoker;
+use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository};
 use crate::services::inputs::{Enrollment, Invitee, RecordCounts, UserChanges};
 use crate::services::setups::Setups;
-use crate::services::shared::not_pending;
+use crate::services::shared::{not_pending, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, Page, Role, SessionToken, UserId};
 
@@ -42,12 +37,8 @@ pub struct AdminService {
     tokens: Arc<dyn TokenIssuer>,
     /// How long an enrollment stays usable (`AUTH_OPAQUE_ENROLL_HOURS`).
     lifetime: SignedDuration,
-    /// Present only while a method that issues sessions (password, OpenID Connect) is enabled.
-    sessions: Option<Arc<dyn SessionRepository>>,
     /// The step-up check of administrator writes and reads while `AUTH_MFA` is on.
     step: StepUp,
-    /// Ends the account's access tokens with its sessions.
-    revoker: AccessRevoker,
 }
 
 name_only_debug!(AdminService);
@@ -67,13 +58,11 @@ impl AdminService {
         };
         Self {
             step,
-            revoker: AccessRevoker::new(&ports, config),
             setups,
             password,
             records: if password { ports.opaque_records } else { None },
             tokens: ports.tokens,
             lifetime: config.opaque_enrollment(),
-            sessions: config.sessions().then_some(ports.sessions),
             users: ports.users,
             clock: ports.clock,
         }
@@ -99,9 +88,9 @@ impl AdminService {
         self.fetch(id).await
     }
 
-    /// Changes display name, role, or disabled state. Any change revokes every session of that
-    /// user (the actor's own included, when they change themselves) and, while `AUTH_MFA` is on,
-    /// its open second-step challenges. Refuses to demote or disable the last enabled
+    /// Changes display name, role, or disabled state. Any change also ends that user's access, in
+    /// one transaction ([`UserPatch::end_access`]; the actor's own sessions included, when they
+    /// change themselves). Refuses to demote or disable the last enabled
     /// administrator (`LastAdministrator`). Without changes, returns the user untouched. A
     /// password reset is [`AdminService::enroll`].
     pub async fn update(
@@ -116,24 +105,15 @@ impl AdminService {
         if changes.is_empty() {
             return self.fetch(id).await;
         }
-        let UserChanges { patch } = changes;
+        let UserChanges { mut patch } = changes;
+        patch.end_access = true;
         let caller = actor.caller(Role::Administrator);
         let mut user = self
             .users
             .update(Some(&caller), id, &patch, self.clock.now())
             .await?;
-        let revoked = match &self.sessions {
-            Some(sessions) => sessions.delete_all(id, None).await?,
-            None => 0,
-        };
-        self.step.revoke(id).await?;
-        user.access_ended_at = Some(self.revoker.revoke(id).await?);
-        tracing::info!(
-            actor_id = %actor.user_id,
-            user_id = %id,
-            revoked,
-            "rsauth.admin.user-updated"
-        );
+        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, id).await);
+        tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-updated");
         Ok(user)
     }
 
@@ -177,9 +157,9 @@ impl AdminService {
     }
 
     /// Resets the account's password to a fresh [`Enrollment`] under OPAQUE (ADR-011): in one
-    /// transaction it deletes the account's OPAQUE record and earlier enrollment and stores the
-    /// new one; then it unlocks the account and revokes its sessions
-    /// and open second-step challenges, as a password reset does. The person registers a new
+    /// transaction it deletes the account's OPAQUE record and earlier enrollment, stores the new
+    /// one, and ends the account's access (sessions, access tokens, and open second-step
+    /// challenges); then it unlocks the account. The person registers a new
     /// password with the token ([`crate::OpaqueService::enroll_start`]). `MethodDisabled` while
     /// password sign-in is off.
     pub async fn enroll(&self, actor: &Principal, id: UserId) -> AuthResult<Enrollment> {
@@ -190,20 +170,15 @@ impl AdminService {
         let mut user = self.fetch(id).await?;
         let now = self.clock.now();
         let (token, offer) = self.offer(id, now);
-        records
+        let revoked = records
             .reset(&actor.caller(Role::Administrator), &offer)
             .await?;
+        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, id).await);
         self.users.unlock(None, id).await?;
         if !user.lockout.is_clear() {
             tracing::info!(user_id = %id, by = %actor.user_id, "rsauth.login.unlocked");
         }
         user.lockout = Lockout::default();
-        let revoked = match &self.sessions {
-            Some(sessions) => sessions.delete_all(id, None).await?,
-            None => 0,
-        };
-        self.step.revoke(id).await?;
-        user.access_ended_at = Some(self.revoker.revoke(id).await?);
         tracing::info!(
             user_id = %id,
             by = %actor.user_id,

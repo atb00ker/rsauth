@@ -34,6 +34,7 @@ pub trait UserRepository: Send + Sync {
     /// [`User::ensure_admin_remains`]
     /// (`AuthError::LastAdministrator`). Concurrent guard checks must be serialized (the
     /// Postgres adapter takes the same advisory lock as `OpaqueRepository::sign_up`). `NotFound` when missing.
+    /// A patch with [`UserPatch::end_access`] ends the access in the same transaction.
     async fn update(
         &self,
         caller: Option<&Caller>,
@@ -86,7 +87,7 @@ pub trait UserRepository: Send + Sync {
     async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()>;
 
     /// Sets [`User::access_ended_at`] to `at`, unless a later time is stored. Nothing happens for
-    /// a missing user.
+    /// a missing user. Services call it after the transaction that ended the access.
     async fn end_access(&self, user: UserId, at: Timestamp) -> AuthResult<()>;
 
     /// Deletes the stored state of usernames without an account that [`Lockout::is_stale`] at

@@ -37,7 +37,7 @@ use crate::services::mfa::MfaService;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
 use crate::services::setups::Setups;
-use crate::services::shared::seconds_until;
+use crate::services::shared::{seconds_until, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, ClientInfo, DisplayName, Role, SessionToken, UserId, Username};
 
@@ -556,7 +556,9 @@ impl OpaqueService {
 
     /// Finishes a password change: the credential finalization must prove the current
     /// password (a wrong one fails as a validation error on `current`, so clients do not take
-    /// it for an expired session), then the new record replaces the old one, and the caller's other sessions and open second-step challenges are revoked.
+    /// it for an expired session), then the new record replaces the old one, and
+    /// the caller's other sessions, access tokens, and open second-step challenges end, in one
+    /// transaction.
     pub async fn change_finish(
         &self,
         principal: &Principal,
@@ -606,6 +608,7 @@ impl OpaqueService {
             .ok_or_else(|| {
                 AuthError::validation("current", "The password changed meanwhile. Start again.")
             })?;
+        stamp_access_end(&self.ports.users, &self.ports.clock, principal.user_id).await;
         tracing::info!(
             user_id = %principal.user_id,
             revoked,
@@ -677,6 +680,7 @@ impl OpaqueService {
             .enroll(user, &enrollment, self.new_record(identifier, record))
             .await?
             .ok_or_else(expired_enrollment)?;
+        stamp_access_end(&self.ports.users, &self.ports.clock, user).await;
         tracing::info!(user_id = %user, revoked, protocol = "opaque", "rsauth.password.enrolled");
         Ok(())
     }

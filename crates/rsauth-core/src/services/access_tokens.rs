@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 
 use crate::config::AuthConfig;
 use crate::entities::{
@@ -16,9 +16,9 @@ use crate::entities::{
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{AccessTokenRepository, Clock, Ports, TokenIssuer, UserRepository};
+use crate::ports::{AccessTokenRepository, Clock, Ports, TokenIssuer};
 use crate::services::stepup::StepUp;
-use crate::values::{AccessTokenId, Role, Scope, SessionToken, UserId};
+use crate::values::{AccessTokenId, Role, Scope, SessionToken};
 
 /// What a person asks for when creating a personal access token.
 #[derive(Clone, Debug)]
@@ -224,48 +224,6 @@ impl AccessTokenService {
     /// Deletes expired tokens; returns how many.
     pub async fn purge(&self) -> AuthResult<u64> {
         self.tokens.purge_expired(self.clock.now()).await
-    }
-}
-
-/// Ends what outlives a session when an account's credentials are reset for security reasons:
-/// password recovery, and an administrator's password reset or change of the account (a new
-/// password and an administrator's reset of second factors end it in their own transaction). A token or an application's own credential made by
-/// someone who held the old password must not outlive the reset. Revoking sessions from the
-/// session list does not call it; the token list revokes tokens.
-#[derive(Clone)]
-pub(crate) struct AccessRevoker {
-    users: Arc<dyn UserRepository>,
-    clock: Arc<dyn Clock>,
-    /// `None` while `AUTH_ACCESS_TOKENS` is off.
-    tokens: Option<Arc<dyn AccessTokenRepository>>,
-}
-
-impl AccessRevoker {
-    pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> Self {
-        Self {
-            users: ports.users.clone(),
-            clock: ports.clock.clone(),
-            tokens: if config.access_tokens() {
-                ports.access_tokens.clone()
-            } else {
-                None
-            },
-        }
-    }
-
-    /// Deletes every token of `user` and stores the time for the application's own credentials
-    /// ([`crate::User::admits`]), which it returns. Call it after the sessions are deleted, so
-    /// that a session cannot make a credential which counts as newer.
-    pub(crate) async fn revoke(&self, user: UserId) -> AuthResult<Timestamp> {
-        if let Some(tokens) = &self.tokens {
-            let revoked = tokens.delete_all(user).await?;
-            if revoked > 0 {
-                tracing::info!(user_id = %user, revoked, "rsauth.access-token.revoked-all");
-            }
-        }
-        let now = self.clock.now();
-        self.users.end_access(user, now).await?;
-        Ok(now)
     }
 }
 

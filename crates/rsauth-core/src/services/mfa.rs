@@ -36,7 +36,7 @@ use crate::services::inputs::{MfaProof, MfaSummary, SignedIn, TotpSetup};
 #[cfg(any(feature = "email", feature = "password"))]
 use crate::services::inputs::{MfaStep, SignIn};
 use crate::services::sessions::SessionService;
-use crate::services::shared::seconds_until;
+use crate::services::shared::{seconds_until, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::totp;
 use crate::values::{
@@ -600,6 +600,7 @@ impl MfaService {
             .ok_or(AuthError::not_found("User"))?;
         let caller = actor.caller(Role::Administrator);
         let (removed, revoked) = self.repo.reset(&caller, user.id, self.clock.now()).await?;
+        stamp_access_end(&self.users, &self.clock, user.id).await;
         tracing::warn!(
             actor_id = %actor.user_id,
             user_id = %user.id,

@@ -25,13 +25,10 @@ use jiff::SignedDuration;
 use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{
-    Clock, OpaqueRepository, Ports, SessionRepository, TokenIssuer, UserRepository,
-};
-use crate::services::access_tokens::AccessRevoker;
+use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository};
 use crate::services::email::{Delivery, EmailService, Kind, valid_token};
 use crate::services::inputs::Enrollment;
-use crate::services::stepup::StepUp;
+use crate::services::shared::stamp_access_end;
 use crate::values::{ClientInfo, Email, UserId};
 
 /// Password recovery by email: a mailed code or link resets the account to an OPAQUE enrollment.
@@ -40,12 +37,7 @@ pub struct RecoveryService {
     users: Arc<dyn UserRepository>,
     records: Arc<dyn OpaqueRepository>,
     tokens: Arc<dyn TokenIssuer>,
-    sessions: Arc<dyn SessionRepository>,
     clock: Arc<dyn Clock>,
-    /// Ends the account's open second-step challenges after a reset.
-    step: StepUp,
-    /// Ends the account's access tokens and the application's own credentials after a reset.
-    revoker: AccessRevoker,
     /// How long the enrollment of a reset works: the mail's lifetime, since the person is on
     /// the recovery page already.
     lifetime: SignedDuration,
@@ -55,12 +47,7 @@ name_only_debug!(RecoveryService);
 
 impl RecoveryService {
     /// Needs [`Ports::opaque_records`].
-    pub(crate) fn new(
-        ports: &Ports,
-        email: Arc<EmailService>,
-        step: StepUp,
-        revoker: AccessRevoker,
-    ) -> AuthResult<Self> {
+    pub(crate) fn new(ports: &Ports, email: Arc<EmailService>) -> AuthResult<Self> {
         let Some(records) = ports.opaque_records.clone() else {
             return Err(AuthError::internal(
                 "rsauth.recovery.ports-missing",
@@ -73,10 +60,7 @@ impl RecoveryService {
             users: ports.users.clone(),
             records,
             tokens: ports.tokens.clone(),
-            sessions: ports.sessions.clone(),
             clock: ports.clock.clone(),
-            step,
-            revoker,
             lifetime,
         })
     }
@@ -195,12 +179,10 @@ impl RecoveryService {
             created_at: now,
             expires_at: now + self.lifetime,
         };
-        self.records.offer(&offer).await?;
+        let revoked = self.records.offer(&offer).await?;
+        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, user.id).await);
         self.users.unlock(None, user.id).await?;
         user.lockout = Lockout::default();
-        let revoked = self.sessions.delete_all(user.id, None).await?;
-        self.step.revoke(user.id).await?;
-        user.access_ended_at = Some(self.revoker.revoke(user.id).await?);
         tracing::info!(user_id = %user.id, revoked, protocol = "opaque", "rsauth.password.recovered");
         Ok(Enrollment {
             user,

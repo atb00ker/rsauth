@@ -1,11 +1,13 @@
 //! Helpers the services share.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
 use crate::error::AuthError;
+use crate::ports::{Clock, UserRepository};
+use crate::values::UserId;
 
 /// Most keys an in-memory limiter keeps before it prunes, so a flood of distinct usernames or
 /// addresses cannot grow memory without bound.
@@ -61,6 +63,22 @@ pub(crate) fn escape(value: &str) -> String {
 /// The answer for an account that does not wait for approval (any more).
 pub(crate) fn not_pending() -> AuthError {
     AuthError::forbidden("This account is not waiting for approval.")
+}
+
+/// Stores the end of `user`'s access ([`crate::User::access_ended_at`]) once more, after the
+/// transaction that ended it, and returns the time. A session works until that transaction
+/// commits, so a credential the application made for it meanwhile would count as newer than the
+/// time inside. A failure is logged only: the access has ended.
+pub(crate) async fn stamp_access_end(
+    users: &Arc<dyn UserRepository>,
+    clock: &Arc<dyn Clock>,
+    user: UserId,
+) -> Timestamp {
+    let at = clock.now();
+    if let Err(error) = users.end_access(user, at).await {
+        tracing::error!(user_id = %user, error = %error, "rsauth.access.end-time.failed");
+    }
+    at
 }
 
 #[cfg(test)]

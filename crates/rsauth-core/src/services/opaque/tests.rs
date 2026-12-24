@@ -1070,10 +1070,10 @@ impl OpaqueRepository for Sealed {
     async fn invite(&self, _: &Caller, _: NewUser, _: &OpaqueEnrollment) -> AuthResult<User> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn reset(&self, _: &Caller, _: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, _: &Caller, _: &OpaqueEnrollment) -> AuthResult<u64> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn offer(&self, _: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn offer(&self, _: &OpaqueEnrollment) -> AuthResult<u64> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn enrollment(

@@ -603,10 +603,10 @@ impl OpaqueRepository for NoGrants {
     ) -> AuthResult<User> {
         self.0.invite(caller, user, enrollment).await
     }
-    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
         self.0.reset(caller, enrollment).await
     }
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
         OpaqueRepository::offer(self.0.as_ref(), enrollment).await
     }
     async fn enrollment(

@@ -131,11 +131,11 @@ impl OpaqueRepository for Sealed {
         self.touched()
     }
 
-    async fn reset(&self, _caller: &Caller, _enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, _caller: &Caller, _enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
         self.touched()
     }
 
-    async fn offer(&self, _enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn offer(&self, _enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
         self.touched()
     }
 

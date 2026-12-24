@@ -1,10 +1,17 @@
 //! `AdminService` rules: administrators only, every change revokes the user's sessions, a
 //! password reset (an enrollment) unlocks, an explicit unlock, and the last-administrator guard.
 
+use std::sync::Arc;
+
+use jiff::{SignedDuration, Timestamp};
+
+use crate::config::AuthConfig;
 use crate::entities::Principal;
 use crate::error::AuthError;
+use crate::ports::Clock;
 use crate::services::fixture::{Harness, PASSWORD, WRONG, enroll};
-use crate::services::{Invitee, SignedIn, UserChanges};
+use crate::services::{AdminService, Invitee, SignedIn, UserChanges};
+use crate::testing::{FakeClock, Fakes};
 use crate::values::{DisplayName, Page, Role, UserId};
 
 fn is_last_administrator(error: &AuthError) -> bool {
@@ -366,4 +373,35 @@ async fn role_changes_apply_to_the_next_request() {
         .await
         .expect_err("no longer an administrator");
     assert!(matches!(error, AuthError::Forbidden { .. }));
+}
+
+/// A clock that is a second later each time it is read.
+struct Ticking(FakeClock);
+
+impl Clock for Ticking {
+    fn now(&self) -> Timestamp {
+        self.0.advance(SignedDuration::from_secs(1));
+        self.0.now()
+    }
+}
+
+/// A session works until the transaction that ends it commits, so what the application made for
+/// it in the meantime must not count as newer than the end.
+#[tokio::test]
+async fn the_end_of_access_is_later_than_the_write_that_ended_it() {
+    let harness = Harness::start().await;
+    let root = harness.root().await;
+    let bob = harness.create(&root, "bob", Role::User).await;
+    let mut ports = harness.fakes.ports();
+    ports.clock = Arc::new(Ticking(FakeClock::default()));
+    let config = AuthConfig::builder()
+        .opaque_setup(Fakes::SETUP)
+        .build()
+        .expect("valid config");
+    let admin = AdminService::new(ports, &config);
+    let changes = UserChanges::new().display_name(DisplayName::new("Bobby").expect("valid"));
+    let user = admin.update(&root, bob.id, changes).await.expect("updated");
+    let stored = admin.get(&root, bob.id).await.expect("stored");
+    assert!(stored.access_ended_at > Some(user.updated_at));
+    assert_eq!(stored.access_ended_at, user.access_ended_at);
 }

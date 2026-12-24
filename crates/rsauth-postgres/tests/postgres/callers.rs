@@ -4,8 +4,8 @@
 
 use rsauth_core::{
     AccessToken, AccessTokenId, AccessTokenRepository, AuthError, Caller, Email, EmailRepository,
-    OpaqueRepository, Role, Scope, SessionId, SessionRepository, TokenHash, UserId, UserPatch,
-    UserRepository,
+    OpaqueEnrollment, OpaqueRepository, Role, Scope, SessionId, SessionRepository, TokenHash,
+    UserId, UserPatch, UserRepository,
 };
 use rsauth_postgres::{
     SqlxAccessTokenRepository, SqlxEmailRepository, SqlxOpaqueRepository, SqlxSessionRepository,
@@ -13,7 +13,9 @@ use rsauth_postgres::{
 };
 use sqlx::PgPool;
 
-use crate::support::{at, create, names, new_user, owner, password, record, session};
+use crate::support::{
+    at, create, enrollment, names, new_user, operator, owner, password, record, session,
+};
 
 fn token(user: UserId) -> AccessToken {
     AccessToken {
@@ -118,7 +120,7 @@ async fn a_demoted_or_disabled_administrator_writes_nothing(pool: PgPool) {
     assert!(matches!(error, AuthError::Forbidden { .. }), "{error:?}");
     let records = SqlxOpaqueRepository::new(pool.clone(), names());
     let planted = new_user("planted", Role::Administrator);
-    let offer = crate::support::enrollment(planted.id);
+    let offer = enrollment(planted.id);
     let error = records
         .invite(&caller, planted, &offer)
         .await
@@ -138,4 +140,66 @@ async fn a_demoted_or_disabled_administrator_writes_nothing(pool: PgPool) {
         .expect_err("disabled");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
     assert_eq!(users.count().await.expect("counted"), 2);
+}
+
+/// An administrator's change, a password reset, and a recovery end the access in the transaction
+/// of their write, so none of them can stop halfway.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
+    let root = operator(&pool).await;
+    let alice = create(&pool, "alice", Role::User).await;
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    let records = SqlxOpaqueRepository::new(pool.clone(), names());
+    let sessions = SqlxSessionRepository::new(pool.clone(), names());
+    let tokens = SqlxAccessTokenRepository::new(pool.clone(), names());
+    let sign_in = async |tag: u8| {
+        sessions
+            .insert(&session(alice.id, tag))
+            .await
+            .expect("inserted");
+        assert!(
+            tokens
+                .insert(&owner(alice.id), &token(alice.id), 50)
+                .await
+                .expect("stored")
+        );
+    };
+    let ended = async |minute: i64| {
+        assert!(sessions.list(alice.id).await.expect("lists").is_empty());
+        assert!(tokens.list(alice.id).await.expect("lists").is_empty());
+        let stored = users.get(alice.id).await.expect("read").expect("stored");
+        assert_eq!(stored.access_ended_at, Some(at(minute)));
+    };
+    let offer = |minute| OpaqueEnrollment {
+        created_at: at(minute),
+        ..enrollment(alice.id)
+    };
+
+    sign_in(1).await;
+    assert_eq!(records.offer(&offer(1)).await.expect("offered"), 1);
+    ended(1).await;
+
+    sign_in(2).await;
+    let reset = records.reset(&root, &offer(2)).await.expect("reset");
+    assert_eq!(reset, 1);
+    ended(2).await;
+
+    sign_in(3).await;
+    let mut patch = UserPatch {
+        role: Some(Role::Manager),
+        ..UserPatch::default()
+    };
+    users
+        .update(Some(&root), alice.id, &patch, at(3))
+        .await
+        .expect("updated");
+    assert_eq!(sessions.list(alice.id).await.expect("lists").len(), 1);
+    patch.end_access = true;
+    let updated = users
+        .update(Some(&root), alice.id, &patch, at(3))
+        .await
+        .expect("updated");
+    assert_eq!(updated.access_ended_at, Some(at(3)));
+    ended(3).await;
 }

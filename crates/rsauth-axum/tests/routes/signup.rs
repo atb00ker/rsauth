@@ -12,7 +12,7 @@ use crate::support::{App, post};
 const ADMIN_MAIL: &str = "admin@example.com";
 const JANE: &str = "jane@example.com";
 
-async fn app() -> App {
+pub(crate) async fn app() -> App {
     let signup = SignupConfig::builder("https://app.example/admin/signup")
         .notify(vec![Email::new(ADMIN_MAIL).expect("valid")])
         .build()
@@ -44,7 +44,7 @@ async fn mail(app: &App, to: &str, purpose: Purpose) -> Mail {
 
 /// Registers `jane` pending and sends her request; returns her token and the approve and reject
 /// tokens.
-async fn requested(app: &App) -> (String, String, String) {
+pub(crate) async fn requested(app: &App) -> (String, String, String) {
     let reply = app.register("jane", None).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
     let jane = reply.token();

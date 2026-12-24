@@ -93,6 +93,11 @@ impl User {
             } else {
                 self.pending_since
             },
+            access_ended_at: if patch.end_access {
+                self.access_ended_at.max(Some(at))
+            } else {
+                self.access_ended_at
+            },
             updated_at: at,
             ..self.clone()
         }
@@ -130,6 +135,9 @@ pub struct UserPatch {
     pub disabled: Option<bool>,
     /// Approves a pending account (clears [`User::pending_since`]); no effect on others.
     pub approve: bool,
+    /// Ends the account's access with the change: every session, open second-step challenge and
+    /// ceremony, and access token, with [`User::access_ended_at`] set to the time of the change.
+    pub end_access: bool,
 }
 
 impl UserPatch {

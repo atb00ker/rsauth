@@ -165,11 +165,13 @@ impl Guard {
     /// and the check once more: access may have ended while the body was on its way.
     async fn admit(&self, request: &mut Request) -> Result<Option<AuthUser>, HttpError> {
         let outer = request.extensions().get::<AuthUser>().cloned();
-        // A caller that the application's own middleware inserted has no token to check again.
-        let checkable = outer.is_none() || request.extensions().get::<Guarded>().is_some();
+        if outer.is_some() && request.extensions().get::<Guarded>().is_none() {
+            // The application's own middleware inserted this caller: no guard, this one or one
+            // further in, has a token to check again.
+            request.extensions_mut().insert(Received);
+        }
         let user = self.check(outer, request.headers()).await?;
         if user.is_none()
-            || !checkable
             || self.stream
             || request.extensions().get::<Received>().is_some()
             || request.body().is_end_stream()
@@ -280,7 +282,8 @@ where
     }
 }
 
-/// Marks a request whose body a guard has read and whose caller it checked again after that.
+/// Marks a request that needs no second check: a guard has read its body and checked its caller
+/// again after that, or the application inserted the caller itself.
 #[derive(Clone, Copy)]
 struct Received;
 

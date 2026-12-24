@@ -10,6 +10,7 @@ use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::StatusCode;
 use axum::{Router, routing};
+use rsauth_axum::AuthUser;
 use rsauth_core::testing::FakeOpaque;
 use rsauth_core::{AuthConfig, AuthMethod, EmailConfig, Signups};
 use serde_json::{Value, json};
@@ -143,6 +144,31 @@ async fn a_demoted_administrator_stays_demoted() {
     held.refused().await;
     let reply = app.send(get(&path).token(&root)).await;
     assert_eq!(reply.body["data"]["role"], "user");
+}
+
+#[tokio::test]
+async fn a_held_decision_approves_nobody() {
+    let app = crate::signup::app().await;
+    let root = app.root().await;
+    let (_, approve, _) = crate::signup::requested(&app).await;
+    let held = Held::start(
+        &app,
+        "POST",
+        "/auth/signup/decide",
+        &root,
+        &json!({ "token": approve }),
+    )
+    .await;
+    logout(&app, &root).await;
+    held.refused().await;
+    let jane = app
+        .fakes
+        .store
+        .all_users()
+        .into_iter()
+        .find(|user| user.username.as_str() == "jane")
+        .expect("stored");
+    assert!(jane.is_pending());
 }
 
 #[tokio::test]
@@ -326,6 +352,25 @@ async fn the_guard_keeps_the_routes_body_limit() {
     assert_eq!(taken(router).await, StatusCode::PAYLOAD_TOO_LARGE);
     let router = import().layer(app.state.guard().stream());
     assert_eq!(taken(router).await, StatusCode::OK);
+}
+
+/// A caller that the application's own middleware inserted has no token, so no guard in the chain
+/// asks for one after the body.
+#[tokio::test]
+async fn nested_guards_keep_a_caller_the_application_inserted() {
+    let app = App::start().await;
+    let token = app.root().await;
+    let principal = app.state.auth().verify(&token).await.expect("verified");
+    let router = Router::new()
+        .route("/widgets", routing::post(async |_: AuthUser| {}))
+        .layer(app.state.guard())
+        .layer(app.state.guard());
+    let mut request = Request::post("/widgets")
+        .body(Body::from("{}"))
+        .expect("valid request");
+    request.extensions_mut().insert(AuthUser::new(principal));
+    let reply = router.oneshot(request).await.expect("infallible");
+    assert_eq!(reply.status(), StatusCode::OK);
 }
 
 /// A change proves the password of its start: one that another change overtook stores nothing,
