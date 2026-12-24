@@ -371,6 +371,7 @@ Rules:
 
 - Unknown usernames get a fake OPAQUE record and the same "Invalid username or password." error, so answers, timing, and messages do not reveal accounts.
 - Disabled users cannot sign in and their sessions stop verifying immediately.
+- A request cannot outlive the access it started with. The axum guard checks a request with a body from its headers and again after the body arrived (within 60 seconds). The writes of an administrator, a new password or address, a new access token, and a new authenticator or key check the session, role, and proven password again inside their transaction (`Caller`). A new password and an administrator's reset of second factors end the old access in that same transaction.
 - Sessions slide for `session_ttl` (30 days) up to `session_max` (90 days) from creation.
 - While no active administrator exists (approved and enabled), the first one needs the setup token (configured, or 32 random bytes generated at startup and logged once), with password registration or the Microsoft, OpenID Connect, or email setup route. Comparison is constant-time. After that, registration follows `AUTH_REGISTRATION` and creates `user` accounts only: refused (`off`), pending until approved (`pending`), or active (`open`). Pending accounts do not end setup.
 

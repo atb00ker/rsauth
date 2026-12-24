@@ -11,7 +11,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfig, MfaBuilder, MfaConfig, WebAuthnConfig};
-use crate::entities::{NewCredential, PasskeyChallenge, Rejection, Verified};
+use crate::entities::{Caller, NewCredential, PasskeyChallenge, Rejection, Verified};
 use crate::ports::{Clock, PasskeyRepository, PasskeyVerifier};
 use crate::services::SignIn;
 use crate::services::fixture::{Harness, PASSWORD, client, client_at};
@@ -727,7 +727,7 @@ async fn enrollment_plants_no_key_once_the_challenge_no_longer_stands() {
     let gone = harness
         .fakes
         .store
-        .add(&key, MAX_PASSKEYS, Some(&TokenHash::new([9; 32])))
+        .add(None, &key, MAX_PASSKEYS, Some(&TokenHash::new([9; 32])))
         .await
         .expect("checked");
     assert_eq!(gone, Added::Spent);
@@ -752,6 +752,7 @@ async fn a_disabled_account_enrolls_no_key() {
     };
     crate::ports::UserRepository::update(
         harness.fakes.store.as_ref(),
+        None,
         alice.id,
         &patch,
         harness.fakes.clock.now(),
@@ -888,7 +889,13 @@ impl PasskeyRepository for SealedKeys {
     async fn list(&self, _: UserId) -> AuthResult<Vec<Passkey>> {
         panic!("{SEALED}")
     }
-    async fn add(&self, _: &Passkey, _: usize, _: Option<&TokenHash>) -> AuthResult<Added> {
+    async fn add(
+        &self,
+        _: Option<&Caller>,
+        _: &Passkey,
+        _: usize,
+        _: Option<&TokenHash>,
+    ) -> AuthResult<Added> {
         panic!("{SEALED}")
     }
     async fn rename(&self, _: UserId, _: PasskeyId, _: &str) -> AuthResult<bool> {

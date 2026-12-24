@@ -354,7 +354,7 @@ impl EmailService {
             .filter(|previous| *previous != challenge.email);
         let user = self
             .emails
-            .verify(principal.user_id, &challenge.email, now)
+            .verify(&principal.caller(Role::User), &challenge.email, now)
             .await?;
         tracing::info!(user_id = %user.id, email = %challenge.email, "rsauth.email.verified");
         if let Some(previous) = previous {

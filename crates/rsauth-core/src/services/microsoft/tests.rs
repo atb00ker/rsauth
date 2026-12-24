@@ -127,7 +127,7 @@ async fn invalid_tokens_and_disabled_accounts_are_refused() {
     };
     fakes
         .store
-        .update(jane.user_id, &disable, fakes.clock.now())
+        .update(None, jane.user_id, &disable, fakes.clock.now())
         .await
         .expect("disabled");
     let error = auth.identify("jwt.jane").await.expect_err("disabled");

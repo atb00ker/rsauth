@@ -3,11 +3,12 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{SignupRequest, Verdict};
+use crate::entities::{Caller, SignupRequest, Verdict};
 use crate::error::AuthResult;
 use crate::values::{Email, TokenHash, UserId};
 
 /// Storage for the approval requests of pending accounts.
+/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 #[async_trait]
 pub trait SignupRepository: Send + Sync {
     /// Stores the request, in place of the account's earlier one (and its tokens), but only while
@@ -27,7 +28,7 @@ pub trait SignupRepository: Send + Sync {
 
     /// Deletes the account's request; `false` when there was none. Taking it this way is what
     /// makes a link single-use: of two concurrent decisions, one gets `true`.
-    async fn delete(&self, user: UserId) -> AuthResult<bool>;
+    async fn delete(&self, caller: &Caller, user: UserId) -> AuthResult<bool>;
 
     /// The verified addresses of the active administrators ([`crate::entities::User::is_active_administrator`]),
     /// who get the approval mail unless `AUTH_SIGNUP_NOTIFY` names others.

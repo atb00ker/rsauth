@@ -4,12 +4,13 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{Challenge, ChallengeKey, NewUser, Purpose, User};
+use crate::entities::{Caller, Challenge, ChallengeKey, NewUser, Purpose, User};
 use crate::error::AuthResult;
 use crate::values::{Email, TokenHash, UserId};
 
 /// Storage for email challenges (`auth.email_challenges`) and the verified address of accounts
 /// (`auth.users.email`).
+/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 #[async_trait]
 pub trait EmailRepository: Send + Sync {
     /// Stores `challenge` and marks the open challenges it supersedes (same purpose, and the
@@ -52,7 +53,7 @@ pub trait EmailRepository: Send + Sync {
 
     /// Sets the account's email, verified at `at`. `EmailTaken` when another account has
     /// verified it; `NotFound` when the account is gone.
-    async fn verify(&self, user: UserId, email: &Email, at: Timestamp) -> AuthResult<User>;
+    async fn verify(&self, caller: &Caller, email: &Email, at: Timestamp) -> AuthResult<User>;
 
     /// First-run setup by email: under the `register` lock, while no active administrator
     /// exists, the account becomes an approved administrator; `Forbidden` otherwise.

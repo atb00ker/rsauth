@@ -137,18 +137,25 @@ where
 
 fn reject(rejection: &JsonRejection) -> HttpError {
     match rejection.status() {
-        StatusCode::PAYLOAD_TOO_LARGE => HttpError::transport(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "Request body is too large.",
-            "PAYLOAD_TOO_LARGE",
-        ),
         StatusCode::UNSUPPORTED_MEDIA_TYPE => HttpError::transport(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "Request body must be JSON (Content-Type: application/json).",
             "UNSUPPORTED_MEDIA_TYPE",
         ),
-        _ => HttpError::from(AuthError::validation("body", rejection.body_text())),
+        status => unread(status, rejection.body_text()),
     }
+}
+
+/// A body that could not be read: `413` when it is too large, else `400` on `body`.
+pub(crate) fn unread(status: StatusCode, message: String) -> HttpError {
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        return HttpError::transport(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Request body is too large.",
+            "PAYLOAD_TOO_LARGE",
+        );
+    }
+    HttpError::from(AuthError::validation("body", message))
 }
 
 /// Query string parameters; invalid ones answer `400` (`VALIDATION_ERROR`, field `query`).

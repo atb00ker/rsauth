@@ -1124,7 +1124,12 @@ async fn a_record_of_another_setup_counts_as_missing() {
         record: record.record.clone(),
         at: record.changed_at,
     };
-    OpaqueRepository::save(store.as_ref(), setup.caller.user_id, moved)
+    let caller = crate::entities::Caller {
+        user_id: setup.caller.user_id,
+        session_id: None,
+        role: crate::values::Role::User,
+    };
+    OpaqueRepository::save(store.as_ref(), &caller, &record.identifier, moved)
         .await
         .expect("saved");
     let vault = setup.vault.get(&setup.caller).await.expect("stored");
@@ -1166,7 +1171,12 @@ async fn a_rekey_makes_the_slot_stale_until_it_is_rewrapped() {
         record: record.record.clone(),
         at: record.changed_at,
     };
-    OpaqueRepository::save(store.as_ref(), setup.caller.user_id, moved)
+    let caller = crate::entities::Caller {
+        user_id: setup.caller.user_id,
+        session_id: None,
+        role: crate::values::Role::User,
+    };
+    OpaqueRepository::save(store.as_ref(), &caller, &record.identifier, moved)
         .await
         .expect("saved");
     let harness = Harness::on(

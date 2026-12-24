@@ -9,7 +9,7 @@ use jiff::Timestamp;
 
 use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signups};
 use crate::entities::{
-    Challenge, ChallengeKey, Identity, IdentityKey, NewRecord, NewUser, OpaqueEnrollment,
+    Caller, Challenge, ChallengeKey, Identity, IdentityKey, NewRecord, NewUser, OpaqueEnrollment,
     OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose, RegisterPolicy, Session, User,
     UserPatch,
 };
@@ -96,7 +96,7 @@ impl OpaqueRepository for Sealed {
 
     async fn rekey(
         &self,
-        _user: UserId,
+        _caller: &Caller,
         _from: &str,
         _proved: &[u8],
         _record: NewRecord,
@@ -113,15 +113,25 @@ impl OpaqueRepository for Sealed {
         self.touched()
     }
 
-    async fn save(&self, _user: UserId, _record: NewRecord) -> AuthResult<()> {
+    async fn save(
+        &self,
+        _caller: &Caller,
+        _proved: &[u8],
+        _record: NewRecord,
+    ) -> AuthResult<Option<u64>> {
         self.touched()
     }
 
-    async fn invite(&self, _user: NewUser, _enrollment: &OpaqueEnrollment) -> AuthResult<User> {
+    async fn invite(
+        &self,
+        _caller: &Caller,
+        _user: NewUser,
+        _enrollment: &OpaqueEnrollment,
+    ) -> AuthResult<User> {
         self.touched()
     }
 
-    async fn reset(&self, _enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, _caller: &Caller, _enrollment: &OpaqueEnrollment) -> AuthResult<()> {
         self.touched()
     }
 
@@ -142,7 +152,7 @@ impl OpaqueRepository for Sealed {
         _user: UserId,
         _hash: &TokenHash,
         _record: NewRecord,
-    ) -> AuthResult<bool> {
+    ) -> AuthResult<Option<u64>> {
         self.touched()
     }
 
@@ -266,7 +276,7 @@ impl EmailRepository for Sealed {
         self.touched()
     }
 
-    async fn verify(&self, _user: UserId, _email: &Email, _at: Timestamp) -> AuthResult<User> {
+    async fn verify(&self, _caller: &Caller, _email: &Email, _at: Timestamp) -> AuthResult<User> {
         self.touched()
     }
 
@@ -475,7 +485,7 @@ async fn finds_no_disabled_or_pending_account() {
     for (disabled, found) in [(true, false), (false, true)] {
         fakes
             .store
-            .update(user.id, &disable(disabled), now)
+            .update(None, user.id, &disable(disabled), now)
             .await
             .expect("updated");
         for handle in handles {

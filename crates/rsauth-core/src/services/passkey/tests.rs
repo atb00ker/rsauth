@@ -10,7 +10,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::config::{AuthConfigBuilder, MfaConfig, Signups};
 use crate::entities::{
-    Added, Attestation, Ceremony, CeremonyPurpose, Expectation, Lockout, MAX_PASSKEYS,
+    Added, Attestation, Caller, Ceremony, CeremonyPurpose, Expectation, Lockout, MAX_PASSKEYS,
     NewCredential, Passkey, Principal, Rejection, Removal, Session, User, Verified,
 };
 use crate::ports::{MfaRepository, PasskeyVerifier, SessionRepository};
@@ -528,7 +528,7 @@ async fn plant(store: &MemoryStore, user: UserId, key: &SoftKey) {
         created_at: Timestamp::now(),
         last_used_at: None,
     };
-    let added = PasskeyRepository::add(store, &planted, MAX_PASSKEYS, None)
+    let added = PasskeyRepository::add(store, None, &planted, MAX_PASSKEYS, None)
         .await
         .expect("adds");
     assert_eq!(added, Added::Added);
@@ -598,11 +598,12 @@ impl PasskeyRepository for SealedSignIn {
     }
     async fn add(
         &self,
+        caller: Option<&Caller>,
         key: &Passkey,
         max: usize,
         enrollment: Option<&TokenHash>,
     ) -> AuthResult<Added> {
-        PasskeyRepository::add(self.0.as_ref(), key, max, enrollment).await
+        PasskeyRepository::add(self.0.as_ref(), caller, key, max, enrollment).await
     }
     async fn rename(&self, user: UserId, id: PasskeyId, label: &str) -> AuthResult<bool> {
         PasskeyRepository::rename(self.0.as_ref(), user, id, label).await
@@ -833,7 +834,18 @@ impl SessionRepository for Resetting {
             .expect("unpoisoned")
             .take_if(|user| *user == session.user_id);
         if let Some(user) = armed {
-            MfaRepository::reset(self.store.as_ref(), user)
+            let admin = self
+                .store
+                .all_users()
+                .into_iter()
+                .find(|account| account.role == Role::Administrator)
+                .expect("an administrator");
+            let caller = Caller {
+                user_id: admin.id,
+                session_id: None,
+                role: Role::Administrator,
+            };
+            MfaRepository::reset(self.store.as_ref(), &caller, user, Timestamp::now())
                 .await
                 .expect("resets");
             SessionRepository::delete_all(self.store.as_ref(), user, None)

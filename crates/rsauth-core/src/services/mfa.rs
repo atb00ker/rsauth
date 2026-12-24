@@ -21,9 +21,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{
-    Assertion, CeremonyPurpose, Factors, Lockout, MfaChallenge, MfaPurpose, Passkey, Principal,
-    RECOVERY_CODES, Removal, Reservation, TotpFactor, User, display_recovery, read_recovery,
-    recovery_code,
+    Assertion, Caller, CeremonyPurpose, Factors, Lockout, MfaChallenge, MfaPurpose, Passkey,
+    Principal, RECOVERY_CODES, Removal, Reservation, TotpFactor, User, display_recovery,
+    read_recovery, recovery_code,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -31,7 +31,6 @@ use crate::ports::{
     Clock, MfaCrypto, MfaRepository, OpaqueRepository, PasskeyRepository, PasskeyVerifier, Ports,
     SessionRepository, TokenIssuer, UserRepository,
 };
-use crate::services::access_tokens::AccessRevoker;
 use crate::services::guard::{LoginGuard, Slot};
 use crate::services::inputs::{MfaProof, MfaSummary, SignedIn, TotpSetup};
 #[cfg(any(feature = "email", feature = "password"))]
@@ -84,8 +83,14 @@ enum Expect<'a> {
     Enroll {
         factor: &'a TotpFactor,
         challenge: Option<&'a TokenHash>,
+        /// The signed-in caller; `None` for an enrollment through `challenge`.
+        caller: Option<&'a Caller>,
     },
 }
+
+/// What confirms an unconfirmed authenticator: the enrollment challenge it consumes, or the
+/// signed-in caller the repository checks again.
+type Confirming<'a> = (Option<&'a TokenHash>, Option<&'a Caller>);
 
 /// A code check prepared before it counts against the lockout: everything that can fail for
 /// reasons other than a wrong code (reading the authenticator, opening its secret, taking a
@@ -131,8 +136,6 @@ pub struct MfaService {
     sessions: Arc<SessionService>,
     /// Failed code checks per client IP (shared limit with wrong passwords, own counts).
     guard: LoginGuard,
-    /// Ends the account's access tokens after an administrator's reset.
-    revoker: AccessRevoker,
     step: StepUp,
     /// How recent the sign-in of a caller who starts enrollment must be.
     recent: SignedDuration,
@@ -193,7 +196,6 @@ impl MfaService {
             sessions,
             guard: LoginGuard::new(ports.users.clone(), ports.clock.clone(), config),
             step: StepUp::new(ports, config),
-            revoker: AccessRevoker::new(ports, config),
             recent: config.recent_sign_in(),
             window: config.failure_window(),
             config: settings.clone(),
@@ -338,7 +340,7 @@ impl MfaService {
             .get(challenge.user_id)
             .await?
             .ok_or(AuthError::InvalidCode)?;
-        self.create(&user).await
+        self.create(None, &user).await
     }
 
     /// Finishes an enrollment challenge with a current code of the secret [`MfaService::enroll`]
@@ -368,6 +370,7 @@ impl MfaService {
         let expect = Expect::Enroll {
             factor: &pending,
             challenge: Some(&hash),
+            caller: None,
         };
         self.prove(
             challenge.user_id,
@@ -431,7 +434,8 @@ impl MfaService {
         principal.require_sign_in()?;
         self.own(principal)?;
         let user = self.admit(principal).await?;
-        self.create(&user).await
+        self.create(Some(&principal.caller(Role::User)), &user)
+            .await
     }
 
     /// Confirms the caller's unconfirmed authenticator with a current code: it becomes a factor,
@@ -451,9 +455,11 @@ impl MfaService {
             return Err(AuthError::not_found("Authenticator"));
         };
         let slot = self.guard.admit(client)?;
+        let caller = principal.caller(Role::User);
         let expect = Expect::Enroll {
             factor: &pending,
             challenge: None,
+            caller: Some(&caller),
         };
         self.prove(
             principal.user_id,
@@ -532,7 +538,7 @@ impl MfaService {
             .collect();
         if !self
             .repo
-            .replace_codes(user.id, &hashes, self.clock.now())
+            .replace_codes(&principal.caller(Role::User), &hashes, self.clock.now())
             .await?
         {
             return Err(AuthError::not_found("Authenticator"));
@@ -561,8 +567,8 @@ impl MfaService {
 
     /// Clears another account's second factors, for deployments without self-serve recovery
     /// (`AUTH_MFA_ADMIN_RESET`, ADR-015): its authenticator, security keys and sign-in
-    /// passkeys, recovery codes, open challenges and ceremonies, and second-step failures, in
-    /// one transaction, then revokes every session of the account. Returns how many
+    /// passkeys, recovery codes, open challenges and ceremonies, and second-step failures, after
+    /// ending every session and access token of the account, in one transaction. Returns how many
     /// authenticators and keys were deleted. Logged as `rsauth.mfa.admin-reset` with both
     /// accounts, never with a secret. The account's vault slots stay (ADR-012).
     ///
@@ -592,22 +598,8 @@ impl MfaService {
             .get(id)
             .await?
             .ok_or(AuthError::not_found("User"))?;
-        let removed = self.repo.reset(user.id).await?;
-        let revoked = match self.session_store.delete_all(user.id, None).await {
-            Ok(revoked) => revoked,
-            Err(error) => {
-                // The factors are gone but sessions remain: the caller must see the failure.
-                tracing::error!(
-                    actor_id = %actor.user_id,
-                    user_id = %user.id,
-                    removed,
-                    error = %error,
-                    "rsauth.mfa.admin-reset.revoke-failed"
-                );
-                return Err(error);
-            }
-        };
-        self.revoker.revoke(user.id).await?;
+        let caller = actor.caller(Role::Administrator);
+        let (removed, revoked) = self.repo.reset(&caller, user.id, self.clock.now()).await?;
         tracing::warn!(
             actor_id = %actor.user_id,
             user_id = %user.id,
@@ -714,7 +706,7 @@ impl MfaService {
     }
 
     /// Stores a new unconfirmed secret for `user` and returns it for the app.
-    async fn create(&self, user: &User) -> AuthResult<TotpSetup> {
+    async fn create(&self, caller: Option<&Caller>, user: &User) -> AuthResult<TotpSetup> {
         let random = self.crypto.random();
         let secret = &random[..totp::SECRET_BYTES];
         let sealed = sealed::seal(self.crypto.as_ref(), &self.config, user.id, secret);
@@ -725,7 +717,7 @@ impl MfaService {
             created_at: self.clock.now(),
             confirmed_at: None,
         };
-        if !self.repo.begin(&factor).await? {
+        if !self.repo.begin(caller, &factor).await? {
             return Err(AuthError::FactorExists);
         }
         let encoded = totp::base32(secret);
@@ -851,7 +843,9 @@ impl MfaService {
             return Err(reject(slot, client));
         };
         let confirming = match expect {
-            Expect::Enroll { challenge, .. } => Some(challenge),
+            Expect::Enroll {
+                challenge, caller, ..
+            } => Some((challenge, caller)),
             Expect::Any { .. } => None,
         };
         self.guarded(user, check, confirming, slot, client).await
@@ -864,7 +858,7 @@ impl MfaService {
         &self,
         user: UserId,
         check: Check<'_>,
-        confirming: Option<Option<&TokenHash>>,
+        confirming: Option<Confirming<'_>>,
         slot: Slot<'_>,
         client: &ClientInfo,
     ) -> AuthResult<FactorKind> {
@@ -1006,7 +1000,7 @@ impl MfaService {
         &self,
         user: UserId,
         check: Check<'_>,
-        confirming: Option<Option<&TokenHash>>,
+        confirming: Option<Confirming<'_>>,
     ) -> AuthResult<Option<FactorKind>> {
         match check {
             Check::Nothing => Ok(None),
@@ -1058,7 +1052,7 @@ impl MfaService {
         secret: &[u8],
         previous: bool,
         code: u32,
-        confirming: Option<Option<&TokenHash>>,
+        confirming: Option<Confirming<'_>>,
     ) -> AuthResult<bool> {
         let now = totp::step(self.clock.now());
         let skew = i64::from(self.config.skew());
@@ -1070,9 +1064,10 @@ impl MfaService {
         let resealed = previous
             .then(|| sealed::seal(self.crypto.as_ref(), &self.config, factor.user_id, secret));
         match confirming {
-            Some(challenge) => {
+            Some((challenge, caller)) => {
                 self.repo
                     .confirm(
+                        caller,
                         factor,
                         step,
                         resealed.as_deref(),

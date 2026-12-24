@@ -6,15 +6,13 @@
 use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
-use crate::entities::{NewUser, Principal, Purpose, UserPatch, read_code};
+use crate::entities::{Caller, NewUser, Principal, Purpose, UserPatch, read_code};
 use crate::error::AuthError;
 use crate::ports::{EmailRepository, Mail, UserRepository};
 use crate::services::fixture::{PASSWORD, SETUP, client, client_at};
 use crate::services::{AuthService, EmailService};
 use crate::testing::{FakeMailer, Fakes};
-use crate::values::{
-    AuthMethod, ClientInfo, DisplayName, Email, Role, SessionId, UserId, Username,
-};
+use crate::values::{AuthMethod, ClientInfo, DisplayName, Email, Role, UserId, Username};
 
 const JANE: &str = "jane@example.com";
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
@@ -253,7 +251,11 @@ async fn starts_answer_alike_and_mail_only_known_addresses_while_off() {
     fakes
         .store
         .verify(
-            root.user.id,
+            &Caller {
+                user_id: root.user.id,
+                session_id: None,
+                role: Role::User,
+            },
             &Email::new(JANE).expect("valid"),
             crate::ports::Clock::now(fakes.clock.as_ref()),
         )
@@ -331,6 +333,7 @@ async fn disabled_accounts_get_no_mail_and_cannot_sign_in() {
     fakes
         .store
         .update(
+            None,
             signed.user.id,
             &patch,
             crate::ports::Clock::now(fakes.clock.as_ref()),
@@ -465,11 +468,11 @@ async fn changes_and_confirms_an_address_by_code() {
             created_at: crate::ports::Clock::now(fakes.clock.as_ref()),
         })
         .expect("created");
-    let other_principal = Principal::new(
+    let other_principal = Principal::external(
         other.id,
         other.username.clone(),
         other.role,
-        SessionId::generate(),
+        AuthMethod::Email,
     )
     .signed_in(crate::ports::Clock::now(fakes.clock.as_ref()));
     email

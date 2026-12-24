@@ -11,10 +11,10 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    AccessToken, Added, Attempt, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Factors,
-    Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, Membership, MfaChallenge,
-    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Passkey,
-    PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation,
+    AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
+    Factors, Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, Membership,
+    MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
+    Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation,
     RetiredKey, Session, SharingKey, SignedHeader, SignupRequest, Subject, TotpFactor, Update,
     User, UserPatch, Vault, VaultStatus, Verdict,
 };
@@ -140,6 +140,41 @@ impl State {
         for group in self.groups.values_mut() {
             group.members.remove(&user);
         }
+    }
+
+    /// [`Caller::admit`] on the stored account and session, as the Postgres adapter checks it in
+    /// the transaction of the write; `None` is a write of the server itself.
+    fn admit<'a>(&self, caller: impl Into<Option<&'a Caller>>) -> AuthResult<()> {
+        let Some(caller) = caller.into() else {
+            return Ok(());
+        };
+        let role = self
+            .users
+            .get(&caller.user_id)
+            .filter(|user| !user.is_disabled())
+            .map(|user| user.role);
+        let signed_in = caller.session_id.is_none_or(|id| {
+            self.sessions
+                .get(&id)
+                .is_some_and(|session| session.user_id == caller.user_id)
+        });
+        caller.admit(role, signed_in)
+    }
+
+    /// Ends the account's access at `at`: its sessions but `keep`, open second-step challenges
+    /// and ceremonies, and access tokens. Returns how many sessions.
+    fn end_access(&mut self, user: UserId, keep: Option<SessionId>, at: Timestamp) -> u64 {
+        let before = self.sessions.len();
+        self.sessions
+            .retain(|id, session| session.user_id != user || Some(*id) == keep);
+        self.mfa_challenges
+            .retain(|_, challenge| challenge.user_id != user);
+        self.ceremonies.retain(|(owner, _), _| *owner != user);
+        self.access_tokens.retain(|_, token| token.user_id != user);
+        if let Some(stored) = self.users.get_mut(&user) {
+            stored.access_ended_at = stored.access_ended_at.max(Some(at));
+        }
+        (before - self.sessions.len()) as u64
     }
 
     fn user(&mut self, id: UserId) -> AuthResult<&mut User> {
@@ -393,8 +428,15 @@ impl UserRepository for MemoryStore {
         Ok((items, total))
     }
 
-    async fn update(&self, id: UserId, patch: &UserPatch, at: Timestamp) -> AuthResult<User> {
+    async fn update(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        patch: &UserPatch,
+        at: Timestamp,
+    ) -> AuthResult<User> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         let others = state.other_admins(id);
         let user = state.user(id)?;
         let updated = user.patched(patch, at);
@@ -403,12 +445,16 @@ impl UserRepository for MemoryStore {
         Ok(updated)
     }
 
-    async fn delete(&self, id: UserId) -> AuthResult<bool> {
-        self.open()?.delete_user(id, false)
+    async fn delete(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        state.admit(caller)?;
+        state.delete_user(id, false)
     }
 
-    async fn reject(&self, id: UserId) -> AuthResult<bool> {
-        self.open()?.delete_user(id, true)
+    async fn reject(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        state.admit(caller)?;
+        state.delete_user(id, true)
     }
 
     async fn count(&self) -> AuthResult<u64> {
@@ -467,8 +513,9 @@ impl UserRepository for MemoryStore {
         Ok(None)
     }
 
-    async fn unlock(&self, user: UserId) -> AuthResult<()> {
+    async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         state.user(user)?.lockout = Lockout::default();
         Ok(())
     }
@@ -540,8 +587,10 @@ impl SignupRepository for MemoryStore {
             }))
     }
 
-    async fn delete(&self, user: UserId) -> AuthResult<bool> {
-        Ok(self.open()?.signups.remove(&user).is_some())
+    async fn delete(&self, caller: &Caller, user: UserId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        state.admit(caller)?;
+        Ok(state.signups.remove(&user).is_some())
     }
 
     async fn administrators(&self) -> AuthResult<Vec<Email>> {
@@ -595,12 +644,14 @@ impl OpaqueRepository for MemoryStore {
 
     async fn rekey(
         &self,
-        user: UserId,
+        caller: &Caller,
         from: &str,
         proved: &[u8],
         record: NewRecord,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
+        state.admit(caller)?;
+        let user = caller.user_id;
         let Some(existing) = state.records.get(&user).filter(|existing| {
             existing.suite == record.suite
                 && existing.server_key == from
@@ -631,30 +682,47 @@ impl OpaqueRepository for MemoryStore {
         Ok(user)
     }
 
-    async fn save(&self, user: UserId, record: NewRecord) -> AuthResult<()> {
+    async fn save(
+        &self,
+        caller: &Caller,
+        proved: &[u8],
+        record: NewRecord,
+    ) -> AuthResult<Option<u64>> {
         let mut state = self.open()?;
-        state.user(user)?;
-        let created_at = state
+        state.admit(caller)?;
+        let user = caller.user_id;
+        let Some(existing) = state
             .records
             .get(&user)
-            .map_or(record.at, |existing| existing.created_at);
+            .filter(|existing| existing.identifier == proved)
+        else {
+            return Ok(None);
+        };
+        let (created_at, at) = (existing.created_at, record.at);
         state
             .records
             .insert(user, to_record(user, record, created_at));
         state.enrollments.remove(&user);
-        Ok(())
+        Ok(Some(state.end_access(user, caller.session_id, at)))
     }
 
-    async fn invite(&self, user: NewUser, enrollment: &OpaqueEnrollment) -> AuthResult<User> {
+    async fn invite(
+        &self,
+        caller: &Caller,
+        user: NewUser,
+        enrollment: &OpaqueEnrollment,
+    ) -> AuthResult<User> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         let role = user.role;
         let user = state.add(user, role, false)?;
         state.enrollments.insert(user.id, enrollment.clone());
         Ok(user)
     }
 
-    async fn reset(&self, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         let user = enrollment.user_id;
         state.user(user)?;
         state.records.remove(&user);
@@ -687,15 +755,21 @@ impl OpaqueRepository for MemoryStore {
             }))
     }
 
-    async fn enroll(&self, user: UserId, hash: &TokenHash, record: NewRecord) -> AuthResult<bool> {
+    async fn enroll(
+        &self,
+        user: UserId,
+        hash: &TokenHash,
+        record: NewRecord,
+    ) -> AuthResult<Option<u64>> {
         let mut state = self.open()?;
         let open = state.enrollments.get(&user).is_some_and(|enrollment| {
             enrollment.token_hash == *hash && enrollment.expires_at > record.at
         });
         if !open || !state.users.contains_key(&user) {
-            return Ok(false);
+            return Ok(None);
         }
         state.enrollments.remove(&user);
+        let at = record.at;
         let created_at = state
             .records
             .get(&user)
@@ -703,7 +777,7 @@ impl OpaqueRepository for MemoryStore {
         state
             .records
             .insert(user, to_record(user, record, created_at));
-        Ok(true)
+        Ok(Some(state.end_access(user, None, at)))
     }
 
     async fn start(&self, opaque: &OpaqueState) -> AuthResult<()> {
@@ -750,8 +824,9 @@ impl OpaqueRepository for MemoryStore {
 
 #[async_trait]
 impl AccessTokenRepository for MemoryStore {
-    async fn insert(&self, token: &AccessToken, max: usize) -> AuthResult<bool> {
+    async fn insert(&self, caller: &Caller, token: &AccessToken, max: usize) -> AuthResult<bool> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         let held = state
             .access_tokens
             .values()
@@ -1085,8 +1160,10 @@ impl EmailRepository for MemoryStore {
         Ok((stored.clone(), true))
     }
 
-    async fn verify(&self, user: UserId, email: &Email, at: Timestamp) -> AuthResult<User> {
+    async fn verify(&self, caller: &Caller, email: &Email, at: Timestamp) -> AuthResult<User> {
         let mut state = self.open()?;
+        state.admit(caller)?;
+        let user = caller.user_id;
         if state.verified(email).is_some_and(|other| other.id != user) {
             return Err(AuthError::EmailTaken);
         }
@@ -1393,8 +1470,9 @@ impl crate::ports::MfaRepository for MemoryStore {
         Ok(self.open()?.totp.get(&user).cloned())
     }
 
-    async fn begin(&self, factor: &TotpFactor) -> AuthResult<bool> {
+    async fn begin(&self, caller: Option<&Caller>, factor: &TotpFactor) -> AuthResult<bool> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         state.user(factor.user_id)?;
         if state.confirmed(factor.user_id) {
             return Ok(false);
@@ -1405,6 +1483,7 @@ impl crate::ports::MfaRepository for MemoryStore {
 
     async fn confirm(
         &self,
+        caller: Option<&Caller>,
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
@@ -1412,6 +1491,7 @@ impl crate::ports::MfaRepository for MemoryStore {
         challenge: Option<&TokenHash>,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         let open = challenge.is_none_or(|hash| {
             state
                 .mfa_challenges
@@ -1484,11 +1564,13 @@ impl crate::ports::MfaRepository for MemoryStore {
 
     async fn replace_codes(
         &self,
-        user: UserId,
+        caller: &Caller,
         hashes: &[TokenHash],
         _at: Timestamp,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
+        state.admit(caller)?;
+        let user = caller.user_id;
         if !state.primary(user) {
             return Ok(false);
         }
@@ -1648,8 +1730,10 @@ impl crate::ports::MfaRepository for MemoryStore {
         Ok((before - after + ceremonies - state.ceremonies.len()) as u64)
     }
 
-    async fn reset(&self, user: UserId) -> AuthResult<u64> {
+    async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)> {
         let mut state = self.open()?;
+        state.admit(caller)?;
+        let revoked = state.end_access(user, None, at);
         let totp = u64::from(state.totp.remove(&user).is_some());
         let before = state.passkeys.len();
         state.passkeys.retain(|key| key.user_id != user);
@@ -1660,7 +1744,7 @@ impl crate::ports::MfaRepository for MemoryStore {
             .retain(|_, challenge| challenge.user_id != user);
         state.ceremonies.retain(|(owner, _), _| *owner != user);
         state.mfa_failures.remove(&user);
-        Ok(totp + keys)
+        Ok((totp + keys, revoked))
     }
 }
 
@@ -1678,11 +1762,13 @@ impl PasskeyRepository for MemoryStore {
 
     async fn add(
         &self,
+        caller: Option<&Caller>,
         key: &Passkey,
         max: usize,
         enrollment: Option<&TokenHash>,
     ) -> AuthResult<Added> {
         let mut state = self.open()?;
+        state.admit(caller)?;
         state.user(key.user_id)?;
         if let Some(hash) = enrollment {
             let open = state.mfa_challenges.get(hash).is_some_and(|challenge| {
@@ -1864,21 +1950,8 @@ mod tests {
         }
     }
 
-    fn enrollment(user: UserId) -> OpaqueEnrollment {
-        let mut hash = [0; 32];
-        hash[..16].copy_from_slice(user.as_uuid().as_bytes());
-        OpaqueEnrollment {
-            user_id: user,
-            token_hash: TokenHash::new(hash),
-            created_at: Timestamp::UNIX_EPOCH,
-            expires_at: Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(1),
-        }
-    }
-
-    async fn create(store: &MemoryStore, username: &str) -> AuthResult<User> {
-        let user = new_user(username);
-        let id = user.id;
-        store.invite(user, &enrollment(id)).await
+    fn create(store: &MemoryStore, username: &str) -> AuthResult<User> {
+        store.create(new_user(username))
     }
 
     /// What a service decides while it still sees zero users.
@@ -1916,8 +1989,8 @@ mod tests {
     #[tokio::test]
     async fn compares_usernames_case_insensitively() {
         let store = MemoryStore::new();
-        create(&store, "Alice").await.expect("created");
-        let duplicate = create(&store, "aLiCe").await.expect_err("taken");
+        create(&store, "Alice").expect("created");
+        let duplicate = create(&store, "aLiCe").expect_err("taken");
         assert!(matches!(duplicate, AuthError::UsernameTaken));
         let username = Username::new("ALICE").expect("valid");
         let (user, record) = OpaqueRepository::find(&store, &username)
@@ -1931,7 +2004,7 @@ mod tests {
     #[tokio::test]
     async fn locks_once_for_concurrent_failures() {
         let store = MemoryStore::new();
-        let user = create(&store, "alice").await.expect("created");
+        let user = create(&store, "alice").expect("created");
         let subject = Subject::User(user.id);
         let at = Timestamp::UNIX_EPOCH;
         let since = at - jiff::SignedDuration::from_mins(15);

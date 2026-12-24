@@ -156,7 +156,7 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
+        .update(None, signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("disabled");
     let error = forward

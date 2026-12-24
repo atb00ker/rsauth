@@ -292,7 +292,8 @@ impl SignupService {
         let actor = Self::authorize(caller)?;
         self.step.check(actor).await?;
         let (user, request, verdict) = self.open(token).await?;
-        if !self.signups.delete(user.id).await? {
+        let caller = actor.caller(Role::Administrator);
+        if !self.signups.delete(&caller, user.id).await? {
             return Err(AuthError::InvalidCode);
         }
         self.carry(actor, user, Some(request), verdict).await
@@ -313,7 +314,9 @@ impl SignupService {
             });
         }
         let request = self.signups.get(id).await?;
-        self.signups.delete(id).await?;
+        self.signups
+            .delete(&actor.caller(Role::Administrator), id)
+            .await?;
         self.carry(actor, user, request, Verdict::Approve).await
     }
 
@@ -354,7 +357,8 @@ impl SignupService {
         verdict: Verdict,
     ) -> AuthResult<Decided> {
         let user = if verdict == Verdict::Reject {
-            if !self.users.reject(user.id).await? {
+            let caller = actor.caller(Role::Administrator);
+            if !self.users.reject(Some(&caller), user.id).await? {
                 return Err(not_pending());
             }
             tracing::info!(actor_id = %actor.user_id, user_id = %user.id, "rsauth.user.rejected");
@@ -364,7 +368,11 @@ impl SignupService {
                 approve: true,
                 ..UserPatch::default()
             };
-            let user = self.users.update(user.id, &patch, self.clock.now()).await?;
+            let caller = actor.caller(Role::Administrator);
+            let user = self
+                .users
+                .update(Some(&caller), user.id, &patch, self.clock.now())
+                .await?;
             tracing::info!(actor_id = %actor.user_id, user_id = %user.id, "rsauth.user.approved");
             user
         };

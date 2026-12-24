@@ -5,13 +5,14 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor};
+use crate::entities::{Caller, Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor};
 use crate::error::AuthResult;
 use crate::values::{AuthMethod, SessionId, TokenHash, UserId};
 
 /// Storage of two-factor authentication. Every step that decides something (a code's time step,
 /// a recovery code, a challenge, a failure count) is one atomic statement, so parallel requests
 /// with the same code or challenge cannot both pass.
+/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 #[async_trait]
 pub trait MfaRepository: Send + Sync {
     /// What the account has enrolled: a confirmed authenticator, its security keys (counted
@@ -24,7 +25,7 @@ pub trait MfaRepository: Send + Sync {
 
     /// Stores an unconfirmed authenticator, replacing an unconfirmed one. `false` (and nothing
     /// changes) while a confirmed one exists.
-    async fn begin(&self, factor: &TotpFactor) -> AuthResult<bool>;
+    async fn begin(&self, caller: Option<&Caller>, factor: &TotpFactor) -> AuthResult<bool>;
 
     /// Confirms the unconfirmed authenticator `seen` (still the same sealed secret) at time step
     /// `step`, storing `secret` instead when it is given (sealed again under the current key).
@@ -34,6 +35,7 @@ pub trait MfaRepository: Send + Sync {
     /// challenge is gone, or (with a challenge) when the account has a security key by now.
     async fn confirm(
         &self,
+        caller: Option<&Caller>,
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
@@ -61,7 +63,7 @@ pub trait MfaRepository: Send + Sync {
     /// without a primary factor (a confirmed authenticator or a security key).
     async fn replace_codes(
         &self,
-        user: UserId,
+        caller: &Caller,
         hashes: &[TokenHash],
         at: Timestamp,
     ) -> AuthResult<bool>;
@@ -129,11 +131,12 @@ pub trait MfaRepository: Send + Sync {
     /// its lockout count, which doubles the next lock, until a correct factor clears it.
     async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64>;
 
-    /// Clears every second factor of the account in one transaction (an administrator's reset,
-    /// `AUTH_MFA_ADMIN_RESET`, ADR-015): its authenticator (confirmed or not), security keys and
-    /// sign-in passkeys, recovery codes, challenges, ceremonies, and second-step failures.
-    /// Returns how many authenticators and keys it deleted.
-    async fn reset(&self, user: UserId) -> AuthResult<u64>;
+    /// An administrator's reset of the second factors of `user`, in one transaction: checks
+    /// `caller` ([`Caller::admit`]), ends the account's access (every session and access token,
+    /// with [`crate::User::access_ended_at`] set to `at`), and then deletes its factors, recovery
+    /// codes, open challenges and ceremonies, and second-step failures. Returns how many
+    /// authenticators and keys were deleted, and how many sessions ended.
+    async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)>;
 }
 
 /// The cryptography of two-factor authentication, implemented by `MfaCipher` in

@@ -285,7 +285,7 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     assert_eq!(group.members.len(), 1);
 
     let users = SqlxUserRepository::new(pool.clone(), names());
-    let deleted = users.delete(ann).await;
+    let deleted = users.delete(None, ann).await;
     deleted.expect("deleted");
     let group = sharing.group(id()).await.expect("read").expect("stays");
     assert!(group.members.is_empty());

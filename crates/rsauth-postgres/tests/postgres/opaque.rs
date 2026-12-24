@@ -16,7 +16,7 @@ use rsauth_core::{
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
 
-use crate::support::{at, create, new_user, record};
+use crate::support::{at, create, new_user, operator, owner, password, record};
 
 const FIRST: RegisterPolicy = RegisterPolicy {
     registration: Signups::Off,
@@ -140,7 +140,7 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
             .expect("reads"),
         None
     );
-    records.save(alice.id, record(1, 5)).await.expect("saved");
+    password(&records, alice.id, record(1, 5)).await;
     assert_eq!(
         records
             .identifier(alice.id, SUITE, &[KEY.to_owned()])
@@ -149,9 +149,16 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
         Some(vec![1; 43])
     );
     records
-        .save(alice.id, record(2, 9))
+        .save(&owner(alice.id), &[1; 43], record(2, 9))
         .await
-        .expect("replaced");
+        .expect("replaced")
+        .expect("the proved record");
+    // Proved another password than the stored one: nothing.
+    let stale = records
+        .save(&owner(alice.id), &[1; 43], record(3, 9))
+        .await
+        .expect("reads");
+    assert_eq!(stale, None);
     assert_eq!(
         records
             .identifier(alice.id, SUITE, &[KEY.to_owned()])
@@ -179,13 +186,14 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
     assert_eq!((stored.created_at, stored.changed_at), (at(5), at(9)));
 
     let missing = records
-        .save(UserId::generate(), record(3, 0))
+        .save(&owner(UserId::generate()), &[2; 43], record(3, 0))
         .await
         .expect_err("no account");
     assert!(matches!(missing, AuthError::NotFound { .. }), "{missing:?}");
     let rejected = records
         .save(
-            alice.id,
+            &owner(alice.id),
+            &[2; 43],
             NewRecord {
                 suite: "unknown".to_owned(),
                 ..record(4, 0)
@@ -212,8 +220,8 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let bob = create(&pool, "bob", Role::User).await;
-    records.save(alice.id, outdated(1, 5)).await.expect("saved");
-    records.save(bob.id, outdated(2, 5)).await.expect("saved");
+    password(&records, alice.id, outdated(1, 5)).await;
+    password(&records, bob.id, outdated(2, 5)).await;
     assert_eq!(records.count(SUITE, PREVIOUS).await.expect("counts"), 2);
     assert_eq!(records.count(SUITE, KEY).await.expect("counts"), 0);
     assert_eq!(
@@ -233,13 +241,13 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
     // Another record than the sign-in proved: nothing.
     assert!(
         !records
-            .rekey(alice.id, PREVIOUS, &[2; 43], record(3, 9))
+            .rekey(&owner(alice.id), PREVIOUS, &[2; 43], record(3, 9))
             .await
             .expect("reads")
     );
     assert!(
         records
-            .rekey(alice.id, PREVIOUS, &[1; 43], record(3, 9))
+            .rekey(&owner(alice.id), PREVIOUS, &[1; 43], record(3, 9))
             .await
             .expect("moves")
     );
@@ -257,27 +265,36 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
     // Moved already, replaced by a change, without a record, or without an account: nothing.
     assert!(
         !records
-            .rekey(alice.id, PREVIOUS, &[1; 43], record(4, 10))
+            .rekey(&owner(alice.id), PREVIOUS, &[1; 43], record(4, 10))
             .await
             .expect("reads")
     );
-    records.save(bob.id, record(5, 10)).await.expect("changed");
+    records
+        .save(&owner(bob.id), &[2; 43], record(5, 10))
+        .await
+        .expect("changed")
+        .expect("the proved record");
     assert!(
         !records
-            .rekey(bob.id, PREVIOUS, &[2; 43], record(6, 11))
+            .rekey(&owner(bob.id), PREVIOUS, &[2; 43], record(6, 11))
             .await
             .expect("reads")
     );
     let carol = create(&pool, "carol", Role::User).await;
     assert!(
         !records
-            .rekey(carol.id, PREVIOUS, &[7; 43], record(7, 11))
+            .rekey(&owner(carol.id), PREVIOUS, &[7; 43], record(7, 11))
             .await
             .expect("reads")
     );
     assert!(
         !records
-            .rekey(UserId::generate(), PREVIOUS, &[8; 43], record(8, 11))
+            .rekey(
+                &owner(UserId::generate()),
+                PREVIOUS,
+                &[8; 43],
+                record(8, 11)
+            )
             .await
             .expect("reads")
     );
@@ -401,12 +418,12 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     create(&pool, "root", Role::Administrator).await;
-    records.save(alice.id, record(1, 0)).await.expect("saved");
+    password(&records, alice.id, record(1, 0)).await;
     records
         .start(&state(1, OpaquePurpose::Change, Some(alice.id)))
         .await
         .expect("stored");
-    assert!(users.delete(alice.id).await.expect("deleted"));
+    assert!(users.delete(None, alice.id).await.expect("deleted"));
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.opaque_credentials")
         .fetch_one(&pool)
         .await
@@ -420,16 +437,18 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
 async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let root = operator(&pool).await;
     let invited = new_user("Bob", Role::Manager);
     let id = invited.id;
     let bob = records
-        .invite(invited, &enrollment(1, id, 60))
+        .invite(&root, invited, &enrollment(1, id, 60))
         .await
         .expect("invited");
     assert_eq!(bob.role, Role::Manager);
     assert_eq!(count(&pool, "credentials").await, 0, "no credential");
     let taken = records
         .invite(
+            &root,
             new_user("bob", Role::User),
             &enrollment(2, UserId::generate(), 60),
         )
@@ -455,10 +474,11 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
         "expired"
     );
     assert!(
-        !records
+        records
             .enroll(bob.id, &first, record(1, 60))
             .await
-            .expect("refused"),
+            .expect("refused")
+            .is_none(),
         "expired at the finish"
     );
     assert!(
@@ -466,21 +486,26 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
             .enroll(bob.id, &first, record(1, 5))
             .await
             .expect("spent")
+            .is_some()
     );
     assert_eq!(count(&pool, "enrollments").await, 0);
     assert_eq!(count(&pool, "credentials").await, 1);
     assert!(
-        !records
+        records
             .enroll(bob.id, &first, record(2, 6))
             .await
-            .expect("refused"),
+            .expect("refused")
+            .is_none(),
         "used once"
     );
 
     // A reset deletes the record and replaces the enrollment.
-    records.reset(&enrollment(3, id, 60)).await.expect("reset");
     records
-        .reset(&enrollment(4, id, 60))
+        .reset(&root, &enrollment(3, id, 60))
+        .await
+        .expect("reset");
+    records
+        .reset(&root, &enrollment(4, id, 60))
         .await
         .expect("replaced");
     assert_eq!(count(&pool, "credentials").await, 0);
@@ -494,27 +519,43 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
             .is_none()
     );
     assert!(
-        !records
+        records
             .enroll(bob.id, &third, record(3, 8))
             .await
-            .expect("refused"),
+            .expect("refused")
+            .is_none(),
         "replaced"
     );
     let missing = records
-        .reset(&enrollment(5, UserId::generate(), 60))
+        .reset(&root, &enrollment(5, UserId::generate(), 60))
         .await
         .expect_err("no account");
     assert!(matches!(missing, AuthError::NotFound { .. }), "{missing:?}");
 
     // A record saved by other means voids the enrollment.
-    records.save(bob.id, record(6, 9)).await.expect("saved");
+    password(&records, bob.id, record(5, 8)).await;
+    records
+        .offer(&crate::support::enrollment(bob.id))
+        .await
+        .expect("offered");
+    records
+        .save(&owner(bob.id), &[5; 43], record(6, 9))
+        .await
+        .expect("saved")
+        .expect("the proved record");
     assert_eq!(count(&pool, "enrollments").await, 0);
 
     // Purge deletes expired enrollments with the states.
-    records.reset(&enrollment(7, id, 1)).await.expect("reset");
+    records
+        .reset(&root, &enrollment(7, id, 1))
+        .await
+        .expect("reset");
     assert_eq!(records.purge(at(2)).await.expect("purged"), 1);
-    records.reset(&enrollment(8, id, 60)).await.expect("reset");
-    assert!(users.delete(bob.id).await.expect("deleted"));
+    records
+        .reset(&root, &enrollment(8, id, 60))
+        .await
+        .expect("reset");
+    assert!(users.delete(None, bob.id).await.expect("deleted"));
     assert_eq!(count(&pool, "enrollments").await, 0);
 }
 
@@ -525,8 +566,10 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn credential_changes_of_one_account_queue_on_its_row(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
+    let root = operator(&pool).await;
     let alice = create(&pool, "alice", Role::User).await;
     for round in 0..3_u8 {
+        password(&records, alice.id, record(20 + round, 0)).await;
         let mut gate = PgConnection::connect_with(&pool.connect_options())
             .await
             .expect("gate connected");
@@ -541,12 +584,16 @@ async fn credential_changes_of_one_account_queue_on_its_row(pool: PgPool) {
             .expect("row held");
         let save = {
             let records = records.clone();
-            tokio::spawn(async move { records.save(alice.id, record(round, 1)).await })
+            tokio::spawn(async move {
+                records
+                    .save(&owner(alice.id), &[20 + round; 43], record(round, 1))
+                    .await
+            })
         };
         let reset = {
             let records = records.clone();
             let offer = enrollment(round.wrapping_add(10), alice.id, 60);
-            tokio::spawn(async move { records.reset(&offer).await })
+            tokio::spawn(async move { records.reset(&root, &offer).await })
         };
         let mut blocked = 0;
         for _ in 0..1000 {

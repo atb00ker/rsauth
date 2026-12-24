@@ -5,15 +5,15 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    Added, AuthError, AuthResult, BoxError, Ceremony, CeremonyPurpose, Passkey, PasskeyChallenge,
-    PasskeyId, PasskeyRepository, Removal, TokenHash, UserId,
+    Added, AuthError, AuthResult, BoxError, Caller, Ceremony, CeremonyPurpose, Passkey,
+    PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, TokenHash, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::mfa::{HAS_PRIMARY, lock_factors};
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{count, internal, orphaned, violates};
+use crate::repositories::shared::{admit, count, internal, orphaned, violates};
 
 /// The account `$1`'s keys as [`PasskeyRow`]s, oldest first.
 const LIST: &str = concat!(
@@ -136,6 +136,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
     /// the insert. Fails with `NotFound` when the user no longer exists.
     async fn add(
         &self,
+        caller: Option<&Caller>,
         key: &Passkey,
         max: usize,
         enrollment: Option<&TokenHash>,
@@ -144,6 +145,9 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         let user = key.user_id.as_uuid();
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         lock_factors(&mut tx, key.user_id, KEY).await?;
+        if let Some(caller) = caller {
+            admit(&mut tx, caller, KEY).await?;
+        }
         if let Some(hash) = enrollment {
             let consumed = sqlx::query(concat!(
                 "DELETE FROM auth.mfa_challenges WHERE token_hash = $1 AND user_id = $2 ",

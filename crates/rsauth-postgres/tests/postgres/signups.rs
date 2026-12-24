@@ -8,7 +8,7 @@ use rsauth_core::{
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxSignupRepository, SqlxUserRepository};
 use sqlx::PgPool;
 
-use crate::support::{at, create, new_user, record};
+use crate::support::{at, create, new_user, operator, record};
 
 fn hash(seed: u8) -> TokenHash {
     TokenHash::new([seed; TokenHash::LEN])
@@ -88,8 +88,9 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
         .expect("finds")
         .expect("found");
     assert_eq!(verdict, Verdict::Approve);
-    assert!(signups.delete(jane.id).await.expect("deletes"));
-    assert!(!signups.delete(jane.id).await.expect("deletes"));
+    let root = operator(&pool).await;
+    assert!(signups.delete(&root, jane.id).await.expect("deletes"));
+    assert!(!signups.delete(&root, jane.id).await.expect("deletes"));
     // Gone with the account, and refused once it is approved.
     assert!(signups.save(&request(&jane, 3)).await.expect("saves"));
     let patch = UserPatch {
@@ -97,11 +98,11 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
         ..UserPatch::default()
     };
     users
-        .update(jane.id, &patch, at(5))
+        .update(None, jane.id, &patch, at(5))
         .await
         .expect("approves");
     assert!(!signups.save(&request(&jane, 4)).await.expect("saves"));
-    users.delete(jane.id).await.expect("deletes");
+    users.delete(None, jane.id).await.expect("deletes");
     assert!(signups.get(jane.id).await.expect("reads").is_none());
 }
 
@@ -110,23 +111,23 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
 async fn rejecting_deletes_only_pending_accounts(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let admin = create(&pool, "root", Role::Administrator).await;
-    assert!(!users.reject(admin.id).await.expect("kept"));
+    assert!(!users.reject(None, admin.id).await.expect("kept"));
     let jane = pending(&pool).await;
     let patch = UserPatch {
         approve: true,
         ..UserPatch::default()
     };
     users
-        .update(jane.id, &patch, at(5))
+        .update(None, jane.id, &patch, at(5))
         .await
         .expect("approves");
-    assert!(!users.reject(jane.id).await.expect("kept"));
+    assert!(!users.reject(None, jane.id).await.expect("kept"));
     assert!(users.get(jane.id).await.expect("reads").is_some());
-    users.delete(jane.id).await.expect("deletes");
+    users.delete(None, jane.id).await.expect("deletes");
     let jane = pending(&pool).await;
-    assert!(users.reject(jane.id).await.expect("deletes"));
+    assert!(users.reject(None, jane.id).await.expect("deletes"));
     assert!(users.get(jane.id).await.expect("reads").is_none());
-    assert!(!users.reject(jane.id).await.expect("missing"));
+    assert!(!users.reject(None, jane.id).await.expect("missing"));
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

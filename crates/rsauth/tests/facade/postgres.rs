@@ -1118,3 +1118,109 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let (_, answer) = send(&router, "GET", groups, Some(&ann.token), None).await;
     assert_eq!(answer["total"], 0);
 }
+
+/// Changes the caller's password from [`PASSWORD`] to `new` over OPAQUE; the finish's answer.
+async fn change(router: &Router, token: &str, new: &str) -> (StatusCode, Value) {
+    let (login, current) = Login::start(PASSWORD).expect("starts");
+    let (registration, request) = Registration::start(new).expect("starts");
+    let (status, body) = send(
+        router,
+        "POST",
+        "/api/auth/opaque/password/start",
+        Some(token),
+        Some(json!({
+            "credentialRequest": encode(&current),
+            "registrationRequest": encode(&request),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let proof = login
+        .finish(PASSWORD, &data(&body, "credentialResponse"))
+        .expect("the current password");
+    let registered = registration
+        .finish(new, &data(&body, "registrationResponse"))
+        .expect("finishes");
+    send(
+        router,
+        "POST",
+        "/api/auth/opaque/password/finish",
+        Some(token),
+        Some(json!({
+            "change": body["data"]["change"],
+            "credentialFinalization": encode(&proof.finalization),
+            "registrationRecord": encode(&registered.upload),
+        })),
+    )
+    .await
+}
+
+/// A new password and the end of the old access are one transaction: when its last statement
+/// fails, the old password, the other session, and the access token all stay.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
+    const NEW: &str = "a brand new passphrase";
+    rsauth::migrate(&pool).await.expect("migrated");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(
+            AuthConfig::builder()
+                .setup_token(SETUP)
+                .opaque_setup(generate_setup())
+                .encryption(encryption())
+                .access_tokens(true)
+                .build()
+                .expect("valid config"),
+        )
+        .build()
+        .await
+        .expect("built");
+    let router = app(&auth);
+    let (status, body) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let root = body["data"]["token"].as_str().expect("token").to_owned();
+    let other = token(&router, "root", PASSWORD).await;
+    let (status, body) = send(
+        &router,
+        "POST",
+        "/api/auth/tokens",
+        Some(&root),
+        Some(json!({ "name": "script", "scopes": ["read"], "expiresInDays": 1 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    for statement in [
+        "CREATE FUNCTION public.break_write() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'broken'; END $$",
+        "CREATE TRIGGER break_write BEFORE UPDATE OF access_ended_at ON auth.users \
+         FOR EACH ROW EXECUTE FUNCTION public.break_write()",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect("trigger");
+    }
+    let (status, body) = change(&router, &root, NEW).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert!(login(&router, "root", NEW).await.is_none(), "not stored");
+    let (status, _) = send(&router, "GET", "/api/widgets", Some(&other), None).await;
+    assert_eq!(status, StatusCode::OK, "the other session stays");
+    let tokens: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.access_tokens")
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+    assert_eq!(tokens, 1, "the access token stays");
+    token(&router, "root", PASSWORD).await;
+
+    sqlx::query("DROP TRIGGER break_write ON auth.users")
+        .execute(&pool)
+        .await
+        .expect("dropped");
+    let (status, body) = change(&router, &root, NEW).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    token(&router, "root", NEW).await;
+    let (status, _) = send(&router, "GET", "/api/widgets", Some(&other), None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

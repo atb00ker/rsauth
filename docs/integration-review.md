@@ -38,6 +38,7 @@ Answer each question with a place in the code or a test. "The client does not do
 ### Every Request
 
 - [ ] The guard is in front of every route, also unknown paths, other methods, exports, files, and tool servers. Each route without it has a written reason, and a test walks the OpenAPI document and expects `401` from the rest.
+- [ ] A request held open cannot act after its access ended: routes behind `.stream()`, routes without axum, and handlers that wait before they write check the token again ([requests held open](./integration.md#requests-held-open)). The server gives each request a deadline.
 - [ ] The caller comes from RSAuth on each request. No role, account id, or pending state is taken from the request or kept from an earlier one.
 - [ ] Code that calls `identify` in place of `verify` refuses `pending` accounts itself.
 - [ ] Each role maps to the application's own levels by name. A role RSAuth adds later gets the least access.
@@ -85,4 +86,4 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 
 ## Record the Result
 
-Fix what is wrong with a test that fails first. The tests worth having in every application: signed out, pending, disabled, another account, a token without the scope, and for each ticket and stream, the same request after signing out. When something is missing in RSAuth, open an issue here and do not work around it with SQL on the `auth` tables.
+Fix what is wrong with a test that fails first. The tests worth having in every application: signed out, pending, disabled, another account, a token without the scope, for each ticket and stream, the same request after signing out, and for each route that needs its own second check, a held request: send the headers over a real connection, sign out, then send the body and expect `401`. When something is missing in RSAuth, open an issue here and do not work around it with SQL on the `auth` tables.

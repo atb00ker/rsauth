@@ -16,7 +16,7 @@ use rsauth_postgres::{SqlxMfaRepository, SqlxPasskeyRepository, SqlxUserReposito
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 
-use crate::support::{at, create};
+use crate::support::{at, create, operator, owner};
 
 async fn account(pool: &PgPool, name: &str) -> User {
     create(pool, name, Role::User).await
@@ -66,11 +66,13 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     let bob = account(&pool, "bob").await;
     let first = key(alice.id, 1);
     assert_eq!(
-        keys.add(&first, 10, None).await.expect("adds"),
+        keys.add(None, &first, 10, None).await.expect("adds"),
         Added::Added
     );
     assert_eq!(
-        keys.add(&key(alice.id, 2), 10, None).await.expect("adds"),
+        keys.add(None, &key(alice.id, 2), 10, None)
+            .await
+            .expect("adds"),
         Added::Added
     );
     let listed = keys.list(alice.id).await.expect("lists");
@@ -83,16 +85,18 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
         ..key(bob.id, 1)
     };
     assert_eq!(
-        keys.add(&taken, 10, None).await.expect("checked"),
+        keys.add(None, &taken, 10, None).await.expect("checked"),
         Added::Taken
     );
     // The limit.
     assert_eq!(
-        keys.add(&key(alice.id, 3), 2, None).await.expect("checked"),
+        keys.add(None, &key(alice.id, 3), 2, None)
+            .await
+            .expect("checked"),
         Added::Full
     );
     // A missing account.
-    let orphan = keys.add(&key(UserId::generate(), 4), 10, None).await;
+    let orphan = keys.add(None, &key(UserId::generate(), 4), 10, None).await;
     assert!(orphan.is_err());
     assert!(
         keys.rename(alice.id, first.id, "Blue")
@@ -127,7 +131,7 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     assert_eq!(stored.last_used_at, Some(at(9)));
     // Deleting the account takes its keys.
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
-    assert!(users.delete(alice.id).await.expect("deleted"));
+    assert!(users.delete(None, alice.id).await.expect("deleted"));
     assert!(keys.list(alice.id).await.expect("lists").is_empty());
 }
 
@@ -139,11 +143,11 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
     let alice = account(&pool, "alice").await;
     let blue = key(alice.id, 1);
     let green = key(alice.id, 2);
-    keys.add(&blue, 10, None).await.expect("adds");
-    keys.add(&green, 10, None).await.expect("adds");
+    keys.add(None, &blue, 10, None).await.expect("adds");
+    keys.add(None, &green, 10, None).await.expect("adds");
     // Recovery codes live while a key does, without an authenticator.
     assert!(
-        mfa.replace_codes(alice.id, &[hash(1), hash(2)], at(1))
+        mfa.replace_codes(&owner(alice.id), &[hash(1), hash(2)], at(1))
             .await
             .expect("stored")
     );
@@ -176,9 +180,9 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
         created_at: at(0),
         confirmed_at: None,
     };
-    assert!(mfa.begin(&factor).await.expect("begins"));
+    assert!(mfa.begin(None, &factor).await.expect("begins"));
     assert!(
-        mfa.confirm(&factor, 10, None, at(1), None)
+        mfa.confirm(None, &factor, 10, None, at(1), None)
             .await
             .expect("confirms")
     );
@@ -191,7 +195,9 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
     assert_eq!(mfa.factors(alice.id).await.expect("read").recovery_codes, 1);
     // A key back, then removing the authenticator keeps the codes; removing the last key
     // deletes them.
-    keys.add(&key(alice.id, 3), 10, None).await.expect("adds");
+    keys.add(None, &key(alice.id, 3), 10, None)
+        .await
+        .expect("adds");
     // While security keys are off, a stored key is not the factor that stays.
     assert_eq!(
         mfa.remove(alice.id, true, false).await.expect("refused"),
@@ -213,9 +219,9 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
     let factors = mfa.factors(alice.id).await.expect("read");
     assert_eq!((factors.passkeys, factors.recovery_codes), (0, 0));
     // Without a key, removing the authenticator with `keep` is refused.
-    assert!(mfa.begin(&factor).await.expect("begins"));
+    assert!(mfa.begin(None, &factor).await.expect("begins"));
     assert!(
-        mfa.confirm(&factor, 11, None, at(1), None)
+        mfa.confirm(None, &factor, 11, None, at(1), None)
             .await
             .expect("confirms")
     );
@@ -248,12 +254,14 @@ async fn enrollment_consumes_the_challenge_or_stores_nothing(pool: PgPool) {
         ..key(alice.id, 9)
     };
     assert_eq!(
-        keys.add(&late, 10, Some(&hash(1))).await.expect("checked"),
+        keys.add(None, &late, 10, Some(&hash(1)))
+            .await
+            .expect("checked"),
         Added::Spent
     );
     assert!(keys.list(alice.id).await.expect("lists").is_empty());
     assert_eq!(
-        keys.add(&key(alice.id, 1), 10, Some(&hash(1)))
+        keys.add(None, &key(alice.id, 1), 10, Some(&hash(1)))
             .await
             .expect("adds"),
         Added::Added
@@ -267,7 +275,7 @@ async fn enrollment_consumes_the_challenge_or_stores_nothing(pool: PgPool) {
     // A second enrollment challenge finds a primary factor now: nothing is stored, and the
     // transaction leaves the challenge as it was.
     assert_eq!(
-        keys.add(&key(alice.id, 2), 10, Some(&hash(2)))
+        keys.add(None, &key(alice.id, 2), 10, Some(&hash(2)))
             .await
             .expect("checked"),
         Added::Enrolled
@@ -282,9 +290,9 @@ async fn enrollment_consumes_the_challenge_or_stores_nothing(pool: PgPool) {
         created_at: at(0),
         confirmed_at: None,
     };
-    assert!(mfa.begin(&factor).await.expect("begins"));
+    assert!(mfa.begin(None, &factor).await.expect("begins"));
     assert!(
-        !mfa.confirm(&factor, 10, None, at(1), Some(&hash(3)))
+        !mfa.confirm(None, &factor, 10, None, at(1), Some(&hash(3)))
             .await
             .expect("refused")
     );
@@ -363,7 +371,7 @@ async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
         .await;
     assert!(orphan.is_err());
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
-    assert!(users.delete(alice.id).await.expect("deleted"));
+    assert!(users.delete(None, alice.id).await.expect("deleted"));
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -371,8 +379,12 @@ async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
 async fn passkey_sign_in_finds_keys_and_takes_ceremonies_once(pool: PgPool) {
     let keys = Arc::new(SqlxPasskeyRepository::new(pool.clone()));
     let alice = account(&pool, "alice").await;
-    keys.add(&key(alice.id, 1), 10, None).await.expect("adds");
-    keys.add(&key(alice.id, 2), 10, None).await.expect("adds");
+    keys.add(None, &key(alice.id, 1), 10, None)
+        .await
+        .expect("adds");
+    keys.add(None, &key(alice.id, 2), 10, None)
+        .await
+        .expect("adds");
     let found = keys.find(&[1; 32]).await.expect("finds").expect("stored");
     assert_eq!(found.user_id, alice.id);
     assert!(found.sign_in);
@@ -426,16 +438,24 @@ async fn a_reset_clears_every_factor_of_the_account(pool: PgPool) {
     let mfa = SqlxMfaRepository::new(pool.clone());
     let alice = account(&pool, "alice").await;
     let bob = account(&pool, "bob").await;
-    keys.add(&key(alice.id, 1), 10, None).await.expect("adds");
-    keys.add(&key(alice.id, 2), 10, None).await.expect("adds");
-    keys.add(&key(bob.id, 3), 10, None).await.expect("adds");
-    mfa.replace_codes(alice.id, &[hash(7)], at(0))
+    keys.add(None, &key(alice.id, 1), 10, None)
+        .await
+        .expect("adds");
+    keys.add(None, &key(alice.id, 2), 10, None)
+        .await
+        .expect("adds");
+    keys.add(None, &key(bob.id, 3), 10, None)
+        .await
+        .expect("adds");
+    mfa.replace_codes(&owner(alice.id), &[hash(7)], at(0))
         .await
         .expect("codes");
     keys.start(&ceremony(alice.id, CeremonyPurpose::StepUp, b"session", 4))
         .await
         .expect("starts");
-    assert_eq!(mfa.reset(alice.id).await.expect("resets"), 2);
+    let root = operator(&pool).await;
+    let (removed, _) = mfa.reset(&root, alice.id, at(1)).await.expect("resets");
+    assert_eq!(removed, 2);
     let factors = mfa.factors(alice.id).await.expect("factors");
     assert!(!factors.any());
     assert_eq!(factors.recovery_codes, 0);
@@ -446,5 +466,8 @@ async fn a_reset_clears_every_factor_of_the_account(pool: PgPool) {
             .is_none()
     );
     assert_eq!(keys.list(bob.id).await.expect("lists").len(), 1);
-    assert_eq!(mfa.reset(alice.id).await.expect("resets"), 0);
+    assert_eq!(
+        mfa.reset(&root, alice.id, at(2)).await.expect("resets"),
+        (0, 0)
+    );
 }

@@ -196,7 +196,7 @@ impl RecoveryService {
             expires_at: now + self.lifetime,
         };
         self.records.offer(&offer).await?;
-        self.users.unlock(user.id).await?;
+        self.users.unlock(None, user.id).await?;
         user.lockout = Lockout::default();
         let revoked = self.sessions.delete_all(user.id, None).await?;
         self.step.revoke(user.id).await?;
