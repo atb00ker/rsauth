@@ -166,7 +166,7 @@ pub use rsauth_core::{
 };
 pub use rsauth_core::{
     APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
-    AuthResult, AuthService, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,
+    AuthResult, AuthService, Caller, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,
     EmailConfig, ForwardBuilder, ForwardConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, IpRange, Lockout,
     Mail, Mailer, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS,
     OidcBuilder, OidcConfig, OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS,

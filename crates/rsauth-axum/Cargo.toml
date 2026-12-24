@@ -29,8 +29,9 @@ rsauth-contracts = { workspace = true }
 rsauth-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# `task_local!` carries the request id from the router's layer to the error responses.
-tokio = { workspace = true, features = ["rt"] }
+# `task_local!` carries the request id from the router's layer to the error responses; the
+# guard's body deadline needs `time`.
+tokio = { workspace = true, features = ["rt", "time"] }
 # The `Layer` and `Service` traits for the guard.
 tower = { workspace = true }
 tracing = { workspace = true }
@@ -42,7 +43,7 @@ uuid = { workspace = true }
 jiff = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 # Captures log lines in tests.
 tracing-subscriber = { workspace = true, features = ["fmt"] }

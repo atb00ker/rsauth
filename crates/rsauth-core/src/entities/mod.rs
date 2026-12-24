@@ -43,7 +43,7 @@ pub use crate::entities::passkey::{
     PasskeyChallenge, RS256, Rejection, Removal, RequestOptions, Verified, check_credential,
     check_prf,
 };
-pub use crate::entities::principal::{Access, Principal};
+pub use crate::entities::principal::{Access, Caller, Principal};
 pub use crate::entities::session::Session;
 pub use crate::entities::sharing::{
     Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,

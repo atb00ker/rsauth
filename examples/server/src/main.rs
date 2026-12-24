@@ -16,17 +16,22 @@
 //!    mailed to them; this example's mailer (`LogMailer`, development only) logs the mail instead
 //!    of sending it. It writes codes and links to the log only with `EXAMPLE_DEV_MAIL_LOG=true`,
 //!    an explicit development flag; otherwise only the masked recipient and the subject.
-//! 5. Serves with `ConnectInfo`, so per-IP limits see the client address.
+//! 5. Serves with `ConnectInfo`, so per-IP limits see the client address, and gives every request a
+//!    deadline, also the public ones, whose bodies no guard reads.
 //!
 //! `EXAMPLE_ADDR` sets the listen address (default `127.0.0.1:3100`).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 mod mailer;
 
-use axum::extract::State;
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use rsauth::{AuthConfig, AuthUser, RsAuth};
@@ -41,6 +46,8 @@ use utoipa_axum::routes;
 
 /// Listen address when `EXAMPLE_ADDR` is not set.
 const DEFAULT_ADDR: &str = "127.0.0.1:3100";
+/// How long one request may take, from its headers to its answer.
+const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -130,9 +137,18 @@ fn app(auth: &RsAuth) -> Router {
         }),
     )
     .route("/health", get(health))
+    .layer(middleware::from_fn(deadline))
     .with_state(AppState {
         widgets: Arc::new(["sprocket", "gear", "flange"]),
     })
+}
+
+/// Answers `408` for a request that takes longer than [`REQUEST_DEADLINE`], such as one whose
+/// client holds its body back.
+async fn deadline(request: Request, next: Next) -> Response {
+    tokio::time::timeout(REQUEST_DEADLINE, next.run(request))
+        .await
+        .unwrap_or_else(|_| StatusCode::REQUEST_TIMEOUT.into_response())
 }
 
 /// Lists widgets for any signed-in user (the guard in front answers `401` otherwise).
@@ -185,7 +201,7 @@ mod tests {
     use super::*;
 
     use axum::body::Body;
-    use axum::http::{Request, StatusCode};
+    use axum::http::Request;
     use http_body_util::BodyExt;
     use rsauth::testing::{FAKE_ISSUER, FAKE_TENANT, FakeOpaque, FakeVerifier, Fakes};
     use rsauth::{AuthMethod, MicrosoftConfig, OidcConfig, base64url};

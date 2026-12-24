@@ -7,11 +7,11 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
-    Assurance, AuthMethod, DisplayName, EncryptionConfig, Names, NewRecord, NewUser,
+    Assurance, AuthMethod, Caller, DisplayName, EncryptionConfig, Names, NewRecord, NewUser,
     OpaqueEnrollment, OpaqueRepository, Role, Session, SessionId, TokenHash, User, UserId,
-    Username,
+    UserRepository, Username,
 };
-use rsauth_postgres::SqlxOpaqueRepository;
+use rsauth_postgres::{SqlxOpaqueRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::task::JoinSet;
 
@@ -67,15 +67,66 @@ pub(crate) fn enrollment(user: UserId) -> OpaqueEnrollment {
     }
 }
 
-/// Creates an account the way an administrator would: invited, with an enrollment and no
-/// password yet.
-pub(crate) async fn create(pool: &PgPool, username: &str, role: Role) -> User {
+/// Stores an account as it is, without a credential or an enrollment.
+pub(crate) async fn insert(pool: &PgPool, username: &str, role: Role) -> User {
     let user = new_user(username, role);
-    let offer = enrollment(user.id);
-    SqlxOpaqueRepository::new(pool.clone(), names())
-        .invite(user, &offer)
+    sqlx::query(
+        "INSERT INTO auth.users (created_at, updated_at, id, username, display_name, role) \
+         VALUES ($1, $1, $2, $3, $4, $5)",
+    )
+    .bind(jiff_sqlx::Timestamp::from(user.created_at))
+    .bind(user.id.as_uuid())
+    .bind(user.username.as_str())
+    .bind(names().seal(user.id, &user.display_name))
+    .bind(role.as_str())
+    .execute(pool)
+    .await
+    .expect("inserted");
+    SqlxUserRepository::new(pool.clone(), names())
+        .get(user.id)
         .await
-        .expect("created")
+        .expect("read")
+        .expect("stored")
+}
+
+/// Creates an account the way an administrator would: with an enrollment and no password yet.
+pub(crate) async fn create(pool: &PgPool, username: &str, role: Role) -> User {
+    let user = insert(pool, username, role).await;
+    SqlxOpaqueRepository::new(pool.clone(), names())
+        .offer(&enrollment(user.id))
+        .await
+        .expect("offered");
+    user
+}
+
+/// The account `user` as the caller of its own write, without a session.
+pub(crate) fn owner(user: UserId) -> Caller {
+    Caller {
+        user_id: user,
+        session_id: None,
+        role: Role::User,
+    }
+}
+
+/// A new administrator as the caller of a write, without a session.
+pub(crate) async fn operator(pool: &PgPool) -> Caller {
+    Caller {
+        role: Role::Administrator,
+        ..owner(insert(pool, "operator", Role::Administrator).await.id)
+    }
+}
+
+/// Gives the account `record` as its password, by spending a fresh enrollment.
+pub(crate) async fn password(records: &SqlxOpaqueRepository, user: UserId, record: NewRecord) {
+    let offer = enrollment(user);
+    records.offer(&offer).await.expect("offered");
+    assert!(
+        records
+            .enroll(user, &offer.token_hash, record)
+            .await
+            .expect("enrolled")
+            .is_some()
+    );
 }
 
 /// A session of `user` whose token hash is 32 bytes of `seed`.

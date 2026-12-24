@@ -181,7 +181,7 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
+        .update(None, signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("disabled");
     let sessions = fakes.store.all_sessions().len();
@@ -200,7 +200,7 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
+        .update(None, signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("enabled");
     oidc.sign_in("id.jane-2", NONCE, &client())

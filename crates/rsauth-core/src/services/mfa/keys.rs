@@ -18,7 +18,7 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::services::inputs::{MfaProof, SignedIn};
 use crate::services::mfa::{Binding, Check, Keys, MfaService, reject};
-use crate::values::{AuthMethod, ClientInfo, FactorKind, Label, PasskeyId, UserId, same};
+use crate::values::{AuthMethod, ClientInfo, FactorKind, Label, PasskeyId, Role, UserId, same};
 
 /// How long a ceremony stays open; also the `timeout` the browser gets.
 const CEREMONY: SignedDuration = SignedDuration::from_mins(5);
@@ -148,7 +148,12 @@ impl MfaService {
             return Err(AuthError::InvalidCode);
         };
         let key = self.attest(keys, &user, &ceremony, response, label, passkey)?;
-        match keys.repo.add(&key, MAX_PASSKEYS, None).await? {
+        let caller = principal.caller(Role::User);
+        match keys
+            .repo
+            .add(Some(&caller), &key, MAX_PASSKEYS, None)
+            .await?
+        {
             Added::Added => {}
             other => return Err(refusal(other)),
         }
@@ -227,7 +232,7 @@ impl MfaService {
         let Ok(key) = self.attest(keys, &user, &ceremony, response, label, false) else {
             return Err(reject(slot, client));
         };
-        match keys.repo.add(&key, MAX_PASSKEYS, Some(&hash)).await? {
+        match keys.repo.add(None, &key, MAX_PASSKEYS, Some(&hash)).await? {
             Added::Added => drop(slot),
             Added::Spent => return Err(reject(slot, client)),
             other => return Err(refusal(other)),

@@ -5,11 +5,12 @@
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get as get_route;
+use jiff::Timestamp;
 use rsauth_axum::{AuthUser, OptionalAuthUser};
 use rsauth_core::testing::{FAKE_TENANT, FakeVerifier};
 use rsauth_core::{
-    AuthConfig, AuthMethod, MicrosoftConfig, NewAccounts, Principal, Role, Signups, UserChanges,
-    Username,
+    AuthConfig, AuthMethod, DisplayName, MicrosoftConfig, NewAccounts, NewUser, Principal, Role,
+    Signups, UserChanges, UserId, Username,
 };
 use serde_json::json;
 
@@ -292,9 +293,20 @@ async fn application_routes_choose_whether_pending_accounts_get_in() {
     assert_eq!(reply.body, "jane");
     // A disabled account is refused, and anonymous where anonymous callers are welcome.
     let disable = UserChanges::new().disabled(true);
+    let root = app
+        .fakes
+        .store
+        .create(NewUser {
+            id: UserId::generate(),
+            username: Username::new("root").expect("valid"),
+            display_name: DisplayName::new("Root").expect("valid"),
+            role: Role::Administrator,
+            created_at: Timestamp::UNIX_EPOCH,
+        })
+        .expect("created");
     let admin = Principal::external(
-        id,
-        Username::new("root").expect("valid"),
+        root.id,
+        root.username,
         Role::Administrator,
         AuthMethod::Microsoft,
     );

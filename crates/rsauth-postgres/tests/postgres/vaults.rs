@@ -296,7 +296,7 @@ async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     vaults.insert(&vault(user.id, 1)).await.expect("inserted");
-    assert!(users.delete(user.id).await.expect("deleted"));
+    assert!(users.delete(None, user.id).await.expect("deleted"));
     assert_eq!(vaults.find(user.id).await.expect("read"), None);
 }
 
@@ -389,6 +389,6 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
         vaults.retired(user.id).await.expect("both"),
         [replaced, last]
     );
-    assert!(users.delete(user.id).await.expect("account deleted"));
+    assert!(users.delete(None, user.id).await.expect("account deleted"));
     assert_eq!(vaults.retired(user.id).await.expect("gone"), Vec::new());
 }

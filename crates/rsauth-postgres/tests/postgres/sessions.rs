@@ -56,7 +56,7 @@ async fn finds_a_session_with_its_user_by_token_hash(pool: PgPool) {
         ..UserPatch::default()
     };
     users
-        .update(user.id, &disable, at(1))
+        .update(None, user.id, &disable, at(1))
         .await
         .expect("disabled");
     let (_, owner) = sessions

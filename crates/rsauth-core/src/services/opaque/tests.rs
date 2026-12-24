@@ -12,13 +12,13 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfig, AuthConfigBuilder, EmailConfig, MfaConfig};
-use crate::entities::{Lockout, OpaqueEnrollment};
+use crate::entities::{Caller, Lockout, OpaqueEnrollment};
 use crate::ports::{Clock, OpaqueRepository, TokenIssuer};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, WRONG, client, client_at};
 use crate::services::{AdminService, AuthService, Invitee, MfaService, UserChanges};
 use crate::testing::{FakeOpaque, Fakes};
 use crate::totp;
-use crate::values::{Assurance, TokenHash};
+use crate::values::{Assurance, Role, TokenHash};
 
 const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -741,7 +741,12 @@ async fn changing_without_a_record_fails_before_anything_counts() {
         created_at: harness.fakes.clock.now(),
         expires_at: harness.fakes.clock.now() + SignedDuration::from_hours(1),
     };
-    OpaqueRepository::reset(harness.fakes.store.as_ref(), &enrollment)
+    let caller = Caller {
+        user_id: principal.user_id,
+        session_id: principal.session_id,
+        role: Role::Administrator,
+    };
+    OpaqueRepository::reset(harness.fakes.store.as_ref(), &caller, &enrollment)
         .await
         .expect("reset");
     let error = opaque
@@ -1053,19 +1058,19 @@ impl OpaqueRepository for Sealed {
     async fn count(&self, _: &str, _: &str) -> AuthResult<u64> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn rekey(&self, _: UserId, _: &str, _: &[u8], _: NewRecord) -> AuthResult<bool> {
+    async fn rekey(&self, _: &Caller, _: &str, _: &[u8], _: NewRecord) -> AuthResult<bool> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn sign_up(&self, _: NewUser, _: NewRecord, _: RegisterPolicy) -> AuthResult<User> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn save(&self, _: UserId, _: NewRecord) -> AuthResult<()> {
+    async fn save(&self, _: &Caller, _: &[u8], _: NewRecord) -> AuthResult<Option<u64>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn invite(&self, _: NewUser, _: &OpaqueEnrollment) -> AuthResult<User> {
+    async fn invite(&self, _: &Caller, _: NewUser, _: &OpaqueEnrollment) -> AuthResult<User> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn reset(&self, _: &OpaqueEnrollment) -> AuthResult<()> {
+    async fn reset(&self, _: &Caller, _: &OpaqueEnrollment) -> AuthResult<()> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn offer(&self, _: &OpaqueEnrollment) -> AuthResult<()> {
@@ -1078,7 +1083,7 @@ impl OpaqueRepository for Sealed {
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn enroll(&self, _: UserId, _: &TokenHash, _: NewRecord) -> AuthResult<bool> {
+    async fn enroll(&self, _: UserId, _: &TokenHash, _: NewRecord) -> AuthResult<Option<u64>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn start(&self, _: &OpaqueState) -> AuthResult<()> {

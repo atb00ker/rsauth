@@ -13,8 +13,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, AuthConfigBuilder, MfaConfig, Signups};
 use crate::entities::{
-    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal,
-    RegisterPolicy, User,
+    Caller, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
+    Principal, RegisterPolicy, User,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, OpaqueRepository};
@@ -578,23 +578,33 @@ impl OpaqueRepository for NoGrants {
     ) -> AuthResult<User> {
         self.0.sign_up(user, record, policy).await
     }
-    async fn save(&self, user: UserId, record: NewRecord) -> AuthResult<()> {
-        self.0.save(user, record).await
+    async fn save(
+        &self,
+        caller: &Caller,
+        proved: &[u8],
+        record: NewRecord,
+    ) -> AuthResult<Option<u64>> {
+        self.0.save(caller, proved, record).await
     }
     async fn rekey(
         &self,
-        user: UserId,
+        caller: &Caller,
         from: &str,
         proved: &[u8],
         record: NewRecord,
     ) -> AuthResult<bool> {
-        self.0.rekey(user, from, proved, record).await
+        self.0.rekey(caller, from, proved, record).await
     }
-    async fn invite(&self, user: NewUser, enrollment: &OpaqueEnrollment) -> AuthResult<User> {
-        self.0.invite(user, enrollment).await
+    async fn invite(
+        &self,
+        caller: &Caller,
+        user: NewUser,
+        enrollment: &OpaqueEnrollment,
+    ) -> AuthResult<User> {
+        self.0.invite(caller, user, enrollment).await
     }
-    async fn reset(&self, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
-        self.0.reset(enrollment).await
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
+        self.0.reset(caller, enrollment).await
     }
     async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<()> {
         OpaqueRepository::offer(self.0.as_ref(), enrollment).await
@@ -606,7 +616,12 @@ impl OpaqueRepository for NoGrants {
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         self.0.enrollment(hash, at).await
     }
-    async fn enroll(&self, user: UserId, hash: &TokenHash, record: NewRecord) -> AuthResult<bool> {
+    async fn enroll(
+        &self,
+        user: UserId,
+        hash: &TokenHash,
+        record: NewRecord,
+    ) -> AuthResult<Option<u64>> {
         self.0.enroll(user, hash, record).await
     }
     async fn start(&self, state: &OpaqueState) -> AuthResult<()> {

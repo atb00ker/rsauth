@@ -159,7 +159,7 @@ async fn delete_widget(user: AuthUser) -> Result<StatusCode, HttpError> {
 ```
 
 - `auth.router::<S>()` works with any application state `S`; the auth routes carry their own. Schemas are named `rsauth.*`, operation ids `rsauth_*`, tags `rsauth.auth` and `rsauth.admin`, and signed-in routes use the `bearerAuth` security scheme, which your guarded routes can list too.
-- `auth.guard()` loads the session and user on every request, so a disabled user or revoked session loses access at once. `auth.guard().require(Role::Manager)` answers `403` below a role, and `auth.guard().optional()` also lets anonymous requests through (read the caller with `OptionalAuthUser`).
+- `auth.guard()` loads the session and user on every request, so a disabled user or revoked session loses access at once. A request with a body is checked again after the body arrived ([requests held open](./integration.md#requests-held-open)). `auth.guard().require(Role::Manager)` answers `403` below a role, and `auth.guard().optional()` also lets anonymous requests through (read the caller with `OptionalAuthUser`).
 - `AuthUser` used on a route without a guard answers `500` and logs `rsauth.guard.missing`, so a wiring mistake shows at once.
 - `build()` refuses to start when `auth` migrations are pending ("Auth schema is out of date: run migrations"), or when the database is newer than the library.
 - While no account exists and no `AUTH_SETUP_TOKEN` is set, `build()` logs a generated setup token once (`rsauth.setup.token-issued`). Set `AUTH_SETUP_TOKEN` when several instances run.

@@ -50,7 +50,42 @@ pub struct Access {
     pub scopes: Vec<Scope>,
 }
 
+/// The caller of a sensitive write, which the repository checks again inside the write's
+/// transaction ([`Caller::admit`]): a password reset, a sign-out, or a demotion may have ended
+/// what was true when the request was verified.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Caller {
+    pub user_id: UserId,
+    /// `None` for a caller without a session (Microsoft sign-in).
+    pub session_id: Option<SessionId>,
+    /// The lowest role the write needs.
+    pub role: Role,
+}
+
+impl Caller {
+    /// The rule of the check, on what the repository read and locked: `role` is the account's
+    /// role, `None` when it is missing or disabled, and `signed_in` whether the caller's session
+    /// is still stored (`true` for a caller without one). [`AuthError::Unauthorized`] for an
+    /// ended session or account, [`AuthError::Forbidden`] for a role below [`Caller::role`].
+    pub fn admit(&self, role: Option<Role>, signed_in: bool) -> AuthResult<()> {
+        match role {
+            Some(role) if signed_in && role >= self.role => Ok(()),
+            Some(_) if signed_in => Err(AuthError::forbidden(AuthError::FORBIDDEN)),
+            _ => Err(AuthError::Unauthorized),
+        }
+    }
+}
+
 impl Principal {
+    /// This caller as the repository checks it again in a write that needs `role`.
+    pub(crate) fn caller(&self, role: Role) -> Caller {
+        Caller {
+            user_id: self.user_id,
+            session_id: self.session_id,
+            role,
+        }
+    }
+
     /// A caller signed in with a password session and one factor ([`Assurance::Aal1`]); see
     /// [`Principal::assurance`].
     pub fn new(user_id: UserId, username: Username, role: Role, session_id: SessionId) -> Self {

@@ -18,7 +18,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{AccessTokenRepository, Clock, Ports, TokenIssuer, UserRepository};
 use crate::services::stepup::StepUp;
-use crate::values::{AccessTokenId, Scope, SessionToken, UserId};
+use crate::values::{AccessTokenId, Role, Scope, SessionToken, UserId};
 
 /// What a person asks for when creating a personal access token.
 #[derive(Clone, Debug)]
@@ -131,7 +131,12 @@ impl AccessTokenService {
             expires_at: now + days,
             last_used_at: None,
         };
-        if !self.tokens.insert(&access_token, MAX_ACCESS_TOKENS).await? {
+        let caller = principal.caller(Role::User);
+        if !self
+            .tokens
+            .insert(&caller, &access_token, MAX_ACCESS_TOKENS)
+            .await?
+        {
             return Err(AuthError::validation(
                 "name",
                 format!(
@@ -179,7 +184,8 @@ impl AccessTokenService {
 
     /// Checks a personal access token for a route that needs `scope`: hashes it, loads it with
     /// its account, and refuses (`Unauthorized`) anything that is not an access token, an
-    /// unknown, expired, or revoked token, and a disabled account; a pending account gets
+    /// unknown, expired, or revoked token, one made before the account's access was last ended
+    /// ([`crate::User::admits`]), and a disabled account; a pending account gets
     /// `AccountPending`, and a token without `scope` `Forbidden`. `last_used_at` is written at
     /// most once per touch interval.
     pub async fn verify(&self, bearer: &str, scope: Scope) -> AuthResult<Principal> {
@@ -196,6 +202,10 @@ impl AccessTokenService {
         }
         if user.is_pending() {
             return Err(AuthError::AccountPending);
+        }
+        // A reset that ran while access tokens were off left the token behind.
+        if !user.admits(token.created_at) {
+            return Err(AuthError::Unauthorized);
         }
         if token
             .last_used_at
@@ -217,9 +227,9 @@ impl AccessTokenService {
     }
 }
 
-/// Ends what outlives a session when an account's credentials are reset for security reasons: a
-/// password change or recovery, an administrator's password reset or change of the account, and an
-/// administrator's reset of its second factors. A token or an application's own credential made by
+/// Ends what outlives a session when an account's credentials are reset for security reasons:
+/// password recovery, and an administrator's password reset or change of the account (a new
+/// password and an administrator's reset of second factors end it in their own transaction). A token or an application's own credential made by
 /// someone who held the old password must not outlive the reset. Revoking sessions from the
 /// session list does not call it; the token list revokes tokens.
 #[derive(Clone)]

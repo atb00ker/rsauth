@@ -31,7 +31,6 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{OpaqueRepository, OpaqueServer, Ports};
-use crate::services::access_tokens::AccessRevoker;
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::{OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, SignedIn};
 use crate::services::mfa::MfaService;
@@ -69,8 +68,6 @@ pub struct OpaqueService {
     mfa: Option<Arc<MfaService>>,
     /// The step-up check of password changes.
     step: StepUp,
-    /// Ends the account's access tokens after a password change.
-    revoker: AccessRevoker,
 }
 
 name_only_debug!(OpaqueService);
@@ -100,9 +97,7 @@ impl OpaqueService {
             ));
         };
         let step = StepUp::new(&ports, &config);
-        let revoker = AccessRevoker::new(&ports, &config);
         Ok(Self {
-            revoker,
             ports,
             records,
             server,
@@ -383,7 +378,7 @@ impl OpaqueService {
             Some(previous) => self
                 .records
                 .rekey(
-                    principal.user_id,
+                    &principal.caller(Role::User),
                     previous.key(),
                     &proved,
                     self.new_record(identifier, record),
@@ -545,6 +540,7 @@ impl OpaqueService {
         draft.user_id = Some(user.id);
         draft.username = Some(user.username);
         draft.identifier = Some(identifier);
+        draft.proved = Some(record.identifier.clone());
         draft.state = Some(state);
         draft.failures = seen.failed_count;
         draft.locked_until = locked_until;
@@ -595,18 +591,21 @@ impl OpaqueService {
         }
         self.lift(&subject, &state).await.map_err(stale)?;
         self.guard.forgive(state.ip);
-        let identifier = state.identifier.ok_or_else(broken)?;
-        self.records
-            .save(principal.user_id, self.new_record(identifier, record))
-            .await
-            .map_err(stale)?;
+        let (Some(identifier), Some(proved)) = (state.identifier, state.proved) else {
+            return Err(broken());
+        };
         let revoked = self
-            .ports
-            .sessions
-            .delete_all(principal.user_id, principal.session_id)
-            .await?;
-        self.step.revoke(principal.user_id).await?;
-        self.revoker.revoke(principal.user_id).await?;
+            .records
+            .save(
+                &principal.caller(Role::User),
+                &proved,
+                self.new_record(identifier, record),
+            )
+            .await
+            .map_err(stale)?
+            .ok_or_else(|| {
+                AuthError::validation("current", "The password changed meanwhile. Start again.")
+            })?;
         tracing::info!(
             user_id = %principal.user_id,
             revoked,
@@ -671,18 +670,13 @@ impl OpaqueService {
         else {
             return Err(broken());
         };
-        if !self
+        // A recovery keeps the old password until now, so whoever knew it may have signed in
+        // since the reset: the same transaction ends the account's access.
+        let revoked = self
             .records
             .enroll(user, &enrollment, self.new_record(identifier, record))
             .await?
-        {
-            return Err(expired_enrollment());
-        }
-        // A recovery keeps the old password until now, so whoever knew it may have signed in
-        // since the reset.
-        let revoked = self.ports.sessions.delete_all(user, None).await?;
-        self.step.revoke(user).await?;
-        self.revoker.revoke(user).await?;
+            .ok_or_else(expired_enrollment)?;
         tracing::info!(user_id = %user, revoked, protocol = "opaque", "rsauth.password.enrolled");
         Ok(())
     }
@@ -733,7 +727,7 @@ impl OpaqueService {
     /// wins).
     async fn lift(&self, subject: &Subject, state: &OpaqueState) -> AuthResult<()> {
         match (subject, state.locked_until) {
-            (Subject::User(id), Some(_)) => self.ports.users.unlock(*id).await,
+            (Subject::User(id), Some(_)) => self.ports.users.unlock(None, *id).await,
             _ => self.guard.succeed(subject).await,
         }
     }

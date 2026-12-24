@@ -6,14 +6,14 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Email, Lockout, Names, NewUser, Page, Reservation, Role, Subject, User,
-    UserId, UserPatch, UserRepository, Username,
+    AuthError, AuthResult, Caller, Email, Lockout, Names, NewUser, Page, Reservation, Role,
+    Subject, User, UserId, UserPatch, UserRepository, Username,
 };
 use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
 use crate::repositories::shared::ToSql;
-use crate::repositories::shared::{advisory_lock, count, internal, orphaned, violates};
+use crate::repositories::shared::{admit, advisory_lock, count, internal, orphaned, violates};
 
 /// The unique index on `lower(username)`.
 const USERNAME_INDEX: &str = "users_username_key";
@@ -216,13 +216,16 @@ impl SqlxUserRepository {
 
     /// Deletes the account under the administrator guard; with `pending` only while it waits for
     /// approval.
-    async fn remove(&self, id: UserId, pending: bool) -> AuthResult<bool> {
+    async fn remove(&self, caller: Option<&Caller>, id: UserId, pending: bool) -> AuthResult<bool> {
         const KEY: &str = "rsauth.users.delete.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         advisory_lock(&mut tx, KEY).await?;
         let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
             return Ok(false);
         };
+        if let Some(caller) = caller {
+            admit(&mut tx, caller, KEY).await?;
+        }
         if pending && !user.is_pending() {
             return Ok(false);
         }
@@ -327,13 +330,22 @@ impl UserRepository for SqlxUserRepository {
         Ok((users, count(total)))
     }
 
-    async fn update(&self, id: UserId, patch: &UserPatch, at: Timestamp) -> AuthResult<User> {
+    async fn update(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        patch: &UserPatch,
+        at: Timestamp,
+    ) -> AuthResult<User> {
         const KEY: &str = "rsauth.users.update.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         advisory_lock(&mut tx, KEY).await?;
         let user = Self::locked(&mut tx, &self.names, id, KEY)
             .await?
             .ok_or_else(|| AuthError::not_found("User"))?;
+        if let Some(caller) = caller {
+            admit(&mut tx, caller, KEY).await?;
+        }
         let next = user.patched(patch, at);
         let others = Self::other_admins(&mut tx, id, KEY).await?;
         user.ensure_admin_remains(Some(&next), others)?;
@@ -361,12 +373,12 @@ impl UserRepository for SqlxUserRepository {
         row.decode(&self.names)
     }
 
-    async fn delete(&self, id: UserId) -> AuthResult<bool> {
-        self.remove(id, false).await
+    async fn delete(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
+        self.remove(caller, id, false).await
     }
 
-    async fn reject(&self, id: UserId) -> AuthResult<bool> {
-        self.remove(id, true).await
+    async fn reject(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
+        self.remove(caller, id, true).await
     }
 
     async fn count(&self) -> AuthResult<u64> {
@@ -508,18 +520,28 @@ impl UserRepository for SqlxUserRepository {
         }
     }
 
-    async fn unlock(&self, user: UserId) -> AuthResult<()> {
+    async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()> {
+        const KEY: &str = "rsauth.users.unlock.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        if let Some(caller) = caller {
+            // Every write of an administrator takes this lock first, so two of them that
+            // change each other's accounts queue.
+            advisory_lock(&mut tx, KEY).await?;
+            Self::hold(&mut tx, user, KEY).await?;
+            admit(&mut tx, caller, KEY).await?;
+        }
         let done = sqlx::query(concat!(
             "UPDATE auth.users SET failed_login_count = 0, lockout_count = 0, ",
             "last_failed_login_at = NULL, locked_until = NULL WHERE id = $1"
         ))
         .bind(user.as_uuid())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
-        .map_err(internal("rsauth.users.unlock.failed"))?;
+        .map_err(internal(KEY))?;
         if done.rows_affected() == 0 {
             return Err(AuthError::not_found("User"));
         }
+        tx.commit().await.map_err(internal(KEY))?;
         Ok(())
     }
 

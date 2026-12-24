@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AccessToken, AccessTokenId, AccessTokenRepository, AuthError, AuthResult, Names, Scope,
+    AccessToken, AccessTokenId, AccessTokenRepository, AuthError, AuthResult, Caller, Names, Scope,
     TokenHash, User, UserId,
 };
 use sqlx::PgPool;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::repositories::rows::{UserRow, user_columns};
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{internal, orphaned};
+use crate::repositories::shared::{admit, internal, orphaned};
 
 /// Aliased so they can sit next to [`user_columns`] in one joined row.
 macro_rules! token_columns {
@@ -85,7 +85,7 @@ impl TryFrom<TokenRow> for AccessToken {
 #[async_trait]
 impl AccessTokenRepository for SqlxAccessTokenRepository {
     /// One transaction under the account's row lock, so two requests cannot both pass the count.
-    async fn insert(&self, token: &AccessToken, max: usize) -> AuthResult<bool> {
+    async fn insert(&self, caller: &Caller, token: &AccessToken, max: usize) -> AuthResult<bool> {
         let key = "rsauth.access-tokens.insert.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
         sqlx::query("SELECT 1 FROM auth.users WHERE id = $1 FOR NO KEY UPDATE")
@@ -93,6 +93,7 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
             .execute(&mut *tx)
             .await
             .map_err(internal(key))?;
+        admit(&mut tx, caller, key).await?;
         let held: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM auth.access_tokens WHERE user_id = $1 AND expires_at > $2",
         )

@@ -4,14 +4,14 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthMethod, AuthResult, Email, SignupRepository, SignupRequest, TokenHash, UserId,
-    Verdict,
+    AuthError, AuthMethod, AuthResult, Caller, Email, SignupRepository, SignupRequest, TokenHash,
+    UserId, Verdict,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::shared::internal;
-use crate::repositories::shared::{FromSql, ToSql};
+use crate::repositories::shared::{FromSql, ToSql, admit};
 
 /// [`SignupRepository`] on Postgres, with runtime-checked queries.
 #[derive(Clone, Debug)]
@@ -140,12 +140,16 @@ impl SignupRepository for SqlxSignupRepository {
         Ok(Some((request, verdict)))
     }
 
-    async fn delete(&self, user: UserId) -> AuthResult<bool> {
+    async fn delete(&self, caller: &Caller, user: UserId) -> AuthResult<bool> {
+        const KEY: &str = "rsauth.signups.delete.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        admit(&mut tx, caller, KEY).await?;
         let deleted = sqlx::query("DELETE FROM auth.signup_requests WHERE user_id = $1")
             .bind(user.as_uuid())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
-            .map_err(internal("rsauth.signups.delete.failed"))?;
+            .map_err(internal(KEY))?;
+        tx.commit().await.map_err(internal(KEY))?;
         Ok(deleted.rows_affected() > 0)
     }
 

@@ -1,6 +1,7 @@
 //! Helpers shared by the repositories: driver error mapping and the advisory lock.
 
-use rsauth_core::{AuthError, AuthResult};
+use jiff::Timestamp;
+use rsauth_core::{AuthError, AuthResult, Caller, Role, SessionId, UserId};
 use sqlx::PgConnection;
 
 /// Key of the transaction-scoped advisory lock that serializes self-registration and every
@@ -42,6 +43,82 @@ pub(crate) async fn advisory_lock(conn: &mut PgConnection, key: &'static str) ->
     Ok(())
 }
 
+/// Checks `caller` again inside the transaction of a write ([`Caller::admit`]): the account and
+/// the session are locked until the commit, so a change of the role, a sign-out, or a reset
+/// either shows here or waits for the write. Call it after the transaction holds the lock of the
+/// row it changes.
+pub(crate) async fn admit(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    key: &'static str,
+) -> AuthResult<()> {
+    let role: Option<String> = sqlx::query_scalar(
+        "SELECT role FROM auth.users WHERE id = $1 AND disabled_at IS NULL FOR SHARE",
+    )
+    .bind(caller.user_id.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    let role = role
+        .map(|role| role.parse::<Role>())
+        .transpose()
+        .map_err(|error| AuthError::internal(key, error))?;
+    let signed_in = match caller.session_id {
+        None => true,
+        Some(session) => sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM auth.sessions WHERE id = $1 AND user_id = $2 FOR SHARE",
+        )
+        .bind(session.as_uuid())
+        .bind(caller.user_id.as_uuid())
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(internal(key))?
+        .is_some(),
+    };
+    caller.admit(role, signed_in)
+}
+
+/// Ends the access of `user` at `at` on `conn`: its sessions but `keep`, open second-step
+/// challenges and ceremonies, and access tokens, and stores the time for the application's own
+/// credentials. Returns how many sessions ended.
+pub(crate) async fn end_access(
+    conn: &mut PgConnection,
+    user: UserId,
+    keep: Option<SessionId>,
+    at: Timestamp,
+    key: &'static str,
+) -> AuthResult<u64> {
+    let ended = sqlx::query(
+        "DELETE FROM auth.sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)",
+    )
+    .bind(user.as_uuid())
+    .bind(keep.map(|id| id.as_uuid()))
+    .execute(&mut *conn)
+    .await
+    .map_err(internal(key))?
+    .rows_affected();
+    for statement in [
+        "DELETE FROM auth.mfa_challenges WHERE user_id = $1",
+        "DELETE FROM auth.webauthn_challenges WHERE user_id = $1",
+        "DELETE FROM auth.access_tokens WHERE user_id = $1",
+    ] {
+        sqlx::query(statement)
+            .bind(user.as_uuid())
+            .execute(&mut *conn)
+            .await
+            .map_err(internal(key))?;
+    }
+    sqlx::query(
+        "UPDATE auth.users SET access_ended_at = GREATEST(access_ended_at, $2) WHERE id = $1",
+    )
+    .bind(user.as_uuid())
+    .bind(at.sql())
+    .execute(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(ended)
+}
+
 /// A row count from Postgres (`bigint`) as the ports return it.
 pub(crate) fn count(value: i64) -> u64 {
     u64::try_from(value).unwrap_or_default()
@@ -55,7 +132,7 @@ pub(crate) trait ToSql {
     fn sql(self) -> Self::Sql;
 }
 
-impl ToSql for jiff::Timestamp {
+impl ToSql for Timestamp {
     type Sql = jiff_sqlx::Timestamp;
 
     fn sql(self) -> Self::Sql {
@@ -63,7 +140,7 @@ impl ToSql for jiff::Timestamp {
     }
 }
 
-impl ToSql for Option<jiff::Timestamp> {
+impl ToSql for Option<Timestamp> {
     type Sql = Option<jiff_sqlx::Timestamp>;
 
     fn sql(self) -> Self::Sql {
@@ -79,7 +156,7 @@ pub(crate) trait FromSql {
 }
 
 impl FromSql for jiff_sqlx::Timestamp {
-    type Jiff = jiff::Timestamp;
+    type Jiff = Timestamp;
 
     fn jiff(self) -> Self::Jiff {
         self.to_jiff()
@@ -87,7 +164,7 @@ impl FromSql for jiff_sqlx::Timestamp {
 }
 
 impl FromSql for Option<jiff_sqlx::Timestamp> {
-    type Jiff = Option<jiff::Timestamp>;
+    type Jiff = Option<Timestamp>;
 
     fn jiff(self) -> Self::Jiff {
         self.map(jiff_sqlx::Timestamp::to_jiff)

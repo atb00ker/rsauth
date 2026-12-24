@@ -8,17 +8,22 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
-use axum::extract::Request;
-use axum::http::HeaderMap;
+use axum::body::{Body, Bytes, HttpBody};
+use axum::extract::{FromRequest, Request};
 use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rsauth_core::{AuthError, AuthResult, AuthService, Role, Scope, bearer};
 use tower::{Layer, Service};
 
 use crate::error::HttpError;
-use crate::extract::{AuthUser, Guarded};
+use crate::extract::{AuthUser, Guarded, unread};
 use crate::request_id::{request_id, within};
+
+/// How long a guarded route waits for the whole request body.
+const BODY_DEADLINE: Duration = Duration::from_secs(60);
 
 /// A `tower` layer that admits requests with a valid bearer token.
 ///
@@ -48,6 +53,11 @@ use crate::request_id::{request_id, within};
 ///   [`Guard::scope`] refuses access tokens, and one with it admits only access tokens that
 ///   hold the scope (`401` for a session or any other credential, `403` for a token without
 ///   the scope).
+/// - A request with a body is checked twice: from its headers, so a stranger's body is never
+///   read, and again once the whole body has arrived, so a caller who held it back and lost
+///   access meanwhile is refused. The guard buffers the body for this, up to the route's
+///   `DefaultBodyLimit` (2 MB unless a layer outside the guard sets another), and answers `408`
+///   when it has not arrived within 60 seconds. [`Guard::stream`] leaves the body to the handler.
 /// - Handlers read the caller with the [`AuthUser`] or `OptionalAuthUser` extractor, and their
 ///   [`HttpError`] responses echo the `X-Request-Id` header as `requestId`.
 #[derive(Clone)]
@@ -57,6 +67,7 @@ pub struct Guard {
     pending: bool,
     minimum: Role,
     scope: Option<Scope>,
+    stream: bool,
 }
 
 impl Guard {
@@ -68,6 +79,7 @@ impl Guard {
             pending: false,
             minimum: Role::User,
             scope: None,
+            stream: false,
         }
     }
 
@@ -108,6 +120,16 @@ impl Guard {
         self
     }
 
+    /// Hands the body to the handler as it arrives, for routes that stream it (large uploads).
+    /// The caller is then checked from the headers only: the handler sets its own deadline and,
+    /// once it has read the body, checks the token again (`AuthService::identify`, or
+    /// `AccessTokenService::verify` behind [`Guard::scope`]) before it changes anything.
+    #[must_use]
+    pub fn stream(mut self) -> Self {
+        self.stream = true;
+        self
+    }
+
     /// The caller of a request, `None` for an anonymous request the guard lets through.
     /// `verified` is the caller an outer guard found already.
     async fn check(
@@ -137,6 +159,26 @@ impl Guard {
             user.require(self.minimum)?;
         }
         Ok(user)
+    }
+
+    /// [`Guard::check`] on the headers, then, for a caller with a body still to come, the body
+    /// and the check once more: access may have ended while the body was on its way.
+    async fn admit(&self, request: &mut Request) -> Result<Option<AuthUser>, HttpError> {
+        let outer = request.extensions().get::<AuthUser>().cloned();
+        // A caller that the application's own middleware inserted has no token to check again.
+        let checkable = outer.is_none() || request.extensions().get::<Guarded>().is_some();
+        let user = self.check(outer, request.headers()).await?;
+        if user.is_none()
+            || !checkable
+            || self.stream
+            || request.extensions().get::<Received>().is_some()
+            || request.body().is_end_stream()
+        {
+            return Ok(user);
+        }
+        receive(request).await?;
+        request.extensions_mut().insert(Received);
+        Ok(self.check(None, request.headers()).await?)
     }
 
     async fn verify(&self, headers: &HeaderMap) -> AuthResult<Option<AuthUser>> {
@@ -171,6 +213,7 @@ impl fmt::Debug for Guard {
             .field("pending", &self.pending)
             .field("minimum", &self.minimum)
             .field("scope", &self.scope)
+            .field("stream", &self.stream)
             .finish_non_exhaustive()
     }
 }
@@ -214,8 +257,7 @@ where
         let guard = self.guard.clone();
         Box::pin(async move {
             let id = request_id(request.headers());
-            let verified = request.extensions().get::<AuthUser>().cloned();
-            match guard.check(verified, request.headers()).await {
+            match guard.admit(&mut request).await {
                 Ok(user) => {
                     request.extensions_mut().insert(Guarded);
                     match user {
@@ -232,10 +274,34 @@ where
                         .await
                         .map(IntoResponse::into_response)
                 }
-                Err(error) => Ok(HttpError::from(error).with_request_id(id).into_response()),
+                Err(error) => Ok(error.with_request_id(id).into_response()),
             }
         })
     }
+}
+
+/// Marks a request whose body a guard has read and whose caller it checked again after that.
+#[derive(Clone, Copy)]
+struct Received;
+
+/// Reads the whole body of `request` within [`BODY_DEADLINE`] and the route's body limit, and
+/// puts it back for the handler.
+async fn receive(request: &mut Request) -> Result<(), HttpError> {
+    let mut body = Request::new(std::mem::take(request.body_mut()));
+    // Carries the route's `DefaultBodyLimit`.
+    *body.extensions_mut() = request.extensions().clone();
+    let bytes = tokio::time::timeout(BODY_DEADLINE, Bytes::from_request(body, &()))
+        .await
+        .map_err(|_| {
+            HttpError::transport(
+                StatusCode::REQUEST_TIMEOUT,
+                "Request body was not received in time.",
+                "REQUEST_TIMEOUT",
+            )
+        })?
+        .map_err(|rejection| unread(rejection.status(), rejection.body_text()))?;
+    *request.body_mut() = Body::from(bytes);
+    Ok(())
 }
 
 /// The token of the `Authorization` header ([`bearer`]), or `None` when the header is missing,

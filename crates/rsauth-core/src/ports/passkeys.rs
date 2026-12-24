@@ -8,14 +8,15 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    Added, Assertion, Attestation, Ceremony, CeremonyPurpose, Expectation, NewCredential, Passkey,
-    PasskeyChallenge, Rejection, Removal, Verified,
+    Added, Assertion, Attestation, Caller, Ceremony, CeremonyPurpose, Expectation, NewCredential,
+    Passkey, PasskeyChallenge, Rejection, Removal, Verified,
 };
 use crate::error::AuthResult;
 use crate::values::{PasskeyId, TokenHash, UserId};
 
 /// Storage of security keys and their ceremonies. Every step that decides something is one
 /// atomic statement or transaction.
+/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 #[async_trait]
 pub trait PasskeyRepository: Send + Sync {
     /// The account's keys, oldest first.
@@ -29,6 +30,7 @@ pub trait PasskeyRepository: Send + Sync {
     /// either way nothing is stored.
     async fn add(
         &self,
+        caller: Option<&Caller>,
         key: &Passkey,
         max: usize,
         enrollment: Option<&TokenHash>,

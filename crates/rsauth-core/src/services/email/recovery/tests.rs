@@ -9,12 +9,12 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, Signups};
-use crate::entities::{Principal, UserPatch};
+use crate::entities::{Caller, Principal, UserPatch};
 use crate::ports::{EmailRepository, Mail, UserRepository};
 use crate::services::fixture::{PASSWORD, SETUP, WRONG, client, client_at};
 use crate::services::{AuthService, NewAccessToken, OpaqueService, SignIn, SignedIn};
 use crate::testing::{FakeMailer, FakeOpaque, Fakes};
-use crate::values::{AuthMethod, Scope};
+use crate::values::{AuthMethod, Role, Scope, UserId};
 
 const JANE: &str = "jane@example.com";
 const NEW: &str = "a brand new passphrase";
@@ -124,11 +124,24 @@ async fn account(
     let address = Email::new(email).expect("valid");
     fakes
         .store
-        .verify(signed.user.id, &address, Clock::now(fakes.clock.as_ref()))
+        .verify(
+            &owner(signed.user.id),
+            &address,
+            Clock::now(fakes.clock.as_ref()),
+        )
         .await
         .expect("verified");
     let token = signed.token.expose().to_owned();
     (auth.verify(&token).await.expect("session"), token)
+}
+
+/// A caller without a session, for writes made straight in the store.
+fn owner(user_id: UserId) -> Caller {
+    Caller {
+        user_id,
+        session_id: None,
+        role: Role::User,
+    }
 }
 
 async fn forgot(recovery: &RecoveryService, address: &str) {
@@ -276,7 +289,7 @@ async fn only_enabled_password_accounts_with_a_verified_address_are_mailed() {
     };
     fakes
         .store
-        .update(bob.user_id, &patch, Clock::now(fakes.clock.as_ref()))
+        .update(None, bob.user_id, &patch, Clock::now(fakes.clock.as_ref()))
         .await
         .expect("disabled");
     forgot(&recovery, "bob@example.com").await;
@@ -360,7 +373,11 @@ async fn expired_superseded_and_moved_challenges_fail() {
     let moved = Email::new("jane@example.org").expect("valid");
     fakes
         .store
-        .verify(jane.user_id, &moved, Clock::now(fakes.clock.as_ref()))
+        .verify(
+            &owner(jane.user_id),
+            &moved,
+            Clock::now(fakes.clock.as_ref()),
+        )
         .await
         .expect("moved");
     let error = recovery

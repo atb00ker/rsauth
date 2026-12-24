@@ -29,18 +29,18 @@ fn keys_on(settings: MfaBuilder) -> AuthConfigBuilder {
     )
 }
 
-fn on() -> AuthConfigBuilder {
+pub(crate) fn on() -> AuthConfigBuilder {
     keys_on(MfaConfig::builder(KEY))
 }
 
 /// A fake security key: its credential id and public key.
-struct SoftKey {
+pub(crate) struct SoftKey {
     id: Vec<u8>,
     public: Vec<u8>,
 }
 
 impl SoftKey {
-    fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         Self {
             id: format!("id-{name}").into_bytes(),
             public: format!("public-{name}").into_bytes(),
@@ -52,7 +52,7 @@ impl SoftKey {
     }
 
     /// `RegistrationResponseJSON` for the options in `reply`.
-    fn registration(&self, options: &Value) -> Value {
+    pub(crate) fn registration(&self, options: &Value) -> Value {
         let attestation = FakeKeys::attestation(&self.id, &self.public, &challenge(options));
         json!({
             "id": self.credential_id(),

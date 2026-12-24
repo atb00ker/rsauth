@@ -4,12 +4,14 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{Lockout, Reservation, Subject, User, UserPatch};
+use crate::entities::{Caller, Lockout, Reservation, Subject, User, UserPatch};
 use crate::error::AuthResult;
 use crate::values::{Email, Page, UserId, Username};
 
 /// Storage for accounts. Usernames are unique case-insensitively ([`crate::Username::canonical`]);
 /// inserting a duplicate fails with `AuthError::UsernameTaken`.
+/// The writes of an administrator or a signed-in person take its [`Caller`] and check it in their
+/// transaction ([`Caller::admit`]); `None` is a write of the server itself.
 #[async_trait]
 pub trait UserRepository: Send + Sync {
     async fn get(&self, id: UserId) -> AuthResult<Option<User>>;
@@ -32,16 +34,22 @@ pub trait UserRepository: Send + Sync {
     /// [`User::ensure_admin_remains`]
     /// (`AuthError::LastAdministrator`). Concurrent guard checks must be serialized (the
     /// Postgres adapter takes the same advisory lock as `OpaqueRepository::sign_up`). `NotFound` when missing.
-    async fn update(&self, id: UserId, patch: &UserPatch, at: Timestamp) -> AuthResult<User>;
+    async fn update(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        patch: &UserPatch,
+        at: Timestamp,
+    ) -> AuthResult<User>;
 
     /// Deletes the user with its credential and sessions; `false` when missing. Same guard and
     /// serialization as `update`. `UserInUse` when other records still reference the account.
-    async fn delete(&self, id: UserId) -> AuthResult<bool>;
+    async fn delete(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool>;
 
     /// Deletes the user as `delete` does, but only while the account is pending; `false` when
     /// it is not, or is missing. The check and the deletion are one step, so an account
     /// approved meanwhile is never deleted.
-    async fn reject(&self, id: UserId) -> AuthResult<bool>;
+    async fn reject(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool>;
 
     async fn count(&self) -> AuthResult<u64>;
 
@@ -75,7 +83,7 @@ pub trait UserRepository: Send + Sync {
 
     /// Resets an account's state (an administrator unlock or password reset). `NotFound` when
     /// the user is missing.
-    async fn unlock(&self, user: UserId) -> AuthResult<()>;
+    async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()>;
 
     /// Sets [`User::access_ended_at`] to `at`, unless a later time is stored. Nothing happens for
     /// a missing user.

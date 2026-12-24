@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig, SignupConfig, Signups};
 use crate::entities::{
-    Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor, read_code,
+    Caller, Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor, read_code,
 };
 use crate::ports::{Clock, MfaCrypto, MfaRepository};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
@@ -902,11 +902,12 @@ impl MfaRepository for Sealed {
     async fn totp(&self, _: UserId) -> AuthResult<Option<TotpFactor>> {
         panic!("{SEALED}")
     }
-    async fn begin(&self, _: &TotpFactor) -> AuthResult<bool> {
+    async fn begin(&self, _: Option<&Caller>, _: &TotpFactor) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
     async fn confirm(
         &self,
+        _: Option<&Caller>,
         _: &TotpFactor,
         _: i64,
         _: Option<&[u8]>,
@@ -921,7 +922,7 @@ impl MfaRepository for Sealed {
     async fn remove(&self, _: UserId, _: bool, _: bool) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
-    async fn replace_codes(&self, _: UserId, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
+    async fn replace_codes(&self, _: &Caller, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
     async fn redeem_code(&self, _: UserId, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
@@ -969,7 +970,7 @@ impl MfaRepository for Sealed {
     async fn purge(&self, _: Timestamp, _: Timestamp) -> AuthResult<u64> {
         panic!("{SEALED}")
     }
-    async fn reset(&self, _: UserId) -> AuthResult<u64> {
+    async fn reset(&self, _: &Caller, _: UserId, _: Timestamp) -> AuthResult<(u64, u64)> {
         panic!("{SEALED}")
     }
 }
@@ -1140,6 +1141,7 @@ async fn disable(harness: &Harness, user: UserId) {
     };
     UserRepository::update(
         harness.fakes.store.as_ref(),
+        None,
         user,
         &patch,
         harness.fakes.clock.now(),
@@ -1157,9 +1159,20 @@ async fn replace_password(harness: &Harness, user: UserId) {
         record: crate::testing::FakeOpaque::upload("a replaced password"),
         at: harness.fakes.clock.now(),
     };
-    OpaqueRepository::save(harness.fakes.store.as_ref(), user, record)
-        .await
-        .expect("replaced");
+    let caller = Caller {
+        user_id: user,
+        session_id: None,
+        role: Role::User,
+    };
+    let held = harness.fakes.store.record(user).expect("a record");
+    OpaqueRepository::save(
+        harness.fakes.store.as_ref(),
+        &caller,
+        &held.identifier,
+        record,
+    )
+    .await
+    .expect("replaced");
 }
 
 /// A role that requires a factor (managers) and an account `mgr` of it, created by `root`.

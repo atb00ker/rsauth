@@ -15,7 +15,7 @@ use rsauth_postgres::{SqlxMfaRepository, SqlxSessionRepository, SqlxUserReposito
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 
-use crate::support::{at, create, session};
+use crate::support::{at, create, owner, session};
 
 fn factor(user: UserId, secret: u8) -> TotpFactor {
     TotpFactor {
@@ -39,9 +39,9 @@ async fn account(pool: &PgPool, name: &str) -> User {
 async fn confirmed(pool: &PgPool, repo: &SqlxMfaRepository, name: &str) -> User {
     let user = account(pool, name).await;
     let seen = factor(user.id, 1);
-    assert!(repo.begin(&seen).await.expect("begins"));
+    assert!(repo.begin(None, &seen).await.expect("begins"));
     assert!(
-        repo.confirm(&seen, 100, None, at(1), None)
+        repo.confirm(None, &seen, 100, None, at(1), None)
             .await
             .expect("confirms")
     );
@@ -74,18 +74,18 @@ async fn enrollment_replaces_unconfirmed_secrets_and_confirms_once(pool: PgPool)
         Factors::default()
     );
     let first = factor(user.id, 1);
-    assert!(repo.begin(&first).await.expect("begins"));
+    assert!(repo.begin(None, &first).await.expect("begins"));
     let second = factor(user.id, 2);
-    assert!(repo.begin(&second).await.expect("replaces"));
+    assert!(repo.begin(None, &second).await.expect("replaces"));
     // The first secret is gone: confirming it fails.
     assert!(
         !repo
-            .confirm(&first, 10, None, at(1), None)
+            .confirm(None, &first, 10, None, at(1), None)
             .await
             .expect("stale")
     );
     assert!(
-        repo.confirm(&second, 10, Some(&[3; 60]), at(1), None)
+        repo.confirm(None, &second, 10, Some(&[3; 60]), at(1), None)
             .await
             .expect("confirms")
     );
@@ -95,8 +95,13 @@ async fn enrollment_replaces_unconfirmed_secrets_and_confirms_once(pool: PgPool)
     assert_eq!(stored.confirmed_at, Some(at(1)));
     assert!(repo.factors(user.id).await.expect("read").totp);
     // Confirmed: no new secret replaces it.
-    assert!(!repo.begin(&factor(user.id, 4)).await.expect("refused"));
-    let missing = repo.begin(&factor(UserId::generate(), 5)).await;
+    assert!(
+        !repo
+            .begin(None, &factor(user.id, 4))
+            .await
+            .expect("refused")
+    );
+    let missing = repo.begin(None, &factor(UserId::generate(), 5)).await;
     assert!(matches!(
         missing,
         Err(rsauth_core::AuthError::NotFound { .. })
@@ -150,11 +155,11 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     let repo = Arc::new(SqlxMfaRepository::new(pool.clone()));
     let user = account(&pool, "alice").await;
     let seen = factor(user.id, 1);
-    assert!(repo.begin(&seen).await.expect("begins"));
+    assert!(repo.begin(None, &seen).await.expect("begins"));
     // No challenge: nothing confirms.
     assert!(
         !repo
-            .confirm(&seen, 10, None, at(1), Some(&hash(7)))
+            .confirm(None, &seen, 10, None, at(1), Some(&hash(7)))
             .await
             .expect("no challenge")
     );
@@ -163,7 +168,7 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     repo.issue(&enrollment(user.id, 7)).await.expect("issued");
     assert!(
         !repo
-            .confirm(&seen, 10, None, at(5), Some(&hash(7)))
+            .confirm(None, &seen, 10, None, at(5), Some(&hash(7)))
             .await
             .expect("expired")
     );
@@ -176,7 +181,7 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     };
     assert!(
         !repo
-            .confirm(&stale, 10, None, at(1), Some(&hash(8)))
+            .confirm(None, &stale, 10, None, at(1), Some(&hash(8)))
             .await
             .expect("other secret")
     );
@@ -190,7 +195,10 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     let mut tasks = JoinSet::new();
     for _ in 0..4 {
         let (repo, seen) = (repo.clone(), seen.clone());
-        tasks.spawn(async move { repo.confirm(&seen, 10, None, at(1), Some(&hash(8))).await });
+        tasks.spawn(async move {
+            repo.confirm(None, &seen, 10, None, at(1), Some(&hash(8)))
+                .await
+        });
     }
     let mut confirmed = 0;
     while let Some(result) = tasks.join_next().await {
@@ -209,11 +217,11 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     // Another account's challenge never confirms this one.
     let bob = account(&pool, "bob").await;
     let other = factor(bob.id, 3);
-    assert!(repo.begin(&other).await.expect("begins"));
+    assert!(repo.begin(None, &other).await.expect("begins"));
     repo.issue(&enrollment(user.id, 9)).await.expect("issued");
     assert!(
         !repo
-            .confirm(&other, 10, None, at(1), Some(&hash(9)))
+            .confirm(None, &other, 10, None, at(1), Some(&hash(9)))
             .await
             .expect("not theirs")
     );
@@ -261,13 +269,13 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
     // No confirmed authenticator: nothing is stored or redeemed.
     assert!(
         !repo
-            .replace_codes(user.id, &codes, at(0))
+            .replace_codes(&owner(user.id), &codes, at(0))
             .await
             .expect("refused")
     );
     let user = confirmed(&pool, &repo, "bob").await;
     assert!(
-        repo.replace_codes(user.id, &codes, at(0))
+        repo.replace_codes(&owner(user.id), &codes, at(0))
             .await
             .expect("stored")
     );
@@ -288,7 +296,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
     assert_eq!(repo.factors(user.id).await.expect("read").recovery_codes, 2);
     // Generating replaces every code.
     assert!(
-        repo.replace_codes(user.id, &[hash(4)], at(2))
+        repo.replace_codes(&owner(user.id), &[hash(4)], at(2))
             .await
             .expect("replaced")
     );
@@ -320,7 +328,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
             .expect("gone")
     );
     assert!(
-        repo.replace_codes(user.id, &codes, at(3))
+        repo.replace_codes(&owner(user.id), &codes, at(3))
             .await
             .is_ok_and(|done| !done)
     );
@@ -372,7 +380,7 @@ async fn challenges_are_consumed_once_and_purged_after_expiry(pool: PgPool) {
     repo.issue(&later).await.expect("issued");
     assert!(!repo.consume(&hash(8), at(5)).await.expect("expired"));
     // Unconfirmed secrets older than the stale cutoff go too.
-    assert!(repo.begin(&factor(user.id, 1)).await.expect("begins"));
+    assert!(repo.begin(None, &factor(user.id, 1)).await.expect("begins"));
     assert_eq!(repo.purge(at(5), at(1)).await.expect("purged"), 2);
     assert!(repo.totp(user.id).await.expect("read").is_none());
 }
@@ -505,7 +513,7 @@ async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool
             .expect("not theirs")
     );
     assert!(
-        repo.replace_codes(user.id, &[hash(1)], at(3))
+        repo.replace_codes(&owner(user.id), &[hash(1)], at(3))
             .await
             .expect("stored")
     );
@@ -523,7 +531,7 @@ async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool
     repo.reserve(user.id, at(3), since, 5)
         .await
         .expect("reserved");
-    assert!(users.delete(user.id).await.expect("deleted"));
+    assert!(users.delete(None, user.id).await.expect("deleted"));
     assert!(repo.totp(user.id).await.expect("read").is_none());
     assert_eq!(
         repo.factors(user.id).await.expect("read"),

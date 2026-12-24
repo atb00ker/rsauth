@@ -2,6 +2,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::config::AuthConfig;
+use crate::ports::UserRepository;
 use crate::services::fixture::{Harness, PASSWORD};
 use crate::services::fixture::{change, client, enroll};
 use crate::services::{Invitee, UserChanges};
@@ -411,6 +412,12 @@ async fn credential_resets_end_the_tokens() {
     };
 
     let caller = jane().await;
+    // Later than the enrollment that ended the account's access ([`crate::User::admits`]).
+    setup
+        .harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_secs(1));
     let token = setup
         .tokens
         .create(&caller, read(30))
@@ -481,4 +488,29 @@ async fn credential_resets_end_the_tokens() {
     enroll(&setup.harness.opaque, enrollment.token.expose(), PASSWORD)
         .await
         .expect("enrolled");
+}
+
+#[tokio::test]
+async fn a_token_from_before_the_access_ended_is_refused() {
+    let setup = setup().await;
+    let created = setup
+        .tokens
+        .create(&setup.root, read(30))
+        .await
+        .expect("created");
+    // Only the time is set: the token itself stays stored.
+    setup
+        .harness
+        .fakes
+        .store
+        .end_access(setup.root.user_id, created.access_token.created_at)
+        .await
+        .expect("set");
+    assert!(matches!(
+        setup
+            .tokens
+            .verify(created.token.expose(), Scope::Read)
+            .await,
+        Err(AuthError::Unauthorized)
+    ));
 }

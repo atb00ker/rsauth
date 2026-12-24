@@ -117,7 +117,11 @@ impl AdminService {
             return self.fetch(id).await;
         }
         let UserChanges { patch } = changes;
-        let mut user = self.users.update(id, &patch, self.clock.now()).await?;
+        let caller = actor.caller(Role::Administrator);
+        let mut user = self
+            .users
+            .update(Some(&caller), id, &patch, self.clock.now())
+            .await?;
         let revoked = match &self.sessions {
             Some(sessions) => sessions.delete_all(id, None).await?,
             None => 0,
@@ -148,6 +152,7 @@ impl AdminService {
         let (token, offer) = self.offer(id, now);
         let user = records
             .invite(
+                &actor.caller(Role::Administrator),
                 NewUser {
                     id,
                     username: invitee.username,
@@ -185,8 +190,10 @@ impl AdminService {
         let mut user = self.fetch(id).await?;
         let now = self.clock.now();
         let (token, offer) = self.offer(id, now);
-        records.reset(&offer).await?;
-        self.users.unlock(id).await?;
+        records
+            .reset(&actor.caller(Role::Administrator), &offer)
+            .await?;
+        self.users.unlock(None, id).await?;
         if !user.lockout.is_clear() {
             tracing::info!(user_id = %id, by = %actor.user_id, "rsauth.login.unlocked");
         }
@@ -269,7 +276,9 @@ impl AdminService {
             });
         }
         self.fetch(id).await?;
-        self.users.unlock(id).await?;
+        self.users
+            .unlock(Some(&actor.caller(Role::Administrator)), id)
+            .await?;
         tracing::info!(user_id = %id, by = %actor.user_id, "rsauth.login.unlocked");
         Ok(())
     }
@@ -288,7 +297,11 @@ impl AdminService {
             approve: true,
             ..UserPatch::default()
         };
-        let user = self.users.update(id, &patch, self.clock.now()).await?;
+        let caller = actor.caller(Role::Administrator);
+        let user = self
+            .users
+            .update(Some(&caller), id, &patch, self.clock.now())
+            .await?;
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-approved");
         Ok(user)
     }
@@ -301,7 +314,8 @@ impl AdminService {
         administrator(actor)?;
         self.step.check(actor).await?;
         self.fetch(id).await?;
-        if !self.users.reject(id).await? {
+        let caller = actor.caller(Role::Administrator);
+        if !self.users.reject(Some(&caller), id).await? {
             return Err(not_pending());
         }
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-rejected");
@@ -314,7 +328,8 @@ impl AdminService {
         actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
-        if !self.users.delete(id).await? {
+        let caller = actor.caller(Role::Administrator);
+        if !self.users.delete(Some(&caller), id).await? {
             return Err(AuthError::not_found("User"));
         }
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-deleted");

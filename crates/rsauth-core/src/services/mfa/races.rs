@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
-use crate::entities::{NewRecord, Session, User, UserPatch};
+use crate::entities::{Caller, NewRecord, Session, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, MfaRepository, OpaqueRepository, Ports, SessionRepository, UserRepository,
@@ -62,7 +62,13 @@ impl Racing {
                     record: FakeOpaque::upload("a replaced password"),
                     at: now,
                 };
-                OpaqueRepository::save(self.store.as_ref(), user, record)
+                let caller = Caller {
+                    user_id: user,
+                    session_id: None,
+                    role: Role::User,
+                };
+                let held = self.store.record(user).expect("a record");
+                OpaqueRepository::save(self.store.as_ref(), &caller, &held.identifier, record)
                     .await
                     .expect("replaced");
             }
@@ -71,7 +77,7 @@ impl Racing {
                     disabled: Some(true),
                     ..UserPatch::default()
                 };
-                UserRepository::update(self.store.as_ref(), user, &patch, now)
+                UserRepository::update(self.store.as_ref(), None, user, &patch, now)
                     .await
                     .expect("disabled");
             }

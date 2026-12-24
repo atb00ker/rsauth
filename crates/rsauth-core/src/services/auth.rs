@@ -50,7 +50,7 @@ use crate::services::stepup::StepUp;
 use crate::services::vault::VaultService;
 #[cfg(any(feature = "id-token", feature = "password"))]
 use crate::values::AuthMethod;
-use crate::values::{DisplayName, Email, UserId, Username};
+use crate::values::{DisplayName, Email, Role, UserId, Username};
 
 /// What every sign-in method shares: verifying a bearer token, setup status, and the caller's
 /// account. It also hands out the services of the enabled methods.
@@ -534,7 +534,14 @@ impl AuthService {
             ..UserPatch::default()
         };
         let now = self.clock.now();
-        self.users.update(principal.user_id, &patch, now).await
+        self.users
+            .update(
+                Some(&principal.caller(Role::User)),
+                principal.user_id,
+                &patch,
+                now,
+            )
+            .await
     }
 
     /// Approves a pending account, without a signed-in caller: for the application's own
@@ -553,7 +560,10 @@ impl AuthService {
             approve: true,
             ..UserPatch::default()
         };
-        let user = self.users.update(id, &patch, self.clock.now()).await?;
+        let user = self
+            .users
+            .update(None, id, &patch, self.clock.now())
+            .await?;
         tracing::info!(user_id = %id, "rsauth.user.approved");
         Ok(user)
     }
@@ -567,7 +577,7 @@ impl AuthService {
             .get(id)
             .await?
             .ok_or(AuthError::not_found("User"))?;
-        if !user.is_pending() || !self.users.reject(id).await? {
+        if !user.is_pending() || !self.users.reject(None, id).await? {
             return Err(not_pending());
         }
         tracing::info!(user_id = %id, "rsauth.user.rejected");

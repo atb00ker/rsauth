@@ -14,7 +14,7 @@ use rsauth_postgres::{SqlxEmailRepository, SqlxSessionRepository, SqlxUserReposi
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 
-use crate::support::{at, create, new_user};
+use crate::support::{at, create, new_user, owner};
 
 const JANE: &str = "jane@example.com";
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
@@ -357,14 +357,14 @@ async fn one_account_verifies_an_address(pool: PgPool) {
     let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let verified = emails
-        .verify(alice.id, &email(JANE), at(1))
+        .verify(&owner(alice.id), &email(JANE), at(1))
         .await
         .expect("verified");
     assert_eq!(verified.verified_email(), Some(&email(JANE)));
     // Another account cannot verify the same address, in any letter case.
     let bob = create(&pool, "bob", Role::User).await;
     let error = emails
-        .verify(bob.id, &email(JANE), at(2))
+        .verify(&owner(bob.id), &email(JANE), at(2))
         .await
         .expect_err("taken");
     assert!(matches!(error, AuthError::EmailTaken), "{error:?}");
@@ -376,7 +376,11 @@ async fn one_account_verifies_an_address(pool: PgPool) {
     .await
     .expect_err("unique case-insensitively");
     let error = emails
-        .verify(UserId::generate(), &email("other@example.com"), at(2))
+        .verify(
+            &owner(UserId::generate()),
+            &email("other@example.com"),
+            at(2),
+        )
         .await
         .expect_err("gone");
     assert!(matches!(error, AuthError::NotFound { .. }));
@@ -469,7 +473,7 @@ async fn change_challenges_belong_to_their_account(pool: PgPool) {
         .expect("redeemed");
     assert_eq!(redeemed.user_id, Some(alice.id));
     // Deleting the account deletes its challenges.
-    users.delete(alice.id).await.expect("deleted");
+    users.delete(None, alice.id).await.expect("deleted");
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.email_challenges")
         .fetch_one(&pool)
         .await

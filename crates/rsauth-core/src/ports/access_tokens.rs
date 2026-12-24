@@ -3,17 +3,18 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{AccessToken, User};
+use crate::entities::{AccessToken, Caller, User};
 use crate::error::AuthResult;
 use crate::values::{AccessTokenId, TokenHash, UserId};
 
 /// Storage for personal access tokens, looked up by token hash.
+/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 #[async_trait]
 pub trait AccessTokenRepository: Send + Sync {
     /// Stores the token unless its account already holds `max` unexpired tokens at the token's
     /// `created_at` (counted in the same transaction, under a lock on the account); `false` when
     /// it holds that many.
-    async fn insert(&self, token: &AccessToken, max: usize) -> AuthResult<bool>;
+    async fn insert(&self, caller: &Caller, token: &AccessToken, max: usize) -> AuthResult<bool>;
 
     /// The token with this hash and its account (one joined query, on every request that
     /// presents a token). `None` when either is missing.

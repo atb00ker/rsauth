@@ -4,6 +4,7 @@
 //! at (the default is the server's `postgres` maintenance database). The tests are
 //! ignored by default, so `make test` needs no database.
 
+mod callers;
 mod emails;
 mod identities;
 mod mfa;

@@ -328,10 +328,34 @@ axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).a
 ```
 
 - `auth.router::<S>()` works with any application state `S`: the auth routes carry their own state. Their schemas are named `rsauth.*`, their operation ids `rsauth_*`, and their tags `rsauth.auth` and `rsauth.admin` (`rsauth::AUTH_TAG`, `rsauth::ADMIN_TAG`), so they join the application's OpenAPI document without collisions. The signed-in routes use the `bearerAuth` security scheme (`rsauth::SECURITY_SCHEME`); list it on the application's guarded routes too: `security(("bearerAuth" = []))`.
-- `auth.guard()` loads the session and user on every request, so a disabled account or a revoked session loses access at once. `auth.guard().optional()` also lets anonymous requests through, for routes that read the caller with `OptionalAuthUser`.
+- `auth.guard()` loads the session and user on every request, so a disabled account or a revoked session loses access at once (see [Requests Held Open](#requests-held-open) for a request still on its way). `auth.guard().optional()` also lets anonymous requests through, for routes that read the caller with `OptionalAuthUser`.
 - Without `into_make_service_with_connect_info`, per-IP limits are off and `rsauth.client.peer-unknown` is logged once.
 - Error bodies echo the `X-Request-Id` request header as `requestId`, and `rsauth.http.*` logs carry it as `request_id`. An application middleware that generates ids for requests without one must write the id into that request header (not only into a request extension or its own task-local) and run outside the auth router and the guard, for example as the outermost layer.
 - A web app on another origin needs CORS that allows the `Authorization` and `Content-Type` request headers. Bodies of `429` responses repeat `Retry-After` as `details.retryAfterSecs`, so the header need not be exposed.
+
+### Requests Held Open
+
+A client chooses when its body arrives. It can send the headers while its session is good, hold the body back, and send it after a sign-out, a password reset, or a demotion. A check of the headers alone would let that request act.
+
+The guard therefore checks a request with a body twice: from the headers, so a stranger's body is never read, and again after the whole body has arrived. It buffers the body for this, answers `408` after 60 seconds, and keeps to the route's `DefaultBodyLimit` (2 MB by default). A larger limit must be a layer outside the guard, or the guard does not see it:
+
+```rust
+let imports = OpenApiRouter::new()
+    .routes(routes!(import_widgets))
+    .layer(auth.guard())
+    .layer(DefaultBodyLimit::max(16 * 1024 * 1024)); // added after the guard, so outside it
+```
+
+These routes need the second check in the application's own code, with the token of the request (`auth.service().identify(token)` plus its `pending` and role checks, `auth.service().verify(token)`, or `auth.access_tokens()?.verify(token, scope)`):
+
+- A route behind `auth.guard().stream()`, which hands the body to the handler as it arrives (large uploads). Read the body under a deadline, check, then change something.
+- A route that waits long for anything else before it writes, such as a slow call to another service, and then changes what matters.
+- A WebSocket or another stream: check again while it is open, at least before each change.
+- Every route with a body of an application without axum: read the body first, or check again after reading it.
+
+A sensitive write of the application is safest when it checks in its own transaction, under a lock, what it relies on, such as a membership in its own tables.
+
+Give the server deadlines as well, so that a request cannot stay open for as long as its client likes. The [example server](../examples/server/src/main.rs) answers `408` for a request that takes longer than 30 seconds.
 
 ## 7. Map `AuthError` Into Your Error Type
 
@@ -2057,8 +2081,8 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
 - [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
 - [ ] With security keys (`AUTH_MFA_WEBAUTHN=true`): the facade's `webauthn` feature; `AUTH_WEBAUTHN_RP_ID` set to the domain you will keep and `AUTH_WEBAUTHN_ORIGINS` to the web app's exact origins; the web app offers `webauthn` when the challenge lists it and sends `credential.toJSON()` back.
-- [ ] Without axum: every protected request goes through `bearer` and `verify`; the public operations run `auth.limiter().check` first; the client address comes from `client_ip` with the connection's own peer address; errors answer with `status()`, `public_message()`, `code()`, and the `WWW-Authenticate` and `Retry-After` headers; every answer carries `RESPONSE_HEADERS`.
-- [ ] With axum: `auth.router()` merged into the API router and its OpenAPI document; `auth.guard()` in front of every other protected route; served with `into_make_service_with_connect_info`.
+- [ ] Without axum: every protected request goes through `bearer` and `verify`; the public operations run `auth.limiter().check` first; a request with a body is verified again after the body has arrived; the client address comes from `client_ip` with the connection's own peer address; errors answer with `status()`, `public_message()`, `code()`, and the `WWW-Authenticate` and `Retry-After` headers; every answer carries `RESPONSE_HEADERS`.
+- [ ] With axum: `auth.router()` merged into the API router and its OpenAPI document; `auth.guard()` in front of every other protected route, with larger body limits outside it; routes behind `.stream()` check the token again after the body ([requests held open](#requests-held-open)); the server has a request deadline; served with `into_make_service_with_connect_info`.
 - [ ] One adapter module maps `AuthError` and the caller (`Principal` or `AuthUser`) into the application's own types.
 - [ ] Expired sessions and stale failure records purged periodically (`auth.service().purge()`).
 - [ ] `argon2` and `blake2` compiled with `opt-level = 3` in the application's `[profile.dev]` (step 9).

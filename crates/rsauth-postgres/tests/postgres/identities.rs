@@ -215,18 +215,18 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
         ..UserPatch::default()
     };
     let error = users
-        .update(root.id, &demote, at(1))
+        .update(None, root.id, &demote, at(1))
         .await
         .expect_err("last");
     assert!(matches!(error, AuthError::LastAdministrator), "{error:?}");
     let approved = users
-        .update(jane.id, &APPROVE, at(2))
+        .update(None, jane.id, &APPROVE, at(2))
         .await
         .expect("approved");
     assert!(!approved.is_pending());
     assert_eq!(users.administrators().await.expect("counted"), 2);
     users
-        .update(root.id, &demote, at(3))
+        .update(None, root.id, &demote, at(3))
         .await
         .expect("demoted");
     // Other changes leave the pending state alone.
@@ -239,7 +239,7 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
         ..UserPatch::default()
     };
     let disabled = users
-        .update(sam.id, &disable, at(4))
+        .update(None, sam.id, &disable, at(4))
         .await
         .expect("disabled");
     assert_eq!(disabled.pending_since, Some(at(0)));
@@ -254,7 +254,7 @@ async fn deleting_an_account_removes_its_links(pool: PgPool) {
         .link(&key("oid-jane"), new_user("jane", Role::User), false)
         .await
         .expect("linked");
-    assert!(users.delete(jane.id).await.expect("deleted"));
+    assert!(users.delete(None, jane.id).await.expect("deleted"));
     assert!(
         identities
             .find(&key("oid-jane"))
