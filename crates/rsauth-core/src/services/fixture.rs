@@ -97,11 +97,18 @@ impl Harness {
         sign_in(&self.opaque, username, password, &client()).await
     }
 
+    /// The principal of `signed`, whose person has just confirmed their password, as the first
+    /// second factor and every sign-in passkey ask.
     pub(super) async fn principal(&self, signed: &SignedIn) -> Principal {
-        self.auth
+        let principal = self
+            .auth
             .verify(signed.token.expose())
             .await
-            .expect("token verifies")
+            .expect("token verifies");
+        if let Some(mfa) = self.auth.mfa() {
+            mfa.vouch(&principal).await.expect("confirmed");
+        }
+        principal
     }
 
     pub(super) async fn verifies(&self, signed: &SignedIn) -> bool {
@@ -188,6 +195,7 @@ pub(crate) async fn change(
             client,
         )
         .await
+        .map(drop)
 }
 
 /// Registers `password` with an administrator's enrollment token, in two round trips.
@@ -196,6 +204,7 @@ pub(crate) async fn enroll(opaque: &OpaqueService, token: &str, password: &str) 
     opaque
         .enroll_finish(step.token.expose(), &FakeOpaque::upload(password))
         .await
+        .map(drop)
 }
 
 /// A client with a fixed documentation address.

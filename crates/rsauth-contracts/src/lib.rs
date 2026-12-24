@@ -26,7 +26,8 @@ mod vault;
 mod webauthn;
 
 pub use crate::admin::{
-    EnrollmentResponse, InviteUserRequest, ListUsersQuery, OpaqueRecordsResponse, UpdateUserRequest,
+    EnrollmentResponse, InviteUserRequest, ListUsersQuery, OpaqueRecordsResponse,
+    PasswordSetResponse, UpdateUserRequest,
 };
 pub use crate::auth::{
     ForwardSetupRequest, MicrosoftSetupRequest, OidcProviderResponse, OidcSessionRequest,
@@ -45,11 +46,11 @@ pub use crate::mfa::{
     TotpSetupResponse,
 };
 pub use crate::opaque::{
-    OpaqueEnrollFinishRequest, OpaqueEnrollStartRequest, OpaqueEnrollStartResponse,
-    OpaqueLoginFinishRequest, OpaqueLoginStartRequest, OpaqueLoginStartResponse,
-    OpaquePasswordFinishRequest, OpaquePasswordStartRequest, OpaquePasswordStartResponse,
-    OpaqueRegisterFinishRequest, OpaqueRegisterStartRequest, OpaqueRegisterStartResponse,
-    OpaqueRekeyFinishRequest, OpaqueRekeyStartRequest,
+    OpaqueConfirmRequest, OpaqueEnrollFinishRequest, OpaqueEnrollStartRequest,
+    OpaqueEnrollStartResponse, OpaqueLoginFinishRequest, OpaqueLoginStartRequest,
+    OpaqueLoginStartResponse, OpaquePasswordFinishRequest, OpaquePasswordStartRequest,
+    OpaquePasswordStartResponse, OpaqueRegisterFinishRequest, OpaqueRegisterStartRequest,
+    OpaqueRegisterStartResponse, OpaqueRekeyFinishRequest, OpaqueRekeyStartRequest,
 };
 pub use crate::sharing::{
     SaveSharingRequest, SharingGrant, SharingGroupQuery, SharingGroupRequest, SharingGroupResponse,

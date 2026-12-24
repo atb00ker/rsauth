@@ -124,6 +124,14 @@ pub trait MfaRepository: Send + Sync {
         at: Timestamp,
     ) -> AuthResult<bool>;
 
+    /// Records that the person confirmed their password, or a mailed code, in this session at
+    /// `at`; `false` when the session of this user does not exist.
+    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool>;
+
+    /// Whether the person confirmed themselves in this session at `since` or later
+    /// ([`MfaRepository::prove`]).
+    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool>;
+
     /// Deletes challenges and security key ceremonies that expired at or before `expired`,
     /// unconfirmed authenticators created
     /// at or before `stale`, and failure records that never locked and whose last failure is

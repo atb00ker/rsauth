@@ -332,6 +332,7 @@ fn opaque_routes() -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
         .routes(routes!(opaque::enroll_start))
         .routes(routes!(opaque::enroll_finish));
     let signed_in = OpenApiRouter::default()
+        .routes(routes!(opaque::confirm))
         .routes(routes!(opaque::password_start))
         .routes(routes!(opaque::password_finish))
         .routes(routes!(opaque::rekey_start))

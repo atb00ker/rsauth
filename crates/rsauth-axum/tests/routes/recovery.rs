@@ -83,7 +83,7 @@ async fn enroll(app: &App, enrollment: &Value, password: &str) {
             "registrationRecord": base64::encode(&FakeOpaque::upload(password)),
         })))
         .await;
-    assert_eq!(finish.status, StatusCode::NO_CONTENT, "{}", finish.body);
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
 }
 
 /// Waits for the spawned delivery of a mail of `purpose` to `to`.

@@ -112,6 +112,29 @@ impl fmt::Debug for OpaqueLoginFinishRequest {
     }
 }
 
+/// `POST /auth/opaque/confirm`: the signed-in caller confirms their password, with the token of
+/// a `POST /auth/opaque/login/start` for their own username and the client's credential
+/// finalization.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::OpaqueConfirmRequest)]
+pub struct OpaqueConfirmRequest {
+    pub login: String,
+    /// base64url.
+    pub credential_finalization: String,
+}
+
+impl fmt::Debug for OpaqueConfirmRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OpaqueConfirmRequest")
+            .field("login", &REDACTED)
+            .field("credential_finalization", &REDACTED)
+            .finish()
+    }
+}
+
 /// `POST /auth/opaque/register/start`: the username and the client's registration request
 /// (`client.startRegistration`: `registrationRequest`).
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

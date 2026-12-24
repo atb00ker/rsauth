@@ -191,3 +191,11 @@ impl fmt::Debug for OpaqueEnrollment {
             .finish_non_exhaustive()
     }
 }
+
+/// What a new password, or a reset to one, ended: the account's sessions and its sign-in
+/// passkeys (ADR-015).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Ended {
+    pub sessions: u64,
+    pub passkeys: u64,
+}

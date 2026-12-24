@@ -85,6 +85,11 @@ pub struct Ports {
     pub emails: Option<Arc<dyn EmailRepository>>,
     /// The application's mail delivery; needed for email sign-in.
     pub mailer: Option<Arc<dyn Mailer>>,
+    /// Sends the notices that tell a person about a change of their account. A notice must not
+    /// make a request wait or depend on it, so this mailer queues and returns: the `rsauth`
+    /// facade sends on a task of its own. Without it, notices go through [`Ports::mailer`]
+    /// inside the request.
+    pub notices: Option<Arc<dyn Mailer>>,
     /// The keyed hash of codes and link tokens; needed for email sign-in.
     pub keyed: Option<Arc<dyn KeyedHasher>>,
     /// The record of exchanged ID tokens, shared by every instance; needed for OpenID Connect
@@ -143,6 +148,7 @@ impl Ports {
             auth0: None,
             emails: None,
             mailer: None,
+            notices: None,
             keyed: None,
             replays: None,
             vaults: None,
@@ -240,6 +246,13 @@ impl Ports {
     #[must_use]
     pub fn mailer(mut self, mailer: Arc<dyn Mailer>) -> Self {
         self.mailer = Some(mailer);
+        self
+    }
+
+    /// The mailer of notices, which queues and returns ([`Ports::notices`]).
+    #[must_use]
+    pub fn notices(mut self, notices: Arc<dyn Mailer>) -> Self {
+        self.notices = Some(notices);
         self
     }
 

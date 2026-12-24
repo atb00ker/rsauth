@@ -16,7 +16,8 @@ use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User, UserP
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository};
-use crate::services::inputs::{Enrollment, Invitee, RecordCounts, UserChanges};
+use crate::services::inputs::{AccessLeft, Enrollment, Invitee, RecordCounts, UserChanges};
+use crate::services::notices::{FactorChange, Notices};
 use crate::services::setups::Setups;
 use crate::services::shared::{not_pending, stamp_access_end};
 use crate::services::stepup::StepUp;
@@ -39,6 +40,8 @@ pub struct AdminService {
     lifetime: SignedDuration,
     /// The step-up check of administrator writes and reads while `AUTH_MFA` is on.
     step: StepUp,
+    /// The mails that tell an account's address about removed passkeys.
+    notices: Notices,
 }
 
 name_only_debug!(AdminService);
@@ -57,6 +60,7 @@ impl AdminService {
             _ => None,
         };
         Self {
+            notices: Notices::new(&ports, config),
             step,
             setups,
             password,
@@ -153,13 +157,14 @@ impl AdminService {
             user,
             token,
             expires_at: offer.expires_at,
+            access: AccessLeft::default(),
         })
     }
 
     /// Resets the account's password to a fresh [`Enrollment`] under OPAQUE (ADR-011): in one
     /// transaction it deletes the account's OPAQUE record and earlier enrollment, stores the new
-    /// one, and ends the account's access (sessions, access tokens, and open second-step
-    /// challenges); then it unlocks the account. The person registers a new
+    /// one, and ends the account's access (sessions, access tokens, open second-step
+    /// challenges, and sign-in passkeys); then it unlocks the account. The person registers a new
     /// password with the token ([`crate::OpaqueService::enroll_start`]). `MethodDisabled` while
     /// password sign-in is off.
     pub async fn enroll(&self, actor: &Principal, id: UserId) -> AuthResult<Enrollment> {
@@ -170,7 +175,7 @@ impl AdminService {
         let mut user = self.fetch(id).await?;
         let now = self.clock.now();
         let (token, offer) = self.offer(id, now);
-        let revoked = records
+        let ended = records
             .reset(&actor.caller(Role::Administrator), &offer)
             .await?;
         user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, id).await);
@@ -182,13 +187,20 @@ impl AdminService {
         tracing::info!(
             user_id = %id,
             by = %actor.user_id,
-            revoked,
+            revoked = ended.sessions,
+            passkeys = ended.passkeys,
             "rsauth.admin.password-reset"
         );
+        if ended.passkeys > 0 {
+            self.notices.factors(id, FactorChange::PasskeysEnded).await;
+        }
         Ok(Enrollment {
             user,
             token,
             expires_at: offer.expires_at,
+            access: AccessLeft {
+                passkeys_ended: ended.passkeys,
+            },
         })
     }
 

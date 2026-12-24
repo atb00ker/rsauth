@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
+    AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Ended,
     Factors, Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, Membership,
     MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
     Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation,
@@ -71,6 +71,8 @@ struct State {
     enrollments: HashMap<UserId, OpaqueEnrollment>,
     /// Requests of pending accounts for approval, by account.
     signups: HashMap<UserId, SignupRequest>,
+    /// When each session's person last confirmed themselves.
+    proofs: HashMap<SessionId, Timestamp>,
     /// Personal access tokens.
     access_tokens: HashMap<AccessTokenId, AccessToken>,
 }
@@ -175,6 +177,32 @@ impl State {
             stored.access_ended_at = stored.access_ended_at.max(Some(at));
         }
         (before - self.sessions.len()) as u64
+    }
+
+    /// Deletes the account's sign-in passkeys, and its recovery codes when no primary factor
+    /// remains. Returns how many passkeys.
+    fn end_passkeys(&mut self, user: UserId) -> u64 {
+        let before = self.passkeys.len();
+        self.passkeys
+            .retain(|key| key.user_id != user || !key.sign_in);
+        let ended = (before - self.passkeys.len()) as u64;
+        let primary = self.passkeys.iter().any(|key| key.user_id == user)
+            || self
+                .totp
+                .get(&user)
+                .is_some_and(|factor| factor.confirmed_at.is_some());
+        if ended > 0 && !primary {
+            self.codes.retain(|(owner, _, _)| *owner != user);
+        }
+        ended
+    }
+
+    /// Ends what a new password ends: the account's access, and its sign-in passkeys.
+    fn end_password(&mut self, user: UserId, keep: Option<SessionId>, at: Timestamp) -> Ended {
+        Ended {
+            sessions: self.end_access(user, keep, at),
+            passkeys: self.end_passkeys(user),
+        }
     }
 
     fn user(&mut self, id: UserId) -> AuthResult<&mut User> {
@@ -690,7 +718,7 @@ impl OpaqueRepository for MemoryStore {
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
-    ) -> AuthResult<Option<u64>> {
+    ) -> AuthResult<Option<Ended>> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = caller.user_id;
@@ -706,7 +734,7 @@ impl OpaqueRepository for MemoryStore {
             .records
             .insert(user, to_record(user, record, created_at));
         state.enrollments.remove(&user);
-        Ok(Some(state.end_access(user, caller.session_id, at)))
+        Ok(Some(state.end_password(user, caller.session_id, at)))
     }
 
     async fn invite(
@@ -723,23 +751,23 @@ impl OpaqueRepository for MemoryStore {
         Ok(user)
     }
 
-    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = enrollment.user_id;
         state.user(user)?;
         state.records.remove(&user);
         state.enrollments.insert(user, enrollment.clone());
-        Ok(state.end_access(user, None, enrollment.created_at))
+        Ok(state.end_password(user, None, enrollment.created_at))
     }
 
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         let mut state = self.open()?;
         state.user(enrollment.user_id)?;
         state
             .enrollments
             .insert(enrollment.user_id, enrollment.clone());
-        Ok(state.end_access(enrollment.user_id, None, enrollment.created_at))
+        Ok(state.end_password(enrollment.user_id, None, enrollment.created_at))
     }
 
     async fn enrollment(
@@ -763,7 +791,7 @@ impl OpaqueRepository for MemoryStore {
         user: UserId,
         hash: &TokenHash,
         record: NewRecord,
-    ) -> AuthResult<Option<u64>> {
+    ) -> AuthResult<Option<Ended>> {
         let mut state = self.open()?;
         let open = state.enrollments.get(&user).is_some_and(|enrollment| {
             enrollment.token_hash == *hash && enrollment.expires_at > record.at
@@ -780,7 +808,7 @@ impl OpaqueRepository for MemoryStore {
         state
             .records
             .insert(user, to_record(user, record, created_at));
-        Ok(Some(state.end_access(user, None, at)))
+        Ok(Some(state.end_password(user, None, at)))
     }
 
     async fn start(&self, opaque: &OpaqueState) -> AuthResult<()> {
@@ -1728,6 +1756,24 @@ impl crate::ports::MfaRepository for MemoryStore {
             .ceremonies
             .retain(|_, ceremony| ceremony.expires_at > expired);
         Ok((before - after + ceremonies - state.ceremonies.len()) as u64)
+    }
+
+    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let found = state
+            .sessions
+            .get(&session)
+            .is_some_and(|stored| stored.user_id == user);
+        if found {
+            state.proofs.insert(session, at);
+        }
+        Ok(found)
+    }
+
+    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool> {
+        let state = self.open()?;
+        Ok(state.sessions.contains_key(&session)
+            && state.proofs.get(&session).is_some_and(|at| *at >= since))
     }
 
     async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)> {

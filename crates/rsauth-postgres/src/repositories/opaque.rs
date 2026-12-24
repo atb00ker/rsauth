@@ -7,15 +7,16 @@ use std::net::IpAddr;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Caller, Names, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
-    OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User, UserId, Username,
+    AuthError, AuthResult, Caller, Ended, Names, NewRecord, NewUser, OpaqueEnrollment,
+    OpaquePurpose, OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User,
+    UserId, Username,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::rows::{UserRow, user_columns};
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{admit, advisory_lock, end_access, internal, orphaned};
+use crate::repositories::shared::{admit, advisory_lock, end_password, internal, orphaned};
 use crate::repositories::users::SqlxUserRepository;
 
 /// [`OpaqueRepository`] on Postgres, with runtime-checked queries (builds never need a
@@ -343,7 +344,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
-    ) -> AuthResult<Option<u64>> {
+    ) -> AuthResult<Option<Ended>> {
         const KEY: &str = "rsauth.opaque-credentials.save.failed";
         let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -364,7 +365,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             .execute(&mut *tx)
             .await
             .map_err(internal(KEY))?;
-        let ended = end_access(&mut tx, user, caller.session_id, record.at, KEY).await?;
+        let ended = end_password(&mut tx, user, caller.session_id, record.at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Some(ended))
     }
@@ -385,7 +386,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         Ok(user)
     }
 
-    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         const KEY: &str = "rsauth.opaque-enrollments.reset.failed";
         let user = enrollment.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -394,18 +395,18 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         admit(&mut tx, caller, KEY).await?;
         SqlxUserRepository::forget(&mut tx, user, KEY).await?;
         Self::offer(&mut tx, enrollment, KEY).await?;
-        let ended = end_access(&mut tx, user, None, enrollment.created_at, KEY).await?;
+        let ended = end_password(&mut tx, user, None, enrollment.created_at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(ended)
     }
 
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         const KEY: &str = "rsauth.opaque-enrollments.offer.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         let user = enrollment.user_id;
         SqlxUserRepository::hold(&mut tx, user, KEY).await?;
         Self::offer(&mut tx, enrollment, KEY).await?;
-        let ended = end_access(&mut tx, user, None, enrollment.created_at, KEY).await?;
+        let ended = end_password(&mut tx, user, None, enrollment.created_at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(ended)
     }
@@ -437,7 +438,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         user: UserId,
         hash: &TokenHash,
         record: NewRecord,
-    ) -> AuthResult<Option<u64>> {
+    ) -> AuthResult<Option<Ended>> {
         const KEY: &str = "rsauth.opaque-enrollments.enroll.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         match SqlxUserRepository::hold(&mut tx, user, KEY).await {
@@ -458,7 +459,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             return Ok(None);
         }
         Self::upsert(&mut tx, user, &record, KEY).await?;
-        let ended = end_access(&mut tx, user, None, record.at, KEY).await?;
+        let ended = end_password(&mut tx, user, None, record.at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Some(ended))
     }

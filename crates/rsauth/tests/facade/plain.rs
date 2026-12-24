@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use rsauth_core::testing::Fakes;
 
-use crate::fixture::{PASSWORD, SETUP, login, register, sign_in};
+use crate::fixture::{PASSWORD, SETUP, confirm, login, register, sign_in};
 use rsauth::{AuthConfig, AuthError, ClientInfo, IpRange, Role, RsAuth, bearer, client_ip};
 
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
@@ -555,6 +555,7 @@ async fn two_factor_sign_in_runs_without_a_framework() {
         .verify(signed.token.expose())
         .await
         .expect("verifies");
+    confirm(&auth, &root, &client).await;
     let setup = mfa.begin(&root).await.expect("begins");
     let secret: Vec<u8> = {
         const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -644,6 +645,7 @@ async fn security_keys_run_without_a_framework() {
         .verify(signed.token.expose())
         .await
         .expect("verifies");
+    confirm(&auth, &root, &client).await;
     // What the browser sends back, as base64url text in `credential.toJSON()`.
     let options = mfa.register_options(&root, false).await.expect("options");
     let made = FakeKeys::attestation(b"key-1", b"public-1", &options.challenge);
@@ -757,6 +759,7 @@ async fn security_key_json_runs_without_a_framework() {
         .verify(signed.token.expose())
         .await
         .expect("verifies");
+    confirm(&auth, &root, &client).await;
     let mfa = auth.mfa().expect("two-factor on");
     let options = mfa.register_options(&root, false).await.expect("options");
     let json = serde_json::to_value(WebAuthnCreationOptions::from(&options)).expect("json");
@@ -1094,6 +1097,7 @@ async fn passkey_sign_in_runs_without_a_framework() {
         .verify(signed.token.expose())
         .await
         .expect("verifies");
+    confirm(&auth, &root, &client).await;
     let options = mfa.register_options(&root, true).await.expect("options");
     assert_eq!(options.resident(), "required");
     let made = FakeKeys::attestation(b"key-1", b"public-1", &options.challenge);

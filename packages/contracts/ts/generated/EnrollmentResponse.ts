@@ -17,4 +17,8 @@ enrollment: string,
  * When `enrollment` stops working (`AUTH_OPAQUE_ENROLL_HOURS`, default 72 hours; after a
  * password recovery, `AUTH_EMAIL_TTL_MINUTES`).
  */
-expiresAt: string, };
+expiresAt: string, 
+/**
+ * How many sign-in passkeys the reset removed (`0` for an invitation).
+ */
+passkeysEnded: number, };

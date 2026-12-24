@@ -256,12 +256,13 @@ impl AuthService {
         };
         // Password recovery needs both methods: `email` mails, `password` is what it resets.
         #[cfg(all(feature = "email", feature = "password"))]
-        let recovery = match (&email, &opaque) {
-            (Some(email), Some(_)) if config.recovery() => {
-                Some(Arc::new(RecoveryService::new(&ports, email.clone())?))
-            }
-            _ => None,
-        };
+        let recovery =
+            match (&email, &opaque) {
+                (Some(email), Some(_)) if config.recovery() => Some(Arc::new(
+                    RecoveryService::new(&ports, &config, email.clone())?,
+                )),
+                _ => None,
+            };
         let signup = match config.signup() {
             Some(settings) => Some(Arc::new(SignupService::new(&ports, &config, settings)?)),
             None => None,

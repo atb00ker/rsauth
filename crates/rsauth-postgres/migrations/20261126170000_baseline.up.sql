@@ -55,6 +55,8 @@ CREATE TABLE auth.sessions (
   last_used_at  timestamptz NOT NULL,
   expires_at    timestamptz NOT NULL,
   stepped_up_at timestamptz,
+  -- When the person last confirmed their password, or a mailed code, in this session.
+  proven_at     timestamptz,
   id            uuid        PRIMARY KEY,
   user_id       uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
   token_hash    bytea       NOT NULL UNIQUE,

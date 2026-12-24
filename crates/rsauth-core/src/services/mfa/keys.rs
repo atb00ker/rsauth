@@ -18,6 +18,7 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::services::inputs::{MfaProof, SignedIn};
 use crate::services::mfa::{Binding, Check, Keys, MfaService, reject};
+use crate::services::notices::FactorChange;
 use crate::values::{AuthMethod, ClientInfo, FactorKind, Label, PasskeyId, Role, UserId, same};
 
 /// How long a ceremony stays open; also the `timeout` the browser gets.
@@ -95,7 +96,8 @@ impl MfaService {
 
     /// Starts registering a security key for the caller: the options for
     /// `navigator.credentials.create`. Needs what [`MfaService::begin`] needs (a step-up while
-    /// the account has a primary factor, otherwise a recent sign-in). `Validation` on
+    /// the account has a primary factor, and a confirmed password or mailed code for the first
+    /// factor), and for a sign-in passkey always the confirmation too. `Validation` on
     /// `credential` when the account holds 10 keys. With `passkey`, the key is a sign-in passkey
     /// (ADR-015): the options require a discoverable credential and user verification;
     /// `MethodDisabled` while `passkey` is not in `AUTH_METHODS`.
@@ -108,7 +110,7 @@ impl MfaService {
         let keys = self.keys()?;
         self.sign_in_allowed(passkey)?;
         let session = self.own(principal)?;
-        let user = self.admit(principal).await?;
+        let user = self.admit(principal, passkey).await?;
         self.creation(keys, &user, Binding::Session(session), passkey)
             .await
     }
@@ -132,7 +134,7 @@ impl MfaService {
         let keys = self.keys()?;
         self.sign_in_allowed(passkey)?;
         let session = self.own(principal)?;
-        let user = self.admit(principal).await?;
+        let user = self.admit(principal, passkey).await?;
         let label = label_text(label, passkey)?;
         let binding = Binding::Session(session);
         let Some(ceremony) = keys
@@ -168,6 +170,10 @@ impl MfaService {
             revoked,
             "rsauth.mfa.enrolled"
         );
+        let change = FactorChange::KeyAdded {
+            sign_in: key.sign_in,
+        };
+        self.notices.factors(user.id, change).await;
         Ok(key)
     }
 
@@ -246,6 +252,8 @@ impl MfaService {
             revoked,
             "rsauth.mfa.enrolled"
         );
+        let change = FactorChange::KeyAdded { sign_in: false };
+        self.notices.factors(user.id, change).await;
         let methods = vec![challenge.method, AuthMethod::WebAuthn];
         self.establish(user, &challenge, methods, client).await
     }
@@ -317,6 +325,9 @@ impl MfaService {
             revoked,
             "rsauth.mfa.removed"
         );
+        self.notices
+            .factors(user.id, FactorChange::KeyRemoved)
+            .await;
         Ok(())
     }
 

@@ -8,18 +8,18 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use rsauth_contracts::opaque::decode;
 use rsauth_contracts::{
-    DetailsResponse, ErrorResponse, MfaChallengeResponse, OpaqueEnrollFinishRequest,
-    OpaqueEnrollStartRequest, OpaqueEnrollStartResponse, OpaqueLoginFinishRequest,
-    OpaqueLoginStartRequest, OpaqueLoginStartResponse, OpaquePasswordFinishRequest,
-    OpaquePasswordStartRequest, OpaquePasswordStartResponse, OpaqueRegisterFinishRequest,
-    OpaqueRegisterStartRequest, OpaqueRegisterStartResponse, OpaqueRekeyFinishRequest,
-    OpaqueRekeyStartRequest, SignInResponse,
+    DetailsResponse, ErrorResponse, MfaChallengeResponse, OpaqueConfirmRequest,
+    OpaqueEnrollFinishRequest, OpaqueEnrollStartRequest, OpaqueEnrollStartResponse,
+    OpaqueLoginFinishRequest, OpaqueLoginStartRequest, OpaqueLoginStartResponse,
+    OpaquePasswordFinishRequest, OpaquePasswordStartRequest, OpaquePasswordStartResponse,
+    OpaqueRegisterFinishRequest, OpaqueRegisterStartRequest, OpaqueRegisterStartResponse,
+    OpaqueRekeyFinishRequest, OpaqueRekeyStartRequest, PasswordSetResponse, SignInResponse,
 };
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, JsonBody};
 use crate::routes::convert::to_sign_in;
-use crate::routes::outcome::to_password;
+use crate::routes::outcome::{to_password, to_password_set};
 use crate::state::AuthState;
 
 type Details<T> = Json<DetailsResponse<T>>;
@@ -246,6 +246,39 @@ pub(crate) async fn password_start(
     Ok(details(OpaquePasswordStartResponse::from(&change)))
 }
 
+/// Confirms the caller's password before what a session alone may not do: the account's first
+/// second factor and every sign-in passkey (ADR-015). The client starts a sign-in for its own
+/// username (`POST /auth/opaque/login/start`) and sends the finalization here; the confirmation
+/// counts in this session for `AUTH_RECENT_SIGNIN_MINUTES`.
+#[utoipa::path(
+    post,
+    path = "/auth/opaque/confirm",
+    operation_id = "rsauth_opaque_confirm",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = OpaqueConfirmRequest,
+    responses(
+        (status = 204, description = "The password is confirmed"),
+        (status = 400, description = "Wrong password or an expired or spent `login` (`VALIDATION_ERROR` on `password`), or a malformed message", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 429, description = "The account is locked (`ACCOUNT_LOCKED`) or too many failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
+            headers(("Retry-After" = u64, description = "Seconds to wait"))),
+    )
+)]
+pub(crate) async fn confirm(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    Client(client): Client,
+    JsonBody(body): JsonBody<OpaqueConfirmRequest>,
+) -> Result<StatusCode, HttpError> {
+    let finalization = decode("credentialFinalization", &body.credential_finalization)?;
+    state
+        .opaque()?
+        .confirm_finish(&user, &body.login, &finalization, &client)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Finishes the change: the finalization proves the current password, then the new record
 /// replaces the old one and the caller's other sessions end.
 #[utoipa::path(
@@ -256,7 +289,7 @@ pub(crate) async fn password_start(
     security(("bearerAuth" = [])),
     request_body = OpaquePasswordFinishRequest,
     responses(
-        (status = 204, description = "Password changed"),
+        (status = 200, description = "Password changed; what it ended", body = DetailsResponse<PasswordSetResponse>),
         (status = 400, description = "Wrong current password (`VALIDATION_ERROR` on `current`), a malformed message, or an unknown, expired, or spent `change` (`VALIDATION_ERROR` with `field`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
     )
@@ -266,14 +299,14 @@ pub(crate) async fn password_finish(
     user: AuthUser,
     Client(client): Client,
     JsonBody(body): JsonBody<OpaquePasswordFinishRequest>,
-) -> Result<StatusCode, HttpError> {
+) -> Result<Details<PasswordSetResponse>, HttpError> {
     let finalization = decode("credentialFinalization", &body.credential_finalization)?;
     let record = decode("registrationRecord", &body.registration_record)?;
-    state
+    let access = state
         .opaque()?
         .change_finish(&user, &body.change, &finalization, &record, &client)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(details(to_password_set(&access)))
 }
 
 /// Starts the enrollment of an account an administrator invited or reset: checks the enrollment
@@ -313,7 +346,7 @@ pub(crate) async fn enroll_start(
     tag = "rsauth.auth",
     request_body = OpaqueEnrollFinishRequest,
     responses(
-        (status = 204, description = "The password is set; sign in with it"),
+        (status = 200, description = "The password is set; sign in with it", body = DetailsResponse<PasswordSetResponse>),
         (status = 400, description = "A malformed record, an unknown, expired, or spent `registration`, or an enrollment spent or replaced meanwhile (`VALIDATION_ERROR` with `field`)", body = ErrorResponse),
         (status = 429, description = "Too many requests from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
@@ -322,11 +355,11 @@ pub(crate) async fn enroll_start(
 pub(crate) async fn enroll_finish(
     State(state): State<AuthState>,
     JsonBody(body): JsonBody<OpaqueEnrollFinishRequest>,
-) -> Result<StatusCode, HttpError> {
+) -> Result<Details<PasswordSetResponse>, HttpError> {
     let record = decode("registrationRecord", &body.registration_record)?;
-    state
+    let access = state
         .opaque()?
         .enroll_finish(&body.registration, &record)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(details(to_password_set(&access)))
 }

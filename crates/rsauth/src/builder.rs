@@ -5,6 +5,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::notices::Detached;
+
 #[cfg(feature = "email")]
 use rsauth_core::EmailService;
 #[cfg(feature = "forward")]
@@ -562,6 +564,13 @@ impl RsAuthBuilder {
         let ports = match self.mailer {
             Some(mailer) if config.enabled(AuthMethod::Email) || config.signup().is_some() => {
                 ports.mailer(mailer)
+            }
+            _ => ports,
+        };
+        let ports = match (&ports.mailer, &ports.notices) {
+            (Some(mailer), None) => {
+                let detached = Arc::new(Detached(mailer.clone()));
+                ports.notices(detached)
             }
             _ => ports,
         };

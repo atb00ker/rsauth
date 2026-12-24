@@ -243,7 +243,7 @@ async fn password_change_checks_the_current_password_and_revokes_other_sessions(
     assert_eq!(wrong.body["field"], "current");
 
     let reply = app.change(&current, PASSWORD, "a brand new password").await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(
         app.send(get("/auth/me").token(&current)).await.status,
         StatusCode::OK

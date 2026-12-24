@@ -202,7 +202,7 @@ async fn a_held_password_change_does_not_replace_the_owners() {
     )
     .await;
     let changed = app.change(&owner, PASSWORD, NEW).await;
-    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.body);
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     held.refused().await;
     assert_eq!(app.sign_in("root", NEW).await.status, StatusCode::OK);
 }
@@ -268,7 +268,7 @@ async fn a_held_request_makes_no_access_token() {
     )
     .await;
     let changed = app.change(&other, PASSWORD, NEW).await;
-    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.body);
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     held.refused().await;
     let reply = app.send(get("/auth/tokens").token(&other)).await;
     assert_eq!(reply.body["items"], json!([]), "{}", reply.body);
@@ -391,7 +391,7 @@ async fn an_overtaken_password_change_stores_nothing() {
         .await;
     assert_eq!(start.status, StatusCode::OK, "{}", start.body);
     let changed = app.change(&token, PASSWORD, NEW).await;
-    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.body);
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     let finish = app
         .send(
             post("/auth/opaque/password/finish")

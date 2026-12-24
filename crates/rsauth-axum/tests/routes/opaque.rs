@@ -206,7 +206,7 @@ async fn changes_the_password_after_proving_the_current_one() {
                 })),
         )
         .await;
-    assert_eq!(finish.status, StatusCode::NO_CONTENT, "{}", finish.body);
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
     login(&app, "root", PASSWORD)
         .await
         .assert_error(StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS");
@@ -241,7 +241,7 @@ async fn enroll(app: &App, enrollment: &Value, password: &str) {
             "registrationRecord": upload(password),
         })))
         .await;
-    assert_eq!(finish.status, StatusCode::NO_CONTENT, "{}", finish.body);
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
 }
 
 #[tokio::test]
@@ -558,7 +558,7 @@ async fn no_route_takes_or_logs_a_password() {
     let admin = register(&app, "root", PASSWORD).await;
     assert_eq!(
         app.change(&admin, PASSWORD, NEW_PASSWORD).await.status,
-        StatusCode::NO_CONTENT
+        StatusCode::OK
     );
     // The OPAQUE flows with a wrong password and a right one, after the change.
     login(&app, "root", WRONG)

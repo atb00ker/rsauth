@@ -48,11 +48,11 @@ pub use crate::entities::{
     check_prf,
 };
 pub use crate::entities::{
-    Admission, Attempt, Caller, Challenge, ChallengeKey, Factors, Identity, IdentityKey, KeySlot,
-    Lockout, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser, OpaqueEnrollment,
-    OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Provider, Purpose, Refusal,
-    RegisterPolicy, Reservation, RetiredKey, Session, SignupRequest, Subject, TotpFactor, User,
-    UserPatch, Vault, VaultStatus, Verdict, admit,
+    Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity, IdentityKey,
+    KeySlot, Lockout, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Provider, Purpose,
+    Refusal, RegisterPolicy, Reservation, RetiredKey, Session, SignupRequest, Subject, TotpFactor,
+    User, UserPatch, Vault, VaultStatus, Verdict, admit,
 };
 pub use crate::entities::{
     Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
@@ -80,12 +80,12 @@ pub use crate::services::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::RecoveryService;
 pub use crate::services::{
-    AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided, Enrollment,
-    GroupInput, Invitee, KdfInput, LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary,
-    NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep,
-    PasskeyStart, RateLimiter, RecordCounts, Review, Rotation, SessionService, SetupStatus,
-    SharingInput, SharingService, SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput,
-    TotpSetup, UserChanges, VaultChange, VaultService,
+    AccessLeft, AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided,
+    Enrollment, GroupInput, Invitee, KdfInput, LoginGuard, MfaProof, MfaService, MfaStep,
+    MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn,
+    OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation, SessionService,
+    SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput, SignupService, Slot,
+    SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};

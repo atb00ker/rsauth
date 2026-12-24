@@ -1,7 +1,7 @@
 //! Helpers shared by the repositories: driver error mapping and the advisory lock.
 
 use jiff::Timestamp;
-use rsauth_core::{AuthError, AuthResult, Caller, Role, SessionId, UserId};
+use rsauth_core::{AuthError, AuthResult, Caller, Ended, Role, SessionId, UserId};
 use sqlx::PgConnection;
 
 /// Key of the transaction-scoped advisory lock that serializes self-registration and every
@@ -117,6 +117,37 @@ pub(crate) async fn end_access(
     .await
     .map_err(internal(key))?;
     Ok(ended)
+}
+
+/// What a new password ends, at `at` on `conn`: the account's access ([`end_access`]) and its
+/// sign-in passkeys (ADR-015), with the recovery codes when no primary factor remains.
+pub(crate) async fn end_password(
+    conn: &mut PgConnection,
+    user: UserId,
+    keep: Option<SessionId>,
+    at: Timestamp,
+    key: &'static str,
+) -> AuthResult<Ended> {
+    let sessions = end_access(conn, user, keep, at, key).await?;
+    let passkeys = sqlx::query("DELETE FROM auth.passkeys WHERE user_id = $1 AND sign_in")
+        .bind(user.as_uuid())
+        .execute(&mut *conn)
+        .await
+        .map_err(internal(key))?
+        .rows_affected();
+    if passkeys > 0 {
+        sqlx::query(concat!(
+            "DELETE FROM auth.recovery_codes WHERE user_id = $1 ",
+            "AND NOT EXISTS (SELECT 1 FROM auth.passkeys WHERE user_id = $1) ",
+            "AND NOT EXISTS (SELECT 1 FROM auth.totp_factors ",
+            "WHERE user_id = $1 AND confirmed_at IS NOT NULL)"
+        ))
+        .bind(user.as_uuid())
+        .execute(&mut *conn)
+        .await
+        .map_err(internal(key))?;
+    }
+    Ok(Ended { sessions, passkeys })
 }
 
 /// A row count from Postgres (`bigint`) as the ports return it.

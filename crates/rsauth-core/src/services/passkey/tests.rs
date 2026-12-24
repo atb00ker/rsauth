@@ -8,15 +8,19 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
+#[cfg(all(feature = "email", feature = "password"))]
+use crate::config::EmailConfig;
 use crate::config::{AuthConfigBuilder, MfaConfig, Signups};
 use crate::entities::{
     Added, Attestation, Caller, Ceremony, CeremonyPurpose, Expectation, Lockout, MAX_PASSKEYS,
     NewCredential, Passkey, Principal, Rejection, Removal, Session, User, Verified,
 };
+#[cfg(all(feature = "email", feature = "password"))]
+use crate::entities::{Purpose, read_code};
 use crate::ports::{MfaRepository, PasskeyVerifier, SessionRepository};
 use crate::services::fixture::{Harness, PASSWORD, client, client_at};
 use crate::services::{AuthService, NewAccessToken, SignIn, UserChanges};
-use crate::testing::{FAKE_PRESENT, FakeKeys, Fakes, MemoryStore};
+use crate::testing::{FAKE_PRESENT, FakeKeys, FakeOpaque, Fakes, MemoryStore};
 use crate::values::{FactorKind, PasskeyId, Role, Scope, SessionId, TokenHash, UserId};
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -573,6 +577,9 @@ async fn what_the_verifier_refuses_does_not_sign_in() {
             .await
             .expect("registers");
         let root = auth.verify(signed.token.expose()).await.expect("verifies");
+        if let Some(mfa) = auth.mfa() {
+            mfa.vouch(&root).await.expect("confirmed");
+        }
         let mfa = auth.mfa().expect("on").clone();
         let mut blue = SoftKey::new("blue");
         enroll(&mfa, &root, &mut blue).await;
@@ -699,6 +706,9 @@ async fn while_passkey_is_off_there_is_no_service_and_no_port_is_touched() {
         .await
         .expect("second step");
     let principal = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&principal).await.expect("confirmed");
+    }
     let error = mfa
         .register_options(&principal, true)
         .await
@@ -901,6 +911,9 @@ async fn a_reset_that_lands_during_a_sign_in_withdraws_its_session() {
         .await
         .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let mfa = auth.mfa().expect("on").clone();
     let passkey = auth.passkey().expect("on").clone();
     let mut blue = SoftKey::new("blue");
@@ -912,4 +925,233 @@ async fn a_reset_that_lands_during_a_sign_in_withdraws_its_session() {
     assert!(resetting.armed.lock().expect("unpoisoned").is_none());
     assert!(fakes.store.all_passkeys().is_empty());
     assert!(fakes.store.all_sessions().is_empty());
+}
+
+/// Password, email, and passkey sign-in, security keys and password recovery on.
+#[cfg(all(feature = "email", feature = "password"))]
+fn with_email() -> AuthConfigBuilder {
+    let email = EmailConfig::builder(
+        "https://app.example/auth/email",
+        "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
+    )
+    .recovery("https://app.example/auth/reset")
+    .new_accounts(Signups::Open)
+    .build()
+    .expect("valid");
+    settings(false)
+        .methods(vec![
+            AuthMethod::Password,
+            AuthMethod::Email,
+            AuthMethod::Passkey,
+        ])
+        .email(email)
+}
+
+/// Mails a code to `address` for the caller and confirms it.
+#[cfg(all(feature = "email", feature = "password"))]
+async fn confirm_address(harness: &Harness, principal: &Principal, address: &str) {
+    let email = harness.auth.email().expect("email on");
+    email
+        .change(principal, address, &client())
+        .await
+        .expect("started")
+        .send()
+        .await
+        .expect("sent");
+    let mail = harness.fakes.mailer.last(address).expect("mail");
+    let code = read_code(mail.code()).expect("code");
+    email
+        .confirm(principal, &code, &client())
+        .await
+        .expect("confirmed");
+}
+
+/// The session alone, without a confirmed password.
+async fn unconfirmed(harness: &Harness, signed: &SignedIn) -> Principal {
+    harness
+        .auth
+        .verify(signed.token.expose())
+        .await
+        .expect("verifies")
+}
+
+#[tokio::test]
+async fn a_session_alone_adds_no_first_factor_and_no_passkey() {
+    let (harness, _, mfa) = on().await;
+    let signed = harness.register("root").await.expect("registers");
+    let stolen = unconfirmed(&harness, &signed).await;
+    let refused = mfa.begin(&stolen).await;
+    assert!(matches!(refused, Err(AuthError::ReauthRequired)));
+    for passkey in [false, true] {
+        let refused = mfa.register_options(&stolen, passkey).await;
+        assert!(matches!(refused, Err(AuthError::ReauthRequired)));
+    }
+    // A wrong password confirms nothing.
+    let start = harness
+        .opaque
+        .login_start("root", &FakeOpaque::request(), &client())
+        .await
+        .expect("started");
+    let wrong = harness
+        .opaque
+        .confirm_finish(
+            &stolen,
+            start.token.expose(),
+            &FakeOpaque::finalization("not the password"),
+            &client(),
+        )
+        .await;
+    assert!(matches!(wrong, Err(AuthError::Validation { .. })));
+    let refused = mfa.begin(&stolen).await;
+    assert!(matches!(refused, Err(AuthError::ReauthRequired)));
+
+    let owner = harness.principal(&signed).await;
+    mfa.begin(&owner).await.expect("begins");
+    // The confirmation ends with the window, also between `begin` and `confirm`.
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
+    let late = unconfirmed(&harness, &signed).await;
+    let refused = mfa.confirm(&late, "000000", &client()).await;
+    assert!(matches!(refused, Err(AuthError::ReauthRequired)));
+
+    // With a factor, a further passkey still asks for the password.
+    let owner = harness.principal(&signed).await;
+    enroll(&mfa, &owner, &mut SoftKey::new("blue")).await;
+    harness.fakes.clock.advance(SignedDuration::from_mins(11));
+    let refused = mfa.register_options(&stolen, true).await;
+    assert!(matches!(
+        refused,
+        Err(AuthError::StepUpRequired | AuthError::ReauthRequired)
+    ));
+}
+
+#[cfg(all(feature = "email", feature = "password"))]
+#[tokio::test]
+async fn every_password_reset_ends_sign_in_passkeys() {
+    let (harness, passkey, mfa) = started(Harness::with(with_email()).await);
+    let admin = harness.root().await;
+    let user = harness.create(&admin, "alice", Role::User).await;
+    let signed = harness.login("alice", PASSWORD).await.expect("signs in");
+    let alice = harness.principal(&signed).await;
+    confirm_address(&harness, &alice, "alice@example.com").await;
+    let mail = |harness: &Harness| {
+        harness
+            .fakes
+            .mailer
+            .last("alice@example.com")
+            .expect("mail")
+    };
+
+    for (way, name) in ["change", "enrollment", "recovery"].into_iter().enumerate() {
+        let signed = harness.login("alice", PASSWORD).await.expect("signs in");
+        let alice = harness.principal(&signed).await;
+        let mut key = SoftKey::new(name);
+        enroll(&mfa, &alice, &mut key).await;
+        assert_eq!(mail(&harness).purpose(), Purpose::Security);
+        sign_in(&passkey, &key, 1)
+            .await
+            .expect("the passkey signs in");
+        // Registering stepped the session up.
+        let alice = unconfirmed(&harness, &signed).await;
+        let ended = match way {
+            0 => {
+                let step = harness
+                    .opaque
+                    .change_start(
+                        &alice,
+                        &FakeOpaque::request(),
+                        &FakeOpaque::request(),
+                        &client(),
+                    )
+                    .await
+                    .expect("starts");
+                let access = harness
+                    .opaque
+                    .change_finish(
+                        &alice,
+                        step.token.expose(),
+                        &FakeOpaque::finalization(PASSWORD),
+                        &FakeOpaque::upload(PASSWORD),
+                        &client(),
+                    )
+                    .await
+                    .expect("changed");
+                access.passkeys_ended
+            }
+            1 => {
+                // An administrator's reset, and the enrollment that follows it.
+                let admin = harness.login("root", PASSWORD).await.expect("signs in");
+                let admin = harness.principal(&admin).await;
+                let enrollment = harness.admin.enroll(&admin, user.id).await.expect("reset");
+                crate::services::fixture::enroll(
+                    &harness.opaque,
+                    enrollment.token.expose(),
+                    PASSWORD,
+                )
+                .await
+                .expect("enrolled");
+                enrollment.access.passkeys_ended
+            }
+            _ => {
+                let recovery = harness.auth.recovery().expect("recovery on");
+                recovery
+                    .forgot("alice@example.com", &client())
+                    .expect("starts")
+                    .send()
+                    .await
+                    .expect("sent");
+                let code = read_code(mail(&harness).code()).expect("code");
+                let enrollment = recovery
+                    .reset_code("alice@example.com", &code, &client())
+                    .await
+                    .expect("recovered");
+                enrollment.access.passkeys_ended
+            }
+        };
+        assert_eq!(ended, 1, "{name}");
+        assert_eq!(mail(&harness).purpose(), Purpose::Security);
+        let refused = sign_in(&passkey, &key, 2).await;
+        assert!(matches!(refused, Err(AuthError::PasskeyRejected)), "{name}");
+        assert!(!mfa_factors(&harness, user.id).await, "{name}");
+    }
+}
+
+/// Whether the account has any second factor left.
+#[cfg(all(feature = "email", feature = "password"))]
+async fn mfa_factors(harness: &Harness, user: UserId) -> bool {
+    MfaRepository::factors(harness.fakes.store.as_ref(), user)
+        .await
+        .expect("reads")
+        .any()
+}
+
+#[cfg(all(feature = "email", feature = "password"))]
+#[tokio::test]
+async fn an_account_without_a_password_confirms_with_a_mailed_code() {
+    let (harness, _, mfa) = started(Harness::with(with_email()).await);
+    harness.root().await;
+    let email = harness.auth.email().expect("email on");
+    email
+        .start("jane@example.com", &client())
+        .expect("starts")
+        .send()
+        .await
+        .expect("sent");
+    let code = read_code(
+        harness
+            .fakes
+            .mailer
+            .last("jane@example.com")
+            .expect("mail")
+            .code(),
+    )
+    .expect("code");
+    let signed = email
+        .verify_code("jane@example.com", &code, &client())
+        .await
+        .expect("signs in");
+    let principal = unconfirmed(&harness, &signed).await;
+    let refused = mfa.begin(&principal).await;
+    assert!(matches!(refused, Err(AuthError::ReauthRequired)));
+    confirm_address(&harness, &principal, "jane@example.com").await;
+    mfa.begin(&principal).await.expect("confirmed by mail");
 }

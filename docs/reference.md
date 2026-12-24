@@ -198,7 +198,8 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/sessions/revoke-others` | a method with sessions | user | Revoke all but the current one |
 | `POST /auth/opaque/login/start`, `/finish` | password | public | Sign-in in two round trips; `finish` returns token, expiry, and user |
 | `POST /auth/opaque/register/start`, `/finish` | password | public | Registration (first account with `setupToken`; later ones while registration is open) |
-| `POST /auth/opaque/password/start`, `/finish` | password | user | Password change with the current password; revokes other sessions |
+| `POST /auth/opaque/confirm` | password | user | Confirms the password (after `login/start`) before the first second factor and every sign-in passkey |
+| `POST /auth/opaque/password/start`, `/finish` | password | user | Password change with the current password; revokes other sessions and sign-in passkeys |
 | `POST /auth/opaque/enroll/start`, `/finish` | password | public | Sets a password with an administrator's single-use enrollment token |
 | `POST /auth/password/forgot`, `/reset` | password and email, recovery URL set | public | Recovery: mails a code and link; `reset` returns an enrollment token for `/auth/opaque/enroll/*` |
 | `POST /admin/users/invite` | password | administrator | Creates an account without a credential; returns an enrollment token |

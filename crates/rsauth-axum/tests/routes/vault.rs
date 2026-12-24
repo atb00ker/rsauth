@@ -359,7 +359,7 @@ async fn password_slots_turn_stale_when_the_password_changes() {
 
     app.fakes.clock.advance(jiff::SignedDuration::from_secs(1));
     let reply = app.change(&token, PASSWORD, "a brand new password").await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     let reply = app.send(get("/auth/vault").token(&token)).await;
     assert_eq!(stale(&reply.body), json!(true), "{}", reply.body);
 

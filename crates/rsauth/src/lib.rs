@@ -127,6 +127,7 @@
 #![warn(missing_docs)]
 
 mod builder;
+mod notices;
 
 pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
 /// Forward-auth sign-in behind a trusted reverse proxy (ADR-021): [`ForwardService`] at
@@ -206,7 +207,9 @@ pub use rsauth_core::EncryptionConfig;
 /// ([`AdminService::opaque_records`]).
 #[cfg(feature = "password")]
 pub use rsauth_core::OpaqueService;
-pub use rsauth_core::{Enrollment, Invitee, OpaqueChange, OpaqueSignIn, OpaqueStep, RecordCounts};
+pub use rsauth_core::{
+    AccessLeft, Enrollment, Invitee, OpaqueChange, OpaqueSignIn, OpaqueStep, RecordCounts,
+};
 /// Two-factor authentication (ADR-008): [`MfaService`] at `auth.mfa()` while `AUTH_MFA` is on,
 /// its configuration, the sign-in outcome with a second step, and what it returns.
 pub use rsauth_core::{
@@ -269,11 +272,11 @@ pub mod ports {
         Signature, SigningKey, Update,
     };
     pub use rsauth_core::{
-        Factors, MfaChallenge, MfaCrypto, MfaPurpose, MfaRepository, TotpFactor,
+        Ended, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository,
+        OpaqueServer, OpaqueState,
     };
     pub use rsauth_core::{
-        NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository, OpaqueServer,
-        OpaqueState,
+        Factors, MfaChallenge, MfaCrypto, MfaPurpose, MfaRepository, TotpFactor,
     };
     #[cfg(feature = "crypto")]
     pub use rsauth_crypto::{HmacHasher, MfaCipher, RandomTokens, ShaDigest};
