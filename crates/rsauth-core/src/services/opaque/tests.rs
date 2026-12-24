@@ -12,7 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::{AuthConfig, AuthConfigBuilder, EmailConfig, MfaConfig};
-use crate::entities::{Caller, Lockout, OpaqueEnrollment};
+use crate::entities::{Caller, Ended, Lockout, OpaqueEnrollment};
 use crate::ports::{Clock, OpaqueRepository, TokenIssuer};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, WRONG, client, client_at};
 use crate::services::{AdminService, AuthService, Invitee, MfaService, UserChanges};
@@ -599,6 +599,7 @@ async fn change(
             &client(),
         )
         .await
+        .map(drop)
 }
 
 #[tokio::test]
@@ -778,6 +779,7 @@ async fn enroll(opaque: &OpaqueService, token: &str, password: &str) -> AuthResu
     opaque
         .enroll_finish(step.token.expose(), &FakeOpaque::upload(password))
         .await
+        .map(drop)
 }
 
 fn invitee(name: &str) -> Invitee {
@@ -1064,16 +1066,16 @@ impl OpaqueRepository for Sealed {
     async fn sign_up(&self, _: NewUser, _: NewRecord, _: RegisterPolicy) -> AuthResult<User> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn save(&self, _: &Caller, _: &[u8], _: NewRecord) -> AuthResult<Option<u64>> {
+    async fn save(&self, _: &Caller, _: &[u8], _: NewRecord) -> AuthResult<Option<Ended>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn invite(&self, _: &Caller, _: NewUser, _: &OpaqueEnrollment) -> AuthResult<User> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn reset(&self, _: &Caller, _: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn reset(&self, _: &Caller, _: &OpaqueEnrollment) -> AuthResult<Ended> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn offer(&self, _: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn offer(&self, _: &OpaqueEnrollment) -> AuthResult<Ended> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn enrollment(
@@ -1083,7 +1085,7 @@ impl OpaqueRepository for Sealed {
     ) -> AuthResult<Option<(User, OpaqueEnrollment)>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn enroll(&self, _: UserId, _: &TokenHash, _: NewRecord) -> AuthResult<Option<u64>> {
+    async fn enroll(&self, _: UserId, _: &TokenHash, _: NewRecord) -> AuthResult<Option<Ended>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn start(&self, _: &OpaqueState) -> AuthResult<()> {

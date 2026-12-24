@@ -35,6 +35,7 @@ use crate::services::guard::{LoginGuard, Slot};
 use crate::services::inputs::{MfaProof, MfaSummary, SignedIn, TotpSetup};
 #[cfg(any(feature = "email", feature = "password"))]
 use crate::services::inputs::{MfaStep, SignIn};
+use crate::services::notices::{FactorChange, Notices};
 use crate::services::sessions::SessionService;
 use crate::services::shared::{seconds_until, stamp_access_end};
 use crate::services::stepup::StepUp;
@@ -137,7 +138,9 @@ pub struct MfaService {
     /// Failed code checks per client IP (shared limit with wrong passwords, own counts).
     guard: LoginGuard,
     step: StepUp,
-    /// How recent the sign-in of a caller who starts enrollment must be.
+    /// The mails that tell the account's address about a changed factor.
+    notices: Notices,
+    /// How long a confirmation of the password or a mailed code counts ([`MfaService::vouch`]).
     recent: SignedDuration,
     /// The failure window the second-step lockout counts in.
     window: SignedDuration,
@@ -196,6 +199,7 @@ impl MfaService {
             sessions,
             guard: LoginGuard::new(ports.users.clone(), ports.clock.clone(), config),
             step: StepUp::new(ports, config),
+            notices: Notices::new(ports, config),
             recent: config.recent_sign_in(),
             window: config.failure_window(),
             config: settings.clone(),
@@ -384,6 +388,9 @@ impl MfaService {
         let user = self.vet(&challenge).await?;
         let revoked = self.revoke(user.id, None).await?;
         tracing::info!(user_id = %user.id, revoked, "rsauth.mfa.enrolled");
+        self.notices
+            .factors(user.id, FactorChange::AuthenticatorAdded)
+            .await;
         let methods = vec![challenge.method, AuthMethod::Totp];
         self.establish(user, &challenge, methods, client).await
     }
@@ -427,19 +434,22 @@ impl MfaService {
     /// Starts enrolling an authenticator for the caller: stores a new unconfirmed secret
     /// (replacing an earlier one) and returns it for the app. Needs a session of a covered
     /// method (`Forbidden`), and a step-up (`StepUpRequired`) while the account has a security
-    /// key, otherwise a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`ReauthRequired`);
-    /// `AccountPending` for a pending account; `FactorExists` while an authenticator is
-    /// confirmed.
+    /// key. For the account's first factor the person must have confirmed their password (or,
+    /// without one, a mailed code) in this session within `AUTH_RECENT_SIGNIN_MINUTES`
+    /// (`ReauthRequired`, see [`crate::OpaqueService::confirm_finish`] and
+    /// [`crate::EmailService::confirm`]). `AccountPending` for a pending account;
+    /// `FactorExists` while an authenticator is confirmed.
     pub async fn begin(&self, principal: &Principal) -> AuthResult<TotpSetup> {
         principal.require_sign_in()?;
         self.own(principal)?;
-        let user = self.admit(principal).await?;
+        let user = self.admit(principal, false).await?;
         self.create(Some(&principal.caller(Role::User)), &user)
             .await
     }
 
     /// Confirms the caller's unconfirmed authenticator with a current code: it becomes a factor,
-    /// the caller's other sessions are revoked, and the current one becomes `aal2`.
+    /// the caller's other sessions are revoked, and the current one becomes `aal2`. Runs the
+    /// checks of [`MfaService::begin`] again, so a secret begun long ago confirms nothing.
     /// `NotFound` (`Authenticator`) without an unconfirmed one (or after a day);
     /// `FactorExists` when one is confirmed already; `InvalidCode` and `MfaLocked` as for
     /// [`MfaService::verify`].
@@ -451,6 +461,7 @@ impl MfaService {
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
         let session = self.own(principal)?;
+        self.admit(principal, false).await?;
         let Some(pending) = self.pending(principal.user_id).await? else {
             return Err(AuthError::not_found("Authenticator"));
         };
@@ -475,6 +486,9 @@ impl MfaService {
             .step_up(principal.user_id, session, AuthMethod::Totp, now)
             .await?;
         tracing::info!(user_id = %principal.user_id, revoked, "rsauth.mfa.enrolled");
+        self.notices
+            .factors(principal.user_id, FactorChange::AuthenticatorAdded)
+            .await;
         Ok(())
     }
 
@@ -511,6 +525,9 @@ impl MfaService {
         }
         let revoked = self.revoke(user.id, Some(session)).await?;
         tracing::info!(user_id = %user.id, factor = %FactorKind::Totp, revoked, "rsauth.mfa.removed");
+        self.notices
+            .factors(user.id, FactorChange::AuthenticatorRemoved)
+            .await;
         Ok(())
     }
 
@@ -608,6 +625,9 @@ impl MfaService {
             revoked,
             "rsauth.mfa.admin-reset"
         );
+        if removed > 0 {
+            self.notices.factors(user.id, FactorChange::Reset).await;
+        }
         Ok(removed)
     }
 
@@ -645,18 +665,45 @@ impl MfaService {
         Ok((user, session))
     }
 
+    /// Records that the person just confirmed their password, or a mailed code, in the caller's
+    /// session. Nothing for a session MFA does not cover.
+    #[cfg(any(feature = "email", feature = "password"))]
+    pub(crate) async fn vouch(&self, principal: &Principal) -> AuthResult<()> {
+        let Ok(session) = self.own(principal) else {
+            return Ok(());
+        };
+        if !self
+            .repo
+            .prove(principal.user_id, session, self.clock.now())
+            .await?
+        {
+            return Err(AuthError::Unauthorized);
+        }
+        tracing::info!(user_id = %principal.user_id, "rsauth.mfa.confirmed");
+        Ok(())
+    }
+
     /// The check before a new factor (an authenticator or a security key) of a signed-in
     /// caller: `AccountPending` for a pending account; while the account has a primary factor a
-    /// step-up (`StepUpRequired`), otherwise a sign-in within `AUTH_RECENT_SIGNIN_MINUTES`
-    /// (`ReauthRequired`), so an older session someone took over cannot enroll its own factor.
-    /// Returns the account.
-    async fn admit(&self, principal: &Principal) -> AuthResult<User> {
+    /// step-up (`StepUpRequired`). The first factor, and every sign-in passkey (`passkey`), also
+    /// need the person's password or mailed code confirmed in this session within
+    /// `AUTH_RECENT_SIGNIN_MINUTES` (`ReauthRequired`, [`MfaService::vouch`]), so a session
+    /// someone took over cannot add its own way in. Returns the account.
+    async fn admit(&self, principal: &Principal, passkey: bool) -> AuthResult<User> {
         if principal.pending {
             return Err(AuthError::AccountPending);
         }
-        if self.repo.factors(principal.user_id).await?.any() {
+        let session = self.own(principal)?;
+        let enrolled = self.repo.factors(principal.user_id).await?.any();
+        if enrolled {
             self.step.check(principal).await?;
-        } else if !principal.signed_in_within(self.recent, self.clock.now()) {
+        }
+        if (passkey || !enrolled)
+            && !self
+                .repo
+                .proven(session, self.clock.now() - self.recent)
+                .await?
+        {
             tracing::info!(user_id = %principal.user_id, "rsauth.mfa.reauth-required");
             return Err(AuthError::ReauthRequired);
         }

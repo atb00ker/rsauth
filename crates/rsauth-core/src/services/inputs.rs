@@ -178,6 +178,17 @@ pub struct Enrollment {
     pub user: User,
     pub token: SessionToken,
     pub expires_at: Timestamp,
+    /// What the reset ended and left (nothing for an invitation).
+    pub access: AccessLeft,
+}
+
+/// What a password change or reset ended beside the account's sessions and access tokens, for
+/// applications to show the person.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct AccessLeft {
+    /// The sign-in passkeys it removed (ADR-015): the person registers them again.
+    pub passkeys_ended: u64,
 }
 
 /// The server's answer to the start of an OPAQUE password change: the state's token, the

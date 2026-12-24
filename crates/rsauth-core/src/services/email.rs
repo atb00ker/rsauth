@@ -321,6 +321,10 @@ impl EmailService {
     /// the account's verified email. `InvalidCode` as for sign-in; `EmailTaken` when another
     /// account verified the address meanwhile. The previous verified address, if any, gets a
     /// notice of the change ([`Purpose::Changed`]); a failure to send it is logged only.
+    ///
+    /// Confirming the address the account has already, on an account without a password, also
+    /// confirms the person in this session: what the first second factor and every sign-in
+    /// passkey need (ADR-015).
     pub async fn confirm(
         &self,
         principal: &Principal,
@@ -350,15 +354,26 @@ impl EmailService {
             .users
             .get(principal.user_id)
             .await?
-            .and_then(|user| user.verified_email().cloned())
-            .filter(|previous| *previous != challenge.email);
+            .and_then(|user| user.verified_email().cloned());
         let user = self
             .emails
             .verify(&principal.caller(Role::User), &challenge.email, now)
             .await?;
         tracing::info!(user_id = %user.id, email = %challenge.email, "rsauth.email.verified");
-        if let Some(previous) = previous {
-            self.notify(user.id, previous, &challenge.email).await;
+        match previous {
+            Some(previous) if previous != challenge.email => {
+                self.notify(user.id, previous, &challenge.email).await;
+            }
+            // A mailed code at the account's address confirms the person, where there is no
+            // password to ask for (ADR-015).
+            Some(_) => {
+                if let Some(mfa) = &self.mfa
+                    && !self.has_password(&user).await?
+                {
+                    mfa.vouch(principal).await?;
+                }
+            }
+            None => {}
         }
         Ok(user)
     }
@@ -442,6 +457,12 @@ impl EmailService {
             .secrets()
             .map(|secret| self.keyed.hash(secret, &message))
             .collect()
+    }
+
+    #[cfg(not(feature = "password"))]
+    /// Whether `user` has a password: never in a build without password sign-in.
+    fn has_password(&self, _user: &User) -> std::future::Ready<AuthResult<bool>> {
+        std::future::ready(Ok(false))
     }
 
     #[cfg(feature = "password")]

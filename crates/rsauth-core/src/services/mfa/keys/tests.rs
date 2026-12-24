@@ -449,8 +449,8 @@ async fn a_second_factor_needs_a_step_up_before_another_is_added() {
     // Without any factor, a stale sign-in needs a new sign-in instead.
     let (fresh, fresh_mfa) = on().await;
     let first = fresh.register("root").await.expect("registers");
-    fresh.fakes.clock.advance(SignedDuration::from_mins(11));
     let stale = fresh.principal(&first).await;
+    fresh.fakes.clock.advance(SignedDuration::from_mins(11));
     let refused = fresh_mfa.register_options(&stale, false).await;
     assert!(matches!(refused, Err(AuthError::ReauthRequired)));
 }
@@ -867,6 +867,9 @@ async fn while_keys_are_off_a_stored_key_is_not_the_last_factor() {
     let off = auth.mfa().expect("on");
     assert!(!off.webauthn());
     let root = auth.verify(first.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let last = off.remove(&root, &code(1), &client()).await;
     assert!(matches!(last, Err(AuthError::LastFactor)));
     let factors = crate::ports::MfaRepository::factors(harness.fakes.store.as_ref(), root.user_id)
@@ -970,6 +973,9 @@ async fn while_keys_are_off_no_key_port_is_touched() {
         .await
         .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let setup = mfa.begin(&root).await.expect("begins");
     let secret = decode(&setup.secret);
     let code = |offset: i64| {
@@ -981,6 +987,9 @@ async fn while_keys_are_off_no_key_port_is_touched() {
         .expect("confirms");
     fakes.clock.advance(SignedDuration::from_secs(30));
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let codes = mfa
         .generate(&root, &code(0), &client())
         .await

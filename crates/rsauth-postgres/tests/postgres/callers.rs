@@ -177,12 +177,12 @@ async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
     };
 
     sign_in(1).await;
-    assert_eq!(records.offer(&offer(1)).await.expect("offered"), 1);
+    assert_eq!(records.offer(&offer(1)).await.expect("offered").sessions, 1);
     ended(1).await;
 
     sign_in(2).await;
     let reset = records.reset(&root, &offer(2)).await.expect("reset");
-    assert_eq!(reset, 1);
+    assert_eq!(reset.sessions, 1);
     ended(2).await;
 
     sign_in(3).await;

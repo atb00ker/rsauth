@@ -25,15 +25,18 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    Lockout, NewRecord, NewUser, OpaquePurpose, OpaqueRecord, OpaqueState, Principal,
+    Ended, Lockout, NewRecord, NewUser, OpaquePurpose, OpaqueRecord, OpaqueState, Principal,
     RegisterPolicy, Subject, User,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{OpaqueRepository, OpaqueServer, Ports};
 use crate::services::guard::LoginGuard;
-use crate::services::inputs::{OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, SignedIn};
+use crate::services::inputs::{
+    AccessLeft, OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, SignedIn,
+};
 use crate::services::mfa::MfaService;
+use crate::services::notices::{FactorChange, Notices};
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
 use crate::services::setups::Setups;
@@ -68,6 +71,8 @@ pub struct OpaqueService {
     mfa: Option<Arc<MfaService>>,
     /// The step-up check of password changes.
     step: StepUp,
+    /// The mails that tell the account's address about removed passkeys.
+    notices: Notices,
 }
 
 name_only_debug!(OpaqueService);
@@ -97,7 +102,9 @@ impl OpaqueService {
             ));
         };
         let step = StepUp::new(&ports, &config);
+        let notices = Notices::new(&ports, &config);
         Ok(Self {
+            notices,
             ports,
             records,
             server,
@@ -215,31 +222,7 @@ impl OpaqueService {
         finalization: &[u8],
         client: &ClientInfo,
     ) -> AuthResult<OpaqueSignIn> {
-        let now = self.ports.clock.now();
-        let hash = self.ports.tokens.hash(login);
-        let Some(state) = self.records.take(&hash, OpaquePurpose::Login, now).await? else {
-            return Err(AuthError::InvalidCredentials);
-        };
-        let subject = subject(&state)?;
-        let proven = state
-            .state
-            .as_deref()
-            .is_some_and(|server| self.server.finish(server, finalization));
-        let user = match (proven, state.user_id) {
-            (true, Some(id)) => self.ports.users.get(id).await?,
-            _ => None,
-        };
-        let Some(mut user) = user else {
-            self.guard.failed(client, &subject, state.failures);
-            return Err(refusal(&state, now, AuthError::InvalidCredentials));
-        };
-        match self.lift(&subject, &state).await {
-            Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCredentials),
-            other => other?,
-        }
-        // The failures were cleared: the account read before says otherwise.
-        user.lockout = Lockout::default();
-        self.guard.forgive(state.ip);
+        let (user, state) = self.prove_login(login, finalization, client).await?;
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
         }
@@ -279,6 +262,76 @@ impl OpaqueService {
             outcome: SignIn::Session(Box::new(signed)),
             rekey,
         })
+    }
+
+    /// Finishes the OPAQUE run a [`OpaqueService::login_start`] began: the account and the state
+    /// of a proven password, with the attempt's failure count given back.
+    /// `InvalidCredentials` or `AccountLocked` otherwise.
+    async fn prove_login(
+        &self,
+        login: &str,
+        finalization: &[u8],
+        client: &ClientInfo,
+    ) -> AuthResult<(User, OpaqueState)> {
+        let now = self.ports.clock.now();
+        let hash = self.ports.tokens.hash(login);
+        let Some(state) = self.records.take(&hash, OpaquePurpose::Login, now).await? else {
+            return Err(AuthError::InvalidCredentials);
+        };
+        let subject = subject(&state)?;
+        let proven = state
+            .state
+            .as_deref()
+            .is_some_and(|server| self.server.finish(server, finalization));
+        let user = match (proven, state.user_id) {
+            (true, Some(id)) => self.ports.users.get(id).await?,
+            _ => None,
+        };
+        let Some(mut user) = user else {
+            self.guard.failed(client, &subject, state.failures);
+            return Err(refusal(&state, now, AuthError::InvalidCredentials));
+        };
+        match self.lift(&subject, &state).await {
+            Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCredentials),
+            other => other?,
+        }
+        // The failures were cleared: the account read before says otherwise.
+        user.lockout = Lockout::default();
+        self.guard.forgive(state.ip);
+        Ok((user, state))
+    }
+
+    /// Confirms the password of a signed-in person, before what a session alone may not do: the
+    /// first second factor of the account and every sign-in passkey (ADR-015). The client runs
+    /// [`OpaqueService::login_start`] with the caller's username and finishes here instead of
+    /// signing in; the confirmation counts in the caller's session for
+    /// `AUTH_RECENT_SIGNIN_MINUTES`. A wrong password counts toward the lockout as at sign-in
+    /// and fails as a validation error on `password`, so clients do not take it for an expired
+    /// session. Without two-factor authentication there is nothing to record.
+    pub async fn confirm_finish(
+        &self,
+        principal: &Principal,
+        login: &str,
+        finalization: &[u8],
+        client: &ClientInfo,
+    ) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        let (user, state) = match self.prove_login(login, finalization, client).await {
+            Err(AuthError::InvalidCredentials) => return Err(wrong_password()),
+            other => other?,
+        };
+        if user.id != principal.user_id
+            || self
+                .proved(&user, state.identifier.as_deref())
+                .await?
+                .is_none()
+        {
+            return Err(wrong_password());
+        }
+        match &self.mfa {
+            Some(mfa) => mfa.vouch(principal).await,
+            None => Ok(()),
+        }
     }
 
     /// Starts the move of the caller's record to the current setup (ADR-017), with the rekey
@@ -557,8 +610,8 @@ impl OpaqueService {
     /// Finishes a password change: the credential finalization must prove the current
     /// password (a wrong one fails as a validation error on `current`, so clients do not take
     /// it for an expired session), then the new record replaces the old one, and
-    /// the caller's other sessions, access tokens, and open second-step challenges end, in one
-    /// transaction.
+    /// the caller's other sessions, access tokens, open second-step challenges, and sign-in
+    /// passkeys end, in one transaction. Answers what ended ([`AccessLeft`]).
     pub async fn change_finish(
         &self,
         principal: &Principal,
@@ -566,7 +619,7 @@ impl OpaqueService {
         finalization: &[u8],
         upload: &[u8],
         client: &ClientInfo,
-    ) -> AuthResult<()> {
+    ) -> AuthResult<AccessLeft> {
         principal.require_sign_in()?;
         self.step.check(principal).await?;
         let record = self
@@ -596,7 +649,7 @@ impl OpaqueService {
         let (Some(identifier), Some(proved)) = (state.identifier, state.proved) else {
             return Err(broken());
         };
-        let revoked = self
+        let ended = self
             .records
             .save(
                 &principal.caller(Role::User),
@@ -611,11 +664,12 @@ impl OpaqueService {
         stamp_access_end(&self.ports.users, &self.ports.clock, principal.user_id).await;
         tracing::info!(
             user_id = %principal.user_id,
-            revoked,
+            revoked = ended.sessions,
+            passkeys = ended.passkeys,
             protocol = "opaque",
             "rsauth.password.changed"
         );
-        Ok(())
+        Ok(self.left(principal.user_id, ended).await)
     }
 
     /// Starts an enrollment: the first OPAQUE password of an account an administrator invited
@@ -657,9 +711,10 @@ impl OpaqueService {
     /// transaction. Fails with a validation error on
     /// `registration` for an unknown, expired, or used state, and on `enrollment` when the
     /// token was spent, expired, or replaced by a newer one meanwhile. Revokes the account's
-    /// sessions, access tokens, and open second-step challenges. No session: the person signs in
-    /// with the new password next, so a second factor still applies.
-    pub async fn enroll_finish(&self, registration: &str, upload: &[u8]) -> AuthResult<()> {
+    /// sessions, access tokens, open second-step challenges, and sign-in passkeys, and answers
+    /// what ended ([`AccessLeft`]). No session: the person signs in with the new password next,
+    /// so a second factor still applies.
+    pub async fn enroll_finish(&self, registration: &str, upload: &[u8]) -> AuthResult<AccessLeft> {
         let record = self
             .server
             .record(upload)
@@ -675,14 +730,15 @@ impl OpaqueService {
         };
         // A recovery keeps the old password until now, so whoever knew it may have signed in
         // since the reset: the same transaction ends the account's access.
-        let revoked = self
+        let ended = self
             .records
             .enroll(user, &enrollment, self.new_record(identifier, record))
             .await?
             .ok_or_else(expired_enrollment)?;
         stamp_access_end(&self.ports.users, &self.ports.clock, user).await;
-        tracing::info!(user_id = %user, revoked, protocol = "opaque", "rsauth.password.enrolled");
-        Ok(())
+        tracing::info!(user_id = %user, revoked = ended.sessions,
+            passkeys = ended.passkeys, protocol = "opaque", "rsauth.password.enrolled");
+        Ok(self.left(user, ended).await)
     }
 
     /// Deletes server states of protocol runs and enrollments that expired, and the sign-in
@@ -697,6 +753,18 @@ impl OpaqueService {
             .prune(now - self.config.failure_window())
             .await?;
         Ok(states + names)
+    }
+
+    /// What a new password ended, told to the account's address too.
+    async fn left(&self, user: UserId, ended: Ended) -> AccessLeft {
+        if ended.passkeys > 0 {
+            self.notices
+                .factors(user, FactorChange::PasskeysEnded)
+                .await;
+        }
+        AccessLeft {
+            passkeys_ended: ended.passkeys,
+        }
     }
 
     /// The caller's account and OPAQUE record; `None` when the session is stale.
@@ -872,6 +940,10 @@ fn stale(error: AuthError) -> AuthError {
         AuthError::NotFound { .. } => AuthError::Unauthorized,
         other => other,
     }
+}
+
+fn wrong_password() -> AuthError {
+    AuthError::validation("password", "Password is incorrect.")
 }
 
 fn malformed(field: &str) -> AuthError {

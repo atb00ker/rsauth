@@ -5,12 +5,12 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-#[cfg(feature = "password")]
-use rsauth_contracts::EnrollmentResponse;
 use rsauth_contracts::{DetailsResponse, MfaChallengeResponse, MfaStatus, SignInResponse};
-use rsauth_core::{AuthError, AuthResult, MfaStep, SessionToken, SignIn};
 #[cfg(feature = "password")]
-use rsauth_core::{Enrollment, OpaqueSignIn};
+use rsauth_contracts::{EnrollmentResponse, PasswordSetResponse};
+#[cfg(feature = "password")]
+use rsauth_core::{AccessLeft, Enrollment, OpaqueSignIn};
+use rsauth_core::{AuthError, AuthResult, MfaStep, SessionToken, SignIn};
 
 #[cfg(feature = "password")]
 use crate::routes::convert::to_user;
@@ -23,6 +23,15 @@ pub(crate) fn to_enrollment(enrollment: &Enrollment) -> EnrollmentResponse {
         user: to_user(&enrollment.user),
         enrollment: enrollment.token.expose().to_owned(),
         expires_at: enrollment.expires_at,
+        passkeys_ended: enrollment.access.passkeys_ended,
+    }
+}
+
+#[cfg(feature = "password")]
+/// What a new password ended.
+pub(crate) fn to_password_set(access: &AccessLeft) -> PasswordSetResponse {
+    PasswordSetResponse {
+        passkeys_ended: access.passkeys_ended,
     }
 }
 

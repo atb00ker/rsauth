@@ -86,7 +86,9 @@ impl App {
     pub(crate) async fn root(&self) -> String {
         let reply = self.register("root", Some(SETUP)).await;
         assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
-        reply.token()
+        let token = reply.token();
+        self.confirm(&token, "root").await;
+        token
     }
 
     /// Invites an account through the admin route, enrolls [`PASSWORD`] for it, and returns its
@@ -103,7 +105,7 @@ impl App {
         let enrolled = self
             .enroll(&reply.body["data"]["enrollment"], PASSWORD)
             .await;
-        assert_eq!(enrolled.status, StatusCode::NO_CONTENT, "{}", enrolled.body);
+        assert_eq!(enrolled.status, StatusCode::OK, "{}", enrolled.body);
         reply.body["data"]["user"]["id"]
             .as_str()
             .expect("user id")
@@ -165,7 +167,33 @@ impl App {
     pub(crate) async fn login(&self, username: &str) -> String {
         let reply = self.sign_in(username, PASSWORD).await;
         assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-        reply.token()
+        let token = reply.token();
+        self.confirm(&token, username).await;
+        token
+    }
+
+    /// Confirms [`PASSWORD`] in the session of `token`, as the first second factor and every
+    /// sign-in passkey ask.
+    pub(crate) async fn confirm(&self, token: &str, username: &str) {
+        // From an address of its own, so tests of the per-IP limits count their requests only.
+        let start = self
+            .send(
+                post("/auth/opaque/login/start")
+                    .peer(Some("198.51.100.200"))
+                    .json(json!({
+                        "username": username,
+                        "credentialRequest": encode(&FakeOpaque::request()),
+                    })),
+            )
+            .await;
+        assert_eq!(start.status, StatusCode::OK, "{}", start.body);
+        let reply = self
+            .send(post("/auth/opaque/confirm").token(token).json(json!({
+                "login": start.body["data"]["login"],
+                "credentialFinalization": encode(&FakeOpaque::finalization(PASSWORD)),
+            })))
+            .await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
     }
 
     /// Changes the caller's password from `current` to `new` over OPAQUE; the reply of the

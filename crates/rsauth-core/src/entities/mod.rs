@@ -35,7 +35,7 @@ pub use crate::entities::mfa::{
     display_recovery, read_recovery, recovery_code,
 };
 pub use crate::entities::opaque::{
-    NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
+    Ended, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
 };
 pub use crate::entities::passkey::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,

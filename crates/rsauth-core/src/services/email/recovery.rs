@@ -22,12 +22,14 @@ use std::sync::Arc;
 
 use jiff::SignedDuration;
 
+use crate::config::AuthConfig;
 use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository};
 use crate::services::email::{Delivery, EmailService, Kind, valid_token};
-use crate::services::inputs::Enrollment;
+use crate::services::inputs::{AccessLeft, Enrollment};
+use crate::services::notices::{FactorChange, Notices};
 use crate::services::shared::stamp_access_end;
 use crate::values::{ClientInfo, Email, UserId};
 
@@ -38,6 +40,8 @@ pub struct RecoveryService {
     records: Arc<dyn OpaqueRepository>,
     tokens: Arc<dyn TokenIssuer>,
     clock: Arc<dyn Clock>,
+    /// The mails that tell the account's address about removed passkeys.
+    notices: Notices,
     /// How long the enrollment of a reset works: the mail's lifetime, since the person is on
     /// the recovery page already.
     lifetime: SignedDuration,
@@ -47,7 +51,11 @@ name_only_debug!(RecoveryService);
 
 impl RecoveryService {
     /// Needs [`Ports::opaque_records`].
-    pub(crate) fn new(ports: &Ports, email: Arc<EmailService>) -> AuthResult<Self> {
+    pub(crate) fn new(
+        ports: &Ports,
+        config: &AuthConfig,
+        email: Arc<EmailService>,
+    ) -> AuthResult<Self> {
         let Some(records) = ports.opaque_records.clone() else {
             return Err(AuthError::internal(
                 "rsauth.recovery.ports-missing",
@@ -61,6 +69,7 @@ impl RecoveryService {
             records,
             tokens: ports.tokens.clone(),
             clock: ports.clock.clone(),
+            notices: Notices::new(ports, config),
             lifetime,
         })
     }
@@ -179,15 +188,29 @@ impl RecoveryService {
             created_at: now,
             expires_at: now + self.lifetime,
         };
-        let revoked = self.records.offer(&offer).await?;
+        let ended = self.records.offer(&offer).await?;
         user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, user.id).await);
         self.users.unlock(None, user.id).await?;
         user.lockout = Lockout::default();
-        tracing::info!(user_id = %user.id, revoked, protocol = "opaque", "rsauth.password.recovered");
+        tracing::info!(
+            user_id = %user.id,
+            revoked = ended.sessions,
+            passkeys = ended.passkeys,
+            protocol = "opaque",
+            "rsauth.password.recovered"
+        );
+        if ended.passkeys > 0 {
+            self.notices
+                .factors(user.id, FactorChange::PasskeysEnded)
+                .await;
+        }
         Ok(Enrollment {
             user,
             token,
             expires_at: offer.expires_at,
+            access: AccessLeft {
+                passkeys_ended: ended.passkeys,
+            },
         })
     }
 }

@@ -220,7 +220,7 @@ async fn sensitive_routes_ask_for_a_step_up() {
         .await;
     assert_eq!(stepped.status, StatusCode::NO_CONTENT, "{}", stepped.body);
     let changed = app.change(&token, PASSWORD, "a brand new password").await;
-    assert_eq!(changed.status, StatusCode::NO_CONTENT, "{}", changed.body);
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
     tick(&app);
     let codes = app
         .send(

@@ -704,6 +704,9 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
         .await
         .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let mfa = auth.mfa().expect("on").clone();
     let setup = mfa.begin(&root).await.expect("begins");
     let secret = decode(&setup.secret);
@@ -813,6 +816,9 @@ async fn email_sign_in_takes_the_second_step_too() {
         panic!("no factor yet");
     };
     let jane = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&jane).await.expect("confirmed");
+    }
     let setup = mfa.begin(&jane).await.expect("begins");
     let secret = decode(&setup.secret);
     let at = |offset: i64| {
@@ -860,6 +866,9 @@ async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
             .await
             .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let mfa = auth.mfa().expect("on").clone();
     let setup = mfa.begin(&root).await.expect("begins");
     let secret = decode(&setup.secret);
@@ -876,6 +885,9 @@ async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
     let auth = AuthService::new(fakes.ports(), off).await.expect("starts");
     assert!(auth.mfa().is_none());
     let principal = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&principal).await.expect("confirmed");
+    }
     assert_eq!(principal.assurance, Assurance::Aal1);
     let signed = crate::services::fixture::login(
         auth.opaque().expect("password"),
@@ -970,6 +982,12 @@ impl MfaRepository for Sealed {
     async fn purge(&self, _: Timestamp, _: Timestamp) -> AuthResult<u64> {
         panic!("{SEALED}")
     }
+    async fn prove(&self, _: UserId, _: SessionId, _: Timestamp) -> AuthResult<bool> {
+        panic!("{SEALED}")
+    }
+    async fn proven(&self, _: SessionId, _: Timestamp) -> AuthResult<bool> {
+        panic!("{SEALED}")
+    }
     async fn reset(&self, _: &Caller, _: UserId, _: Timestamp) -> AuthResult<(u64, u64)> {
         panic!("{SEALED}")
     }
@@ -1022,6 +1040,9 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .expect("signs in");
     assert!(matches!(outcome, SignIn::Session(_)));
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     assert_eq!(root.assurance, Assurance::Aal1);
     fakes.clock.advance(SignedDuration::from_hours(1));
     let account = Invitee::new("alice", "alice", Role::User).expect("valid invitee");
@@ -1077,6 +1098,9 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         panic!("one step while off");
     };
     let jane = auth.verify(jane.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&jane).await.expect("confirmed");
+    }
     email
         .change(&jane, "jane@example.org", &client())
         .await
@@ -1560,6 +1584,9 @@ async fn an_unreadable_secret_is_an_internal_error_that_counts_no_failure() {
             .await
             .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
+    if let Some(mfa) = auth.mfa() {
+        mfa.vouch(&root).await.expect("confirmed");
+    }
     let mfa = auth.mfa().expect("on").clone();
     let setup = mfa.begin(&root).await.expect("begins");
     let secret = decode(&setup.secret);

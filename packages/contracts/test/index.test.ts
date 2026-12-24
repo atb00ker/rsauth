@@ -46,6 +46,7 @@ import {
   passkeyListBodySchema,
   passkeyRenameRequestSchema,
   passwordResetRequestSchema,
+  passwordSetBodySchema,
   recoveryCodesBodySchema,
   retryAfterSecs,
   rotateVaultRequestSchema,
@@ -892,9 +893,12 @@ test("enrollments carry no password and parse", () => {
       },
       enrollment: "Fv7pD5sYxL3qN8rT2wK6mH0cJ9bA4eG1uZ5yX7vQ3iO",
       expiresAt: "2026-12-09T18:15:34Z",
+      passkeysEnded: 1,
     },
   });
   assert.equal(enrollment.data.user.pending, false);
+  assert.equal(passwordSetBodySchema.parse({ data: { passkeysEnded: 0 } }).data.passkeysEnded, 0);
+  assert.equal(authRoutes.opaqueConfirm, "/auth/opaque/confirm");
   assert.equal(
     opaqueEnrollStartRequestSchema.safeParse({ enrollment: "", registrationRequest: "AQID" })
       .success,

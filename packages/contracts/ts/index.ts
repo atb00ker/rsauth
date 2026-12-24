@@ -41,6 +41,7 @@ import type { MicrosoftSetupRequest } from "#generated/MicrosoftSetupRequest";
 import type { OidcProviderResponse } from "#generated/OidcProviderResponse";
 import type { OidcSessionRequest } from "#generated/OidcSessionRequest";
 import type { OidcSetupRequest } from "#generated/OidcSetupRequest";
+import type { OpaqueConfirmRequest } from "#generated/OpaqueConfirmRequest";
 import type { OpaqueEnrollFinishRequest } from "#generated/OpaqueEnrollFinishRequest";
 import type { OpaqueEnrollStartRequest } from "#generated/OpaqueEnrollStartRequest";
 import type { OpaqueEnrollStartResponse } from "#generated/OpaqueEnrollStartResponse";
@@ -61,6 +62,7 @@ import type { PasskeyFinishRequest } from "#generated/PasskeyFinishRequest";
 import type { PasskeyRenameRequest } from "#generated/PasskeyRenameRequest";
 import type { PasskeyResponse } from "#generated/PasskeyResponse";
 import type { PasswordResetRequest } from "#generated/PasswordResetRequest";
+import type { PasswordSetResponse } from "#generated/PasswordSetResponse";
 import type { RecoveryCodesResponse } from "#generated/RecoveryCodesResponse";
 import type { RotateVaultRequest } from "#generated/RotateVaultRequest";
 import type { SaveSharingRequest } from "#generated/SaveSharingRequest";
@@ -136,6 +138,7 @@ export type { MicrosoftSetupRequest } from "#generated/MicrosoftSetupRequest";
 export type { OidcProviderResponse } from "#generated/OidcProviderResponse";
 export type { OidcSessionRequest } from "#generated/OidcSessionRequest";
 export type { OidcSetupRequest } from "#generated/OidcSetupRequest";
+export type { OpaqueConfirmRequest } from "#generated/OpaqueConfirmRequest";
 export type { OpaqueEnrollFinishRequest } from "#generated/OpaqueEnrollFinishRequest";
 export type { OpaqueEnrollStartRequest } from "#generated/OpaqueEnrollStartRequest";
 export type { OpaqueEnrollStartResponse } from "#generated/OpaqueEnrollStartResponse";
@@ -156,6 +159,7 @@ export type { PasskeyFinishRequest } from "#generated/PasskeyFinishRequest";
 export type { PasskeyRenameRequest } from "#generated/PasskeyRenameRequest";
 export type { PasskeyResponse } from "#generated/PasskeyResponse";
 export type { PasswordResetRequest } from "#generated/PasswordResetRequest";
+export type { PasswordSetResponse } from "#generated/PasswordSetResponse";
 export type { RecoveryCodesResponse } from "#generated/RecoveryCodesResponse";
 export type { RotateVaultRequest } from "#generated/RotateVaultRequest";
 export type { SaveSharingRequest } from "#generated/SaveSharingRequest";
@@ -299,6 +303,7 @@ export const authRoutes = {
   passkeyFinish: "/auth/passkey/finish",
   opaqueLoginStart: "/auth/opaque/login/start",
   opaqueLoginFinish: "/auth/opaque/login/finish",
+  opaqueConfirm: "/auth/opaque/confirm",
   opaqueRegisterStart: "/auth/opaque/register/start",
   opaqueRegisterFinish: "/auth/opaque/register/finish",
   opaquePasswordStart: "/auth/opaque/password/start",
@@ -718,6 +723,15 @@ export const opaqueLoginFinishRequestSchema = z.object({
   credentialFinalization: opaqueMessage,
 }) satisfies z.ZodType<OpaqueLoginFinishRequest>;
 
+/**
+ * `POST /auth/opaque/confirm`: the token of a login start for the caller's own username and
+ * `finishLoginRequest`, before the first second factor and every sign-in passkey.
+ */
+export const opaqueConfirmRequestSchema = z.object({
+  login: opaqueToken,
+  credentialFinalization: opaqueMessage,
+}) satisfies z.ZodType<OpaqueConfirmRequest>;
+
 /** `POST /auth/opaque/register/start`: `registrationRequest` of `client.startRegistration`. */
 export const opaqueRegisterStartRequestSchema = z.object({
   username,
@@ -1124,7 +1138,13 @@ export const enrollmentResponseSchema = z.object({
   user: userResponseSchema,
   enrollment: z.string(),
   expiresAt: timestamp,
+  passkeysEnded: z.number().int().nonnegative(),
 }) satisfies z.ZodType<EnrollmentResponse>;
+
+/** The answer to a password change and to an enrollment's finish: what it ended. */
+export const passwordSetResponseSchema = z.object({
+  passkeysEnded: z.number().int().nonnegative(),
+}) satisfies z.ZodType<PasswordSetResponse>;
 
 /**
  * `GET /admin/opaque/records`: the password records under the current OPAQUE setup and, during a
@@ -1474,3 +1494,4 @@ export const opaqueRecordsBodySchema = detailsResponseSchema(opaqueRecordsRespon
  * `POST /auth/password/reset`
  */
 export const enrollmentBodySchema = detailsResponseSchema(enrollmentResponseSchema);
+export const passwordSetBodySchema = detailsResponseSchema(passwordSetResponseSchema);

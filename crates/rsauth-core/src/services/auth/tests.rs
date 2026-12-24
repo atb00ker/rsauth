@@ -9,9 +9,9 @@ use jiff::Timestamp;
 
 use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signups};
 use crate::entities::{
-    Caller, Challenge, ChallengeKey, Identity, IdentityKey, NewRecord, NewUser, OpaqueEnrollment,
-    OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose, RegisterPolicy, Session, User,
-    UserPatch,
+    Caller, Challenge, ChallengeKey, Ended, Identity, IdentityKey, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose, RegisterPolicy,
+    Session, User, UserPatch,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -118,7 +118,7 @@ impl OpaqueRepository for Sealed {
         _caller: &Caller,
         _proved: &[u8],
         _record: NewRecord,
-    ) -> AuthResult<Option<u64>> {
+    ) -> AuthResult<Option<Ended>> {
         self.touched()
     }
 
@@ -131,11 +131,11 @@ impl OpaqueRepository for Sealed {
         self.touched()
     }
 
-    async fn reset(&self, _caller: &Caller, _enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn reset(&self, _caller: &Caller, _enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         self.touched()
     }
 
-    async fn offer(&self, _enrollment: &OpaqueEnrollment) -> AuthResult<u64> {
+    async fn offer(&self, _enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         self.touched()
     }
 
@@ -152,7 +152,7 @@ impl OpaqueRepository for Sealed {
         _user: UserId,
         _hash: &TokenHash,
         _record: NewRecord,
-    ) -> AuthResult<Option<u64>> {
+    ) -> AuthResult<Option<Ended>> {
         self.touched()
     }
 

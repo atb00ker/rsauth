@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    Caller, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
+    Caller, Ended, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
     RegisterPolicy, User,
 };
 use crate::error::AuthResult;
@@ -105,14 +105,15 @@ pub trait OpaqueRepository: Send + Sync {
     /// `proved` (the password the change proved), deletes a pending enrollment, and ends the
     /// account's access but for the caller's session: its other sessions, open second-step
     /// challenges and ceremonies, and access tokens, and sets [`User::access_ended_at`] to
-    /// `record.at`. Returns how many sessions ended, or `None`, with nothing stored, when the
-    /// record changed meanwhile.
+    /// `record.at`. Deletes the account's sign-in passkeys (ADR-015), and its recovery codes
+    /// when no primary factor remains then. Returns what ended, or `None`, with nothing
+    /// stored, when the record changed meanwhile.
     async fn save(
         &self,
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
-    ) -> AuthResult<Option<u64>>;
+    ) -> AuthResult<Option<Ended>>;
 
     /// Moves the account's record to the current setup after a sign-in under the previous one
     /// (ADR-017): checks `caller` ([`Caller::admit`]) and replaces it with `record` (keeping
@@ -139,17 +140,17 @@ pub trait OpaqueRepository: Send + Sync {
 
     /// An administrator's reset to an enrollment, in one transaction: checks `caller`
     /// ([`Caller::admit`]), deletes the account's record, stores `enrollment` in place of any
-    /// earlier one, and ends the account's access as [`OpaqueRepository::enroll`] does, at
-    /// `enrollment.created_at`. Returns how many sessions ended. `NotFound` when the account is
-    /// missing.
-    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<u64>;
+    /// earlier one, and ends the account's access and sign-in passkeys as
+    /// [`OpaqueRepository::enroll`] does, at `enrollment.created_at`. `NotFound` when the
+    /// account is missing.
+    async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<Ended>;
 
     /// A password recovery's enrollment: stores `enrollment` in place of any earlier one and
     /// keeps the account's password until the enrollment is used (`enroll`), so a recovery
-    /// the person does not finish locks nobody out. Ends the account's access in the same
-    /// transaction, as [`OpaqueRepository::reset`] does, and returns how many sessions ended.
-    /// `NotFound` when the account is missing.
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<u64>;
+    /// the person does not finish locks nobody out. Ends the account's access and sign-in
+    /// passkeys in the same transaction, as [`OpaqueRepository::reset`] does. `NotFound` when
+    /// the account is missing.
+    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended>;
 
     /// The account and its enrollment stored under `hash`, if it has not expired at `at`.
     async fn enrollment(
@@ -161,15 +162,16 @@ pub trait OpaqueRepository: Send + Sync {
     /// Spends the account's enrollment stored under `hash` (unexpired at `record.at`), stores
     /// the record in place of any credential, and ends the account's access (every session, open
     /// second-step challenge and ceremony, and access token, with
-    /// [`User::access_ended_at`] set to `record.at`), in one transaction. Returns how many
-    /// sessions ended, or `None` (nothing changed) when no such enrollment is left: used,
+    /// [`User::access_ended_at`] set to `record.at`), in one transaction, together with its
+    /// sign-in passkeys (ADR-015, and its recovery codes when no primary factor remains then).
+    /// Returns what ended, or `None` (nothing changed) when no such enrollment is left: used,
     /// expired, or replaced by a newer one.
     async fn enroll(
         &self,
         user: UserId,
         hash: &TokenHash,
         record: NewRecord,
-    ) -> AuthResult<Option<u64>>;
+    ) -> AuthResult<Option<Ended>>;
 
     /// Stores a state under its token hash.
     async fn start(&self, state: &OpaqueState) -> AuthResult<()>;

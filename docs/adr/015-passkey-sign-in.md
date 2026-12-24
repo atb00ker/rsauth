@@ -48,6 +48,17 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 - A disabled account is refused (`FORBIDDEN`) only after a valid assertion, so the answer reveals nothing about accounts to someone without the key; the account and the key are read again after the session is created, and the session is withdrawn if the account was disabled (`FORBIDDEN`) or the key removed (`PASSKEY_REJECTED`, for example by an administrator's reset) meanwhile.
 - A pending account cannot register a key (pending principals manage no factors), and if one has a sign-in key it signs in with a pending principal, as with a password.
 
+### Adding Factors and Passkeys
+
+- A sign-in passkey is a full credential, and the first second factor of an account decides who answers its second step from then on. A session alone adds neither: the person confirms their password in that session, or, for an account without a password, a code mailed to its verified address. The first factor needs this confirmation instead of a recent sign-in; every sign-in passkey needs it, also beside a step-up. Without it the answer is `REAUTH_REQUIRED`. The confirmation counts in that session for `AUTH_RECENT_SIGNIN_MINUTES`, and `begin`, `confirm`, and both halves of a key registration check it.
+- The password is confirmed with the OPAQUE sign-in's own rounds: `login/start` for the caller's username, then `OpaqueService::confirm_finish` (`POST /auth/opaque/confirm`) instead of `login/finish`, so a wrong password counts toward the lockout. The mailed code is the one that confirms an address: `change` to the address the account has, then `confirm`. The session keeps the time of its confirmation (`auth.sessions.proven_at`).
+- The account's verified address, while email sign-in is on, gets a notice when an authenticator, security key, or passkey is added or removed (`Purpose::Security`).
+
+### Password Changes and Resets
+
+- A password change, an enrollment, a recovery, and an administrator's reset delete the account's sign-in passkeys in the transaction that ends its sessions, and its recovery codes when no primary factor remains. Somebody who knew the old password, or held a session, may have added one; it would keep signing in, and its second step would lock the owner out. The answers say how many went (`passkeysEnded`). Deleting, rather than only refusing them at sign-in, is why none of them stays behind as a second factor that only its planter can answer.
+- Authenticators, security keys without `sign_in`, and vault slots stay ([ADR-012](./012-vault-security-keys.md)): a vault slot opens the vault for someone who is signed in and signs nobody in, and the server cannot recover a vault's data key. A slot of a deleted passkey keeps working until it is removed; a registration of the same authenticator makes a new passkey, not a new slot.
+
 ### Vault PRF
 
 - The server's options carry no PRF extension and the server keeps refusing PRF results (ADR-012): the finish request rejects a credential that reports them. A client may add `extensions.prf.eval` to the options before calling the browser and keep the output to itself. `evalByCredential` needs `allowCredentials`, which a usernameless ceremony leaves empty, so a one-touch sign-in and vault unlock needs a salt the client already knows (one per relying party, not per slot).
@@ -86,6 +97,8 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 | Separate passkey table and registration routes | Duplicates ADR-009's ceremony, storage, and verifier; two lists of keys for people to manage; more code to secure |
 | Promote existing second-factor keys to sign-in keys | They may not be discoverable or verify the user; the server cannot tell from the stored data |
 | Random user handle stored per account | A new column and a race on the first key; the derived handle gives the same properties without storage |
+| Keep sign-in passkeys through a reset, as other factors are kept | A passkey signs in on its own, like an access token, so a planted one would outlive the reset |
+| A recent sign-in is enough to add a passkey | A stolen fresh session, or a password known once, would plant a credential that outlives every password |
 | User id as the user handle (as ADR-009 did) | The handle leaks from the authenticator and names the account |
 | Ceremony in `auth.webauthn_challenges` | Its rows belong to an account; a usernameless ceremony has none until it ends |
 | Ceremony in a signed client cookie or token | Needs single use anyway, so it needs server state; one table is simpler |

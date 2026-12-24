@@ -170,6 +170,35 @@ async fn login(router: &Router, username: &str, password: &str) -> Option<(Statu
     }
 }
 
+/// Confirms `password` in the session of `token`, with the real client.
+async fn confirm(router: &Router, token: &str, username: &str, password: &str) {
+    let (client, request) = Login::start(password).expect("starts");
+    let (status, body) = send(
+        router,
+        "POST",
+        "/api/auth/opaque/login/start",
+        None,
+        Some(json!({ "username": username, "credentialRequest": encode(&request) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let logged = client
+        .finish(password, &data(&body, "credentialResponse"))
+        .expect("the password");
+    let (status, body) = send(
+        router,
+        "POST",
+        "/api/auth/opaque/confirm",
+        Some(token),
+        Some(json!({
+            "login": body["data"]["login"],
+            "credentialFinalization": encode(&logged.finalization),
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
 /// The session token of a sign-in with `password` that must succeed without a second step.
 async fn token(router: &Router, username: &str, password: &str) -> String {
     let (status, body) = login(router, username, password)
@@ -219,7 +248,7 @@ async fn create(router: &Router, admin: &str, username: &str) -> String {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let (status, finished) = enroll(router, &body["data"]["enrollment"], PASSWORD).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{finished}");
+    assert_eq!(status, StatusCode::OK, "{finished}");
     body["data"]["user"]["id"].as_str().expect("id").to_owned()
 }
 
@@ -671,6 +700,7 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
     let (status, body) = register(&router, "root", Some(SETUP)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let token = body["data"]["token"].as_str().expect("token").to_owned();
+    confirm(&router, &token, "root", PASSWORD).await;
     let (status, options) = send(
         &router,
         "POST",
@@ -831,7 +861,7 @@ async fn serves_opaque_on_postgres(pool: PgPool) {
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert!(login(&router, "root", PASSWORD).await.is_none());
     let root = token(&router, "root", new).await;
 
@@ -853,7 +883,7 @@ async fn serves_opaque_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(!signs_in(&router, "bob", PASSWORD).await);
     let (status, body) = enroll(&router, &body["data"]["enrollment"], new).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     assert!(signs_in(&router, "bob", new).await);
 
     // No route takes the password itself.
@@ -1230,7 +1260,7 @@ async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
         .await
         .expect("dropped");
     let (status, body) = change(&router, &root, NEW).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
     token(&router, "root", NEW).await;
     let (status, _) = send(&router, "GET", "/api/widgets", Some(&other), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

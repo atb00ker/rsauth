@@ -56,6 +56,8 @@ pub struct EnrollmentResponse {
     /// When `enrollment` stops working (`AUTH_OPAQUE_ENROLL_HOURS`, default 72 hours; after a
     /// password recovery, `AUTH_EMAIL_TTL_MINUTES`).
     pub expires_at: Timestamp,
+    /// How many sign-in passkeys the reset removed (`0` for an invitation).
+    pub passkeys_ended: u64,
 }
 
 impl fmt::Debug for EnrollmentResponse {
@@ -65,8 +67,20 @@ impl fmt::Debug for EnrollmentResponse {
             .field("user", &self.user)
             .field("enrollment", &REDACTED)
             .field("expires_at", &self.expires_at)
+            .field("passkeys_ended", &self.passkeys_ended)
             .finish()
     }
+}
+
+/// The answer to `POST /auth/opaque/password/finish` and `POST /auth/opaque/enroll/finish`:
+/// what the new password ended beside the sessions and access tokens.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::PasswordSetResponse)]
+pub struct PasswordSetResponse {
+    /// How many sign-in passkeys it removed: the person registers them again.
+    pub passkeys_ended: u64,
 }
 
 /// `GET /admin/opaque/records`: how many OPAQUE password records each server setup answers
@@ -145,6 +159,7 @@ mod tests {
             },
             enrollment: "secret-enrollment".to_owned(),
             expires_at: at,
+            passkeys_ended: 0,
         };
         let json = serde_json::to_value(&response).expect("serializes");
         assert_eq!(json["enrollment"], "secret-enrollment");

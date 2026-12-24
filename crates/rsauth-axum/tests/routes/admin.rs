@@ -26,7 +26,7 @@ async fn administrators_create_list_get_update_unlock_and_delete_accounts() {
     let enrolled = app
         .enroll(&created.body["data"]["enrollment"], PASSWORD)
         .await;
-    assert_eq!(enrolled.status, StatusCode::NO_CONTENT, "{}", enrolled.body);
+    assert_eq!(enrolled.status, StatusCode::OK, "{}", enrolled.body);
     app.create(&root, "bob", "user").await;
 
     let page = app
@@ -100,7 +100,7 @@ async fn a_new_enrollment_lets_the_user_set_a_password() {
     let enrolled = app
         .enroll(&reply.body["data"]["enrollment"], "a reset password")
         .await;
-    assert_eq!(enrolled.status, StatusCode::NO_CONTENT, "{}", enrolled.body);
+    assert_eq!(enrolled.status, StatusCode::OK, "{}", enrolled.body);
     let login = app.sign_in("alice", "a reset password").await;
     assert_eq!(login.status, StatusCode::OK, "{}", login.body);
     let unknown = app

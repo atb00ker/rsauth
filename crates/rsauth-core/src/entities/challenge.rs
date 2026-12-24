@@ -35,6 +35,9 @@ pub enum Purpose {
     Approved,
     /// Tell the person that their request was rejected (`rejected`): a notice. Mails only.
     Rejected,
+    /// Tell the account's verified address that an authenticator, security key, or passkey was
+    /// added or removed (`security`): a notice without a code or link. Mails only.
+    Security,
 }
 
 impl Purpose {
@@ -47,6 +50,7 @@ impl Purpose {
             Self::Signup => "signup",
             Self::Approved => "approved",
             Self::Rejected => "rejected",
+            Self::Security => "security",
         }
     }
 }

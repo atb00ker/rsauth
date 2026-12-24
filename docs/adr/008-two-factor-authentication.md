@@ -84,7 +84,7 @@ returned by `OpaqueService::login_finish` (password sign-in, [ADR-011](./011-opa
 
 ### Changes and Sessions
 
-- Starting an authenticator while signed in needs a sign-in or step-up within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED`), so an older session someone took over cannot enroll its own authenticator before the owner has one.
+- Starting and confirming the first factor while signed in needs the password (or a mailed code) confirmed in that session within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED`, [ADR-015](./015-passkey-sign-in.md#adding-factors-and-passkeys)), so a session someone took over cannot enroll its own authenticator before the owner has one.
 - Enrolling (confirming) or removing an authenticator revokes the account's other sessions; the current session becomes `aal2` on enrollment. Enrollment through a challenge revokes every session, since there is no current one.
 - Removing the last primary factor is refused with `422 LAST_FACTOR` while the account's role is in `AUTH_MFA_REQUIRED_ROLES`, and otherwise deletes the recovery codes with it.
 - **No administrator reset** in this part (see Trade-Offs). An opt-in `AUTH_MFA_ADMIN_RESET` (an administrator clears another account's factors, revokes its sessions, logged as `rsauth.mfa.admin-reset`) can follow for deployments without self-serve recovery, together with password recovery by email.
@@ -107,7 +107,7 @@ Mounted only while `AUTH_MFA` is on, relative to the mount point: `POST /auth/mf
 These follow from the design and are stated so applications can decide around them:
 
 - **Enrollment-required sign-in trusts the first factor once.** Before an account of a required role enrolls, its password alone answers an enrollment challenge. Someone who stole the password before the owner enrolled can enroll an authenticator of their own first, and then holds the account. Applications should have those accounts enroll soon after turning MFA on.
-- **First enrollment from a fresh session needs only a recent sign-in.** `begin` and `confirm` on an account without a factor ask for a session that signed in within `AUTH_RECENT_SIGNIN_MINUTES`, nothing more: a freshly stolen token or script injected into the web app can enroll. There is no earlier factor to ask for.
+- **The first enrollment trusts the password.** `begin` and `confirm` on an account without a factor ask for the password, or a mailed code, confirmed in the session ([ADR-015](./015-passkey-sign-in.md#adding-factors-and-passkeys)): whoever knows it, or can act in the session right after the owner confirmed, can enroll. There is no earlier factor to ask for.
 - **Any session can hold the second step locked.** Wrong step-up codes count toward the account's lockout, so whoever holds any session of the account (or knows its password) can keep its second step locked, and the owner cannot step up meanwhile. An administrator's password reset revokes every session and challenge of the account.
 - **No administrator reset yet.** A person who loses the authenticator and every recovery code is locked out. A planned opt-in `AUTH_MFA_ADMIN_RESET` lets an administrator clear another account's factors.
 

@@ -3,7 +3,7 @@
 
 use rsauth_core::testing::FakeOpaque;
 
-use rsauth::{ClientInfo, RsAuth, SignIn, SignedIn};
+use rsauth::{ClientInfo, Principal, RsAuth, SignIn, SignedIn};
 
 pub(crate) const SETUP: &str = "a-long-enough-setup-token";
 pub(crate) const PASSWORD: &str = "correct horse battery";
@@ -57,4 +57,23 @@ pub(crate) async fn login(auth: &RsAuth, username: &str, client: &ClientInfo) ->
         SignIn::Session(signed) => *signed,
         _ => panic!("no second step expected"),
     }
+}
+
+/// Confirms [`PASSWORD`] in the caller's session, as the first second factor and every sign-in
+/// passkey ask.
+pub(crate) async fn confirm(auth: &RsAuth, principal: &Principal, client: &ClientInfo) {
+    let opaque = auth.opaque().expect("password sign-in");
+    let step = opaque
+        .login_start(principal.username.as_str(), &FakeOpaque::request(), client)
+        .await
+        .expect("started");
+    opaque
+        .confirm_finish(
+            principal,
+            step.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            client,
+        )
+        .await
+        .expect("confirmed");
 }

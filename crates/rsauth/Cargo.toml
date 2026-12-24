@@ -84,6 +84,7 @@ webauthn = ["dep:rsauth-webauthn"]
 ts = ["contracts", "rsauth-contracts/ts"]
 
 [dependencies]
+async-trait = { workspace = true }
 rsauth-axum = { workspace = true, optional = true }
 rsauth-contracts = { workspace = true, optional = true }
 rsauth-core = { workspace = true }
@@ -98,11 +99,12 @@ rsauth-webauthn = { workspace = true, optional = true }
 # Names `PgPool` in the builder; the application picks the TLS backend.
 sqlx = { workspace = true, optional = true, features = ["postgres"] }
 thiserror = { workspace = true }
+# Sends notices on a task of their own, so no request waits for them.
+tokio = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
 utoipa-axum = { workspace = true, optional = true }
 
 [dev-dependencies]
-async-trait = { workspace = true }
 axum = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }
@@ -110,7 +112,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # `#[sqlx::test]` databases for the end-to-end test (`cargo test --workspace --all-features -- --ignored`).
 sqlx = { workspace = true, features = ["macros", "migrate", "postgres", "runtime-tokio"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true, features = ["fmt"] }
 # `#[derive(OpenApi)]` in the `docs/reference.md` example, which runs as a doctest.

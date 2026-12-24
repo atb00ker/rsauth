@@ -7,16 +7,19 @@
 
 use std::sync::Arc;
 
+use rsauth_core::OpaqueRepository;
 use rsauth_core::{
     Added, AuthMethod, Ceremony, CeremonyPurpose, MfaChallenge, MfaPurpose, MfaRepository, Passkey,
     PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, Role, TokenHash, TotpFactor, User,
     UserId, UserRepository,
 };
-use rsauth_postgres::{SqlxMfaRepository, SqlxPasskeyRepository, SqlxUserRepository};
+use rsauth_postgres::{
+    SqlxMfaRepository, SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxUserRepository,
+};
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 
-use crate::support::{at, create, operator, owner};
+use crate::support::{at, create, enrollment, names, operator, owner, password, record};
 
 async fn account(pool: &PgPool, name: &str) -> User {
     create(pool, name, Role::User).await
@@ -130,7 +133,7 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     assert!(stored.backup_state);
     assert_eq!(stored.last_used_at, Some(at(9)));
     // Deleting the account takes its keys.
-    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let users = SqlxUserRepository::new(pool.clone(), names());
     assert!(users.delete(None, alice.id).await.expect("deleted"));
     assert!(keys.list(alice.id).await.expect("lists").is_empty());
 }
@@ -370,7 +373,7 @@ async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
         ))
         .await;
     assert!(orphan.is_err());
-    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let users = SqlxUserRepository::new(pool.clone(), names());
     assert!(users.delete(None, alice.id).await.expect("deleted"));
 }
 
@@ -469,5 +472,83 @@ async fn a_reset_clears_every_factor_of_the_account(pool: PgPool) {
     assert_eq!(
         mfa.reset(&root, alice.id, at(2)).await.expect("resets"),
         (0, 0)
+    );
+}
+
+/// Every new password, and every reset to one, deletes the sign-in passkeys, keeps the security
+/// keys, and drops the recovery codes once no primary factor remains.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
+    let keys = SqlxPasskeyRepository::new(pool.clone());
+    let mfa = SqlxMfaRepository::new(pool.clone());
+    let records = SqlxOpaqueRepository::new(pool.clone(), names());
+    let root = operator(&pool).await;
+    let alice = account(&pool, "alice").await;
+    let caller = owner(alice.id);
+    let offer = enrollment(alice.id);
+    password(&records, alice.id, record(1, 0)).await;
+    for way in 0..4 {
+        // Odd seeds sign in (`key`).
+        let plant = key(alice.id, 1);
+        keys.add(None, &plant, 10, None).await.expect("adds");
+        let ended = match way {
+            0 => records
+                .save(&caller, &record(1, 0).identifier, record(1, 1))
+                .await
+                .expect("saves")
+                .expect("saved"),
+            1 => records.reset(&root, &offer).await.expect("reset"),
+            2 => records.offer(&offer).await.expect("offered"),
+            _ => {
+                records.offer(&offer).await.expect("offered");
+                keys.add(None, &plant, 10, None).await.expect("adds");
+                records
+                    .enroll(alice.id, &offer.token_hash, record(1, 0))
+                    .await
+                    .expect("enrolls")
+                    .expect("enrolled")
+            }
+        };
+        assert_eq!(ended.passkeys, 1, "way {way}");
+        assert!(keys.list(alice.id).await.expect("lists").is_empty());
+        password(&records, alice.id, record(1, 0)).await;
+    }
+
+    keys.add(None, &key(alice.id, 1), 10, None)
+        .await
+        .expect("adds");
+    keys.add(None, &key(alice.id, 2), 10, None)
+        .await
+        .expect("adds");
+    assert!(
+        mfa.replace_codes(&caller, &[hash(1)], at(0))
+            .await
+            .expect("stored")
+    );
+    records.offer(&offer).await.expect("offered");
+    let kept = keys.list(alice.id).await.expect("lists");
+    assert_eq!(kept.len(), 1);
+    assert!(!kept[0].sign_in);
+    assert_eq!(
+        mfa.factors(alice.id).await.expect("reads").recovery_codes,
+        1
+    );
+
+    keys.remove(alice.id, kept[0].id, false)
+        .await
+        .expect("removes");
+    keys.add(None, &key(alice.id, 1), 10, None)
+        .await
+        .expect("adds");
+    assert!(
+        mfa.replace_codes(&caller, &[hash(2)], at(0))
+            .await
+            .expect("stored")
+    );
+    records.offer(&offer).await.expect("offered");
+    assert_eq!(
+        mfa.factors(alice.id).await.expect("reads").recovery_codes,
+        0
     );
 }
