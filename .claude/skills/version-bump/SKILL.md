@@ -28,6 +28,8 @@ Do not change versions inside released changelog entries or migrations.
 
 When the target is `1.0.0`, turn the migration hook back on in the same commit: add the `PreToolUse` entry for `.claude/hooks/deny-migration-edits.py` to `.claude/settings.json` (matcher `Write|Edit|MultiEdit|NotebookEdit|Bash`), drop the "Before 1.0" section of the `migrations` rule.
 
+At `1.0.0`, also turn the release wait for dependencies back on in the same change, as [dependency updates](../../../docs/dependency-updates.md#turning-the-wait-back-on) describes.
+
 ## Steps
 
 1. Confirm the target version is the one the owner named, and that the repository is on the branch the owner wants released.

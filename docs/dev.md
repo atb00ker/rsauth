@@ -50,7 +50,7 @@ make audit           # cargo deny (advisories, licenses, sources) and pnpm audit
 
 ## Dependency Updates
 
-Routine updates wait seven days after the upstream release; a verified Critical CVE fix skips the wait. See [dependency updates](./dependency-updates.md).
+Updates do not wait before `1.0.0`. See [dependency updates](./dependency-updates.md).
 
 ## Dependency Audits
 
