@@ -10,7 +10,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use rsauth_core::{
-    AuthError, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRepository, OpaqueState,
+    AuthError, Email, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRepository, OpaqueState,
     RegisterPolicy, Role, TokenHash, UserId, UserRepository, Username,
 };
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxUserRepository};
@@ -140,7 +140,7 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
             .expect("reads"),
         None
     );
-    password(&records, alice.id, record(1, 5)).await;
+    password(&pool, alice.id, record(1, 5)).await;
     assert_eq!(
         records
             .identifier(alice.id, SUITE, &[KEY.to_owned()])
@@ -220,8 +220,8 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let bob = create(&pool, "bob", Role::User).await;
-    password(&records, alice.id, outdated(1, 5)).await;
-    password(&records, bob.id, outdated(2, 5)).await;
+    password(&pool, alice.id, outdated(1, 5)).await;
+    password(&pool, bob.id, outdated(2, 5)).await;
     assert_eq!(records.count(SUITE, PREVIOUS).await.expect("counts"), 2);
     assert_eq!(records.count(SUITE, KEY).await.expect("counts"), 0);
     assert_eq!(
@@ -418,7 +418,7 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     create(&pool, "root", Role::Administrator).await;
-    password(&records, alice.id, record(1, 0)).await;
+    password(&pool, alice.id, record(1, 0)).await;
     records
         .start(&state(1, OpaquePurpose::Change, Some(alice.id)))
         .await
@@ -533,11 +533,16 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
     assert!(matches!(missing, AuthError::NotFound { .. }), "{missing:?}");
 
     // A record saved by other means voids the enrollment.
-    password(&records, bob.id, record(5, 8)).await;
-    records
-        .offer(&crate::support::enrollment(bob.id))
-        .await
-        .expect("offered");
+    password(&pool, bob.id, record(5, 8)).await;
+    let mailbox = crate::support::address(&pool, bob.id).await;
+    let offer = crate::support::enrollment(bob.id);
+    let other = Email::new("other@example.com").expect("valid address");
+    let refused = records.offer(&offer, &other).await;
+    assert!(
+        matches!(refused, Err(AuthError::NotFound { .. })),
+        "mailed to an address the account does not have: {refused:?}"
+    );
+    records.offer(&offer, &mailbox).await.expect("offered");
     records
         .save(&owner(bob.id), &[5; 43], record(6, 9))
         .await
@@ -569,7 +574,7 @@ async fn credential_changes_of_one_account_queue_on_its_row(pool: PgPool) {
     let root = operator(&pool).await;
     let alice = create(&pool, "alice", Role::User).await;
     for round in 0..3_u8 {
-        password(&records, alice.id, record(20 + round, 0)).await;
+        password(&pool, alice.id, record(20 + round, 0)).await;
         let mut gate = PgConnection::connect_with(&pool.connect_options())
             .await
             .expect("gate connected");

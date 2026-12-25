@@ -11,7 +11,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{ChallengeRow, UserRow, challenge_columns, user_columns};
 use crate::repositories::shared::ToSql;
-use crate::repositories::shared::{admit, count, end_access, internal, spend_challenges, violates};
+use crate::repositories::shared::{admit, count, end_access, internal, spend_mailed, violates};
 use crate::repositories::users::SqlxUserRepository;
 
 /// First key of the two-integer advisory lock taken per address (the second is a hash of the
@@ -293,12 +293,25 @@ impl EmailRepository for SqlxEmailRepository {
         Ok((row.decode(&self.names)?, true))
     }
 
-    async fn verify(&self, caller: &Caller, email: &Email, at: Timestamp) -> AuthResult<User> {
+    async fn verify(
+        &self,
+        caller: &Caller,
+        email: &Email,
+        at: Timestamp,
+    ) -> AuthResult<(User, Option<Email>)> {
         const KEY: &str = "rsauth.users.verify-email.failed";
         let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         SqlxUserRepository::hold(&mut tx, user, KEY).await?;
         admit(&mut tx, caller, KEY).await?;
+        let previous = Self::account(&mut tx, &self.names, user, KEY)
+            .await?
+            .verified_email()
+            .cloned();
+        if let Some(old) = previous.as_ref().filter(|old| *old != email) {
+            spend_mailed(&mut tx, user, old.as_str(), at, KEY).await?;
+            end_access(&mut tx, user, caller.session_id, at, KEY).await?;
+        }
         let row: Option<UserRow> = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET email = $2, email_verified_at = $3, updated_at = $3 ",
             "WHERE u.id = $1 RETURNING ",
@@ -311,9 +324,11 @@ impl EmailRepository for SqlxEmailRepository {
         .await
         .map_err(email_error(KEY))?;
         tx.commit().await.map_err(email_error(KEY))?;
-        row.map(|row| row.decode(&self.names))
+        let account = row
+            .map(|row| row.decode(&self.names))
             .transpose()?
-            .ok_or(AuthError::not_found("User"))
+            .ok_or(AuthError::not_found("User"))?;
+        Ok((account, previous))
     }
 
     async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)> {
@@ -324,7 +339,7 @@ impl EmailRepository for SqlxEmailRepository {
         admit(&mut tx, caller, KEY).await?;
         let before = Self::account(&mut tx, &self.names, user, KEY).await?;
         if let Some(address) = &before.email {
-            spend_challenges(&mut tx, user, address.as_str(), at, KEY).await?;
+            spend_mailed(&mut tx, user, address.as_str(), at, KEY).await?;
         }
         end_access(&mut tx, user, caller.session_id, at, KEY).await?;
         let row: UserRow = sqlx::query_as(concat!(

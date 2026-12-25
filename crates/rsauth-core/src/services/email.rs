@@ -37,7 +37,7 @@ use crate::ports::OpaqueRepository;
 use crate::ports::{
     Clock, EmailRepository, KeyedHasher, Mailer, Ports, TokenIssuer, UserRepository,
 };
-use crate::services::email::message::{compose, notice};
+use crate::services::email::message::compose;
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::{SignIn, SignedIn};
 use crate::services::limiter::RateLimiter;
@@ -347,19 +347,20 @@ impl EmailService {
             return Err(AuthError::InvalidCode);
         };
         drop(slot);
-        let previous = self
-            .users
-            .get(principal.user_id)
-            .await?
-            .and_then(|user| user.verified_email().cloned());
-        let user = self
+        let (mut user, previous) = self
             .emails
             .verify(&principal.caller(Role::User), &challenge.email, now)
             .await?;
         tracing::info!(user_id = %user.id, email = %challenge.email, "rsauth.email.verified");
         match previous {
+            // The change ended the account's other access with it. The old address hears of
+            // it first: nothing may come between the change and the notice.
             Some(previous) if previous != challenge.email => {
-                self.notify(user.id, previous, &challenge.email).await;
+                self.notices
+                    .changed(user.id, previous, &challenge.email)
+                    .await;
+                user.access_ended_at =
+                    Some(stamp_access_end(&self.users, &self.clock, user.id).await);
             }
             // A mailed code at the account's address confirms the person, where there is no
             // password to ask for (ADR-015).
@@ -399,11 +400,11 @@ impl EmailService {
             .emails
             .remove(&principal.caller(Role::User), self.clock.now())
             .await?;
-        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, user.id).await);
         tracing::info!(user_id = %user.id, "rsauth.email.removed");
         if let Some(removed) = removed {
             self.notices.removed(user.id, removed).await;
         }
+        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, user.id).await);
         Ok(user)
     }
 
@@ -419,24 +420,6 @@ impl EmailService {
             return Err(AuthError::ReauthRequired);
         }
         self.step.check(principal).await
-    }
-
-    /// Tells the account's `previous` address that its address is now `new`, so a change the
-    /// owner did not make (a stolen session) does not go unnoticed. Failures are logged only:
-    /// the change itself stands.
-    async fn notify(&self, user: UserId, previous: Email, new: &Email) {
-        let mail = notice(&self.config, previous, new);
-        match self.mailer.send(&mail).await {
-            Ok(()) => {
-                tracing::info!(user_id = %user, email = %mail.recipient(), "rsauth.email.notice-sent");
-            }
-            Err(error) => tracing::warn!(
-                user_id = %user,
-                email = %mail.recipient(),
-                error = %error,
-                "rsauth.email.notice-failed"
-            ),
-        }
     }
 
     /// First-run setup with email sign-in: when `setup_token` matches and no active
@@ -542,6 +525,13 @@ impl EmailService {
             return Ok(step);
         }
         let signed = self.sessions.start(user, AuthMethod::Email, client).await?;
+        // A change or removal of the address ended the sessions there were before this one.
+        let current = self.users.find_by_email(&challenge.email).await?;
+        if current.is_none_or(|current| current.id != signed.user.id) {
+            self.sessions.withdraw(&signed).await?;
+            tracing::info!(user_id = %signed.user.id, "rsauth.email.superseded");
+            return Err(AuthError::InvalidCode);
+        }
         tracing::info!(user_id = %signed.user.id, ip = ?client.ip(), "rsauth.email.signed-in");
         Ok(SignIn::Session(Box::new(signed)))
     }

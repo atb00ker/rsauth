@@ -135,7 +135,7 @@ impl OpaqueRepository for Sealed {
         self.touched()
     }
 
-    async fn offer(&self, _enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
+    async fn offer(&self, _enrollment: &OpaqueEnrollment, _email: &Email) -> AuthResult<Ended> {
         self.touched()
     }
 
@@ -276,7 +276,12 @@ impl EmailRepository for Sealed {
         self.touched()
     }
 
-    async fn verify(&self, _caller: &Caller, _email: &Email, _at: Timestamp) -> AuthResult<User> {
+    async fn verify(
+        &self,
+        _caller: &Caller,
+        _email: &Email,
+        _at: Timestamp,
+    ) -> AuthResult<(User, Option<Email>)> {
         self.touched()
     }
 

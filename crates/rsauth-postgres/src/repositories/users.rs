@@ -14,7 +14,7 @@ use sqlx::{PgConnection, PgPool};
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
 use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{
-    admit, advisory_lock, count, end_access, internal, orphaned, spend_challenges, violates,
+    admit, advisory_lock, count, end_access, internal, orphaned, spend_mailed, violates,
 };
 
 /// The unique index on `lower(username)`.
@@ -357,7 +357,7 @@ impl UserRepository for SqlxUserRepository {
         if patch.remove_email
             && let Some(address) = &user.email
         {
-            spend_challenges(&mut tx, id, address.as_str(), at, KEY).await?;
+            spend_mailed(&mut tx, id, address.as_str(), at, KEY).await?;
         }
         let row: UserRow = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET display_name = COALESCE($2, u.display_name), ",

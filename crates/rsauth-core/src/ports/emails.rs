@@ -51,13 +51,23 @@ pub trait EmailRepository: Send + Sync {
     async fn enroll(&self, user: NewUser, email: &Email, pending: bool)
     -> AuthResult<(User, bool)>;
 
-    /// Sets the account's email, verified at `at`. `EmailTaken` when another account has
-    /// verified it; `NotFound` when the account is gone.
-    async fn verify(&self, caller: &Caller, email: &Email, at: Timestamp) -> AuthResult<User>;
+    /// Sets the account's email, verified at `at`, and returns the account with the address it
+    /// had verified before. In one transaction: checks `caller` ([`Caller::admit`]) and, when
+    /// that address was another one, ends the account's access but for the caller's session,
+    /// as a password change does (setting [`User::access_ended_at`] to `at`), and spends the
+    /// open challenges of the account and of the old address and the account's password
+    /// enrollment, which a recovery mail may have opened. `EmailTaken` when another account has
+    /// verified `email`; `NotFound` when the account is gone.
+    async fn verify(
+        &self,
+        caller: &Caller,
+        email: &Email,
+        at: Timestamp,
+    ) -> AuthResult<(User, Option<Email>)>;
 
     /// Removes the account's email, in one transaction: checks `caller` ([`Caller::admit`]),
-    /// spends the open challenges of the account and of that address, and ends the account's
-    /// access but for the caller's session, as a password change does, setting
+    /// spends the open challenges of the account and of that address and the account's password
+    /// enrollment, as [`EmailRepository::verify`] does, and ends the account's access but for the caller's session, as a password change does, setting
     /// [`User::access_ended_at`] to `at`. Returns the account and the address it had verified.
     async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)>;
 

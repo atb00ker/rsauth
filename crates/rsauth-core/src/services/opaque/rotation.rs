@@ -22,7 +22,7 @@ use crate::services::fixture::{Harness, PASSWORD, SETUP, WRONG, client, register
 use crate::services::{AuthService, OpaqueService, OpaqueSignIn, RecordCounts, SignIn};
 use crate::testing::{FakeOpaque, Fakes, MemoryStore};
 use crate::totp;
-use crate::values::{AuthMethod, TokenHash, UserId, Username, base64};
+use crate::values::{AuthMethod, Email, TokenHash, UserId, Username, base64};
 
 const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -606,8 +606,8 @@ impl OpaqueRepository for NoGrants {
     async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
         self.0.reset(caller, enrollment).await
     }
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
-        OpaqueRepository::offer(self.0.as_ref(), enrollment).await
+    async fn offer(&self, enrollment: &OpaqueEnrollment, email: &Email) -> AuthResult<Ended> {
+        OpaqueRepository::offer(self.0.as_ref(), enrollment, email).await
     }
     async fn enrollment(
         &self,

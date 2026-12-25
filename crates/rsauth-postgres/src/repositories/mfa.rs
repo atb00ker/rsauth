@@ -557,7 +557,6 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(done.rows_affected() > 0)
     }
 
-    /// One transaction under the account's factor lock.
     async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool> {
         let done =
             sqlx::query("UPDATE auth.sessions SET proven_at = $3 WHERE id = $2 AND user_id = $1")
@@ -581,6 +580,7 @@ impl MfaRepository for SqlxMfaRepository {
         .map_err(internal("rsauth.sessions.proven.failed"))
     }
 
+    /// One transaction under the account's factor lock.
     async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)> {
         const KEY: &str = "rsauth.mfa.reset.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;

@@ -8,10 +8,12 @@ use jiff::SignedDuration;
 use rsauth_core::testing::{FakeMailer, Fakes};
 use rsauth_core::{
     AuthConfig, AuthError, AuthMethod, AuthService, Challenge, ChallengeId, ChallengeKey, Email,
-    EmailConfig, EmailRepository, Ports, Purpose, Role, Signups, TokenHash, UserId, UserPatch,
-    UserRepository,
+    EmailConfig, EmailRepository, OpaqueRepository, Ports, Purpose, Role, Signups, TokenHash,
+    UserId, UserPatch, UserRepository,
 };
-use rsauth_postgres::{SqlxEmailRepository, SqlxSessionRepository, SqlxUserRepository};
+use rsauth_postgres::{
+    SqlxEmailRepository, SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository,
+};
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 
@@ -357,11 +359,24 @@ async fn concurrent_redemptions_succeed_once(pool: PgPool) {
 async fn one_account_verifies_an_address(pool: PgPool) {
     let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
-    let verified = emails
+    let (verified, previous) = emails
         .verify(&owner(alice.id), &email(JANE), at(1))
         .await
         .expect("verified");
+    assert_eq!(previous, None);
     assert_eq!(verified.verified_email(), Some(&email(JANE)));
+    assert_eq!(verified.access_ended_at, None);
+    // Another address ends the account's access with the change.
+    let (moved, previous) = emails
+        .verify(&owner(alice.id), &email("alice@example.com"), at(1))
+        .await
+        .expect("changed");
+    assert_eq!(previous, Some(email(JANE)));
+    assert_eq!(moved.access_ended_at, Some(at(1)));
+    emails
+        .verify(&owner(alice.id), &email(JANE), at(1))
+        .await
+        .expect("changed back");
     // Another account cannot verify the same address, in any letter case.
     let bob = create(&pool, "bob", Role::User).await;
     let error = emails
@@ -630,6 +645,36 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         .expect("counted"),
         1
     );
+
+    // The address is removed after the code was redeemed, before its session is stored.
+    let ended = service.start(JANE, &client).expect("started").send().await;
+    ended.expect("delivered");
+    let mail = fakes.mailer.last(JANE).expect("mailed");
+    let mut gate = pool.begin().await.expect("gate connected");
+    sqlx::raw_sql("LOCK TABLE auth.sessions IN SHARE MODE")
+        .execute(&mut *gate)
+        .await
+        .expect("gate closed");
+    let running = tokio::spawn({
+        let service = service.clone();
+        async move { service.verify_code(JANE, mail.code(), &client).await }
+    });
+    crate::support::blocked(&mut gate, 1).await;
+    sqlx::raw_sql("UPDATE auth.users SET email = NULL, email_verified_at = NULL")
+        .execute(&mut *gate)
+        .await
+        .expect("removed");
+    gate.commit().await.expect("gate opened");
+    let refused = running.await.expect("ran");
+    assert!(
+        matches!(refused, Err(AuthError::InvalidCode)),
+        "{refused:?}"
+    );
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.sessions")
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+    assert_eq!(sessions, 1);
 }
 
 /// Many wrong guesses at once never pass the attempt limit: after `max` wrong codes counted
@@ -738,6 +783,7 @@ async fn recoveries_and_address_changes_have_their_own_budgets(pool: PgPool) {
 async fn removing_an_address_spends_what_was_mailed_to_it(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let by_person = async || {
         let removed = emails.remove(&owner(alice.id), at(1)).await;
@@ -762,6 +808,8 @@ async fn removing_an_address_spends_what_was_mailed_to_it(pool: PgPool) {
             .issue(&challenge(JANE, seed, 0), at(-60), 5)
             .await
             .expect("issued");
+        let offer = crate::support::enrollment(alice.id);
+        records.offer(&offer, &email(JANE)).await.expect("offered");
         let user = if seed == 1 {
             by_person().await
         } else {
@@ -775,5 +823,7 @@ async fn removing_an_address_spends_what_was_mailed_to_it(pool: PgPool) {
             .await
             .expect("read");
         assert!(spent.is_none(), "seed {seed}");
+        let enrollment = records.enrollment(&offer.token_hash, at(2)).await;
+        assert!(enrollment.expect("read").is_none(), "seed {seed}");
     }
 }

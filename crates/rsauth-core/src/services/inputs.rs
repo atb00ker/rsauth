@@ -311,7 +311,8 @@ impl UserChanges {
     }
 
     /// Removes the account's email address, so no code, link, or recovery mail for it works.
-    /// An account without another way in can then only be reset with an enrollment.
+    /// It spends the account's password enrollment too, which a recovery mail may have opened:
+    /// remove the address first, then reset the password ([`crate::AdminService::enroll`]).
     #[must_use]
     pub fn remove_email(mut self) -> Self {
         self.patch.remove_email = true;

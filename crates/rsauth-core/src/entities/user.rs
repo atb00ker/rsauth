@@ -138,7 +138,7 @@ pub struct UserPatch {
     /// Approves a pending account (clears [`User::pending_since`]); no effect on others.
     pub approve: bool,
     /// Removes the account's email address and spends the open codes and links mailed for the
-    /// account or to that address.
+    /// account or to that address, and the account's password enrollment.
     pub remove_email: bool,
     /// Ends the account's access with the change: every session, open second-step challenge and
     /// ceremony, and access token, with [`User::access_ended_at`] set to the time of the change.

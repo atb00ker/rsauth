@@ -121,10 +121,10 @@ impl AdminService {
             .users
             .update(Some(&caller), id, &patch, self.clock.now())
             .await?;
-        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, id).await);
         if let Some(address) = removed {
             self.notices.removed(id, address).await;
         }
+        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, id).await);
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-updated");
         Ok(user)
     }

@@ -50,6 +50,8 @@ use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use rsauth_core::{AuthService, Role};
+use tracing::Instrument;
+use tracing::instrument::WithSubscriber;
 use utoipa::openapi::OpenApi;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::tag::TagBuilder;
@@ -190,9 +192,22 @@ where
         .merge(signed_in.route_layer(state.guard()))
         .merge(admin.route_layer(state.guard().require(Role::Administrator)))
         .layer(middleware::from_fn(request_scope))
-        .layer(middleware::from_fn(response_headers));
+        .layer(middleware::from_fn(response_headers))
+        .layer(middleware::from_fn(finish));
     document(router.get_openapi_mut());
     router.with_state(state)
+}
+
+/// Runs the request on a task of its own. A client that hangs up drops only the wait for it, so
+/// nobody can store a change and cut off what follows: the sessions it ends and the notice.
+async fn finish(request: Request, next: Next) -> Response {
+    let running = async move { next.run(request).await }
+        .in_current_span()
+        .with_current_subscriber();
+    match tokio::spawn(running).await {
+        Ok(response) => response,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
 }
 
 /// The routes of self-signup while it is on: the request (pending accounts too) and the decision

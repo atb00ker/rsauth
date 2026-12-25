@@ -7,7 +7,7 @@ use std::net::IpAddr;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Caller, Ended, Names, NewRecord, NewUser, OpaqueEnrollment,
+    AuthError, AuthResult, Caller, Email, Ended, Names, NewRecord, NewUser, OpaqueEnrollment,
     OpaquePurpose, OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User,
     UserId, Username,
 };
@@ -400,11 +400,23 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         Ok(ended)
     }
 
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
+    async fn offer(&self, enrollment: &OpaqueEnrollment, email: &Email) -> AuthResult<Ended> {
         const KEY: &str = "rsauth.opaque-enrollments.offer.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         let user = enrollment.user_id;
         SqlxUserRepository::hold(&mut tx, user, KEY).await?;
+        let verified: bool = sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM auth.users WHERE id = $1 AND lower(email) = $2 ",
+            "AND email_verified_at IS NOT NULL)"
+        ))
+        .bind(user.as_uuid())
+        .bind(email.as_str())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        if !verified {
+            return Err(AuthError::not_found("User"));
+        }
         Self::offer(&mut tx, enrollment, KEY).await?;
         let ended = end_password(&mut tx, user, None, enrollment.created_at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;

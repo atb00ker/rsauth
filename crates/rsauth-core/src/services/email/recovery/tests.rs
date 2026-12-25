@@ -580,3 +580,61 @@ async fn a_password_change_and_a_reset_name_the_address_that_still_signs_in() {
         Some(JANE)
     );
 }
+
+/// Whoever read the mailbox may hold the enrollment of a recovery already. It ends with the
+/// address, whoever removes or replaces it.
+#[tokio::test]
+async fn an_enrollment_of_a_recovery_ends_with_the_address() {
+    for way in 0..3 {
+        let fakes = Fakes::new();
+        let (auth, recovery) = both(&fakes).await;
+        let email = auth.email().expect("on").clone();
+        let admin = register(&auth, "root").await;
+        let admin = auth.verify(admin.token.expose()).await.expect("session");
+        account(&fakes, &auth, "jane", JANE).await;
+        forgot(&recovery, JANE).await;
+        let link = token(&last(&fakes, JANE));
+        let held = recovery
+            .reset_token(&link, &client())
+            .await
+            .expect("offered");
+
+        // The owner still knows the password.
+        let signed = login(&auth, "jane", PASSWORD, &client())
+            .await
+            .expect("signs in")
+            .session()
+            .expect("no second step");
+        let jane = auth.verify(signed.token.expose()).await.expect("session");
+        match way {
+            0 => {
+                let changes = UserChanges::new().remove_email();
+                AdminService::new(fakes.ports(), auth.config())
+                    .update(&admin, jane.user_id, changes)
+                    .await
+                    .expect("removed");
+            }
+            1 => {
+                email.remove(&jane).await.expect("removed");
+            }
+            _ => {
+                let own = "own@example.com";
+                let change = email.change(&jane, own, &client()).await.expect("started");
+                change.send().await.expect("delivered");
+                let mail = last(&fakes, own);
+                email
+                    .confirm(&jane, mail.code(), &client())
+                    .await
+                    .expect("changed");
+            }
+        }
+        let error = opaque(&auth)
+            .enroll_start(held.token.expose(), &FakeOpaque::request())
+            .await
+            .expect_err("spent");
+        assert!(
+            matches!(error, AuthError::Validation { ref field, .. } if field == "enrollment"),
+            "way {way}: {error:?}"
+        );
+    }
+}

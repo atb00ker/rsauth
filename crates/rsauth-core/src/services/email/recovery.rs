@@ -188,7 +188,10 @@ impl RecoveryService {
             created_at: now,
             expires_at: now + self.lifetime,
         };
-        let ended = self.records.offer(&offer).await?;
+        let ended = match self.records.offer(&offer, email).await {
+            Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCode),
+            other => other?,
+        };
         user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, user.id).await);
         self.users.unlock(None, user.id).await?;
         user.lockout = Lockout::default();
