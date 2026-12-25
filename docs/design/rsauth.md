@@ -497,7 +497,7 @@ The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-che
 | `failed_streak` | `integer` | not null, default 0; wrong passwords since the last right one |
 | `id` | `uuid` | primary key |
 | `username` | `text` | not null; unique index on `lower(username)` |
-| `display_name` | `bytea` | not null, `CHECK (octet_length(display_name) > 9)`; sealed ([ADR-020](../adr/020-sealed-display-names.md)): a format version byte (`1`), the 8-byte id of the key that sealed it (`HMAC-SHA256(names key, "rsauth.names.key-id")`), then the XChaCha20-Poly1305 nonce and ciphertext under the names key (`HMAC-SHA256(AUTH_ENCRYPTION_KEY, "rsauth.encryption.names")`), with the header and the account id as associated data. No query sorts or filters by it |
+| `display_name` | `bytea` | not null, `CHECK (octet_length(display_name) > 9)`; sealed by the `Sealer` ([ADR-020](../adr/020-sealed-display-names.md), [ADR-028](../adr/028-server-side-encryption.md)): a format version byte (`1`), the 8-byte id of the server key, then the XChaCha20-Poly1305 nonce and ciphertext under a key derived for display names and the account, bound to `auth.users.display_name` of the account's row. No query sorts or filters by it |
 | `role` | `text` | not null, `CHECK (role IN ('administrator','manager','user'))` |
 | `pending_since` | `timestamptz` | null; set while an account a provider sign-in created waits for approval (added later, so it follows the other columns) |
 | `email_verified_at` | `timestamptz` | null; when the owner proved they read mail sent to `email` (added later) |
@@ -1005,7 +1005,8 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for approval), or `open` |
 | `AUTH_PUBLIC_URL` | required unless only `microsoft` and `forward`, without security keys and self-signup | The server's own address as an origin; a sign-in is made for it ([ADR-027](../adr/027-sign-in-bound-to-the-server.md)) |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration |
-| `AUTH_ENCRYPTION_KEY` | required with Postgres storage | 32 random bytes, base64url (with or without padding): the server key for encryption at rest; each use derives its own key from it, today the one that seals display names ([ADR-020](../adr/020-sealed-display-names.md)); the same on every instance. Without it `build()` on a pool fails with `BuildError::MissingEncryptionKey` |
+| `AUTH_ENCRYPTION_KEY` | required with Postgres storage | 32 random bytes, base64url (with or without padding): the server key for encryption at rest; each application, purpose, and account gets its own key from it: display names and what applications seal with a `Sealer` ([ADR-028](../adr/028-server-side-encryption.md)); the same on every instance. Without it `build()` on a pool fails with `BuildError::MissingEncryptionKey` |
+| `AUTH_ENCRYPTION_KEY_PREVIOUS` | unset | The server key before a replacement: opens values, never seals new ones, until `rsauth::reseal` reports nothing left ([ADR-028](../adr/028-server-side-encryption.md)); refused when unreadable, equal to the current key, or set without it |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |

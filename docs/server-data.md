@@ -75,7 +75,7 @@ Records and files that an application seals with the [record format](adr/023-sha
 - **A password slot can be guessed.** Whoever has the database and `AUTH_OPAQUE_SETUP` can try passwords without the server noticing. A recovery key, a long passphrase or a security key does not have this weakness.
 - **First contact is trust on first use.** A server can hand out a wrong sharing key until two people compare their codes.
 - **Deletion and withholding** cannot be prevented by encryption. Devices notice some of it ([ADR-023](adr/023-shared-record-encryption.md), [ADR-024](adr/024-sharing-between-encrypted-accounts.md)).
-- **`AUTH_ENCRYPTION_KEY` has no rotation yet.** Losing it makes display names unreadable.
+- **`AUTH_ENCRYPTION_KEY` protects copies, not the running server.** Whoever has it and the database reads display names and what applications sealed with it. Losing it makes them unreadable. It can be replaced ([ADR-028](adr/028-server-side-encryption.md)).
 - **Backups** hold everything above as it was on that day, until they are deleted.
 
 ## Logs

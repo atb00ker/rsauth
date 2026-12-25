@@ -139,9 +139,9 @@ pub trait MfaRepository: Send + Sync {
     async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)>;
 }
 
-/// The cryptography of two-factor authentication, implemented by `MfaCipher` in
-/// `rsauth-crypto`. The core holds the keys and decides which one to use; the adapter only
-/// computes.
+/// The cryptography of two-factor authentication and of the [`Sealer`](crate::sealer::Sealer),
+/// implemented by `MfaCipher` in `rsauth-crypto`. The core holds the keys and decides which one to
+/// use; the adapter only computes.
 pub trait MfaCrypto: Send + Sync {
     /// Encrypts `plaintext` with XChaCha20-Poly1305 under `key` and a random nonce, binding
     /// `aad`; returns the nonce followed by the ciphertext.

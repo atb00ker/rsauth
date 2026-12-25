@@ -74,11 +74,11 @@ if [ -n "$(search 'RsAuth::builder' -- "${source[@]}")" ]; then
   # A secret in a tracked file outside the source is public: env samples, compose files, scripts,
   # documentation. The server has to know it to refuse it. References and placeholders are no
   # secret.
-  assignment='(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP|EMAIL_SECRET|MFA_KEY))(=|: +)["'"'"']?([^"'"'"'`[:space:]]+)'
+  assignment='(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP|EMAIL_SECRET|MFA_KEY)(_PREVIOUS)?)(=|: +)["'"'"']?([^"'"'"'`[:space:]]+)'
   while IFS=: read -r file _ line; do
     [[ $line =~ $assignment ]] || continue
     name=${BASH_REMATCH[1]}
-    value=${BASH_REMATCH[4]}
+    value=${BASH_REMATCH[5]}
     case $value in '$'* | '<'* | *...*) continue ;; esac
     value=${value%%=*}
     [ -z "$value" ] || [ -n "$(git -C "$app" grep -lF -e "$value" -- "${source[@]}" || true)" ] \

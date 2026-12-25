@@ -150,7 +150,8 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment link from an administrator stays valid, 1 to 720 hours (step 16; read only while `password` is enabled) |
 | `AUTH_REGISTRATION` | `off` | While `password` is enabled: password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for an administrator's approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration (16 or more characters, no whitespace) |
-| `AUTH_ENCRYPTION_KEY` | required with Postgres storage | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`), the server key for encryption at rest, which seals display names in the database ([Display Names at Rest](#display-names-at-rest)); the same on every instance, from the secret store |
+| `AUTH_ENCRYPTION_KEY` | required with Postgres storage | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`), the server key for encryption at rest, which seals display names and what the application seals ([Encryption at Rest](#encryption-at-rest)); the same on every instance, from the secret store |
+| `AUTH_ENCRYPTION_KEY_PREVIOUS` | unset | The key `AUTH_ENCRYPTION_KEY` replaced, while values still move off it ([Replace the Key](#replace-the-key)); refused when unreadable, equal to the current key, or set without it |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime (this and the next while a method other than `microsoft` is enabled) |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime (at least the TTL) |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
@@ -195,13 +196,53 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 - On `null` from `codeForServer`, say that the code is mistyped or was mailed for another server, and name the server the screen is connected to.
 - Keep sessions, passwords, and device tokens per server, and send each only to its own.
 
-### Display Names at Rest
+### Encryption at Rest
 
-With Postgres storage, RSAuth stores every display name sealed under a key derived from `AUTH_ENCRYPTION_KEY` (XChaCha20-Poly1305, [ADR-020](./adr/020-sealed-display-names.md)), so a database dump, a backup, or a read-only SQL injection shows no names. Services, routes, and responses still give names in the clear; usernames and email addresses stay in plain text, since sign-in and mail need them. If people's usernames are their real names, a dump still shows those: ask for a handle where that matters.
+Some data the server has to read itself: tokens for other services, secrets of connected accounts, content it puts in mail. Seal it with the `Sealer` that RSAuth seals display names with ([ADR-028](./adr/028-server-side-encryption.md)), never with a cipher of your own. It protects a copied database or backup and a database several applications share. It does not protect against somebody who controls the running server: use the vault ([step 14](#14-encrypting-application-data)) where the server does not need the data.
 
-- **Set the key.** `build()` on a pool fails with `BuildError::MissingEncryptionKey` without it. Keep it in the secret store and back it up apart from the database: a backup restores only with the key it was written under. Without it no name opens, and requests that read an account answer `500` (`rsauth.users.name-key-unknown`) until it is back. Accounts and sessions are not lost.
-- **Custom storage.** `rsauth::ports::Names` seals and opens names the same way for storage of your own; RSAuth does not require it there.
-- **Do not query names in SQL.** The column is ciphertext: sort, search, or join on names in the application after reading accounts through the services, or on the username.
+```rust
+use rsauth::{AuthError, RsAuth, SealedField, Sealer, UserId};
+
+/// The purpose picks the key; the table and column are where the values live.
+const TOKEN: SealedField = SealedField::new("calendar-tokens", "app.calendars", "refresh_token");
+const INVITE: SealedField = SealedField::new("invite-codes", "app.invites", "code_hash");
+
+fn example(auth: &RsAuth, owner: UserId, row: i64, token: &[u8]) -> Result<(), AuthError> {
+    let encryption = auth.config().encryption().ok_or(AuthError::Unauthorized)?;
+    // Build it once at startup, with a fixed name of the application.
+    let sealer: Sealer = rsauth::sealer(encryption, "my-app");
+    // A value opens only at its place: this account and row of this column.
+    let stored = sealer.seal(&TOKEN.at(owner, row), token);
+    assert_eq!(sealer.open(&TOKEN.at(owner, row), &stored)?, token);
+    // An exact lookup: store `hash`, search with `WHERE code_hash = ANY($1)` and `hashes`.
+    let _stored = sealer.hash(INVITE, b"K7Q2-MX4P");
+    let _search = sealer.hashes(INVITE, b"K7Q2-MX4P");
+    Ok(())
+}
+```
+
+- **Place.** Pass the account the value belongs to (`None` for a value of no single account) and the row's primary key as text, as Postgres writes it with `::text` (`row(a, b)::text` for a key of several columns, never `a || b`, which two rows can share). A value moved to another row, column, account, purpose, or application does not open (`rsauth.sealed.unreadable`, `500`). Never change the purpose, table, or column name of stored values.
+- **Lookup hashes.** Equal values in one column have equal hashes, so a database reader sees which rows share a value. Normalize the value first (case, spaces). Use them for random codes, not for names or addresses that someone could guess, and check that the row found belongs to the caller: a hash is not bound to its row.
+- **Display names.** RSAuth seals `auth.users.display_name` the same way; sort, search, or join on names in the application after reading accounts through the services, or on the username. Custom storage can seal them with `rsauth::ports::Names`.
+- **The key.** `build()` on a pool fails with `BuildError::MissingEncryptionKey` without it. Keep it in the secret store and back it up apart from the database: a backup restores only with the key it was written under, and losing the key loses every value sealed under it. Accounts and sessions are not lost, but requests that read an account answer `500` (`rsauth.sealed.key-unknown`) until it is back.
+
+#### Replace the Key
+
+1. On every instance at once, move the current value of `AUTH_ENCRYPTION_KEY` to `AUTH_ENCRYPTION_KEY_PREVIOUS` and set a new key. New values use it; old ones still open.
+2. Run `rsauth::reseal(&pool, &sealer, &COLUMNS)` from one process (a command of the application, or a background task), with every column the application seals (plain tables only, no partitions), until `finished()`. It runs beside the application, a hundred rows per transaction, and skips rows that are being changed, so run it again until nothing is left. Display names are included.
+
+   ```rust
+   use rsauth::SealedColumn;
+
+   const COLUMNS: [SealedColumn; 2] = [
+       // The row's primary key, and the `uuid` column of the account the value belongs to.
+       SealedColumn::of_account(TOKEN, "id", "owner_id"),
+       // Counted only: replace them as people type their codes again, or let them expire.
+       SealedColumn::hashes(INVITE),
+   ];
+   ```
+
+3. Remove `AUTH_ENCRYPTION_KEY_PREVIOUS` once every application that uses the key reports nothing remaining. `unreadable` values opened under neither key and were left alone; the log names their table and column.
 
 ## 5. Call the Services
 
@@ -2125,7 +2166,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] Migrate step runs `rsauth::migrate` before the application's migrations, in deployments and in database tests.
 - [ ] Application tables use only the database contract (step 3) and never read or write other `auth` tables.
 - [ ] Each use of an application's own lasting credential checks `User::admits`.
-- [ ] `AUTH_ENCRYPTION_KEY` from the secret store, the same on every instance and backed up apart from the database; nothing reads `auth.users.display_name` in SQL.
+- [ ] `AUTH_ENCRYPTION_KEY` from the secret store, the same on every instance and backed up apart from the database; nothing reads `auth.users.display_name` in SQL; secrets the server must read are sealed with `rsauth::sealer`.
 - [ ] `AUTH_*` variables documented; `AUTH_METHODS` lists only the sign-in methods the deployment uses; `AUTH_SETUP_TOKEN` set when several instances run; proxies listed in `AUTH_TRUSTED_PROXIES`.
 - [ ] With Microsoft or ID token sign-in (OpenID Connect, Google, Apple, Okta, Auth0): a C compiler in the build image (aws-lc-rs); one rustls provider installed at startup if the application builds rustls configurations without `builder_with_provider`.
 - [ ] The reverse proxy offers `X25519MLKEM768` (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later); the Postgres connection uses `tls-rustls-aws-lc-rs` where TLS is on.

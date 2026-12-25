@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted. The format and the key derivation are replaced by [ADR-028](./028-server-side-encryption.md), which also adds key replacement; the reasons for sealing display names stand.
 
 ## Context
 
