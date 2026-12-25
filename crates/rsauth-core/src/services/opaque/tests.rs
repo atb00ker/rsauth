@@ -220,6 +220,40 @@ async fn a_password_change_keeps_the_device_that_made_it() {
 }
 
 #[tokio::test]
+async fn past_the_limit_only_a_known_device_can_try_the_password() {
+    let (harness, opaque) = harness().await;
+    register(&opaque, "root", PASSWORD).await;
+    let home = client_at("198.51.100.1");
+    let token = device_login(&opaque, &home)
+        .await
+        .expect("signs in")
+        .expect("a new device");
+    let home = home.with_device(Some(token));
+    let stranger = client_at("203.0.113.7");
+    // Four a window never lock, and still add up.
+    for guess in 0..Lockout::LIMIT {
+        if guess % 4 == 0 {
+            harness.fakes.clock.advance(SignedDuration::from_mins(16));
+        }
+        let error = login_from(&opaque, "root", WRONG, &stranger)
+            .await
+            .expect_err("wrong");
+        assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
+    }
+    harness.fakes.clock.advance(SignedDuration::from_hours(100));
+    let error = login_from(&opaque, "root", PASSWORD, &stranger)
+        .await
+        .expect_err("a new device is stopped, right password or not");
+    assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
+    // The known device still signs in, which opens the way for new ones again.
+    device_login(&opaque, &home).await.expect("known device");
+    assert_eq!(lockout(&harness, "root").await.streak, 0);
+    login_from(&opaque, "root", PASSWORD, &stranger)
+        .await
+        .expect("counted afresh");
+}
+
+#[tokio::test]
 async fn a_device_token_is_looked_up_for_every_username() {
     let (harness, opaque) = harness().await;
     register(&opaque, "root", PASSWORD).await;

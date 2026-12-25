@@ -594,6 +594,11 @@ impl UserRepository for MemoryStore {
         Ok(None)
     }
 
+    async fn forgive(&self, user: UserId) -> AuthResult<()> {
+        self.open()?.user(user)?.lockout.streak = 0;
+        Ok(())
+    }
+
     async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()> {
         let mut state = self.open()?;
         state.admit(caller)?;

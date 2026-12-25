@@ -178,8 +178,15 @@ impl OpaqueService {
         let counted = slot.defer();
         let locked_until = self.guard.hold(&subject, seen).await?;
         let user_id = found.as_ref().map(|(user, _)| user.id);
+        // Past the limit a new device is answered like an unknown username, so the answer says
+        // nothing about the account.
+        let exhausted = matches!(subject, Subject::User(_)) && seen.streak > Lockout::LIMIT;
+        if exhausted {
+            tracing::warn!(user_id = ?user_id, "rsauth.login.password-exhausted");
+        }
         let record = found
             .as_ref()
+            .filter(|_| !exhausted)
             .and_then(|(_, record)| record.as_ref())
             .and_then(|record| Some((record, self.setups.find(record)?)));
         let (identifier, keyed) = match record {
@@ -331,6 +338,9 @@ impl OpaqueService {
         match self.lift(&subject, &state).await {
             Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCredentials),
             other => other?,
+        }
+        if let Subject::Device(id, _) = &subject {
+            self.ports.users.forgive(*id).await?;
         }
         if let Subject::User(_) = subject {
             // The failures were cleared: the account read before says otherwise.

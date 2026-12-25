@@ -430,6 +430,7 @@ impl UserRepository for SqlxUserRepository {
                         "UPDATE auth.users SET failed_login_count = CASE ",
                         "WHEN last_failed_login_at IS NULL OR last_failed_login_at < $3 THEN 1 ",
                         "ELSE failed_login_count + 1 END, last_failed_login_at = $2, ",
+                        "failed_streak = LEAST(failed_streak, 2147483646) + 1, ",
                         "lockout_count = CASE WHEN locked_until <= $5 THEN 0 ",
                         "ELSE lockout_count END ",
                         "WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2) ",
@@ -447,10 +448,12 @@ impl UserRepository for SqlxUserRepository {
                 }
                 _ => sqlx::query_as(concat!(
                     "INSERT INTO auth.login_failures AS f ",
-                    "(last_failed_login_at, failed_login_count, username) VALUES ($2, 1, $1) ",
+                    "(last_failed_login_at, failed_login_count, failed_streak, username) ",
+                    "VALUES ($2, 1, 1, $1) ",
                     "ON CONFLICT (username) DO UPDATE SET failed_login_count = CASE ",
                     "WHEN f.last_failed_login_at IS NULL OR f.last_failed_login_at < $3 THEN 1 ",
                     "ELSE f.failed_login_count + 1 END, last_failed_login_at = $2, ",
+                    "failed_streak = LEAST(f.failed_streak, 2147483646) + 1, ",
                     "lockout_count = CASE WHEN f.locked_until <= $5 THEN 0 ",
                     "ELSE f.lockout_count END ",
                     "WHERE (f.locked_until IS NULL OR f.locked_until <= $2) ",
@@ -517,7 +520,7 @@ impl UserRepository for SqlxUserRepository {
         const KEY: &str = "rsauth.users.clear.failed";
         let done = match subject {
             Subject::User(id) => sqlx::query(concat!(
-                "UPDATE auth.users SET failed_login_count = 0, lockout_count = 0, ",
+                "UPDATE auth.users SET failed_login_count = 0, lockout_count = 0, failed_streak = 0, ",
                 "last_failed_login_at = NULL, locked_until = NULL ",
                 "WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2)"
             ))
@@ -539,6 +542,15 @@ impl UserRepository for SqlxUserRepository {
             (None, Subject::User(_)) => Err(AuthError::not_found("User")),
             (stored, _) => Ok(stored),
         }
+    }
+
+    async fn forgive(&self, user: UserId) -> AuthResult<()> {
+        sqlx::query("UPDATE auth.users SET failed_streak = 0 WHERE id = $1")
+            .bind(user.as_uuid())
+            .execute(&self.pool)
+            .await
+            .map_err(internal("rsauth.users.forgive.failed"))?;
+        Ok(())
     }
 
     async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()> {

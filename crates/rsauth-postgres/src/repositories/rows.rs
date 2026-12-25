@@ -19,7 +19,7 @@ use uuid::Uuid;
 macro_rules! user_columns {
     () => {
         "u.id, u.username, u.display_name, u.role, u.disabled_at, u.created_at, u.updated_at, \
-         u.failed_login_count, u.lockout_count, u.last_failed_login_at, u.locked_until, \
+         u.failed_login_count, u.lockout_count, u.failed_streak, u.last_failed_login_at, u.locked_until, \
          u.pending_since, u.email, u.email_verified_at, u.access_ended_at"
     };
 }
@@ -28,7 +28,7 @@ pub(crate) use user_columns;
 /// The lockout columns, which `auth.users` and `auth.login_failures` share ([`LockoutRow`]).
 macro_rules! lockout_columns {
     () => {
-        "failed_login_count, lockout_count, last_failed_login_at, locked_until"
+        "failed_login_count, lockout_count, failed_streak, last_failed_login_at, locked_until"
     };
 }
 pub(crate) use lockout_columns;
@@ -57,6 +57,7 @@ fn session_error(error: impl Into<BoxError>) -> AuthError {
 pub(crate) struct LockoutRow {
     failed_login_count: i32,
     lockout_count: i32,
+    failed_streak: i32,
     last_failed_login_at: Option<jiff_sqlx::Timestamp>,
     locked_until: Option<jiff_sqlx::Timestamp>,
 }
@@ -68,6 +69,7 @@ impl TryFrom<LockoutRow> for Lockout {
         Ok(Self {
             failed_count: u32::try_from(row.failed_login_count).map_err(user_error)?,
             lockouts: u32::try_from(row.lockout_count).map_err(user_error)?,
+            streak: u32::try_from(row.failed_streak).map_err(user_error)?,
             last_failed_at: row.last_failed_login_at.jiff(),
             locked_until: row.locked_until.jiff(),
         })

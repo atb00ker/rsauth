@@ -10,6 +10,10 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: after 100 wrong passwords in a row, a new device can no longer try one ([ADR-002](./docs/adr/002-lockout-and-upgrades.md)). The answer is that of an unknown username (`INVALID_CREDENTIALS`), also for the right password, until a sign-in on a known device, a password recovery, or an administrator's reset or unlock. Upgrade:
+  - Recreate the database (`failed_streak` in the baseline migration).
+  - Tell people who cannot sign in on a new device to use a known one, reset the password, or ask an administrator.
+  - Custom ports: `UserRepository` gains `forgive`, and `Lockout` has a `streak`.
 - Security: changing or removing the email address needs the password ([ADR-006](./docs/adr/006-email-sign-in.md)). Upgrade:
   - On `REAUTH_REQUIRED` from `POST /auth/email/change` or `DELETE /auth/email`, ask for the password and confirm it (`POST /auth/opaque/confirm`, `OpaqueService::confirm_finish`), then retry. Accounts without a password sign in again, as before.
   - Custom ports: `prove` and `proven` moved from `MfaRepository` to `SessionRepository`.
