@@ -10,6 +10,7 @@ import {
   authRoutes,
   bindToServer,
   changeVaultRequestSchema,
+  codeForServer,
   createAccessTokenRequestSchema,
   createdAccessTokenBodySchema,
   createVaultRequestSchema,
@@ -1017,4 +1018,13 @@ test("binds a value to one server, as `rsauth::bind_to_server` does", async () =
     await bindToServer("https://other.example", "value"),
     "aAgbm3Ppo5hHcjKB8ZG6kNKYpT9CVV5mk7FFTbzqa80"
   );
+});
+
+test("sends a mailed code only to its server, as `rsauth::code_for_server` does", async () => {
+  const server = "https://auth.example";
+  assert.equal(await codeForServer(server, "abcd-efgh-e35d"), "ABCDEFGH");
+  assert.equal(await codeForServer(`${server}:443/api`, "ABCD EFGH E35D"), "ABCDEFGH");
+  assert.equal(await codeForServer("https://other.example", "ABCD-EFGH-E35D"), null);
+  assert.equal(await codeForServer(server, "ABCD-EFGH"), null);
+  assert.equal(await codeForServer(server, "ABCD-EFGJ-E35D"), null);
 });

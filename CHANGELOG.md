@@ -10,6 +10,9 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: a mailed code cannot be passed on by a server in the middle ([ADR-027](./docs/adr/027-sign-in-bound-to-the-server.md), [#171](https://github.com/atb00ker/rsauth/issues/171)). The mail shows the code with a tag of the server's address (`ABCD-EFGH-JKMN`), and the server accepts the code alone. [SECURITY.md](./SECURITY.md) lists the ways to sign in and what stays open. Upgrade:
+  - Every client that takes a mailed code (sign-in, address change, password recovery) sends what `codeForServer(server, typed)` of `@rsauth/contracts` (`rsauth::code_for_server`) returns, and nothing when it returns nothing.
+  - A mail template of your own shows `Mail::code()` whole.
 - Security: the vault scheme is bound into every slot wrap and into the proof of key possession ([ADR-007](./docs/adr/007-e2ee-vault.md)), so a key wrapped for one vault format never opens under another ([#61](https://github.com/atb00ker/rsauth/issues/61)). Upgrade:
   - Recreate the database and set vaults up again. A vault made before this no longer opens.
   - Update the server, `@rsauth/vault`, and native clients on `rsauth-vault` together.

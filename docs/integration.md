@@ -185,13 +185,14 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `oidc`, `google`, `apple`, `okta`, `auth0` | makes a random value, gives the provider `bindToServer(server, random)` as `nonce`, and sends `random` as `nonce` to RSAuth |
 | Passkeys and security keys | replaces `options.challenge` with `bindToServer(server, options.challenge)` before `navigator.credentials` |
 | OPAQUE finishes (sign-in, confirmation, password change) | sends `serverProof: bindToServer(server, sessionKey)` |
+| Mailed codes (sign-in, address change, password recovery) | sends `await codeForServer(server, typed)` (`rsauth::code_for_server`), and nothing when it is `null` |
 
 **Applications with several servers** (a client that lets a person add a server) check this themselves, since RSAuth sees only its own side:
 
 - `server` is the address the client really sends its requests to. Never take it from an answer of a server, such as a setup or discovery field.
 - A web app served by the API's own origin still binds the address it sends to, not `window.location.origin`, when the two can differ.
 - A client that reaches the server under a private address needs the public one from its own configuration.
-- Show the server's address on every screen that asks for a code: a mailed code cannot be bound, and the mail names the server it is for.
+- On `null` from `codeForServer`, say that the code is mistyped or was mailed for another server, and name the server the screen is connected to.
 - Keep sessions, passwords, and device tokens per server, and send each only to its own.
 
 ### Display Names at Rest
@@ -1150,7 +1151,7 @@ The exchange refuses (`401`, nothing created) a request from any other peer, wit
 
 ## 13. Email Sign-In
 
-With `email` in `AUTH_METHODS`, people sign in without a password: they enter their email address, and RSAuth mails them one challenge that they redeem in either of two ways, by typing the **code** (`ABCD-EFGH`, on any device) or by opening the **link** (one click, on the device that opens it). Either one ends in a normal RSAuth session, the same as a password sign-in. The mail goes out through the `Mailer` port: the application implements it with whatever it already uses, or turns on the `smtp` feature ([Send Mail With the Built-In Mailer](#send-mail-with-the-built-in-mailer)). The reasons are in [ADR-006](./adr/006-email-sign-in.md).
+With `email` in `AUTH_METHODS`, people sign in without a password: they enter their email address, and RSAuth mails them one challenge that they redeem in either of two ways, by typing the **code** (`ABCD-EFGH-JKMN`, on any device; the last four characters are the server tag, so send what `codeForServer(server, typed)` returns, never the typed text) or by opening the **link** (one click, on the device that opens it). Either one ends in a normal RSAuth session, the same as a password sign-in. The mail goes out through the `Mailer` port: the application implements it with whatever it already uses, or turns on the `smtp` feature ([Send Mail With the Built-In Mailer](#send-mail-with-the-built-in-mailer)). The reasons are in [ADR-006](./adr/006-email-sign-in.md).
 
 ### Implement the Mailer
 
@@ -1310,7 +1311,7 @@ No email sign-in creates an administrator. While no active administrator exists,
 
 With password sign-in on, the same mail setup recovers a forgotten password without an administrator ([ADR-013](./adr/013-smtp-mailer.md)). Recovery is on while `password` and `email` are in `AUTH_METHODS` and `AUTH_PASSWORD_RECOVERY_URL` names the web app's recovery page (`https`, or `http` to the loopback host; no fragment); with the variable set and `password` off, startup fails. `GET /auth/setup` then answers `passwordRecovery: true`, so a sign-in screen can offer "Forgot password" (`SetupStatusResponse.passwordRecovery`).
 
-1. The person enters their address. `POST authRoutes.passwordForgot` with `{ email }` answers `202` `{ expiresInSecs }` for every address. Only an enabled account with a password whose verified address it is gets a mail with a code (`ABCD-EFGH`) and a link (`AUTH_PASSWORD_RECOVERY_URL` with `#token=<token>` appended). Accounts get a verified address through email sign-in or an address change, so recovery does not reach an account without one.
+1. The person enters their address. `POST authRoutes.passwordForgot` with `{ email }` answers `202` `{ expiresInSecs }` for every address. Only an enabled account with a password whose verified address it is gets a mail with a code (`ABCD-EFGH-JKMN`) and a link (`AUTH_PASSWORD_RECOVERY_URL` with `#token=<token>` appended). Accounts get a verified address through email sign-in or an address change, so recovery does not reach an account without one.
 2. The person redeems the mail. `POST authRoutes.passwordReset` with `{ email, code }` or with `{ token }` (the fragment of the link, read from `location.hash` and removed from the address bar) answers `200` with an `EnrollmentResponse` (`user`, `enrollment`, `expiresAt`). Every session of the account is signed out and its lockout is cleared; the old password keeps working until the new one is registered, so a recovery left unfinished changes nothing. Registering it signs the account out everywhere once more. Second factors stay, so the next sign-in still asks for one. A wrong, expired, used, or superseded code or link answers `401 INVALID_CODE`, and failed attempts count against the client's IP.
 3. The page registers the new password with OPAQUE in the browser, exactly as the enrollment of an invitation ([Invitations and Password Resets](#invitations-and-password-resets)): `POST authRoutes.opaqueEnrollStart` with `{ enrollment, registrationRequest }`, then `POST authRoutes.opaqueEnrollFinish` with `{ registration, registrationRecord }` (`204`). The server never sees the new password. The enrollment works for `AUTH_EMAIL_TTL_MINUTES`; a person who loses it asks for another mail.
 
@@ -1318,6 +1319,7 @@ With password sign-in on, the same mail setup recovers a forgotten password with
 import { authRoutes, enrollmentBodySchema, passwordResetRequestSchema } from "@rsauth/contracts";
 
 await post(authRoutes.passwordForgot, { email });                 // 202, whatever the address
+// With a typed code: { email, code: await codeForServer(server, typed) }, never the typed text.
 // On the recovery page, from the mailed link:
 const token = new URLSearchParams(location.hash.slice(1)).get("token");
 history.replaceState(null, "", location.pathname);

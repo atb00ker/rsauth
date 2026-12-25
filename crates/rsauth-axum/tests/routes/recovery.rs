@@ -131,7 +131,7 @@ async fn root(app: &App) -> String {
         .send(
             post("/auth/email/confirm")
                 .token(&token)
-                .json(json!({ "code": mail.code() })),
+                .json(json!({ "code": &mail.code()[..9] })),
         )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
@@ -198,14 +198,16 @@ async fn resets_with_the_code_and_answers_alike_for_unknown_addresses() {
     let reply = app
         .send(post("/auth/password/reset").json(json!({
             "email": JANE,
-            "code": mail.code(),
+            "code": &mail.code()[..9],
             "token": "x",
         })))
         .await;
     reply.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
     assert_eq!(reply.body["field"], "token");
     let reply = app
-        .send(post("/auth/password/reset").json(json!({ "email": JANE, "code": mail.code() })))
+        .send(
+            post("/auth/password/reset").json(json!({ "email": JANE, "code": &mail.code()[..9] })),
+        )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     enroll(&app, &reply.body["data"]["enrollment"], NEW).await;

@@ -248,7 +248,7 @@ async fn a_held_address_confirmation_changes_no_address() {
         "POST",
         "/auth/email/confirm",
         &token,
-        &json!({ "code": mail.code() }),
+        &json!({ "code": &mail.code()[..9] }),
     )
     .await;
     logout(&app, &token).await;

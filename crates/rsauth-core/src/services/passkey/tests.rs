@@ -1006,7 +1006,7 @@ async fn confirm_address(harness: &Harness, principal: &Principal, address: &str
         .await
         .expect("sent");
     let mail = harness.fakes.mailer.last(address).expect("mail");
-    let code = read_code(mail.code()).expect("code");
+    let code = read_code(&mail.code()[..9]).expect("code");
     email
         .confirm(principal, &code, &client())
         .await
@@ -1148,7 +1148,7 @@ async fn every_password_reset_ends_sign_in_passkeys() {
                     .send()
                     .await
                     .expect("sent");
-                let code = read_code(mail(&harness).code()).expect("code");
+                let code = read_code(&mail(&harness).code()[..9]).expect("code");
                 let enrollment = recovery
                     .reset_code("alice@example.com", &code, &client())
                     .await
@@ -1186,12 +1186,12 @@ async fn an_account_without_a_password_confirms_with_a_mailed_code() {
         .await
         .expect("sent");
     let code = read_code(
-        harness
+        &harness
             .fakes
             .mailer
             .last("jane@example.com")
             .expect("mail")
-            .code(),
+            .code()[..9],
     )
     .expect("code");
     let signed = email

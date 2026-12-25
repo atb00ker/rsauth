@@ -813,7 +813,7 @@ async fn email_sign_in_takes_the_second_step_too() {
             .await
             .expect("sent");
         let mail = fakes.mailer.last("jane@example.com").expect("mail");
-        read_code(mail.code()).expect("code")
+        read_code(&mail.code()[..9]).expect("code")
     };
     let code_text = redeem().await;
     let SignIn::Session(signed) = email
@@ -1106,7 +1106,7 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .await
         .expect("sent");
     let mail = fakes.mailer.last("jane@example.com").expect("mail");
-    let code = read_code(mail.code()).expect("code");
+    let code = read_code(&mail.code()[..9]).expect("code");
     let outcome = email
         .redeem_code("jane@example.com", &code, &client())
         .await

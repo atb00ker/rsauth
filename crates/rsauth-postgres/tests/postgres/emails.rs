@@ -659,7 +659,7 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         .expect("gate closed");
     let running = tokio::spawn({
         let service = service.clone();
-        async move { service.verify_code(JANE, mail.code(), &client).await }
+        async move { service.verify_code(JANE, &mail.code()[..9], &client).await }
     });
     crate::support::blocked(&mut gate, 1).await;
     sqlx::raw_sql("UPDATE auth.users SET email = NULL, email_verified_at = NULL")

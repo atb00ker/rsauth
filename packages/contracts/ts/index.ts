@@ -588,8 +588,8 @@ export const emailStartResponseSchema = z.object({
 }) satisfies z.ZodType<EmailStartResponse>;
 
 /**
- * `POST /auth/email/verify`: the address and the mailed code, or the token of the link (never
- * both). The link's page reads `token` from the fragment (`location.hash`), clears it, and
+ * `POST /auth/email/verify`: the address and the mailed code (`codeForServer`), or the token of
+ * the link (never both). The link's page reads `token` from the fragment (`location.hash`), clears it, and
  * POSTs it when the person presses a button, never on load.
  */
 export const emailVerifyRequestSchema = z.union([
@@ -606,8 +606,8 @@ export const emailVerifyRequestSchema = z.union([
 ]) satisfies z.ZodType<EmailVerifyRequest>;
 
 /**
- * `POST /auth/password/reset`: the address and code from the recovery mail, or the token from its
- * link. The answer is an enrollment: register the new password with `/auth/opaque/enroll/*`.
+ * `POST /auth/password/reset`: the address and code from the recovery mail (`codeForServer`), or
+ * the token from its link. The answer is an enrollment: register the new password with `/auth/opaque/enroll/*`.
  */
 export const passwordResetRequestSchema = z.union([
   z.object({
@@ -636,7 +636,7 @@ export const signupTokenRequestSchema = z.object({
 /** What an approval link decides. */
 export const signupVerdictSchema = z.enum(["approve", "reject"]) satisfies z.ZodType<SignupVerdict>;
 
-/** `POST /auth/email/confirm`: the code mailed to the caller's new address. */
+/** `POST /auth/email/confirm`: the code mailed to the caller's new address (`codeForServer`). */
 export const emailConfirmRequestSchema = z.object({
   code: z.string().min(1).max(32),
 }) satisfies z.ZodType<EmailConfirmRequest>;
@@ -712,6 +712,33 @@ export async function bindToServer(server: string, value: string): Promise<strin
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
+}
+
+/** The symbols of a mailed code: Crockford base32, without I, L, O, and U. */
+const codeSymbols = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * The code to send for what a person typed from a mail (`ABCD-EFGH-JKMN`), or `null` when the
+ * mail was not made for `server`, or the code is mistyped (ADR-027). Call it wherever a person
+ * types a mailed code (sign-in, address change, password recovery) and send only what it
+ * returns. A server that only passes on another server's sign-in cannot make the mail carry its
+ * own tag, so this is what keeps a typed code from being relayed. `server` is the address the
+ * client sends its requests to, as for `bindToServer`.
+ */
+export async function codeForServer(server: string, typed: string): Promise<string | null> {
+  const symbols = typed
+    .toUpperCase()
+    .replaceAll(/[ -]/g, "")
+    .replaceAll("O", "0")
+    .replaceAll(/[IL]/g, "1");
+  if (symbols.length !== 12 || [...symbols].some((symbol) => !codeSymbols.includes(symbol))) {
+    return null;
+  }
+  const code = symbols.slice(0, 8);
+  const text = new TextEncoder().encode(`${new URL(server).origin}\n${code}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", text));
+  const tag = [...digest.slice(0, 4)].map((byte) => codeSymbols[byte & 31]).join("");
+  return tag === symbols.slice(8) ? code : null;
 }
 
 /** The challenge of a second step, as the server accepts it. */

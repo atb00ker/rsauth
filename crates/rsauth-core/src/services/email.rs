@@ -28,7 +28,8 @@ use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{
-    Challenge, ChallengeKey, NewUser, Principal, Purpose, User, code, derive_username, read_code,
+    Challenge, ChallengeKey, NewUser, Principal, Purpose, User, code, code_tag, derive_username,
+    read_code,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -714,7 +715,9 @@ impl Delivery {
             _ => None,
         };
         let server = &self.service.address;
-        let mail = compose(config, server, self.email.clone(), plan.purpose, code, link);
+        let tag = code_tag(&self.service.tokens.hash(&format!("{server}\n{code}")));
+        let to = self.email.clone();
+        let mail = compose(config, server, to, plan.purpose, code, &tag, link);
         self.service.mailer.send(&mail).await?;
         tracing::info!(email = %self.email, purpose = %plan.purpose, ip = ?self.ip, "rsauth.email.sent");
         Ok(())
