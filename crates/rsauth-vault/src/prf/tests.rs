@@ -81,7 +81,7 @@ fn vault() -> Vault {
         )
         .expect("recovery slot"),
     ];
-    let header = keys.create(slots, 1).expect("created").header();
+    let header = keys.header(slots, 1).expect("created");
     Vault { keys, header }
 }
 
@@ -271,7 +271,7 @@ fn slots_serve_only_their_relying_party() {
     assert!(bound.serves(RP) && !bound.serves("example.org"));
     let unbound = unbound(&keys, BLUE_ID);
     assert!(!unbound.serves(RP) && !unbound.serves("example.org"));
-    assert!(keys.create(vec![unbound], 1).is_err(), "rpId is required");
+    assert!(keys.header(vec![unbound], 1).is_err(), "rpId is required");
     let recovery = keys
         .recovery(&mut stream(1), RECOVERY_ID, "", &RecoveryKey::new([5; 32]))
         .expect("slot");
@@ -496,12 +496,12 @@ fn the_seal_covers_the_relying_party() {
     );
     let mut wrong = vault.header.slots;
     wrong[0].rp_id = Some("Not a domain".to_owned());
-    assert!(keys.create(wrong, 1).is_err());
+    assert!(keys.header(wrong, 1).is_err());
     let mut recovery = keys
         .recovery(&mut stream(1), RECOVERY_ID, "", &RecoveryKey::new([5; 32]))
         .expect("slot");
     recovery.rp_id = Some(RP.to_owned());
-    assert!(keys.create(vec![recovery], 1).is_err());
+    assert!(keys.header(vec![recovery], 1).is_err());
 }
 
 #[test]

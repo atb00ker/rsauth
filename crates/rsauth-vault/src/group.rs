@@ -17,6 +17,7 @@ use crate::frame::frame;
 use crate::identity::{Identity, PublicKey, same_check, signed_by};
 use crate::key::{DataKey, KEY_BYTES, Kid, hkdf};
 use crate::keys::Keys;
+use crate::memory::Access;
 use crate::slot::check_id;
 use crate::trust::Trust;
 
@@ -180,6 +181,15 @@ pub struct GroupState {
     /// The accounts that are still in the group. A member of the header who is missing here left
     /// or was deleted: a manager changes the group without them.
     pub members: Vec<String>,
+    /// The members whose account the server can open, as the server says. Not signed: show it to
+    /// a person whose own account only their devices can open, since the group is closed to the
+    /// server only while this is empty.
+    #[serde(
+        default,
+        rename = "openToServer",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub open_to_server: Vec<String>,
 }
 
 /// Somebody a group should have as a member.
@@ -190,6 +200,17 @@ pub struct Seat {
     /// From `GET /auth/sharing/people/{id}`; the caller's own from [`Identity::public`].
     pub key: PublicKey,
     pub manager: bool,
+}
+
+/// The account that makes or changes a group.
+#[derive(Clone, Copy, Debug)]
+pub struct Caller<'a> {
+    pub identity: &'a Identity,
+    /// The account's own vault keys, whose proof the server asks for.
+    pub keys: &'a Keys,
+    /// Who can open the account. While the server can, the keys of the others are accepted without
+    /// a question, as not compared.
+    pub access: Access,
 }
 
 /// An opened group. Its [`Keys`] seal and open records and files like an account's own.
@@ -246,6 +267,15 @@ impl Group {
             .collect()
     }
 
+    /// Whether the group still lists an earlier key of `identity`. A manager's device should then
+    /// renew the group ([`Group::change`]) before anything is written to it: whoever has the
+    /// earlier key can read the group, and change it while that key is a manager's.
+    pub fn needs_renewal(&self, identity: &Identity) -> Result<bool, VaultError> {
+        let own = identity.public().fingerprint(identity.account())?;
+        let listed = self.header.member(identity.account());
+        Ok(listed.is_none_or(|member| member.fingerprint != own))
+    }
+
     /// The group key with id `kid`, the current one or an earlier one, for a record that was not
     /// encrypted again since. [`VaultError::OtherKey`] when the group never had it.
     pub fn key(&self, kid: &str) -> Result<Keys, VaultError> {
@@ -285,24 +315,24 @@ impl Group {
     }
 
     /// Changes the group so that `seats` are its members, the caller among them as a manager.
-    /// `account_keys` are the caller's own vault keys, whose proof the server asks for.
     /// Send the change, and once the server took it, keep the returned group and save `trust`.
     ///
     /// The group gets a new key when somebody is gone, when a member's own key changed, or when
     /// `renew` asks for it (after a device was stolen). Records under the old key stay readable;
     /// encrypt them again as they are next written.
     ///
-    /// A key that `trust` never accepted and no manager listed is [`VaultError::Untrusted`]; one
-    /// that differs from the accepted key is [`VaultError::KeyChanged`].
+    /// While only the person's devices can open the account, a key that `trust` never accepted and
+    /// no manager listed is [`VaultError::Untrusted`], and one that differs from the accepted key
+    /// is [`VaultError::KeyChanged`].
     pub fn change(
         &self,
         source: &mut dyn Random,
-        identity: &Identity,
-        account_keys: &Keys,
+        caller: Caller<'_>,
         trust: &mut Trust,
         seats: &[Seat],
         renew: bool,
     ) -> Result<(Self, GroupChange), VaultError> {
+        let identity = caller.identity;
         let account = identity.account();
         let own = self
             .header
@@ -310,7 +340,7 @@ impl Group {
             .ok_or_else(|| VaultError::invalid("only a manager can change the group"))?;
         // The key the last header lists for the caller signs, also after the caller replaced it.
         let signer = trust.own(identity, &own.fingerprint)?;
-        let members = seated(identity, trust, seats, Some(&self.header))?;
+        let members = seated(caller, trust, seats, Some(&self.header))?;
         let gone = self.header.members.iter().any(|before| {
             !members.iter().any(|member| {
                 member.account == before.account && member.fingerprint == before.fingerprint
@@ -351,7 +381,7 @@ impl Group {
             members,
         };
         let past = self.past.iter().cloned().chain(past).collect();
-        let signer = (&signer, account_keys);
+        let signer = (&signer, caller.keys);
         finish(trust, signer, keys, header, grants, wrap, past)
     }
 }
@@ -389,11 +419,12 @@ fn finish(
 
 /// The header entries of `seats`, after checking every key against `trust` and `before`.
 fn seated(
-    identity: &Identity,
-    trust: &Trust,
+    caller: Caller<'_>,
+    trust: &mut Trust,
     seats: &[Seat],
     before: Option<&GroupHeader>,
 ) -> Result<Vec<Member>, VaultError> {
+    let identity = caller.identity;
     if seats.len() > MAX_MEMBERS {
         return Err(VaultError::invalid(format!(
             "a group has at most {MAX_MEMBERS} members"
@@ -411,6 +442,16 @@ fn seated(
             listed.map(|member| member.fingerprint.clone())
         };
         match known {
+            None if caller.access == Access::Server => {
+                trust.accept(&seat.account, &seat.key, false)?;
+            }
+            Some(known)
+                if known != fingerprint
+                    && caller.access == Access::Server
+                    && seat.account != identity.account() =>
+            {
+                trust.accept(&seat.account, &seat.key, false)?;
+            }
             None => return Err(VaultError::Untrusted(seat.account.clone())),
             Some(known) if known != fingerprint => {
                 return Err(VaultError::KeyChanged(seat.account.clone()));
@@ -472,21 +513,19 @@ fn check(keys: &Keys) -> Zeroizing<[u8; KEY_BYTES]> {
     hkdf(keys.key().bytes(), Some(keys.kid().bytes()), CHECK)
 }
 
-impl Identity {
-    /// A new group `group` (a new UUID) with `seats`, the caller among them as a manager.
-    /// `account_keys` are the caller's own vault keys. Send
-    /// the change, and once the server took it, keep the group and save `trust`. Errors as for
+impl Group {
+    /// A new group `group` (a new UUID) with `seats`, the caller among them as a manager. Send the
+    /// change, and once the server took it, keep the group and save `trust`. Errors as for
     /// [`Group::change`].
-    pub fn create_group(
-        &self,
+    pub fn create(
         source: &mut dyn Random,
-        account_keys: &Keys,
+        caller: Caller<'_>,
         trust: &mut Trust,
         group: &str,
         seats: &[Seat],
-    ) -> Result<(Group, GroupChange), VaultError> {
+    ) -> Result<(Self, GroupChange), VaultError> {
         check_id(group)?;
-        let members = seated(self, trust, seats, None)?;
+        let members = seated(caller, trust, seats, None)?;
         let keys = Keys::generate(source);
         let everybody: Vec<&Member> = members.iter().collect();
         let grants = grant(source, &keys, group, seats, &everybody)?;
@@ -497,15 +536,21 @@ impl Identity {
             kid: keys.kid().to_string(),
             check: encode(check(&keys).as_ref()),
             previous: None,
-            signer: self.account().to_owned(),
+            signer: caller.identity.account().to_owned(),
             members,
         };
-        let signer = (self, account_keys);
+        let signer = (caller.identity, caller.keys);
         finish(trust, signer, keys, header, grants, None, Vec::new())
     }
+}
 
+impl Identity {
     /// Opens group `group` from the server's answer, after checking every header in it. Ask the
     /// server for the headers from [`Trust::epoch`] on, and save `trust` when it changed.
+    ///
+    /// While the server can open the account (`access`), the keys of the others are accepted as not
+    /// compared, and what this account saw of the group before does not count: nothing here asks or
+    /// warns. The rest is for an account that only the person's devices can open.
     ///
     /// The first time, whoever signed the header must be somebody `trust` accepted; otherwise
     /// this is [`VaultError::Untrusted`] or [`VaultError::KeyChanged`] with their account. Show
@@ -517,8 +562,9 @@ impl Identity {
         trust: &mut Trust,
         group: &str,
         state: &GroupState,
+        access: Access,
     ) -> Result<Group, VaultError> {
-        let (header, digest) = self.verify(trust, group, &state.headers)?;
+        let (header, digest) = self.verify(trust, group, &state.headers, access)?;
         let entry = header.member(self.account()).ok_or(VaultError::Seal)?;
         let holder = trust.own(self, &entry.fingerprint)?;
         let fields = [group, &header.kid, self.account()].map(str::as_bytes);
@@ -527,6 +573,12 @@ impl Identity {
         let keys = Keys::new(DataKey::new(*key), Kid::parse(&header.kid)?);
         if !same_check(&header.check, &check(&keys)) {
             return Err(VaultError::Seal);
+        }
+        if access == Access::Server {
+            let others = header.members.iter();
+            for member in others.filter(|member| member.account != self.account()) {
+                trust.accept_listed(member);
+            }
         }
         trust.see(group, header.epoch, digest.clone());
         Ok(Group {
@@ -544,8 +596,11 @@ impl Identity {
         trust: &Trust,
         group: &str,
         headers: &[SignedHeader],
+        access: Access,
     ) -> Result<(GroupHeader, String), VaultError> {
-        let seen = trust.seen(group);
+        let seen = trust
+            .seen(group)
+            .filter(|_| access == Access::OnlyMyDevices);
         let mut last: Option<(GroupHeader, String)> = None;
         for signed in headers {
             let header = signed.read(group)?;
@@ -567,6 +622,10 @@ impl Identity {
                 }
                 (None, Some(seen)) if digest != seen.digest => return Err(VaultError::Seal),
                 (None, Some(_)) => {}
+                (None, None) if access == Access::Server => {
+                    let signer = header.manager(&header.signer).ok_or(VaultError::Seal)?;
+                    signed.check(&signer.signing)?;
+                }
                 (None, None) => self.introduce(trust, signed, &header)?,
             }
             last = Some((header, digest));

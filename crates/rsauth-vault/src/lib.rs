@@ -6,7 +6,14 @@
 //! ([`Keys::create`]). Any one slot unlocks it again
 //! ([`unlock`]), which also checks the seal, so a server that changes, drops, or rolls back
 //! slots is noticed. Changes carry the proof of key possession ([`Keys::change`],
-//! [`Keys::rotate`], [`Keys::disable`]). Applications encrypt their records with
+//! [`Keys::rotate`]).
+//!
+//! Every account has a vault, made at the first sign-in without a question. By default it has a
+//! server slot: the server holds the data key too, a new device gets it from there ([`DeviceKey`]),
+//! and nothing asks or warns. [`Keys::only_my_devices`] takes that access away, and from then on
+//! every check applies on each device that saw it ([`Memory`], ADR-029).
+//!
+//! Applications encrypt their records with
 //! [`Keys::seal_value`] and their files with [`Keys::file_sealer`] under labels of their own, and
 //! ask [`standing`] on every read of the vault whether they may send anything (ADR-023). To share
 //! records, accounts have an [`Identity`] and form a [`Group`] with a key of its own (ADR-024).
@@ -27,14 +34,18 @@ pub mod identity;
 pub mod kdf;
 pub mod key;
 pub mod keys;
+pub mod memory;
 pub mod password;
 pub mod prf;
 pub mod record;
 pub mod recovery;
 pub mod retired;
+pub mod server;
 pub mod slot;
 pub mod trust;
 
+#[cfg(test)]
+mod access_tests;
 #[cfg(test)]
 mod sharing_tests;
 #[cfg(test)]
@@ -45,8 +56,8 @@ pub use crate::file::{
     FILE_CHUNK_BYTES, FILE_HEADER_BYTES, FileOpener, FileSealer, SEALED_CHUNK_BYTES, sealed_size,
 };
 pub use crate::group::{
-    GROUP_SCHEME, Grant, Group, GroupChange, GroupExport, GroupHeader, GroupState, MAX_MEMBERS,
-    Member, PastKey, Seat, SignedHeader,
+    Caller, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport, GroupHeader, GroupState,
+    MAX_MEMBERS, Member, PastKey, Seat, SignedHeader,
 };
 pub use crate::identity::{
     BOX_ALGORITHM, Identity, PublicKey, SHARING_SCHEME, SaveSharing, Sharing,
@@ -54,12 +65,14 @@ pub use crate::identity::{
 pub use crate::kdf::KdfParams;
 pub use crate::key::{DataKey, Kid};
 pub use crate::keys::{
-    Change, Changes, Disable, Header, Keys, NewVault, RECORD_ALGORITHM, Rotation, VAULT_SCHEME,
-    unlock,
+    Change, Changes, Closing, Current, Header, Keys, NewVault, RECORD_ALGORITHM, Rotation, State,
+    VAULT_SCHEME, unlock,
 };
+pub use crate::memory::{Access, Memory, Standing, standing};
 pub use crate::record::{Envelope, RECORD_PADDING};
 pub use crate::recovery::RecoveryKey;
-pub use crate::retired::{RetiredKey, Standing, standing};
+pub use crate::retired::RetiredKey;
+pub use crate::server::{DeviceKey, Repair, ServerKey, hand_over};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};
 pub use crate::trust::{Familiarity, Trust};
 

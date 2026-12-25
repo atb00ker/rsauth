@@ -1,5 +1,6 @@
 //! `SqlxVaultRepository`: end-to-end encryption vaults in `auth.vaults` and their slots in
-//! `auth.vault_slots`, and the keys they no longer use in `auth.vault_retired_keys`.
+//! `auth.vault_slots`, the server's copies of their keys in `auth.vault_server_keys`, and the keys
+//! they no longer use in `auth.vault_retired_keys`.
 //!
 //! Stored values are read strictly: a slot of a kind this release does not know fails with
 //! `rsauth.vaults.decode.failed` instead of being skipped, since a later save replaces the whole
@@ -9,8 +10,9 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced,
-    RetiredKey, RetiredWrap, RpId, Salt, Scheme, Seal, SharingKey, SlotId, SlotKind, UserId, Vault,
-    VaultRepository, VaultScheme, VaultStatus, Verifier, Wrap,
+    RetiredKey, RetiredWrap, RpId, Salt, Scheme, Seal, ServerCopy, SharingKey, SlotId, SlotKind,
+    StartedOver, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
+    Wrap,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -58,7 +60,7 @@ struct SlotRow {
     rp_id: Option<String>,
     salt: Option<String>,
     password_record: Option<Vec<u8>>,
-    wrap: String,
+    wrap: Option<String>,
     last_used_at: Option<jiff_sqlx::Timestamp>,
     created_at: jiff_sqlx::Timestamp,
     updated_at: jiff_sqlx::Timestamp,
@@ -69,7 +71,7 @@ struct RetiredRow {
     user_id: Uuid,
     kid: String,
     epoch: i64,
-    seal: String,
+    seal: Option<String>,
     next_kid: Option<String>,
     wrap: Option<String>,
     retired_at: jiff_sqlx::Timestamp,
@@ -96,7 +98,10 @@ impl TryFrom<SlotRow> for KeySlot {
             SlotKind::parse(&row.kind, "kind").map_err(decode)?,
             Scheme::parse(&row.scheme, "scheme").map_err(decode)?,
             Label::parse(&row.label, "label").map_err(decode)?,
-            Wrap::parse(&row.wrap, "wrap").map_err(decode)?,
+            row.wrap
+                .as_deref()
+                .map(|wrap| Wrap::parse(wrap, "wrap").map_err(decode))
+                .transpose()?,
             row.created_at.jiff(),
         )
         .stamped(
@@ -153,18 +158,18 @@ impl TryFrom<RetiredRow> for RetiredKey {
     type Error = AuthError;
 
     fn try_from(row: RetiredRow) -> AuthResult<Self> {
-        let next = match (&row.next_kid, &row.wrap) {
-            (Some(kid), Some(wrap)) => Some((
-                Kid::parse(kid, "next_kid").map_err(decode)?,
-                RetiredWrap::parse(wrap, "wrap").map_err(decode)?,
-            )),
+        let next = match (&row.next_kid, &row.seal, &row.wrap) {
+            (Some(kid), Some(seal), Some(wrap)) => Some(Successor {
+                kid: Kid::parse(kid, "next_kid").map_err(decode)?,
+                seal: Seal::parse(seal, "seal").map_err(decode)?,
+                wrap: RetiredWrap::parse(wrap, "wrap").map_err(decode)?,
+            }),
             _ => None,
         };
         Ok(Self::stored(
             UserId::from(row.user_id),
             Kid::parse(&row.kid, "kid").map_err(decode)?,
             row.epoch,
-            Seal::parse(&row.seal, "seal").map_err(decode)?,
             next,
             row.retired_at.jiff(),
         ))
@@ -183,9 +188,9 @@ async fn insert_retired(conn: &mut PgConnection, retired: &RetiredKey) -> AuthRe
     .bind(retired.epoch)
     .bind(retired.user_id.as_uuid())
     .bind(retired.kid.as_str())
-    .bind(retired.seal.as_str())
-    .bind(next.map(|(kid, _)| kid.as_str()))
-    .bind(next.map(|(_, wrap)| wrap.as_str()))
+    .bind(next.map(|next| next.seal.as_str()))
+    .bind(next.map(|next| next.kid.as_str()))
+    .bind(next.map(|next| next.wrap.as_str()))
     .execute(&mut *conn)
     .await
     .map_err(internal("rsauth.vaults.retire.failed"))?;
@@ -222,7 +227,7 @@ async fn insert_slots(conn: &mut PgConnection, vault: &Vault, key: &'static str)
         .bind(kdf.map(|kdf| kdf.salt.as_str()))
         .bind(slot.prf_salt.as_ref().map(PrfSalt::as_str))
         .bind(slot.credential_id.as_ref().map(CredentialId::as_str))
-        .bind(slot.wrap.as_str())
+        .bind(slot.wrap.as_ref().map(Wrap::as_str))
         .bind(slot.rp_id.as_ref().map(RpId::as_str))
         .bind(slot.salt.as_ref().map(Salt::as_str))
         .bind(slot.password_record.as_deref())
@@ -266,12 +271,51 @@ async fn replace_sharing(conn: &mut PgConnection, sharing: &SharingKey) -> AuthR
     Ok(updated.rows_affected() > 0)
 }
 
-async fn has_sharing(conn: &mut PgConnection, user: UserId) -> AuthResult<bool> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM auth.sharing_keys WHERE user_id = $1)")
-        .bind(user.as_uuid())
-        .fetch_one(conn)
-        .await
-        .map_err(internal("rsauth.vaults.save.failed"))
+/// Stores the first sharing key of an account, which comes with its vault.
+async fn insert_sharing(
+    conn: &mut PgConnection,
+    sharing: &SharingKey,
+    key: &'static str,
+) -> AuthResult<()> {
+    sqlx::query(
+        "INSERT INTO auth.sharing_keys (created_at, updated_at, revision, user_id, kid, scheme, \
+         encryption, signing, sealed, trust) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(sharing.created_at.sql())
+    .bind(sharing.updated_at.sql())
+    .bind(sharing.revision)
+    .bind(sharing.user_id.as_uuid())
+    .bind(sharing.kid.as_str())
+    .bind(&sharing.public_key.scheme)
+    .bind(sharing.public_key.encryption.as_str())
+    .bind(sharing.public_key.signing.as_str())
+    .bind(sharing.sealed.as_str())
+    .bind(sharing.trust.as_str())
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(())
+}
+
+/// Stores the server's copy of the data key of `vault` on `conn`, whose transaction wrote it.
+async fn write_copy(
+    conn: &mut PgConnection,
+    vault: &Vault,
+    sealed: &[u8],
+    key: &'static str,
+) -> AuthResult<()> {
+    sqlx::query(
+        "INSERT INTO auth.vault_server_keys (created_at, user_id, sealed) VALUES ($1, $2, $3) \
+         ON CONFLICT (user_id) DO UPDATE \
+         SET created_at = EXCLUDED.created_at, sealed = EXCLUDED.sealed",
+    )
+    .bind(vault.updated_at.sql())
+    .bind(vault.user_id.as_uuid())
+    .bind(sealed)
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(())
 }
 
 #[async_trait]
@@ -324,7 +368,12 @@ impl VaultRepository for SqlxVaultRepository {
         .transpose()
     }
 
-    async fn insert(&self, vault: &Vault) -> AuthResult<bool> {
+    async fn insert(
+        &self,
+        vault: &Vault,
+        sharing: &SharingKey,
+        server_key: Option<&[u8]>,
+    ) -> AuthResult<bool> {
         let key = "rsauth.vaults.insert.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
         let inserted = sqlx::query(
@@ -348,6 +397,10 @@ impl VaultRepository for SqlxVaultRepository {
             return Ok(false);
         }
         insert_slots(&mut tx, vault, key).await?;
+        insert_sharing(&mut tx, sharing, key).await?;
+        if let Some(sealed) = server_key {
+            write_copy(&mut tx, vault, sealed, key).await?;
+        }
         tx.commit().await.map_err(internal(key))?;
         Ok(true)
     }
@@ -357,6 +410,7 @@ impl VaultRepository for SqlxVaultRepository {
         vault: &Vault,
         epoch: i64,
         replaced: Option<Replaced<'_>>,
+        server_key: Option<&[u8]>,
     ) -> AuthResult<bool> {
         let key = "rsauth.vaults.save.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
@@ -390,14 +444,18 @@ impl VaultRepository for SqlxVaultRepository {
         insert_slots(&mut tx, vault, key).await?;
         if let Some(replaced) = replaced {
             insert_retired(&mut tx, replaced.retired).await?;
-            // The vault row is locked, so no first sharing key can be stored in between.
-            let current = match replaced.sharing {
-                Some(sharing) => replace_sharing(&mut tx, sharing).await?,
-                None => !has_sharing(&mut tx, vault.user_id).await?,
-            };
-            if !current {
+            if !replace_sharing(&mut tx, replaced.sharing).await? {
                 return Ok(false);
             }
+        }
+        if let Some(sealed) = server_key {
+            write_copy(&mut tx, vault, sealed, key).await?;
+        } else if !vault.server_can_open() {
+            sqlx::query("DELETE FROM auth.vault_server_keys WHERE user_id = $1")
+                .bind(vault.user_id.as_uuid())
+                .execute(&mut *tx)
+                .await
+                .map_err(internal(key))?;
         }
         tx.commit().await.map_err(internal(key))?;
         Ok(true)
@@ -406,6 +464,25 @@ impl VaultRepository for SqlxVaultRepository {
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
         const KEY: &str = "rsauth.vaults.delete.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        // The locks keep two last members who start over at once from leaving an empty group. They
+        // come before the vault's, as in a change of a group.
+        sqlx::query(
+            "SELECT 1 FROM auth.sharing_groups WHERE id IN \
+             (SELECT group_id FROM auth.sharing_members WHERE user_id = $1) ORDER BY id FOR UPDATE",
+        )
+        .bind(retired.user_id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        sqlx::query(
+            "DELETE FROM auth.sharing_groups WHERE id IN \
+             (SELECT group_id FROM auth.sharing_members GROUP BY group_id \
+             HAVING bool_and(user_id = $1))",
+        )
+        .bind(retired.user_id.as_uuid())
+        .execute(&mut *tx)
+        .await
+        .map_err(in_use(KEY))?;
         let deleted = sqlx::query(
             "DELETE FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3",
         )
@@ -424,20 +501,65 @@ impl VaultRepository for SqlxVaultRepository {
         Ok(true)
     }
 
-    async fn check_delete(&self, user: UserId) -> AuthResult<()> {
-        const KEY: &str = "rsauth.vaults.check-delete.failed";
-        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        // Deferred references refuse here too, since this transaction never commits.
-        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
-            .execute(&mut *tx)
-            .await
-            .map_err(internal(KEY))?;
-        sqlx::query("DELETE FROM auth.vaults WHERE user_id = $1")
-            .bind(user.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(in_use(KEY))?;
-        tx.rollback().await.map_err(internal(KEY))
+    async fn server_copy(&self, user: UserId) -> AuthResult<Option<ServerCopy>> {
+        let row: Option<(String, String, Option<Vec<u8>>)> = sqlx::query_as(
+            "SELECT vault.kid, vault.verifier, copy.sealed FROM auth.vaults AS vault \
+             JOIN auth.vault_slots AS slot ON slot.user_id = vault.user_id \
+             LEFT JOIN auth.vault_server_keys AS copy ON copy.user_id = vault.user_id \
+             WHERE vault.user_id = $1 AND slot.kind = 'server'",
+        )
+        .bind(user.as_uuid())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(internal("rsauth.vaults.server-copy.failed"))?;
+        row.map(|(kid, verifier, sealed)| {
+            Ok(ServerCopy::new(
+                Kid::parse(&kid, "kid").map_err(decode)?,
+                Verifier::parse(&verifier, "verifier").map_err(decode)?,
+                sealed,
+            ))
+        })
+        .transpose()
+    }
+
+    async fn restore_server_copy(
+        &self,
+        user: UserId,
+        kid: &Kid,
+        sealed: &[u8],
+    ) -> AuthResult<bool> {
+        // The lock waits for a rotation in progress, after which the key id no longer fits. A vault
+        // keeps its server slot for as long as it keeps its key.
+        let stored = sqlx::query(
+            "INSERT INTO auth.vault_server_keys (created_at, user_id, sealed) \
+             SELECT now(), user_id, $3 FROM auth.vaults AS vault \
+             WHERE user_id = $1 AND kid = $2 AND EXISTS (SELECT 1 FROM auth.vault_slots AS slot \
+             WHERE slot.user_id = vault.user_id AND slot.kind = 'server') FOR SHARE OF vault \
+             ON CONFLICT (user_id) DO UPDATE \
+             SET created_at = EXCLUDED.created_at, sealed = EXCLUDED.sealed",
+        )
+        .bind(user.as_uuid())
+        .bind(kid.as_str())
+        .bind(sealed)
+        .execute(&self.pool)
+        .await
+        .map_err(internal("rsauth.vaults.restore-copy.failed"))?;
+        Ok(stored.rows_affected() > 0)
+    }
+
+    async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>> {
+        let rows: Vec<(Uuid, jiff_sqlx::Timestamp)> = sqlx::query_as(
+            "SELECT user_id, retired_at FROM auth.vault_retired_keys \
+             WHERE next_kid IS NULL AND retired_at >= $1 ORDER BY retired_at, user_id",
+        )
+        .bind(since.sql())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal("rsauth.vaults.started-over.failed"))?;
+        Ok(rows
+            .into_iter()
+            .map(|(user, at)| StartedOver::new(UserId::from(user), at.jiff()))
+            .collect())
     }
 
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {

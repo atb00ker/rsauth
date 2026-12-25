@@ -9,14 +9,14 @@ export type VaultRetiredKeyResponse = { kid: string,
  */
 epoch: number, 
 /**
- * The key that replaced it; absent when encryption was turned off.
+ * The key that replaced it; absent when the person started over.
  */
 nextKid?: string, 
 /**
- * The key's MAC over the fields above. A client that holds the key checks it before it
- * accepts that the key is gone.
+ * The key's MAC over the fields above, present with `nextKid`. A client that holds the key
+ * checks it before it accepts that the key is gone.
  */
-seal: string, 
+seal?: string, 
 /**
  * The key wrapped under the one that replaced it; present with `nextKid`.
  */

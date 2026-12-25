@@ -10,10 +10,10 @@
 use js_sys::Error;
 use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{
-    Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener, FileSealer, Group, GroupChange,
-    GroupExport, GroupHeader, GroupState, Header, Identity, Keys, PublicKey, RecoveryKey,
-    RetiredKey, SaveSharing, Seat, Secret, Sharing, Slot, Standing, Trust, VaultError, new_id,
-    new_prf_salt, unlock,
+    Access, Caller, Current, DeviceKey, Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener,
+    FileSealer, Group, GroupChange, GroupExport, GroupHeader, GroupState, Header, Identity, Keys,
+    Memory, PublicKey, RecoveryKey, RetiredKey, Seat, Secret, Sharing, Slot, Standing, State,
+    Trust, VaultError, new_id, new_prf_salt, unlock,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,8 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::StalePassword => "StalePassword",
         VaultError::Untrusted(_) => "Untrusted",
         VaultError::KeyChanged(_) => "KeyChanged",
+        VaultError::StartedOver => "StartedOver",
+        VaultError::OnlyMyDevices => "OnlyMyDevices",
         _ => "Invalid",
     };
     let thrown = Error::new(&error.to_string());
@@ -316,14 +318,29 @@ pub fn open_with_security_key(
     })
 }
 
-/// The `POST /auth/vault` body for `slots`, sealed for the start epoch `epoch` (1 or more).
+/// The `POST /auth/vault` body for `slots` and the sharing key `identity_text`, sealed for the
+/// start epoch `epoch` (1 or more). With `server`, the server's public key, the server can open
+/// the account: its slot is added and the key sealed to it.
 #[wasm_bindgen(js_name = createVault)]
-pub fn create_vault(keys_text: &str, slots: JsValue, epoch: f64) -> Result<JsValue, JsValue> {
+pub fn create_vault(
+    keys_text: &str,
+    identity_text: &str,
+    slots: JsValue,
+    server: Option<String>,
+    epoch: f64,
+) -> Result<JsValue, JsValue> {
     let slots: Vec<Slot> = read(slots)?;
     let epoch = crate::epoch(epoch)
         .filter(|epoch| *epoch >= 1)
         .ok_or_else(|| invalid("epoch must be a whole number from 1."))?;
-    write(&keys(keys_text)?.create(slots, epoch).map_err(thrown)?)
+    let created = keys(keys_text)?.create(
+        &mut system,
+        &identity(identity_text)?,
+        slots,
+        server.as_deref(),
+        epoch,
+    );
+    write(&created.map_err(thrown)?)
 }
 
 /// What unlocks a slot, as the wrapper passes it.
@@ -442,6 +459,17 @@ struct Edit {
     replace: Vec<Slot>,
     #[serde(default)]
     remove: Vec<String>,
+    /// Lets the server open the account again (switching back, ADR-029).
+    #[serde(default)]
+    open_to_server: Option<Opening>,
+}
+
+/// The server's public key and the account, for a server slot.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Opening {
+    server: String,
+    account: String,
 }
 
 #[derive(Serialize)]
@@ -472,6 +500,11 @@ pub fn change(
     for id in edit.remove {
         changes = changes.remove(id);
     }
+    if let Some(opening) = edit.open_to_server {
+        changes = changes
+            .open_to_server(&mut system, &opening.server, &opening.account)
+            .map_err(thrown)?;
+    }
     let (change, header) = changes.finish().map_err(thrown)?;
     write(&Edited { change, header })
 }
@@ -482,9 +515,19 @@ struct Rotated {
     header: Header,
 }
 
+/// The account's sharing state as `rotate` and `onlyMyDevices` carry it over.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Carried {
+    identity: Zeroizing<String>,
+    trust: Trust,
+    revision: i64,
+}
+
 /// The `POST /auth/vault/rotate` body (`rotation`): `next` replaces `current` with `slots` (made
-/// with `next`) and the sharing state saved with `next` (`sharing`, or null), and the header the
-/// server will store (`header`).
+/// with `next`) and carries the sharing state `state` over, and the header the server will store
+/// (`header`). With `server`, the server's public key, the new key goes to the server too: give it
+/// while the account has a server slot, and only then.
 #[wasm_bindgen]
 pub fn rotate(
     next: &str,
@@ -492,24 +535,160 @@ pub fn rotate(
     header: JsValue,
     slots: JsValue,
     seen: Option<f64>,
-    sharing: JsValue,
+    state: JsValue,
+    server: Option<String>,
 ) -> Result<JsValue, JsValue> {
     let seen = epochs(seen)?;
     let header: Header = read(header)?;
     let slots: Vec<Slot> = read(slots)?;
-    let sharing: Option<SaveSharing> = read(sharing)?;
+    let state: Carried = read(state)?;
+    let identity = identity(&state.identity)?;
+    let current = keys(current)?;
     let (rotation, header) = keys(next)?
-        .rotate(&mut system, &keys(current)?, &header, slots, seen, sharing)
+        .rotate(
+            &mut system,
+            Current {
+                keys: &current,
+                header: &header,
+                seen,
+            },
+            slots,
+            State {
+                identity: &identity,
+                trust: &state.trust,
+                revision: state.revision,
+            },
+            server.as_deref(),
+        )
         .map_err(thrown)?;
     write(&Rotated { rotation, header })
 }
 
-/// The `POST /auth/vault/disable` body.
-#[wasm_bindgen]
-pub fn disable(keys_text: &str, header: JsValue, seen: Option<f64>) -> Result<JsValue, JsValue> {
+#[derive(Serialize)]
+struct Closed {
+    rotation: rsauth_vault::Rotation,
+    header: Header,
+    identity: Zeroizing<String>,
+    trust: Trust,
+}
+
+/// The switch to "Only my devices can open it" (ADR-029): the `POST /auth/vault/rotate` body
+/// (`rotation`) that replaces the data key and the sharing key and removes the server slot, the
+/// header the server will store, and the new sharing key and trust to keep once the server took
+/// it. `groups` are the groups the account manages: renew each one next.
+#[wasm_bindgen(js_name = onlyMyDevices)]
+pub fn only_my_devices(
+    next: &str,
+    current: &str,
+    header: JsValue,
+    slots: JsValue,
+    seen: Option<f64>,
+    state: JsValue,
+    groups: Vec<String>,
+) -> Result<JsValue, JsValue> {
     let seen = epochs(seen)?;
     let header: Header = read(header)?;
-    write(&keys(keys_text)?.disable(&header, seen).map_err(thrown)?)
+    let slots: Vec<Slot> = read(slots)?;
+    let state: Carried = read(state)?;
+    let identity = identity(&state.identity)?;
+    let current = keys(current)?;
+    let closing = keys(next)?
+        .only_my_devices(
+            &mut system,
+            Current {
+                keys: &current,
+                header: &header,
+                seen,
+            },
+            slots,
+            State {
+                identity: &identity,
+                trust: &state.trust,
+                revision: state.revision,
+            },
+            &groups,
+        )
+        .map_err(thrown)?;
+    write(&Closed {
+        rotation: closing.rotation,
+        header: closing.header,
+        identity: closing.identity.export(),
+        trust: closing.trust,
+    })
+}
+
+/// The data key sealed to the server's public key `server`, for `account`.
+#[wasm_bindgen]
+pub fn deposit(keys_text: &str, server: &str, account: &str) -> Result<String, JsValue> {
+    keys(keys_text)?
+        .deposit(&mut system, server, account)
+        .map_err(thrown)
+}
+
+/// The `PUT /auth/vault/server` body that gives the server its copy again, after checking that
+/// these keys sealed `header` with a server slot in it.
+#[wasm_bindgen]
+pub fn repair(
+    keys_text: &str,
+    header: JsValue,
+    server: &str,
+    account: &str,
+) -> Result<JsValue, JsValue> {
+    let header: Header = read(header)?;
+    let repair = keys(keys_text)?
+        .repair(&mut system, &header, server, account)
+        .map_err(thrown)?;
+    write(&repair)
+}
+
+/// Where to keep what this device remembers of an account: the server's address and the username
+/// as the person typed it.
+#[wasm_bindgen(js_name = memoryPlace)]
+pub fn memory_place(server: &str, username: &str) -> String {
+    Memory::place(server, username)
+}
+
+/// A key pair that a device makes for one `POST /auth/vault/open` (`rsauth_vault::DeviceKey`).
+#[wasm_bindgen(js_name = DeviceKey)]
+#[derive(Debug)]
+pub struct WasmDeviceKey(DeviceKey);
+
+#[wasm_bindgen(js_class = DeviceKey)]
+impl WasmDeviceKey {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self(DeviceKey::generate(&mut system))
+    }
+
+    /// The body's `deviceKey`.
+    #[wasm_bindgen(js_name = publicKey)]
+    pub fn public_key(&self) -> String {
+        self.0.public().to_owned()
+    }
+
+    /// The keys from the server's answer, checked against `header`. Throws `OnlyMyDevices` when
+    /// `memory` says that this device saw the account closed to the server.
+    pub fn open(
+        &self,
+        memory: JsValue,
+        header: JsValue,
+        account: &str,
+        sealed: &str,
+    ) -> Result<String, JsValue> {
+        let memory: Memory = read(memory)?;
+        let header: Header = read(header)?;
+        let keys = self
+            .0
+            .open(&memory, &header, account, sealed)
+            .map_err(thrown)?;
+        Ok(keys.export().to_string())
+    }
+}
+
+impl Default for WasmDeviceKey {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn field_bytes(fields: &[String]) -> Vec<&[u8]> {
@@ -576,29 +755,47 @@ pub fn open_json(
     Ok(json.to_string())
 }
 
-/// `off`, `ended`, `locked`, or `unlocked`: what this device does with the account's records
-/// (`rsauth_vault::standing`). Throws `Unproven`, `Rollback`, `Seal`, or `UnknownVaultScheme`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stood {
+    standing: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    memory: Option<Memory>,
+}
+
+/// What this device does with the account's records (`rsauth_vault::standing`): `create`,
+/// `ask_server`, `locked`, or `ready` with the memory to store before sending anything. Throws
+/// `Unproven`, `Rollback`, `Seal`, `StartedOver`, `MissingSlot`, or `UnknownVaultScheme`.
 #[wasm_bindgen]
 pub fn standing(
     held: Option<String>,
-    seen: f64,
+    memory: JsValue,
     header: JsValue,
     retired: JsValue,
-    turning_off: bool,
-) -> Result<String, JsValue> {
-    let seen = epoch(seen).ok_or_else(|| invalid("seen must be a whole number from 0."))?;
+) -> Result<JsValue, JsValue> {
     let held = held.as_deref().map(keys).transpose()?;
+    let memory: Memory = read(memory)?;
     let header: Option<Header> = read(header)?;
     let retired: Vec<RetiredKey> = read(retired)?;
-    let held = held.as_ref();
-    let standing = rsauth_vault::standing(held, seen, header.as_ref(), &retired, turning_off);
-    Ok(match standing.map_err(thrown)? {
-        Standing::Off => "off",
-        Standing::Ended => "ended",
-        Standing::Locked => "locked",
-        Standing::Unlocked => "unlocked",
-    }
-    .to_owned())
+    let standing = rsauth_vault::standing(held.as_ref(), &memory, header.as_ref(), &retired);
+    write(&match standing.map_err(thrown)? {
+        Standing::Create => Stood {
+            standing: "create",
+            memory: None,
+        },
+        Standing::AskServer => Stood {
+            standing: "ask_server",
+            memory: None,
+        },
+        Standing::Locked => Stood {
+            standing: "locked",
+            memory: None,
+        },
+        Standing::Ready(memory) => Stood {
+            standing: "ready",
+            memory: Some(memory),
+        },
+    })
 }
 
 /// The key that `keys_text` replaced, from its retired entry. Throws `OtherKey`, `Damaged`, or
@@ -724,18 +921,21 @@ struct OpenedSharing {
     trust: Trust,
 }
 
-/// The sharing key and trust of `account`. Throws `OtherKey`, `Rollback`, or `Damaged`.
+/// The sharing key and trust of `account`, who can be opened as `access` says. Throws `OtherKey`,
+/// `Rollback`, or `Damaged`.
 #[wasm_bindgen(js_name = openSharing)]
 pub fn open_sharing(
     sharing: JsValue,
     keys_text: &str,
     account: &str,
     seen: f64,
+    access: JsValue,
 ) -> Result<JsValue, JsValue> {
     let sharing: Sharing = read(sharing)?;
+    let access: Access = read(access)?;
     let seen = epoch(seen).ok_or_else(|| invalid("seen must be a whole number from 0."))?;
     let (identity, trust) = sharing
-        .open(&keys(keys_text)?, account, seen)
+        .open(&keys(keys_text)?, account, seen, access)
         .map_err(thrown)?;
     let identity = identity.export();
     write(&OpenedSharing { identity, trust })
@@ -768,6 +968,13 @@ pub fn accept_key(
     let key: PublicKey = read(key)?;
     trust.accept(account, &key, verified).map_err(thrown)?;
     write(&trust)
+}
+
+/// The people whose key nobody compared: everyone, while the server can open the account.
+#[wasm_bindgen]
+pub fn uncompared(trust: JsValue) -> Result<Vec<String>, JsValue> {
+    let trust: Trust = read(trust)?;
+    Ok(trust.uncompared().into_iter().map(str::to_owned).collect())
 }
 
 /// The members of a group header whose key is not the accepted one.
@@ -811,14 +1018,22 @@ pub fn create_group(
     identity_text: &str,
     keys_text: &str,
     trust: JsValue,
+    access: JsValue,
     id: &str,
     seats: JsValue,
 ) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
+    let access: Access = read(access)?;
     let seats: Vec<Seat> = read(seats)?;
-    let (group, change) = identity(identity_text)?
-        .create_group(&mut system, &keys(keys_text)?, &mut trust, id, &seats)
-        .map_err(thrown)?;
+    let identity = identity(identity_text)?;
+    let keys = keys(keys_text)?;
+    let caller = Caller {
+        identity: &identity,
+        keys: &keys,
+        access,
+    };
+    let (group, change) =
+        Group::create(&mut system, caller, &mut trust, id, &seats).map_err(thrown)?;
     let group = group.export();
     write(&Changed {
         group,
@@ -840,11 +1055,13 @@ pub fn open_group(
     trust: JsValue,
     id: &str,
     state: JsValue,
+    access: JsValue,
 ) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
     let state: GroupState = read(state)?;
+    let access: Access = read(access)?;
     let group = identity(identity_text)?
-        .open_group(&mut trust, id, &state)
+        .open_group(&mut trust, id, &state, access)
         .map_err(thrown)?
         .export();
     write(&OpenedGroup { group, trust })
@@ -861,21 +1078,22 @@ pub fn change_group(
     identity_text: &str,
     keys_text: &str,
     trust: JsValue,
+    access: JsValue,
     seats: JsValue,
     renew: bool,
 ) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;
+    let access: Access = read(access)?;
     let seats: Vec<Seat> = read(seats)?;
     let identity = identity(identity_text)?;
+    let keys = keys(keys_text)?;
+    let caller = Caller {
+        identity: &identity,
+        keys: &keys,
+        access,
+    };
     let (group, change) = group(current)?
-        .change(
-            &mut system,
-            &identity,
-            &keys(keys_text)?,
-            &mut trust,
-            &seats,
-            renew,
-        )
+        .change(&mut system, caller, &mut trust, &seats, renew)
         .map_err(thrown)?;
     let group = group.export();
     write(&Changed {
@@ -890,6 +1108,15 @@ pub fn change_group(
 pub fn group_keys(current: JsValue, kid: &str) -> Result<String, JsValue> {
     let keys = group(current)?.key(kid).map_err(thrown)?;
     Ok(keys.export().to_string())
+}
+
+/// Whether the group needs a new key before anything more goes into it: a member left, or the
+/// sharing key `identity_text` replaced one the server had.
+#[wasm_bindgen(js_name = needsRenewal)]
+pub fn needs_renewal(current: JsValue, identity_text: &str) -> Result<bool, JsValue> {
+    group(current)?
+        .needs_renewal(&identity(identity_text)?)
+        .map_err(thrown)
 }
 
 /// The members the group's header lists who are gone.

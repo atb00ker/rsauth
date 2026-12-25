@@ -1,13 +1,14 @@
-//! `/auth/vault*`: the end-to-end encryption vault (ADR-007). Mounted only while the vault is
-//! on (`AUTH_VAULT`), for signed-in callers whose account is approved.
+//! `/auth/vault*`: the encryption vault that every account has (ADR-007, ADR-029), for signed-in
+//! callers whose account is approved.
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
-    ChangeVaultRequest, CreateVaultRequest, DetailsResponse, DisableVaultRequest, ErrorResponse,
-    ListResponse, RotateVaultRequest, VaultKdf, VaultNextResponse, VaultResponse,
-    VaultRetiredKeyResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
+    ChangeVaultRequest, CreateVaultRequest, DetailsResponse, ErrorResponse, ListResponse,
+    OpenVaultRequest, OpenVaultResponse, RestoreServerKeyRequest, RotateVaultRequest,
+    StartOverRequest, VaultKdf, VaultNextResponse, VaultResponse, VaultRetiredKeyResponse,
+    VaultServerResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
 };
 use rsauth_core::{
     AuthError, KdfInput, KeySlot, NewVault, RetiredKey, Rotation, SlotInput, SlotKind, Vault,
@@ -25,6 +26,7 @@ fn kind_name(kind: VaultSlotKind) -> &'static str {
         VaultSlotKind::RecoveryKey => SlotKind::RecoveryKey.as_str(),
         VaultSlotKind::SecurityKey => SlotKind::SecurityKey.as_str(),
         VaultSlotKind::Password => SlotKind::Password.as_str(),
+        VaultSlotKind::Server => SlotKind::Server.as_str(),
         // A kind the contract adds before the core knows it: the service refuses it as invalid.
         _ => "unknown",
     }
@@ -38,6 +40,7 @@ fn to_kind(kind: SlotKind) -> Result<VaultSlotKind, AuthError> {
         SlotKind::RecoveryKey => Ok(VaultSlotKind::RecoveryKey),
         SlotKind::SecurityKey => Ok(VaultSlotKind::SecurityKey),
         SlotKind::Password => Ok(VaultSlotKind::Password),
+        SlotKind::Server => Ok(VaultSlotKind::Server),
         other => Err(AuthError::internal(
             "rsauth.vault.kind-unknown",
             format!("no contract kind for {other}"),
@@ -70,7 +73,7 @@ fn to_slot(slot: &KeySlot) -> Result<VaultSlotResponse, AuthError> {
         kind: to_kind(slot.kind)?,
         scheme: slot.scheme.as_str().to_owned(),
         label: slot.label.as_str().to_owned(),
-        wrap: slot.wrap.as_str().to_owned(),
+        wrap: slot.wrap.as_ref().map(|wrap| wrap.as_str().to_owned()),
         kdf: slot.kdf.as_ref().map(|kdf| VaultKdf {
             alg: kdf.alg.clone(),
             m: kdf.memory,
@@ -122,12 +125,12 @@ pub(crate) async fn get(
     State(state): State<AuthState>,
     user: AuthUser,
 ) -> Result<Json<DetailsResponse<VaultResponse>>, HttpError> {
-    let vault = state.vault()?.get(&user).await?;
+    let vault = state.vault().get(&user).await?;
     Ok(Json(to_vault(&vault)?))
 }
 
 /// The epoch a new vault of the caller starts at, so epochs never go back for the life of the
-/// account, also after the vault was disabled.
+/// account, also after the person started over.
 #[utoipa::path(
     get,
     path = "/auth/vault/next",
@@ -143,20 +146,20 @@ pub(crate) async fn next(
     State(state): State<AuthState>,
     user: AuthUser,
 ) -> Result<Json<DetailsResponse<VaultNextResponse>>, HttpError> {
-    let epoch = state.vault()?.next(&user).await?;
+    let epoch = state.vault().next(&user).await?;
     Ok(Json(DetailsResponse {
         data: VaultNextResponse { epoch },
     }))
 }
 
 fn to_retired(retired: RetiredKey) -> VaultRetiredKeyResponse {
-    let (next_kid, wrap) = retired.next.unzip();
+    let next = retired.next.as_ref();
     VaultRetiredKeyResponse {
         kid: retired.kid.as_str().to_owned(),
         epoch: retired.epoch,
-        next_kid: next_kid.map(|kid| kid.as_str().to_owned()),
-        seal: retired.seal.as_str().to_owned(),
-        wrap: wrap.map(|wrap| wrap.as_str().to_owned()),
+        next_kid: next.map(|next| next.kid.as_str().to_owned()),
+        seal: next.map(|next| next.seal.as_str().to_owned()),
+        wrap: next.map(|next| next.wrap.as_str().to_owned()),
         retired_at: retired.retired_at,
     }
 }
@@ -170,7 +173,7 @@ fn to_retired(retired: RetiredKey) -> VaultRetiredKeyResponse {
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
     responses(
-        (status = 200, description = "The retired keys, also after encryption was turned off", body = ListResponse<VaultRetiredKeyResponse>),
+        (status = 200, description = "The retired keys, also after the person started over", body = ListResponse<VaultRetiredKeyResponse>),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
     )
 )]
@@ -178,13 +181,14 @@ pub(crate) async fn retired(
     State(state): State<AuthState>,
     user: AuthUser,
 ) -> Result<Json<ListResponse<VaultRetiredKeyResponse>>, HttpError> {
-    let retired = state.vault()?.retired(&user).await?;
+    let retired = state.vault().retired(&user).await?;
     let items: Vec<_> = retired.into_iter().map(to_retired).collect();
     let total = items.len() as u64;
     Ok(Json(ListResponse { items, total }))
 }
 
-/// Creates the caller's vault. Needs a recent sign-in.
+/// Creates the caller's vault with their sharing key. The first one needs only the sign-in, a
+/// later one (after starting over) a recent sign-in.
 #[utoipa::path(
     post,
     path = "/auth/vault",
@@ -196,7 +200,7 @@ pub(crate) async fn retired(
         (status = 201, description = "Vault created at its start epoch", body = DetailsResponse<VaultResponse>),
         (status = 400, description = "A bad value or slot set, or a malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing token (`UNAUTHORIZED`), or the sign-in is too old (`REAUTH_REQUIRED`)", body = ErrorResponse),
-        (status = 409, description = "The caller already has a vault (`VAULT_EXISTS`), or the epoch is not above the last disabled vault's (`VAULT_CONFLICT`)", body = ErrorResponse),
+        (status = 409, description = "The caller already has a vault (`VAULT_EXISTS`), or the epoch is not above the last vault's (`VAULT_CONFLICT`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn create(
@@ -210,9 +214,14 @@ pub(crate) async fn create(
         body.verifier,
         body.seal,
         body.slots.into_iter().map(to_input).collect(),
+        sharing_input(body.sharing),
     )
     .epoch(body.epoch);
-    let vault = state.vault()?.create(&user, input).await?;
+    let input = match body.server_key {
+        Some(sealed) => input.server_key(sealed),
+        None => input,
+    };
+    let vault = state.vault().create(&user, input).await?;
     Ok((StatusCode::CREATED, Json(to_vault(&vault)?)))
 }
 
@@ -243,7 +252,8 @@ pub(crate) async fn change(
     change.add = body.add.into_iter().map(to_input).collect();
     change.replace = body.replace.into_iter().map(to_input).collect();
     change.remove = body.remove;
-    let vault = state.vault()?.change(&user, change).await?;
+    change.server_key = body.server_key;
+    let vault = state.vault().change(&user, change).await?;
     Ok(Json(to_vault(&vault)?))
 }
 
@@ -257,7 +267,7 @@ pub(crate) async fn change(
     request_body = RotateVaultRequest,
     responses(
         (status = 200, description = "The vault under the new key", body = DetailsResponse<VaultResponse>),
-        (status = 400, description = "A bad value or slot set, a key id used before, or no `sharing` while the caller has a sharing key (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "A bad value or slot set, a key id used before, a server slot added by a new key, or the old sharing key on an account that the server can no longer open (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
@@ -269,76 +279,137 @@ pub(crate) async fn rotate(
     user: AuthUser,
     JsonBody(body): JsonBody<RotateVaultRequest>,
 ) -> Result<Json<DetailsResponse<VaultResponse>>, HttpError> {
-    let vault = NewVault::new(
+    let mut vault = NewVault::new(
         body.scheme,
         body.kid,
         body.verifier,
         body.seal,
         body.slots.into_iter().map(to_input).collect(),
+        sharing_input(body.sharing),
     );
-    let mut rotation = Rotation::new(
+    vault.server_key = body.server_key;
+    let rotation = Rotation::new(
         body.epoch,
         body.proof,
         vault,
         body.retired_seal,
         body.retired_wrap,
     );
-    if let Some(sharing) = body.sharing {
-        rotation = rotation.sharing(sharing_input(sharing));
-    }
-    let vault = state.vault()?.rotate(&user, rotation).await?;
+    let vault = state.vault().rotate(&user, rotation).await?;
     Ok(Json(to_vault(&vault)?))
 }
 
-/// Whether `POST /auth/vault/disable` would be accepted. Ask before signing an end of the key,
-/// which cannot be taken back.
+/// What a device seals the data key to when it gives the server a copy (ADR-029).
 #[utoipa::path(
     get,
-    path = "/auth/vault/disable",
-    operation_id = "rsauth_vault_check_disable",
+    path = "/auth/vault/server",
+    operation_id = "rsauth_vault_server_key",
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
     responses(
-        (status = 204, description = "The vault can be deleted"),
+        (status = 200, description = "The server's public key", body = DetailsResponse<VaultServerResponse>),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
-        (status = 409, description = "The caller is in a sharing group (`SHARING_ACTIVE`), or the application's records still need the vault (`VAULT_IN_USE`)", body = ErrorResponse),
     )
 )]
-pub(crate) async fn check_disable(
+pub(crate) async fn server_key(
     State(state): State<AuthState>,
     user: AuthUser,
-) -> Result<StatusCode, HttpError> {
-    state.vault()?.check_disable(&user).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> Result<Json<DetailsResponse<VaultServerResponse>>, HttpError> {
+    user.require_sign_in()?;
+    Ok(Json(DetailsResponse {
+        data: VaultServerResponse {
+            public_key: state.vault().server_key().to_owned(),
+        },
+    }))
 }
 
-/// Deletes the caller's vault, proven with the data key.
+/// Gives the server its copy of the data key again when the server slot is `stale`, proven with
+/// the data key. The header stays as it is, so no other device notices.
 #[utoipa::path(
-    post,
-    path = "/auth/vault/disable",
-    operation_id = "rsauth_vault_disable",
+    put,
+    path = "/auth/vault/server",
+    operation_id = "rsauth_vault_restore_server_key",
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
-    request_body = DisableVaultRequest,
+    request_body = RestoreServerKeyRequest,
     responses(
-        (status = 204, description = "Vault deleted"),
-        (status = 400, description = "A malformed proof or body (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 204, description = "The server can open the account again"),
+        (status = 400, description = "Not the vault's key, or not sealed to the server's current key (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
-        (status = 409, description = "The vault changed since it was read (`VAULT_CONFLICT`), the caller is in a sharing group (`SHARING_ACTIVE`), or the application's records still need the vault (`VAULT_IN_USE`)", body = ErrorResponse),
+        (status = 409, description = "Only the person's devices can open the account (`VAULT_CLOSED`), or the vault changed (`VAULT_CONFLICT`)", body = ErrorResponse),
     )
 )]
-pub(crate) async fn disable(
+pub(crate) async fn restore(
     State(state): State<AuthState>,
     user: AuthUser,
-    JsonBody(body): JsonBody<DisableVaultRequest>,
+    JsonBody(body): JsonBody<RestoreServerKeyRequest>,
 ) -> Result<StatusCode, HttpError> {
     state
-        .vault()?
-        .disable(&user, body.epoch, &body.proof, &body.retired_seal)
+        .vault()
+        .restore(&user, &body.proof, &body.server_key)
         .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Gives a device of the person the data key, sealed to a key the device made for this request.
+/// Only a full sign-in: no personal access token, no pending account, nobody who still owes a
+/// second factor.
+#[utoipa::path(
+    post,
+    path = "/auth/vault/open",
+    operation_id = "rsauth_vault_open",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = OpenVaultRequest,
+    responses(
+        (status = 200, description = "The data key, sealed to the device", body = DetailsResponse<OpenVaultResponse>),
+        (status = 400, description = "Not an X-Wing public key (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token, or a personal access token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "A pending account (`ACCOUNT_PENDING`), or a second factor is owed (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`)", body = ErrorResponse),
+        (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
+        (status = 409, description = "Only the person's devices can open the account (`VAULT_CLOSED`), or the server lost its copy (`SERVER_KEY_LOST`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn open(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<OpenVaultRequest>,
+) -> Result<Json<DetailsResponse<OpenVaultResponse>>, HttpError> {
+    let (kid, sealed) = state.vault().open(&user, &body.device_key).await?;
+    Ok(Json(DetailsResponse {
+        data: OpenVaultResponse {
+            kid: kid.as_str().to_owned(),
+            sealed,
+        },
+    }))
+}
+
+/// Deletes the vault that the person confirmed, with their sharing key and their place in every
+/// group, for somebody who has no way left to unlock it. Needs a recent sign-in.
+#[utoipa::path(
+    post,
+    path = "/auth/vault/start-over",
+    operation_id = "rsauth_vault_start_over",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = StartOverRequest,
+    responses(
+        (status = 204, description = "Everything under the old key is gone; the next vault starts above its epoch"),
+        (status = 400, description = "A malformed key id (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing token (`UNAUTHORIZED`), or the sign-in is too old (`REAUTH_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "A step-up is due (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
+        (status = 409, description = "The vault has another key by now (`VAULT_CONFLICT`), or the application's records refuse it (`VAULT_IN_USE`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn start_over(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<StartOverRequest>,
+) -> Result<StatusCode, HttpError> {
+    state.vault().start_over(&user, &body.kid).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -363,7 +434,7 @@ pub(crate) async fn used(
     IdPath(id): IdPath,
 ) -> Result<StatusCode, HttpError> {
     state
-        .vault()?
+        .vault()
         .used(&user, &id.hyphenated().to_string())
         .await?;
     Ok(StatusCode::NO_CONTENT)

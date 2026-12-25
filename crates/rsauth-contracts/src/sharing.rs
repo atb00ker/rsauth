@@ -24,13 +24,14 @@ pub struct SharingPublicKey {
     pub signing: String,
 }
 
-/// `PUT /auth/sharing`: the caller's sharing key, or its next revision.
+/// `PUT /auth/sharing`: the next revision of the caller's sharing key. The first one comes with the
+/// vault.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(as = rsauth::SaveSharingRequest)]
 pub struct SaveSharingRequest {
-    /// The revision the client read, 0 when there is none.
+    /// The revision the client read, 0 in a new vault.
     pub revision: i64,
     /// The vault's proof of key possession.
     pub proof: String,
@@ -193,6 +194,10 @@ pub struct SharingGroupResponse {
     /// The accounts in the group now. A member of the last header who is missing here left or was
     /// deleted, and the group needs a new key.
     pub members: Vec<String>,
+    /// The members whose account the server can open (ADR-029), from their vaults. What an honest
+    /// server says, not signed: show it to a member who chose that only their devices can open
+    /// their account, since the group is closed to the server only when nobody is listed here.
+    pub open_to_server: Vec<String>,
 }
 
 #[cfg(test)]

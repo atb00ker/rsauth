@@ -25,4 +25,9 @@ passkeysEnded: number,
 /**
  * The address that can still sign in by mail; absent when none can.
  */
-signInEmail?: string, };
+signInEmail?: string, 
+/**
+ * Only the person's devices can open what they stored (ADR-029): the new password does not
+ * open it, a key of theirs does. Say so plainly; `false` when the server can open it.
+ */
+contentNeedsKey: boolean, };

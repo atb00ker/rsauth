@@ -35,12 +35,26 @@ pub enum VaultError {
     )]
     Rollback,
 
-    /// The server says that the key this device holds is gone, without the record that only a
+    /// The server says that the key this device knows is gone, without the record that only a
     /// holder of that key can make ([`crate::RetiredKey`]): it hides the vault or replaced it.
     #[error(
-        "The server says the encryption key was replaced or turned off, but cannot prove it. Stop syncing and check the account."
+        "The server says the encryption key was replaced, but cannot prove it. Stop syncing and check the account."
     )]
     Unproven,
+
+    /// The server says that the person started over with a new vault. It cannot prove that, so the
+    /// device stops until the person confirms it here ([`crate::Memory`]).
+    #[error(
+        "This account was started over on the server, which deleted what it stored. If you did not do that, keep this device offline."
+    )]
+    StartedOver,
+
+    /// This device remembers that only the person's devices can open the account, so it takes no
+    /// key from the server.
+    #[error(
+        "Only your devices can open this account. Unlock it with your passkey, password, recovery key, or passphrase."
+    )]
+    OnlyMyDevices,
 
     /// A record is encrypted under another key than the one it was opened with.
     #[error("The record is encrypted with another key.")]

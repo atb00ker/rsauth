@@ -143,7 +143,7 @@ fn vault(keys: &Keys) -> Header {
             &RecoveryKey::new([5; 32]),
         )
         .expect("recovery slot");
-    keys.create(vec![recovery], 1).expect("created").header()
+    keys.header(vec![recovery], 1).expect("header")
 }
 
 fn add(keys: &Keys, header: &Header, slot: Slot, seen: i64) -> Header {

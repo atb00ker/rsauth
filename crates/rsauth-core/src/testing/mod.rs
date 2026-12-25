@@ -38,7 +38,9 @@ pub use crate::testing::verifier::{
     FAKE_AUTH0_DOMAIN, FAKE_ISSUER, FAKE_OKTA_ISSUER, FAKE_TENANT, FakeVerifier,
 };
 
+use crate::config::EncryptionConfig;
 use crate::ports::Ports;
+use crate::vault_keys::VaultKeys;
 
 /// One of each fake, sharing state the way the real adapters share a database.
 #[derive(Clone, Debug, Default)]
@@ -84,12 +86,27 @@ impl Fakes {
         Self::default()
     }
 
+    /// The server key of [`Fakes::vault_keys`], as `AUTH_ENCRYPTION_KEY`.
+    pub const ENCRYPTION_KEY: &'static str = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
+
+    /// What seals the server's copies of data keys, on [`FakeTokens`]. Not encryption.
+    pub fn vault_keys() -> VaultKeys {
+        let config = EncryptionConfig::new(Self::ENCRYPTION_KEY).expect("a valid key");
+        Self::vault_keys_under(&config)
+    }
+
+    /// [`Fakes::vault_keys`] under another server key.
+    pub fn vault_keys_under(config: &EncryptionConfig) -> VaultKeys {
+        let tokens = Arc::new(FakeTokens::default());
+        VaultKeys::new(tokens.clone(), tokens, config)
+    }
+
     /// The fakes as service ports. `store` serves as every repository, `verifier` checks
     /// Microsoft tokens, `oidc` OpenID Connect ID tokens, `google` Google ID tokens,
     /// `apple` Apple identity tokens, `okta` Okta ID tokens, and `auth0` Auth0 ID tokens (`store`
     /// records the exchanged ones), and `mailer` keeps the mail of email sign-in, whose codes
     /// `tokens` hashes (each used only while the configuration enables its method). `store` also
-    /// keeps vaults, whose proofs `tokens` hashes (used only while the vault is on), and second
+    /// keeps vaults, whose proofs `tokens` hashes and whose keys `tokens` seals, and second
     /// factors, whose cipher and MACs `tokens` fakes (used only while `AUTH_MFA` is on), and
     /// security keys, whose responses `keys` checks (used only while `AUTH_MFA_WEBAUTHN` is on),
     /// and OPAQUE records, whose protocol `opaque` fakes (used only while password sign-in is
@@ -115,6 +132,7 @@ impl Fakes {
         .vaults(self.store.clone())
         .digest(self.tokens.clone())
         .sharing(self.store.clone())
+        .vault_keys(Self::vault_keys())
         .mfa(self.store.clone())
         .mfa_crypto(self.tokens.clone())
         .passkeys(self.store.clone())

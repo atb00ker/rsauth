@@ -2,14 +2,14 @@
 
 ## Status
 
-Accepted Amended by [ADR-023](./023-shared-record-encryption.md): records and files have one shared format, and a replaced or disabled key leaves a retired key record.
+Accepted. Amended by [ADR-023](./023-shared-record-encryption.md): records and files have one shared format, and a replaced key leaves a retired key record. Amended by [ADR-029](./029-server-vault-slot.md): every account has a vault, made at the first sign-in without a question; a `server` slot lets the server open it; the switch and disable are gone, and a person who lost every way to unlock starts over.
 
 ## Context
 
 Applications on RSAuth want optional end-to-end encryption (E2EE): their clients encrypt records before upload, and the server stores ciphertext it cannot read (issues #8 and #9). Each application building its own key management means each one gets the hard parts (key wrapping, recovery, rollback, two devices racing) separately and slightly wrong. The shape follows GoAuth's E2EE design (a client-made data key, one key-encryption key per slot, opaque wraps on the server), adapted to RSAuth:
 
 - **The server sees sign-in passwords.** A password the client sends to the server cannot protect data the server must not read, and SSO accounts have no password at all. A slot unlocked by the sign-in password needs OPAQUE: [ADR-016](./016-vault-password-slots.md) adds it as the `password` kind, keyed by OPAQUE's export key, which the server never sees.
-- **Functions first, isolated capabilities.** Like a sign-in method ([ADR-003](./003-sign-in-methods.md)), the vault is chosen at startup, and while it is off no service, route, or table access exists.
+- **Functions first.** Every operation is a service call; the routes only translate HTTP. Since [ADR-029](./029-server-vault-slot.md), the vault is always on.
 - **Generic.** RSAuth knows nothing about the application's records. It stores keys; the application stores its encrypted records in its own tables and asks RSAuth whether encryption is on and which key is current.
 - **Hostile server.** The vault must stay safe against a reader of the database, and must let a client that holds the key detect a server that changes or drops its slots, and, with its own memory of the epoch, one that rolls them back.
 - **A stolen session token** must not be enough to turn encryption off or remove a user's way back in.
@@ -28,6 +28,7 @@ Applications on RSAuth want optional end-to-end encryption (E2EE): their clients
 | `recovery_key` | 32 random bytes shown once | HKDF-SHA256 | 0 to 10 |
 | `security_key` | WebAuthn PRF output (FIDO2 `hmac-secret`, 32 bytes) of a hardware key or passkey, evaluated on the slot's `prf_salt`; the ceremonies, the slot's relying party id, and platform support are in [ADR-012](./012-vault-security-keys.md) | HKDF-SHA256 salted with `prf_salt` | 0 to 10, one per credential |
 | `password` | OPAQUE export key (64 bytes) of the account's current password registration, which the client gets at registration, sign-in, and change; only while password sign-in is enabled ([ADR-016](./016-vault-password-slots.md)) | HKDF-SHA256 salted with the slot's `salt` | 0 or 1, never the only slot |
+| `server` | None: no wrap and no label. The server keeps its copy of the DEK beside the header, outside the seal ([ADR-029](./029-server-vault-slot.md)) | None | 0 or 1, may be the only slot |
 
 A vault has at least one slot and at most 24; the last slot cannot be removed, and a set of slots that are all `password` slots is refused, since a password reset makes that slot stale for good ([ADR-016](./016-vault-password-slots.md)).
 
@@ -57,27 +58,27 @@ Clients fail closed on a slot kind they do not know (`SlotKind` is `#[non_exhaus
 
 ### Rules
 
-- **Create** (`POST /auth/vault`, `VaultService::create`): the client sends `scheme`, `kid`, `verifier`, `seal`, at least one slot, and `epoch`, the start epoch the seal covers. The start epoch must be above the epoch of the account's last disabled vault (`VAULT_CONFLICT` otherwise); `GET /auth/vault/next` (`VaultService::next`) names it, and clients take the higher of it and one above the highest epoch they stored, so epochs rise for the life of the account and a client keeps its rollback check across a new vault instead of starting over at a new key id. It needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED` otherwise, as for an email change), since nothing else proves the caller yet. `VAULT_EXISTS` when the user already has one.
+- **Create** (`POST /auth/vault`, `VaultService::create`): the client sends `scheme`, `kid`, `verifier`, `seal`, at least one slot, `epoch`, the start epoch the seal covers, the first sharing key ([ADR-024](./024-sharing-between-encrypted-accounts.md)), and with a server slot the server's copy ([ADR-029](./029-server-vault-slot.md)). The start epoch must be above the epoch of the account's last vault (`VAULT_CONFLICT` otherwise); `GET /auth/vault/next` (`VaultService::next`) names it, and clients take the higher of it and one above the epoch they remember, so epochs rise for the life of the account and a client keeps its rollback check across a new vault instead of starting over at a new key id. The first vault of an account needs only a sign-in, so that every method gets one without a question; a later one, after starting over, needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED` otherwise). `VAULT_EXISTS` when the user already has one.
 - **Change** (`PATCH /auth/vault`, `VaultService::change`): adds, replaces (rewraps or relabels), and removes slots in one atomic step, with the vault's current `epoch`, the `proof`, and the `seal` of the result. Removing a slot does not revoke a copy of its wrap that someone already holds: with the old secret, that copy still opens the same DEK. Only rotation, which makes a new DEK, revokes it.
 - **Labels** must be sent already trimmed: the server refuses a label with leading or trailing whitespace (and one over 64 characters or with control characters) instead of trimming it, because the seal covers the label and the client could not reproduce a changed one.
 - **Rotate** (`POST /auth/vault/rotate`): a new `scheme`, `kid`, `verifier`, and full slot set under a new DEK, with the old proof. The old key stays reachable through its retired key record ([ADR-023](./023-shared-record-encryption.md)) while the application re-encrypts its records under the new one.
-- **Disable** (`POST /auth/vault/disable`; `GET` on the same path, `VaultService::check_disable`, says whether it would be accepted, so that no end is signed for a refusal): deletes the vault, with `epoch` and `proof`, and keeps the retired key with its epoch in `auth.vault_retired_keys`, so the next vault starts above it and the other devices can check that a key holder did it ([ADR-023](./023-shared-record-encryption.md)). The application decides what happens to its records (usually the client rewrites them in plaintext first).
+- **Start over** (`POST /auth/vault/start-over`): for a person who lost every way to unlock; see [ADR-029](./029-server-vault-slot.md). Encryption cannot be turned off.
 - **Stale password slots.** Every slot answer carries `stale`, which the server computes on read and does not seal: `true` for a password slot whose wrap was made under an earlier registration of the account's password (a change without the rewrap, a reset, a new OPAQUE setup), for an account without a password, or while password sign-in is off; `false` for every other kind. The client's unwrap is the proof (`VaultError::StalePassword`); see [ADR-016](./016-vault-password-slots.md).
 - **Used** (`POST /auth/vault/slots/{id}/used`): sets a slot's `last_used_at`, so the settings page can show stale keys. No proof: it changes nothing a client relies on.
 - **Epoch.** Every write that changes the header carries the epoch it read; the server stores `epoch + 1` only when the stored epoch still matches, otherwise `VAULT_CONFLICT` (409) and the client reads the vault again. Two devices cannot replace each other's slots.
-- **Rollback.** The server cannot be trusted with epochs: it can serve an old header whose seal is genuine. A client therefore remembers the highest epoch it has seen for the account and reads the vault with `Keys::current(header, seen)`, which does everything `Keys::check` does and fails with `VaultError::Rollback` when `header.epoch` is lower than `seen`. The client stores `header.epoch` after each check. A client that has no memory (a new device, a wiped store) cannot detect a rollback.
-- **Proof.** Every write after creation needs a valid proof (`PROOF_INVALID`, 403). A stolen session token can read the opaque header, but cannot remove slots, add a slot of its own, rotate, or turn encryption off. Proofs are 256-bit values, so they are not rate limited.
+- **Rollback.** The server cannot be trusted with epochs: it can serve an old header whose seal is genuine. A client therefore remembers the last header it checked for the account and reads the vault with `Keys::current(header, seen)`, which does everything `Keys::check` does and fails with `VaultError::Rollback` when `header.epoch` is lower than `seen`. The client stores what it checked (`Memory`, [ADR-029](./029-server-vault-slot.md)). A client that has no memory (a new device, a wiped store) cannot detect a rollback. While the server can open the account the check protects nothing, so nothing asks the person about it.
+- **Proof.** Every write after creation needs a valid proof (`PROOF_INVALID`, 403). A stolen session token can read the opaque header, but cannot remove slots, add a slot of its own, or rotate. Proofs are 256-bit values, so they are not rate limited.
 - **Plaintext secrets** never travel: request bodies refuse unknown fields, so a body with a `passphrase` or `recoveryKey` field fails validation.
-- **Status** (`VaultService::status`): `{ kid, epoch }` or none. Application servers use it to refuse plaintext while a vault exists and envelopes of any other `kid`.
-- Account deletion cascades to the vault. Administrators can neither read nor reset a vault: a password reset restores sign-in, never data, and leaves a password slot stale.
+- **Status** (`VaultService::status`): `{ kid, epoch }` or none. Application servers use it to refuse plaintext always and envelopes of any other `kid`.
+- Account deletion cascades to the vault. Administrators can neither read nor reset a vault: a password reset restores sign-in, and the data only while the server can open the account; it leaves a password slot stale.
 
 ### Offline Holders
 
 The client side also works with no server in between: a holder that keeps the vault itself (a local file with the header and its sealed records) uses the same library. `Keys::create` gives the first header (`NewVault::header`), and `Changes::finish` and `Keys::rotate` return the next header beside their request, so the holder never applies the epoch rule by hand. The `verifier` and the `proof` go unused, since nobody else checks a write. The holder still remembers the highest epoch it has seen and passes it as `seen`, so a restored older copy of the file fails with `VaultError::Rollback`.
 
-### Isolation
+### Always On
 
-`AUTH_VAULT=true` turns the vault on (off by default). While it is off, `RsAuth::vault()` is `None`, the axum router has no vault routes, and the vault ports are never called (a sealed-port test keeps it so). The tables exist either way, since migrations do not depend on configuration.
+Every server has the vault, its routes, and its storage ([ADR-029](./029-server-vault-slot.md)). `AUTH_VAULT` is gone.
 
 ### Web Clients
 
@@ -86,11 +87,10 @@ The npm package `@rsauth/vault` is `rsauth-vault` compiled to WebAssembly (crate
 ## Consequences
 
 - **Trust on first use.** A client that has never held the DEK cannot tell a genuine vault from one the server made up, or tell "no vault" from the truth. Applications should show each account's encryption state, and a client that knows a key must refuse a header that changes the key, or a missing vault, without a valid seal.
-- **Microsoft sign-in callers cannot create a vault**, as RSAuth does not know when they signed in; they can still unlock and change one that exists.
+- **Microsoft sign-in callers can create only the first vault**, as RSAuth does not know when they signed in; they cannot start over without signing in with another method.
 - **The proof is a long-lived bearer value.** Anyone who records it (the server itself, a TLS-terminating proxy) can make changes until the next rotation, though still not read data. Rotation replaces it.
-- **A signed end cannot be taken back.** The retired seal of a disable request stays valid when the server refuses the request. A device therefore asks the person before it believes an end that it did not just ask for ([ADR-023](./023-shared-record-encryption.md#the-end-of-a-key)).
 - **Rollback of records, deletion, and metadata** stay outside the vault's protection; they belong to the application's format.
-- **Data loss is final.** Losing every slot secret makes the data unreadable for everyone; clients should urge at least two slots of different kinds.
+- **Data loss is final** for an account that only its devices open. Losing every slot secret makes the data unreadable for everyone; clients should urge at least two slots of different kinds.
 
 ## Alternatives Considered
 

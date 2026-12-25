@@ -20,6 +20,7 @@ DROP TABLE auth.sharing_headers;
 DROP TABLE auth.sharing_groups;
 DROP TABLE auth.sharing_keys;
 DROP TABLE auth.vault_retired_keys;
+DROP TABLE auth.vault_server_keys;
 DROP TABLE auth.vault_slots;
 DROP TABLE auth.vaults;
 DROP TABLE auth.email_challenges;

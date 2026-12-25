@@ -21,4 +21,8 @@ replace?: Array<VaultSlotRequest>,
 /**
  * Ids of slots to remove.
  */
-remove?: Array<string>, };
+remove?: Array<string>, 
+/**
+ * The data key sealed to the server, exactly when `add` has a server slot.
+ */
+serverKey?: string, };

@@ -34,9 +34,21 @@ export type VaultErrorName =
   | "NoPrf"
   | "StalePassword"
   | "Untrusted"
-  | "KeyChanged";
+  | "KeyChanged"
+  | "StartedOver"
+  | "OnlyMyDevices";
 
-export type SlotKind = "passphrase" | "recovery_key" | "security_key" | "password";
+/**
+ * `server`: the server keeps a copy of the data key (ADR-029). Its slot holds no wrap, and its seal
+ * covers only its id and kind.
+ */
+export type SlotKind = "passphrase" | "recovery_key" | "security_key" | "password" | "server";
+
+/**
+ * Who can open an account: `server` ("The server can open my data", where nothing asks or warns)
+ * or `only_my_devices` ("Only my devices can open it", where every check applies).
+ */
+export type Access = "server" | "only_my_devices";
 
 export type KdfParams = { alg: string; m: number; t: number; p: number; salt: string };
 
@@ -46,6 +58,7 @@ export type Slot = {
   kind: SlotKind;
   scheme: string;
   label: string;
+  /** Empty for a server slot. */
   wrap: string;
   kdf?: KdfParams;
   prfSalt?: string;
@@ -73,7 +86,7 @@ export type Header = {
   slots: Slot[];
 };
 
-/** The `POST /auth/vault` body. */
+/** The `POST /auth/vault` body. Holds the proof of key possession: keep it out of logs. */
 export type NewVault = {
   scheme: string;
   kid: string;
@@ -81,6 +94,10 @@ export type NewVault = {
   seal: string;
   slots: Slot[];
   epoch: number;
+  /** The first sharing key, sealed under the new data key. */
+  sharing: SaveSharing;
+  /** The data key sealed to the server, exactly when `slots` has a server slot. */
+  serverKey?: string;
 };
 
 /** The `PATCH /auth/vault` body. Holds the proof of key possession: keep it out of logs. */
@@ -91,6 +108,8 @@ export type Change = {
   add: Slot[];
   replace: Slot[];
   remove: string[];
+  /** The data key sealed to the server, exactly when `add` has a server slot. */
+  serverKey?: string;
 };
 
 /** The `POST /auth/vault/rotate` body. Holds the proof: keep it out of logs. */
@@ -104,27 +123,39 @@ export type Rotation = {
   slots: Slot[];
   retiredSeal: string;
   retiredWrap: string;
-  sharing?: SaveSharing;
+  sharing: SaveSharing;
+  /** The new data key sealed to the server, while the account keeps its server slot. */
+  serverKey?: string;
 };
 
-/** The `POST /auth/vault/disable` body. Holds the proof: keep it out of logs. */
-export type Disable = { epoch: number; proof: string; retiredSeal: string };
-
-/** An item of `GET /auth/vault/retired`: a key the account's vaults no longer use (ADR-023). */
+/**
+ * An item of `GET /auth/vault/retired`: a key the account's vaults no longer use (ADR-023).
+ * Without `nextKid`, the person started over: nothing under that key opens again.
+ */
 export type RetiredKey = {
   kid: string;
   epoch: number;
   nextKid?: string;
-  seal: string;
+  seal?: string;
   wrap?: string;
 };
 
 /**
- * What a device does with the account's records: `off` sends plaintext, `ended` sends nothing and
- * asks the person whether they turned encryption off, `locked` sends nothing and asks the person to
- * unlock, `unlocked` sends envelopes only.
+ * What a device remembers of an account, also after signing out: the last header it checked and
+ * who could open the account then. Keep it as JSON at `memoryPlace`, outside of what a sign-out or
+ * the server can delete, and forget it only when the person says so on this device. `null` the
+ * first time. It holds no secret.
  */
-export type Standing = "off" | "ended" | "locked" | "unlocked";
+export type Memory = { kid: string; epoch: number; verifier: string; access: Access } | null;
+
+/**
+ * What a device does with the account's records (ADR-029): `create` makes the vault (the server
+ * has none and the device never saw one), `ask_server` asks `POST /auth/vault/open`, `locked`
+ * sends nothing and asks the person to unlock, `ready` sends envelopes only, after storing
+ * `memory`.
+ */
+export type Standing =
+  { standing: "create" | "ask_server" | "locked" } | { standing: "ready"; memory: Memory };
 
 /** An encrypted record, stored in place of its JSON (ADR-023). */
 export type Envelope = { kid: string; sealed: string };
@@ -138,7 +169,13 @@ export type Secret =
   | { kind: "password"; exportKey: Uint8Array };
 
 /** What a change does to the slots. */
-export type Edit = { insert?: Slot[]; replace?: Slot[]; remove?: string[] };
+export type Edit = {
+  insert?: Slot[];
+  replace?: Slot[];
+  remove?: string[];
+  /** Lets the server open the account again: `GET /auth/vault/server` and the account id. */
+  openToServer?: { server: string; account: string };
+};
 
 /**
  * What `encrypt` returns, one value to store: the algorithm id (one byte, 1 for XChaCha20-Poly1305),
@@ -570,12 +607,20 @@ export function confirmSlot(keys: Keys, slot: Slot, secret: Secret): void {
 }
 
 /**
- * The `POST /auth/vault` body that creates a vault with `slots` (at least one), sealed for
- * `epoch`: the higher of `GET /auth/vault/next` and one above the highest epoch stored for the
- * account, so the rollback check never starts over for a new vault.
+ * The `POST /auth/vault` body that creates a vault with `slots` and the sharing key `identity`,
+ * sealed for `epoch`: the higher of `GET /auth/vault/next` and one above the epoch in the device's
+ * memory, so the rollback check never starts over for a new vault. With `server`, the public key of
+ * `GET /auth/vault/server`, the server can open the account and `slots` may be empty: the default,
+ * made at the first sign-in without a question.
  */
-export function createVault(keys: Keys, slots: Slot[], epoch: number): NewVault {
-  return wasm.createVault(keys, slots, epoch);
+export function createVault(
+  keys: Keys,
+  identity: Identity,
+  slots: Slot[],
+  server: string | null,
+  epoch: number
+): NewVault {
+  return wasm.createVault(keys, identity, slots, server ?? undefined, epoch);
 }
 
 /**
@@ -606,10 +651,14 @@ export function change(
   return wasm.change(keys, header, edit, seen ?? undefined);
 }
 
+/** The account's sharing state that a new data key carries over: `openSharing` and its revision. */
+export type SharingState = { identity: Identity; trust: Trust; revision: number };
+
 /**
  * Replaces `current`'s vault with `next` and `slots` made with `next` (`seen` as for `open`), and
- * the header the server will store (one epoch above `header`). While the account has a sharing
- * key, `sharing` is `saveSharing` made with `next` and the stored revision, otherwise `null`.
+ * the header the server will store (one epoch above `header`). The sharing key moves to `next` in
+ * the same request. Pass `server` (`GET /auth/vault/server`) while the account has a server slot,
+ * and only then: the new key goes to the server too.
  */
 export function rotate(
   next: Keys,
@@ -617,18 +666,86 @@ export function rotate(
   header: Header,
   slots: Slot[],
   seen: number | null,
-  sharing: SaveSharing | null
+  state: SharingState,
+  server: string | null
 ): { rotation: Rotation; header: Header } {
-  return wasm.rotate(next, current, header, slots, seen ?? undefined, sharing);
+  return wasm.rotate(next, current, header, slots, seen ?? undefined, state, server ?? undefined);
 }
 
 /**
- * The request that removes the vault (`seen` as for `open`). It holds a signed end of the key, which
- * cannot be taken back: the server can keep it, also when it refuses the request. Call this only
- * because the person asked to turn encryption off, after `GET /auth/vault/disable` answered `204`.
+ * The switch to "Only my devices can open it" (ADR-029). `slots` (made with `next`, at least one
+ * the person can unlock without the server) replace the server slot; the data key and the sharing
+ * key are both new, since the server had the old ones. Send `rotation`, then keep `identity` and
+ * `trust`, renew every group in `groups` (those the account manages) with `changeGroup(..., true)`,
+ * and encrypt the account's records again under `next`. Say that the setting protects what is
+ * written from now on.
  */
-export function disable(keys: Keys, header: Header, seen: number | null): Disable {
-  return wasm.disable(keys, header, seen ?? undefined);
+export function onlyMyDevices(
+  next: Keys,
+  current: Keys,
+  header: Header,
+  slots: Slot[],
+  seen: number | null,
+  state: SharingState,
+  groups: string[]
+): { rotation: Rotation; header: Header; identity: Identity; trust: Trust } {
+  return wasm.onlyMyDevices(next, current, header, slots, seen ?? undefined, state, groups);
+}
+
+/** The data key sealed to the server's public key `server`, for `account`. */
+export function deposit(keys: Keys, server: string, account: string): string {
+  return wasm.deposit(keys, server, account);
+}
+
+/**
+ * The `PUT /auth/vault/server` body for a `stale` server slot: the server lost its copy, for
+ * example with its secret. Throws unless `keys` sealed `header` with a server slot in it. Nothing
+ * else changes, so other devices notice nothing.
+ */
+export function repair(
+  keys: Keys,
+  header: Header,
+  server: string,
+  account: string
+): { proof: string; serverKey: string } {
+  return wasm.repair(keys, header, server, account);
+}
+
+/**
+ * Where to keep the device's `Memory` of an account: the server's address and the username as the
+ * person typed it, never anything the server answers.
+ */
+export function memoryPlace(server: string, username: string): string {
+  return wasm.memoryPlace(server, username);
+}
+
+/**
+ * A key pair for one `POST /auth/vault/open`: send `publicKey()` as `deviceKey`, then `open` the
+ * answer. `free()` it after.
+ */
+export class DeviceKey {
+  readonly #inner: InstanceType<typeof wasm.DeviceKey>;
+
+  constructor() {
+    this.#inner = new wasm.DeviceKey();
+  }
+
+  publicKey(): string {
+    return this.#inner.publicKey();
+  }
+
+  /**
+   * The keys in the server's answer, checked against `header`. Throws `OnlyMyDevices` when
+   * `memory` says that this device saw the account closed to the server: a server never gets the
+   * account back on its own word.
+   */
+  open(memory: Memory, header: Header, account: string, sealed: string): Keys {
+    return this.#inner.open(memory, header, account, sealed);
+  }
+
+  free(): void {
+    this.#inner.free();
+  }
 }
 
 /** Encrypts `message` under the data key, bound to the application's `label` and `fields`. */
@@ -646,27 +763,22 @@ export function decrypt(keys: Keys, label: string, fields: string[], sealed: Sea
 
 /**
  * What the account's vault means to this device. Ask on every read of the vault, before sending a
- * record. `held` is the key it keeps (`null` while locked), `seen` the highest epoch it stored for
- * the account (0 for none), `header` the vault (`null` for `VAULT_MISSING`), and `retired` the
- * `items` of `GET /auth/vault/retired`, needed only when `held` is not the header's key.
+ * record. `held` is the key it keeps (`null` while locked), `memory` what it remembers, `header`
+ * the vault (`null` for `VAULT_MISSING`), and `retired` the `items` of `GET /auth/vault/retired`,
+ * needed only when `held` is not the header's key.
  *
- * `turningOff` is `true` only while the person is turning encryption off on this device: from their
- * wish until the key and the epoch are forgotten after a real end, or until the attempt ends in any
- * other way (refused, not answered, cancelled). Never store it.
- *
- * Answers `ended` for a signed end at any other time, since the server can show one that it refused,
- * and throws `Unproven` when the server says that the key is gone and cannot prove it. For both, send
- * nothing, say that encryption seems to be off, and forget the key and the epoch only when the person
- * confirms it. Store `header.epoch` only after `unlocked` or `open`.
+ * While the server can open the account, nothing here asks the person anything. Once the device
+ * saw the account closed to the server, a server that offers its own slot again, a missing vault,
+ * an older header, or a header the held key did not seal throws (`Rollback`, `Unproven`, `Seal`,
+ * `MissingSlot`); send nothing then. `StartedOver`: the person started over, say so and stop.
  */
 export function standing(
   held: Keys | null,
-  seen: number,
+  memory: Memory,
   header: Header | null,
-  retired: RetiredKey[] = [],
-  turningOff = false
+  retired: RetiredKey[] = []
 ): Standing {
-  return wasm.standing(held ?? undefined, seen, header, retired, turningOff) as Standing;
+  return wasm.standing(held ?? undefined, memory, header, retired) as Standing;
 }
 
 /**
@@ -868,6 +980,12 @@ export type GroupState = {
   grant: string;
   past: { kid: string; nextKid: string; wrap: string }[];
   members: string[];
+  /**
+   * The members whose account the server can open, as the server says. Not signed: show it only to
+   * a person whose account only their devices open, since the group is closed to the server only
+   * while this is empty.
+   */
+  openToServer?: string[];
 };
 
 /** An opened group. A secret: `keys` seals and opens what the group shares. */
@@ -911,8 +1029,9 @@ export function keyCode(account: string, key: PublicKey): string {
 }
 
 /**
- * The body of `PUT /auth/sharing`. `revision` is the stored one, 0 when there is none. On
- * `409 SHARING_CONFLICT`, read `GET /auth/sharing` again and repeat the change on it.
+ * The body of `PUT /auth/sharing`. `revision` is the stored one; the first sharing key comes with
+ * the vault (`createVault`), at revision 0. On `409 SHARING_CONFLICT`, read `GET /auth/sharing`
+ * again and repeat the change on it.
  */
 export function saveSharing(
   identity: Identity,
@@ -924,18 +1043,28 @@ export function saveSharing(
 }
 
 /**
- * The sharing key and trust of `account`. `seen` is the highest revision this device stored, 0 for
- * none: an older answer throws `Rollback`. Throws `OtherKey` when `sharing.kid` is not the id of
- * `keys`. Pass the vault's current keys only: whoever holds a replaced key can seal a state under
- * it, so never open one with a retired key.
+ * The sharing key and trust of `account`, who can be opened as `access` says (the header's). With
+ * `only_my_devices`, `seen` is the highest revision this device stored, 0 for none: an older answer
+ * throws `Rollback`. Throws `OtherKey` when `sharing.kid` is not the id of `keys`. Pass the vault's
+ * current keys only: whoever holds a replaced key can seal a state under it, so never open one with
+ * a retired key.
  */
 export function openSharing(
   sharing: Sharing,
   keys: Keys,
   account: string,
-  seen: number
+  seen: number,
+  access: Access
 ): { identity: Identity; trust: Trust } {
-  return wasm.openSharing(sharing, keys, account, seen);
+  return wasm.openSharing(sharing, keys, account, seen, access);
+}
+
+/**
+ * The people whose key nobody compared. Show them to a person whose account only their devices
+ * open; while the server can open it, everyone is in the list and nothing asks.
+ */
+export function uncompared(trust: Trust): string[] {
+  return wasm.uncompared(trust);
 }
 
 /** What the account knows about `key`, which the server says is `account`'s. */
@@ -976,18 +1105,20 @@ export function replaceIdentity(
 
 /**
  * A new group with the id `id` (a new UUID) and `seats`, the caller among them as a manager.
- * `keys` are the account's own, whose proof the server asks for. Once
- * the server took `change`, keep `group` and save `trust`. Throws `Untrusted` or `KeyChanged` for
- * a member whose key the person has to accept first (`errorAccount`).
+ * `keys` are the account's own, whose proof the server asks for, and `access` who can open the
+ * account. Once the server took `change`, keep `group` and save `trust`. While the server can open
+ * the account, the server's keys are taken as they are. Otherwise throws `Untrusted` or
+ * `KeyChanged` for a member whose key the person has to accept first (`errorAccount`).
  */
 export function createGroup(
   identity: Identity,
   keys: Keys,
   trust: Trust,
+  access: Access,
   id: string,
   seats: Seat[]
 ): { group: Group; change: GroupChange; trust: Trust } {
-  return wasm.createGroup(identity, keys, trust, id, seats);
+  return wasm.createGroup(identity, keys, trust, access, id, seats);
 }
 
 /**
@@ -1000,9 +1131,10 @@ export function openGroup(
   identity: Identity,
   trust: Trust,
   id: string,
-  state: GroupState
+  state: GroupState,
+  access: Access
 ): { group: Group; trust: Trust } {
-  return wasm.openGroup(identity, trust, id, state);
+  return wasm.openGroup(identity, trust, id, state, access);
 }
 
 /**
@@ -1015,10 +1147,19 @@ export function changeGroup(
   identity: Identity,
   keys: Keys,
   trust: Trust,
+  access: Access,
   seats: Seat[],
   renew = false
 ): { group: Group; change: GroupChange; trust: Trust } {
-  return wasm.changeGroup(group, identity, keys, trust, seats, renew);
+  return wasm.changeGroup(group, identity, keys, trust, access, seats, renew);
+}
+
+/**
+ * Whether the group needs a new key before anything more goes into it: a member left, or the
+ * caller's sharing key `identity` replaced one the server had.
+ */
+export function needsRenewal(group: Group, identity: Identity): boolean {
+  return wasm.needsRenewal(group, identity);
 }
 
 /**

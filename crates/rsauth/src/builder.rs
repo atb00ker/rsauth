@@ -73,9 +73,9 @@ pub enum BuildError {
         missing: &'static str,
     },
 
-    /// The vault is on (`AUTH_VAULT`) but custom ports have no vault or sharing storage, or (without the
-    /// `crypto` feature) no digest.
-    #[error("The vault is enabled but {missing}")]
+    /// Custom ports have no vault or sharing storage, or (without the `crypto` feature) no digest
+    /// or no boxes for the server's copies of data keys. Every account has a vault (ADR-029).
+    #[error("The accounts' vaults need {missing}")]
     VaultUnavailable {
         /// What is not there.
         missing: &'static str,
@@ -114,10 +114,11 @@ pub enum BuildError {
         missing: &'static str,
     },
 
-    /// Postgres storage (`pool()`) without the server key that encrypts data at rest
-    /// (`AUTH_ENCRYPTION_KEY`,
-    /// [`AuthConfigBuilder::encryption`](rsauth_core::AuthConfigBuilder::encryption), ADR-020).
-    #[error("Postgres storage needs AUTH_ENCRYPTION_KEY, the key that encrypts data at rest")]
+    /// No server key that encrypts data at rest (`AUTH_ENCRYPTION_KEY`,
+    /// [`AuthConfigBuilder::encryption`](rsauth_core::AuthConfigBuilder::encryption), ADR-028):
+    /// Postgres storage needs it, and so do the server's copies of data keys (ADR-029) unless the
+    /// ports bring [`Ports::vault_keys`].
+    #[error("AUTH_ENCRYPTION_KEY is missing, the key that encrypts data at rest")]
     MissingEncryptionKey,
 
     /// The services could not start (for example the database is unreachable).
@@ -236,13 +237,13 @@ impl RsAuth {
         self.auth.signup()
     }
 
-    /// The end-to-end encryption vault (ADR-007), while `AUTH_VAULT` is on.
-    pub fn vault(&self) -> Option<&Arc<VaultService>> {
+    /// The encryption vault that every account has (ADR-007, ADR-029).
+    pub fn vault(&self) -> &Arc<VaultService> {
         self.auth.vault()
     }
 
-    /// Sharing between encrypted accounts (ADR-024), while `AUTH_VAULT` is on.
-    pub fn sharing(&self) -> Option<&Arc<SharingService>> {
+    /// Sharing between encrypted accounts (ADR-024).
+    pub fn sharing(&self) -> &Arc<SharingService> {
         self.auth.sharing()
     }
 
@@ -612,10 +613,23 @@ fn defaults(ports: Ports, config: &AuthConfig) -> Ports {
     };
     // Proofs of key possession are hashed with SHA-256 unless the ports bring their own.
     #[cfg(feature = "crypto")]
-    let ports = if config.vault() && ports.digest.is_none() {
+    let ports = if ports.digest.is_none() {
         ports.digest(Arc::new(rsauth_crypto::ShaDigest))
     } else {
         ports
+    };
+    // The server's copies of data keys are sealed under AUTH_ENCRYPTION_KEY, and travel in the
+    // format of the vault's client library, unless the ports bring their own.
+    #[cfg(feature = "crypto")]
+    let ports = match config.encryption() {
+        Some(encryption) if ports.vault_keys.is_none() => {
+            ports.vault_keys(rsauth_core::VaultKeys::new(
+                Arc::new(rsauth_crypto::MfaCipher),
+                Arc::new(rsauth_crypto::VaultBoxes),
+                encryption,
+            ))
+        }
+        _ => ports,
     };
     // Authenticator secrets and recovery codes use the default cipher unless the ports bring
     // their own.
@@ -738,22 +752,28 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
     if config.access_tokens() && ports.access_tokens.is_none() {
         return Err(BuildError::AccessTokensUnavailable);
     }
-    if config.vault() {
-        if ports.vaults.is_none() {
-            return Err(BuildError::VaultUnavailable {
-                missing: "the ports have no vault storage (Ports::vaults)",
-            });
-        }
-        if ports.sharing.is_none() {
-            return Err(BuildError::VaultUnavailable {
-                missing: "the ports have no sharing storage (Ports::sharing)",
-            });
-        }
-        if ports.digest.is_none() {
-            return Err(BuildError::VaultUnavailable {
-                missing: "the ports have no digest (Ports::digest)",
-            });
-        }
+    if ports.vaults.is_none() {
+        return Err(BuildError::VaultUnavailable {
+            missing: "vault storage (Ports::vaults)",
+        });
+    }
+    if ports.sharing.is_none() {
+        return Err(BuildError::VaultUnavailable {
+            missing: "sharing storage (Ports::sharing)",
+        });
+    }
+    if ports.digest.is_none() {
+        return Err(BuildError::VaultUnavailable {
+            missing: "a digest (Ports::digest)",
+        });
+    }
+    if ports.vault_keys.is_none() {
+        return Err(match config.encryption() {
+            None => BuildError::MissingEncryptionKey,
+            Some(_) => BuildError::VaultUnavailable {
+                missing: "the boxes of the server's copies of data keys (Ports::vault_keys)",
+            },
+        });
     }
     if config.mfa().is_some() {
         if ports.mfa.is_none() {
@@ -854,7 +874,7 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 /// The Postgres repositories with the default crypto adapters, plus identity storage while
 /// Microsoft, OpenID Connect, Google, Apple, Okta, or Auth0 sign-in is enabled, the record of
 /// exchanged ID tokens while OpenID Connect, Google, Apple, Okta, or Auth0 sign-in is, email
-/// storage while email sign-in is, vault and sharing storage while the vault is on, two-factor
+/// storage while email sign-in is, vault and sharing storage, two-factor
 /// storage while `AUTH_MFA` is on, security key storage while `AUTH_MFA_WEBAUTHN` is on too, OPAQUE
 /// storage while password sign-in is enabled, and signup requests while `AUTH_SIGNUP_LINK_URL` is
 /// set.
@@ -881,17 +901,13 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     } else {
         ports
     };
-    let ports = if config.vault() {
-        ports
-            .vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
-                pool.clone(),
-            )))
-            .sharing(Arc::new(rsauth_postgres::SqlxSharingRepository::new(
-                pool.clone(),
-            )))
-    } else {
-        ports
-    };
+    let ports = ports
+        .vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
+            pool.clone(),
+        )))
+        .sharing(Arc::new(rsauth_postgres::SqlxSharingRepository::new(
+            pool.clone(),
+        )));
     let ports = if config.access_tokens() {
         ports.access_tokens(Arc::new(rsauth_postgres::SqlxAccessTokenRepository::new(
             pool.clone(),

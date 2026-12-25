@@ -115,24 +115,29 @@ pub enum AuthError {
     #[error("At least one way to unlock the encryption key must remain.")]
     LastSlot,
 
-    /// The caller has no sharing key yet. Maps to 404.
-    #[error("Sharing is not set up for this account.")]
-    SharingMissing,
-
     /// The sharing key or the group changed since the client read it. Read it again, then retry.
     /// Maps to 409.
     #[error("This was changed on another device. Reload it and try again.")]
     SharingConflict,
 
-    /// Encryption cannot be turned off while the account is in a sharing group. Maps to 409.
-    #[error("Leave or delete what you share before you turn off end-to-end encryption.")]
-    SharingActive,
-
-    /// Encryption cannot be turned off while the application's records still refer to the vault
-    /// (a foreign key that references `auth.vaults (user_id)`). Maps to 409.
+    /// Only the person's own devices can open the account (ADR-029): the server holds no copy of its
+    /// key. Maps to 409.
     #[error(
-        "Encrypted data still needs this key. Delete the data before you turn off end-to-end encryption."
+        "Only your devices can open this account. Unlock it with your passkey, password, recovery key, or passphrase."
     )]
+    VaultClosed,
+
+    /// The server cannot open its copy of the account's key any more, for example because
+    /// `AUTH_ENCRYPTION_KEY` was lost. A device that has the key gives it another one. Maps to 409.
+    #[error(
+        "The server lost its key to this account. Open the app on a device where you are signed in, or start over."
+    )]
+    ServerKeyLost,
+
+    /// The account cannot start over while the application's records still refer to the vault (a
+    /// foreign key that references `auth.vaults (user_id)` without `ON DELETE CASCADE`). Maps to
+    /// 409.
+    #[error("Encrypted data still needs this key. Delete the data before you start over.")]
     VaultInUse,
 
     /// The last manager of a group cannot leave the others behind. Maps to 422.
@@ -257,9 +262,9 @@ impl AuthError {
             Self::VaultConflict => "VAULT_CONFLICT",
             Self::ProofInvalid => "PROOF_INVALID",
             Self::LastSlot => "LAST_SLOT",
-            Self::SharingMissing => "SHARING_MISSING",
             Self::SharingConflict => "SHARING_CONFLICT",
-            Self::SharingActive => "SHARING_ACTIVE",
+            Self::VaultClosed => "VAULT_CLOSED",
+            Self::ServerKeyLost => "SERVER_KEY_LOST",
             Self::VaultInUse => "VAULT_IN_USE",
             Self::LastManager => "LAST_MANAGER",
             Self::MfaRequired => "MFA_REQUIRED",
@@ -302,14 +307,15 @@ impl AuthError {
             | Self::MethodDisabled { .. }
             | Self::ProofInvalid => 403,
             Self::Validation { .. } => 400,
-            Self::NotFound { .. } | Self::VaultMissing | Self::SharingMissing => 404,
+            Self::NotFound { .. } | Self::VaultMissing => 404,
             Self::UsernameTaken
             | Self::UserInUse
             | Self::EmailTaken
             | Self::VaultExists
             | Self::VaultConflict
             | Self::SharingConflict
-            | Self::SharingActive
+            | Self::VaultClosed
+            | Self::ServerKeyLost
             | Self::VaultInUse
             | Self::FactorExists => 409,
             Self::LastAdministrator | Self::LastSlot | Self::LastFactor | Self::LastManager => 422,
@@ -375,9 +381,9 @@ mod tests {
             (AuthError::VaultConflict, "VAULT_CONFLICT"),
             (AuthError::ProofInvalid, "PROOF_INVALID"),
             (AuthError::LastSlot, "LAST_SLOT"),
-            (AuthError::SharingMissing, "SHARING_MISSING"),
             (AuthError::SharingConflict, "SHARING_CONFLICT"),
-            (AuthError::SharingActive, "SHARING_ACTIVE"),
+            (AuthError::VaultClosed, "VAULT_CLOSED"),
+            (AuthError::ServerKeyLost, "SERVER_KEY_LOST"),
             (AuthError::VaultInUse, "VAULT_IN_USE"),
             (AuthError::LastManager, "LAST_MANAGER"),
             (AuthError::MfaRequired, "MFA_REQUIRED"),
@@ -516,9 +522,9 @@ mod tests {
             (AuthError::VaultConflict, 409),
             (AuthError::ProofInvalid, 403),
             (AuthError::LastSlot, 422),
-            (AuthError::SharingMissing, 404),
             (AuthError::SharingConflict, 409),
-            (AuthError::SharingActive, 409),
+            (AuthError::VaultClosed, 409),
+            (AuthError::ServerKeyLost, 409),
             (AuthError::VaultInUse, 409),
             (AuthError::LastManager, 422),
             (AuthError::LastAdministrator, 422),

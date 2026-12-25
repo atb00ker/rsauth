@@ -330,13 +330,7 @@ async fn expiry_revocation_and_account_state_end_a_token() {
 /// cover tokens).
 #[tokio::test]
 async fn a_token_caller_reaches_no_rsauth_operation() {
-    let harness = Harness::with(
-        AuthConfig::builder()
-            .public_url(SERVER)
-            .access_tokens(true)
-            .vault(true),
-    )
-    .await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).access_tokens(true)).await;
     let tokens = harness.auth.access_tokens().expect("on").clone();
     let root = harness.root().await;
     let alice = harness.create(&root, "alice", Role::User).await;
@@ -374,9 +368,12 @@ async fn a_token_caller_reaches_no_rsauth_operation() {
     assert!(refused(sessions.list(&caller).await.map(drop)));
     assert!(refused(sessions.revoke_others(&caller).await.map(drop)));
     assert!(refused(sessions.logout(&caller).await));
-    let vault = harness.auth.vault().expect("vault on");
+    let vault = harness.auth.vault();
     assert!(refused(vault.get(&caller).await.map(drop)));
     assert!(refused(vault.next(&caller).await.map(drop)));
+    assert!(refused(vault.open(&caller, "device").await.map(drop)));
+    assert!(refused(vault.start_over(&caller, "kid").await));
+    assert!(refused(vault.restore(&caller, "proof", "key").await));
     assert!(refused(
         harness
             .opaque

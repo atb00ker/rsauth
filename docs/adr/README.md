@@ -38,3 +38,4 @@ To add a new ADR:
 - [026 - Okta and Auth0 Sign-In](./026-okta-and-auth0-sign-in.md)
 - [027 - A Sign-In Is Made for One Server](./027-sign-in-bound-to-the-server.md)
 - [028 - Encryption at Rest for What the Server Reads, With a Replaceable Key](./028-server-side-encryption.md)
+- [029 - Every Account Encrypted, and a Server Slot for Accounts the Server Can Open](./029-server-vault-slot.md)

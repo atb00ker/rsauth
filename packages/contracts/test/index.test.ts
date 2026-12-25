@@ -14,7 +14,6 @@ import {
   createAccessTokenRequestSchema,
   createdAccessTokenBodySchema,
   createVaultRequestSchema,
-  disableVaultRequestSchema,
   emailStartRequestSchema,
   emailVerifyRequestSchema,
   enrollmentBodySchema,
@@ -43,6 +42,8 @@ import {
   opaqueRegisterStartRequestSchema,
   opaqueRekeyFinishRequestSchema,
   opaqueRekeyStartRequestSchema,
+  openVaultBodySchema,
+  openVaultRequestSchema,
   passkeyBeginBodySchema,
   passkeyFinishRequestSchema,
   passkeyListBodySchema,
@@ -50,6 +51,7 @@ import {
   passwordResetRequestSchema,
   passwordSetBodySchema,
   recoveryCodesBodySchema,
+  restoreServerKeyRequestSchema,
   retryAfterSecs,
   rotateVaultRequestSchema,
   SIGN_IN_METHODS,
@@ -62,6 +64,7 @@ import {
   signupReviewBodySchema,
   signupSubmitRequestSchema,
   signupTokenRequestSchema,
+  startOverRequestSchema,
   totpConfirmRequestSchema,
   totpSetupBodySchema,
   type UserRole,
@@ -70,6 +73,7 @@ import {
   userListBodySchema,
   vaultBodySchema,
   vaultRetiredListBodySchema,
+  vaultServerBodySchema,
   vaultSlotRequestSchema,
   webauthnCreationBodySchema,
   webauthnRegisterBeginRequestSchema,
@@ -501,17 +505,19 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     },
   };
   assert.equal(vaultBodySchema.parse(body).data.slots[1]?.stale, true);
-  // The proof that a key holder ended a key is required, and its replacement optional (ADR-023).
-  const off = { epoch: 2, proof: "AAAA", retiredSeal: "BBBB" };
-  assert.equal(disableVaultRequestSchema.safeParse(off).success, true);
-  assert.equal(
-    disableVaultRequestSchema.safeParse({ ...off, retiredSeal: undefined }).success,
-    false
-  );
-  const ended = { kid: "AAAA", epoch: 2, seal: "BBBB", retiredAt: stamp };
-  const replaced = { ...ended, nextKid: "CCCC", wrap: "DDDD" };
+  // A key that ended because the person started over has no successor (ADR-029).
+  const ended = { kid: "AAAA", epoch: 2, retiredAt: stamp };
+  const replaced = { ...ended, nextKid: "CCCC", seal: "BBBB", wrap: "DDDD" };
   const items = [replaced, ended];
   assert.deepEqual(vaultRetiredListBodySchema.parse({ items, total: 2 }).items, items);
+  const sharing = {
+    revision: 0,
+    proof: "AAAA",
+    kid: "BBBB",
+    publicKey: { scheme: "rsauth/sharing/v1", encryption: "CCCC", signing: "DDDD" },
+    sealed: "EEEE",
+    trust: "FFFF",
+  };
   // The header names its scheme, and requests carry only the one the server accepts.
   const created = {
     scheme: "rsauth/v1",
@@ -520,6 +526,7 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     seal: "CCCC",
     slots: [slot],
     epoch: 1,
+    sharing,
   };
   assert.equal(createVaultRequestSchema.safeParse(created).success, true);
   const { epoch: _epoch, ...unnumbered } = created;
@@ -527,6 +534,8 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
   for (const scheme of ["rsauth/v2", "", undefined]) {
     assert.equal(createVaultRequestSchema.safeParse({ ...created, scheme }).success, false, scheme);
   }
+  const { sharing: _sharing, ...alone } = created;
+  assert.equal(createVaultRequestSchema.safeParse(alone).success, false, "sharing");
   const rotation = {
     ...created,
     epoch: 2,
@@ -535,16 +544,58 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     retiredWrap: "FFFF",
   };
   assert.equal(rotateVaultRequestSchema.safeParse(rotation).success, true);
+  assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, scheme: "x" }).success, false);
+});
+
+test("a server slot comes with the server's copy and nothing else", () => {
+  assert.equal(authRoutes.vaultServer, "/auth/vault/server");
+  assert.equal(authRoutes.openVault, "/auth/vault/open");
+  assert.equal(authRoutes.startOver, "/auth/vault/start-over");
+  for (const code of ["VAULT_CLOSED", "SERVER_KEY_LOST"] as const) {
+    assert.ok(AUTH_ERROR_CODES.includes(code), code);
+  }
+  const server = {
+    id: "0195a2b4-7c1d-7e3f-8a9b-000000000005",
+    kind: "server",
+    scheme: "rsauth/v1",
+  };
+  assert.equal(vaultSlotRequestSchema.safeParse(server).success, true);
+  assert.equal(vaultSlotRequestSchema.safeParse({ ...server, wrap: "" }).success, true);
+  assert.equal(vaultSlotRequestSchema.safeParse({ ...server, wrap: "AAAA.BBBB" }).success, false);
+  assert.equal(vaultSlotRequestSchema.safeParse({ ...server, label: "Server" }).success, false);
   const sharing = {
-    revision: 1,
+    revision: 0,
     proof: "AAAA",
     kid: "BBBB",
     publicKey: { scheme: "rsauth/sharing/v1", encryption: "CCCC", signing: "DDDD" },
     sealed: "EEEE",
     trust: "FFFF",
   };
-  assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, sharing }).success, true);
-  assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, scheme: "x" }).success, false);
+  const created = {
+    scheme: "rsauth/v1",
+    kid: "AAAA",
+    verifier: "BBBB",
+    seal: "CCCC",
+    slots: [server],
+    epoch: 1,
+    sharing,
+    serverKey: "DDDD",
+  };
+  assert.equal(createVaultRequestSchema.safeParse(created).success, true);
+  const { serverKey: _key, ...uncopied } = created;
+  assert.equal(createVaultRequestSchema.safeParse(uncopied).success, false);
+  const change = { epoch: 1, proof: "AAAA", seal: "BBBB", add: [server] };
+  assert.equal(changeVaultRequestSchema.safeParse(change).success, false);
+  assert.equal(changeVaultRequestSchema.safeParse({ ...change, serverKey: "CCCC" }).success, true);
+  assert.equal(openVaultRequestSchema.safeParse({ deviceKey: "AAAA" }).success, true);
+  assert.equal(startOverRequestSchema.safeParse({ kid: "AAAA" }).success, true);
+  assert.equal(
+    restoreServerKeyRequestSchema.safeParse({ proof: "AAAA", serverKey: "BBBB" }).success,
+    true
+  );
+  const opened = openVaultBodySchema.parse({ data: { kid: "AAAA", sealed: "BBBB" } });
+  assert.equal(opened.data.sealed, "BBBB");
+  assert.equal(vaultServerBodySchema.parse({ data: { publicKey: "AAAA" } }).data.publicKey, "AAAA");
 });
 
 test("two-factor sign-in answers a challenge and skips unknown factor kinds", () => {
@@ -905,10 +956,12 @@ test("enrollments carry no password and parse", () => {
       enrollment: "Fv7pD5sYxL3qN8rT2wK6mH0cJ9bA4eG1uZ5yX7vQ3iO",
       expiresAt: "2026-12-09T18:15:34Z",
       passkeysEnded: 1,
+      contentNeedsKey: false,
     },
   });
   assert.equal(enrollment.data.user.pending, false);
-  assert.equal(passwordSetBodySchema.parse({ data: { passkeysEnded: 0 } }).data.passkeysEnded, 0);
+  const set = passwordSetBodySchema.parse({ data: { passkeysEnded: 0, contentNeedsKey: true } });
+  assert.equal(set.data.contentNeedsKey, true);
   assert.equal(authRoutes.opaqueConfirm, "/auth/opaque/confirm");
   assert.equal(
     opaqueEnrollStartRequestSchema.safeParse({ enrollment: "", registrationRequest: "AQID" })

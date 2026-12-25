@@ -1,5 +1,5 @@
-//! `/auth/sharing*`: sharing between encrypted accounts (ADR-024). Mounted with the vault, only
-//! while it is on (`AUTH_VAULT`), for signed-in callers whose account is approved.
+//! `/auth/sharing*`: sharing between encrypted accounts (ADR-024), for signed-in callers whose
+//! account is approved.
 
 use axum::Json;
 use axum::extract::State;
@@ -76,6 +76,11 @@ fn to_group(view: GroupView) -> Group {
             grant: view.grant.as_str().to_owned(),
             past: past.collect(),
             members: members.map(|member| member.user_id.to_string()).collect(),
+            open_to_server: view
+                .open_to_server
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         },
     })
 }
@@ -97,7 +102,7 @@ pub(crate) async fn get(
     State(state): State<AuthState>,
     user: AuthUser,
 ) -> Result<Json<DetailsResponse<SharingResponse>>, HttpError> {
-    Ok(to_sharing(state.sharing()?.get(&user).await?))
+    Ok(to_sharing(state.sharing().get(&user).await?))
 }
 
 /// Stores the caller's sharing key, or its next revision, proven with the vault's data key.
@@ -123,7 +128,7 @@ pub(crate) async fn save(
     JsonBody(body): JsonBody<SaveSharingRequest>,
 ) -> Result<Json<DetailsResponse<SharingResponse>>, HttpError> {
     let input = sharing_input(body);
-    Ok(to_sharing(state.sharing()?.save(&user, input).await?))
+    Ok(to_sharing(state.sharing().save(&user, input).await?))
 }
 
 /// Another account's public sharing key, by account id. Clients pin it, and ask the user when it
@@ -146,7 +151,7 @@ pub(crate) async fn person(
     user: AuthUser,
     IdPath(id): IdPath,
 ) -> Result<Json<DetailsResponse<SharingPublicKey>>, HttpError> {
-    let key = state.sharing()?.person(&user, UserId::from(id)).await?;
+    let key = state.sharing().person(&user, UserId::from(id)).await?;
     Ok(Json(DetailsResponse {
         data: to_public(key),
     }))
@@ -168,7 +173,7 @@ pub(crate) async fn groups(
     State(state): State<AuthState>,
     user: AuthUser,
 ) -> Result<Json<ListResponse<SharingMembership>>, HttpError> {
-    let groups = state.sharing()?.groups(&user).await?;
+    let groups = state.sharing().groups(&user).await?;
     let total = groups.len() as u64;
     let items = groups.into_iter().map(|membership| SharingMembership {
         id: membership.group.to_string(),
@@ -204,7 +209,7 @@ pub(crate) async fn create(
     user: AuthUser,
     JsonBody(body): JsonBody<SharingGroupRequest>,
 ) -> Result<(StatusCode, Group), HttpError> {
-    let view = state.sharing()?.create(&user, to_input(body)).await?;
+    let view = state.sharing().create(&user, to_input(body)).await?;
     Ok((StatusCode::CREATED, to_group(view)))
 }
 
@@ -228,7 +233,7 @@ pub(crate) async fn group(
     IdPath(id): IdPath,
     QueryParams(query): QueryParams<SharingGroupQuery>,
 ) -> Result<Group, HttpError> {
-    let sharing = state.sharing()?;
+    let sharing = state.sharing();
     let view = sharing.group(&user, GroupId::from(id), query.from).await?;
     Ok(to_group(view))
 }
@@ -258,7 +263,7 @@ pub(crate) async fn change(
     IdPath(id): IdPath,
     JsonBody(body): JsonBody<SharingGroupRequest>,
 ) -> Result<Group, HttpError> {
-    let sharing = state.sharing()?;
+    let sharing = state.sharing();
     let view = sharing
         .change(&user, GroupId::from(id), to_input(body))
         .await?;
@@ -288,7 +293,7 @@ pub(crate) async fn delete(
     IdPath(id): IdPath,
     JsonBody(body): JsonBody<DeleteSharingGroupRequest>,
 ) -> Result<StatusCode, HttpError> {
-    let sharing = state.sharing()?;
+    let sharing = state.sharing();
     sharing
         .delete(&user, GroupId::from(id), &body.proof)
         .await?;
@@ -314,7 +319,7 @@ pub(crate) async fn accept(
     user: AuthUser,
     IdPath(id): IdPath,
 ) -> Result<StatusCode, HttpError> {
-    state.sharing()?.accept(&user, GroupId::from(id)).await?;
+    state.sharing().accept(&user, GroupId::from(id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -337,7 +342,7 @@ pub(crate) async fn rejoin(
     user: AuthUser,
     IdPath(id): IdPath,
 ) -> Result<StatusCode, HttpError> {
-    state.sharing()?.rejoin(&user, GroupId::from(id)).await?;
+    state.sharing().rejoin(&user, GroupId::from(id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -361,6 +366,6 @@ pub(crate) async fn leave(
     user: AuthUser,
     IdPath(id): IdPath,
 ) -> Result<StatusCode, HttpError> {
-    state.sharing()?.leave(&user, GroupId::from(id)).await?;
+    state.sharing().leave(&user, GroupId::from(id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

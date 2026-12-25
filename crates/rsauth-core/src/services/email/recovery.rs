@@ -15,8 +15,9 @@
 //!
 //! Built by `AuthService::new` only while `password` and `email` are enabled,
 //! `AUTH_PASSWORD_RECOVERY_URL` is set (`AuthConfig::recovery`). A reset leaves the account's second factors in place (the next sign-in still
-//! asks for one) and cannot recover an end-to-end encrypted vault: its data key needs another
-//! slot.
+//! asks for one). What the person stored stays while the server can open the account. When only
+//! their devices can, a new password does not open it, and the answer says so
+//! ([`AccessLeft::content_needs_key`]).
 
 use std::sync::Arc;
 
@@ -26,17 +27,18 @@ use crate::config::AuthConfig;
 use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository};
+use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultRepository};
 use crate::services::email::{Delivery, EmailService, Kind, valid_token};
 use crate::services::inputs::{AccessLeft, Enrollment};
 use crate::services::notices::{FactorChange, Notices};
-use crate::services::shared::stamp_access_end;
+use crate::services::shared::{content_needs_key, stamp_access_end};
 use crate::values::{ClientInfo, Email, UserId};
 
 /// Password recovery by email: a mailed code or link resets the account to an OPAQUE enrollment.
 pub struct RecoveryService {
     email: Arc<EmailService>,
     users: Arc<dyn UserRepository>,
+    vaults: Option<Arc<dyn VaultRepository>>,
     records: Arc<dyn OpaqueRepository>,
     tokens: Arc<dyn TokenIssuer>,
     clock: Arc<dyn Clock>,
@@ -66,6 +68,7 @@ impl RecoveryService {
         Ok(Self {
             email,
             users: ports.users.clone(),
+            vaults: ports.vaults.clone(),
             records,
             tokens: ports.tokens.clone(),
             clock: ports.clock.clone(),
@@ -207,6 +210,7 @@ impl RecoveryService {
                 .factors(user.id, FactorChange::PasskeysEnded)
                 .await;
         }
+        let content_needs_key = content_needs_key(self.vaults.as_ref(), user.id).await;
         Ok(Enrollment {
             user,
             token,
@@ -214,6 +218,7 @@ impl RecoveryService {
             access: AccessLeft {
                 passkeys_ended: ended.passkeys,
                 sign_in_email: Some(email.clone()),
+                content_needs_key,
             },
         })
     }

@@ -1,6 +1,6 @@
 [package]
 name = "rsauth-crypto"
-description = "RSAuth crypto adapters: session token issuer, HMAC-SHA256 keyed hasher, and the two-factor cipher."
+description = "RSAuth crypto adapters: session token issuer, HMAC-SHA256 keyed hasher, the two-factor cipher, and the boxes of data keys."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,7 @@ chacha20poly1305 = { workspace = true, features = ["alloc"] }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 rsauth-core = { workspace = true }
+rsauth-vault = { workspace = true, features = ["os"] }
 sha1 = { workspace = true }
 sha2 = { workspace = true }
 

@@ -7,7 +7,7 @@
 //! and serves what they share (token dispatch, setup status, the caller's account, approval);
 //! `AdminService` administers accounts with the last-administrator guard; `LoginGuard` is the
 //! account lockout and per-IP failure limit of password sign-in; and `RateLimiter` limits the
-//! public routes. `VaultService` keeps end-to-end encryption keys while `AUTH_VAULT` is on,
+//! public routes. `VaultService` keeps the encryption keys of every account,
 //! `SharingService` the keys and groups that let encrypted accounts share, and `MfaService` the
 //! second factors while `AUTH_MFA` is on. `PasskeyService` signs in with a discoverable passkey
 //! while `passkey` is enabled, and `ForwardService` with the identity a trusted reverse proxy

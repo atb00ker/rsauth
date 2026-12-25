@@ -52,5 +52,6 @@ pub use crate::entities::sharing::{
 pub use crate::entities::signup::{MAX_NOTE_CHARS, SignupRequest, Verdict};
 pub use crate::entities::user::{Admission, NewUser, RegisterPolicy, User, UserPatch};
 pub use crate::entities::vault::{
-    KeySlot, MAX_SLOTS, Refusal, RetiredKey, Vault, VaultStatus, admit,
+    KeySlot, MAX_SLOTS, Refusal, RetiredKey, ServerCopy, StartedOver, Successor, Vault,
+    VaultStatus, admit,
 };

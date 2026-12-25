@@ -174,7 +174,8 @@ CREATE TABLE auth.vaults (
 );
 
 -- The data key wrapped under one key per slot. Slot ids are chosen by clients, so they are
--- unique per vault only. Passphrase slots carry Argon2id parameters, security key slots a PRF
+-- unique per vault only. The server slot (ADR-029) has no wrap: it says that the server can open
+-- the account, with its copy in auth.vault_server_keys. Passphrase slots carry Argon2id parameters, security key slots a PRF
 -- salt, a credential id, and the relying party id of the credential (ADR-012), password slots
 -- (ADR-016) the HKDF salt and the SHA-256 of the credential identifier of the OPAQUE record the
 -- wrap was made against (`password_record`, so the server can tell a client the slot is stale);
@@ -189,7 +190,7 @@ CREATE TABLE auth.vault_slots (
   id              uuid        NOT NULL,
   user_id         uuid        NOT NULL REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
   kind            text        NOT NULL CONSTRAINT vault_slots_kind_check
-                              CHECK (kind IN ('passphrase', 'recovery_key', 'security_key', 'password')),
+                              CHECK (kind IN ('passphrase', 'recovery_key', 'security_key', 'password', 'server')),
   scheme          text        NOT NULL,
   label           text        NOT NULL DEFAULT '',
   kdf_alg         text,
@@ -198,7 +199,7 @@ CREATE TABLE auth.vault_slots (
   credential_id   text,
   rp_id           text,
   salt            text,
-  wrap            text        NOT NULL,
+  wrap            text,
   password_record bytea       CHECK (octet_length(password_record) = 32),
   PRIMARY KEY (user_id, id),
   CHECK (CASE WHEN kind = 'passphrase'
@@ -210,32 +211,46 @@ CREATE TABLE auth.vault_slots (
   CONSTRAINT vault_slots_password_check CHECK (CASE WHEN kind = 'password'
     THEN num_nulls(salt, password_record) = 0
     ELSE num_nonnulls(salt, password_record) = 0 END),
-  CONSTRAINT vault_slots_rp_id_check CHECK (length(rp_id) BETWEEN 1 AND 253)
+  CONSTRAINT vault_slots_rp_id_check CHECK (length(rp_id) BETWEEN 1 AND 253),
+  CONSTRAINT vault_slots_server_check CHECK ((wrap IS NULL) = (kind = 'server'))
 );
 
 CREATE UNIQUE INDEX vault_slots_passphrase_key ON auth.vault_slots (user_id)
   WHERE kind = 'passphrase';
 CREATE UNIQUE INDEX vault_slots_password_key ON auth.vault_slots (user_id)
   WHERE kind = 'password';
+CREATE UNIQUE INDEX vault_slots_server_key ON auth.vault_slots (user_id)
+  WHERE kind = 'server';
 CREATE UNIQUE INDEX vault_slots_credential_key ON auth.vault_slots (user_id, credential_id)
   WHERE credential_id IS NOT NULL;
 
+-- The server's copies of data keys (ADR-029), encrypted with AUTH_ENCRYPTION_KEY, for accounts
+-- with a server slot. A slot without a row, or with one that no longer opens, is stale.
+CREATE TABLE auth.vault_server_keys (
+  created_at timestamptz NOT NULL,
+  user_id    uuid        PRIMARY KEY REFERENCES auth.vaults (user_id) ON DELETE CASCADE,
+  sealed     bytea       NOT NULL
+);
+
 -- The keys each account's vaults no longer use (ADR-023), with the epoch of their last header: a
 -- vault created again starts above it, so a client's rollback check never sees the epoch go back.
--- seal is the client's proof that a holder of the key retired it. A rotation also stores the key
--- that replaced it and the old key wrapped under that one; both are empty when encryption was
--- turned off.
+-- A rotation stores the key that replaced it, seal, the client's proof that a holder of the key
+-- retired it, and the old key wrapped under the new one. All three are empty when the person
+-- started over without the key.
 CREATE TABLE auth.vault_retired_keys (
   retired_at timestamptz NOT NULL,
   epoch      bigint      NOT NULL CHECK (epoch >= 1),
   user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
   kid        text        NOT NULL,
-  seal       text        NOT NULL,
+  seal       text,
   next_kid   text,
   wrap       text,
   PRIMARY KEY (user_id, kid),
-  CONSTRAINT vault_retired_keys_next_check CHECK (num_nulls(next_kid, wrap) IN (0, 2))
+  CONSTRAINT vault_retired_keys_next_check CHECK (num_nulls(seal, next_kid, wrap) IN (0, 3))
 );
+
+CREATE INDEX vault_retired_keys_started_over_idx ON auth.vault_retired_keys (retired_at)
+  WHERE next_kid IS NULL;
 
 -- Sharing between encrypted accounts (ADR-024). Everything here is made by clients: the server
 -- stores public keys, signed headers, and wrapped keys it cannot open.

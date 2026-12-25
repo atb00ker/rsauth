@@ -283,17 +283,20 @@ async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
         "jwt.jane",
         FakeVerifier::identity("oid-jane", Some("jane@example.com"), Some("Jane Doe")),
     );
-    let ports = Ports::new(
-        Arc::new(SqlxUserRepository::new(
-            pool.clone(),
-            crate::support::names(),
-        )),
-        Arc::new(SqlxSessionRepository::new(
-            pool.clone(),
-            crate::support::names(),
-        )),
-        fakes.tokens.clone(),
-        fakes.clock.clone(),
+    let ports = crate::support::with_vaults(
+        Ports::new(
+            Arc::new(SqlxUserRepository::new(
+                pool.clone(),
+                crate::support::names(),
+            )),
+            Arc::new(SqlxSessionRepository::new(
+                pool.clone(),
+                crate::support::names(),
+            )),
+            fakes.tokens.clone(),
+            fakes.clock.clone(),
+        ),
+        &pool,
     )
     .identities(Arc::new(SqlxIdentityRepository::new(
         pool.clone(),
@@ -361,17 +364,20 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
         "id.other",
         FakeVerifier::openid("sub-other", Some("Jane.Doe"), None, &bind(SERVER, NONCE)),
     );
-    let ports = Ports::new(
-        Arc::new(SqlxUserRepository::new(
-            pool.clone(),
-            crate::support::names(),
-        )),
-        Arc::new(SqlxSessionRepository::new(
-            pool.clone(),
-            crate::support::names(),
-        )),
-        fakes.tokens.clone(),
-        fakes.clock.clone(),
+    let ports = crate::support::with_vaults(
+        Ports::new(
+            Arc::new(SqlxUserRepository::new(
+                pool.clone(),
+                crate::support::names(),
+            )),
+            Arc::new(SqlxSessionRepository::new(
+                pool.clone(),
+                crate::support::names(),
+            )),
+            fakes.tokens.clone(),
+            fakes.clock.clone(),
+        ),
+        &pool,
     )
     .identities(Arc::new(SqlxIdentityRepository::new(
         pool.clone(),

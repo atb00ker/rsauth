@@ -62,6 +62,9 @@ pub struct EnrollmentResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sign_in_email: Option<String>,
+    /// Only the person's devices can open what they stored (ADR-029): the new password does not
+    /// open it, a key of theirs does. Say so plainly; `false` when the server can open it.
+    pub content_needs_key: bool,
 }
 
 impl fmt::Debug for EnrollmentResponse {
@@ -89,6 +92,9 @@ pub struct PasswordSetResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sign_in_email: Option<String>,
+    /// Only the person's devices can open what they stored (ADR-029): the new password does not
+    /// open it, a key of theirs does. Say so plainly; `false` when the server can open it.
+    pub content_needs_key: bool,
 }
 
 /// `GET /admin/opaque/records`: how many OPAQUE password records each server setup answers
@@ -173,6 +179,7 @@ mod tests {
             expires_at: at,
             passkeys_ended: 0,
             sign_in_email: None,
+            content_needs_key: false,
         };
         let json = serde_json::to_value(&response).expect("serializes");
         assert_eq!(json["enrollment"], "secret-enrollment");

@@ -14,8 +14,8 @@ use crate::values::{GroupId, UserId};
 pub trait SharingRepository: Send + Sync {
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>>;
 
-    /// Stores `key` when the stored revision is the one before it, or none is stored and it is
-    /// the first; `false` (and nothing changed) otherwise, also when the account has no vault.
+    /// Stores `key` when the stored revision is the one before it and the vault has the data key
+    /// it is sealed under; `false` (and nothing changed) otherwise.
     async fn save(&self, key: &SharingKey) -> AuthResult<bool>;
 
     /// The public keys of those of `users` who have one and whose account is active.

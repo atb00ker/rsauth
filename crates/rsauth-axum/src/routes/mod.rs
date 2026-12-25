@@ -109,11 +109,11 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - Self-signup, while `AUTH_SIGNUP_LINK_URL` is set: `POST /auth/signup` (signed in, pending
 ///   accounts too), and `POST /auth/signup/review` and `POST /auth/signup/decide` (public with an
 ///   approval link's token, rate limited; a signed-in administrator too).
-/// - The vault, while `AUTH_VAULT` is on (signed in): `GET`, `POST`, and `PATCH /auth/vault`,
-///   `GET /auth/vault/next` and `/auth/vault/retired`, `POST /auth/vault/rotate`,
-///   `GET` and `POST /auth/vault/disable`, and
+/// - The vault (signed in): `GET`, `POST`, and `PATCH /auth/vault`, `GET /auth/vault/next` and
+///   `/auth/vault/retired`, `POST /auth/vault/rotate`, `GET` and `PUT /auth/vault/server`,
+///   `POST /auth/vault/open`, `POST /auth/vault/start-over`, and
 ///   `POST /auth/vault/slots/{id}/used`.
-/// - Sharing between encrypted accounts, with the vault (signed in): `GET` and
+/// - Sharing between encrypted accounts (signed in): `GET` and
 ///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `GET` and `POST /auth/sharing/groups`,
 ///   `GET`, `PUT`, and `DELETE /auth/sharing/groups/{id}`, and
 ///   `POST /auth/sharing/groups/{id}/accept`, `/leave`, and `/rejoin`.
@@ -240,9 +240,7 @@ fn optional_routes(
     let mut public = session_routes(auth);
     let mut signed_in = OpenApiRouter::default();
     let mut enrollment = OpenApiRouter::default();
-    if auth.vault().is_some() {
-        signed_in = signed_in.merge(vault_routes());
-    }
+    signed_in = signed_in.merge(vault_routes());
     if auth.access_tokens().is_some() {
         signed_in = signed_in
             .routes(routes!(tokens::list, tokens::create))
@@ -396,7 +394,9 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(vault::next))
         .routes(routes!(vault::retired))
         .routes(routes!(vault::rotate))
-        .routes(routes!(vault::check_disable, vault::disable))
+        .routes(routes!(vault::server_key, vault::restore))
+        .routes(routes!(vault::open))
+        .routes(routes!(vault::start_over))
         .routes(routes!(vault::used))
         .routes(routes!(sharing::get, sharing::save))
         .routes(routes!(sharing::person))

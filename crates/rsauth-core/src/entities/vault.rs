@@ -39,9 +39,11 @@ pub struct KeySlot {
     /// Whether a password slot no longer opens with the account's password: the password changed
     /// or was reset since the wrap, the account has none, or password sign-in is off. Worked out
     /// by `VaultService` on every read, never stored, and not sealed (a hint for the settings
-    /// page; the wrap failing to open is the proof). Always `false` for other kinds.
+    /// page; the wrap failing to open is the proof). On a server slot, whether the server cannot
+    /// open its copy any more: a device gives it another one. Always `false` for other kinds.
     pub stale: bool,
-    pub wrap: Wrap,
+    /// `None` for a server slot, whose copy of the key is not part of the header.
+    pub wrap: Option<Wrap>,
     /// When a client last reported unlocking with this slot.
     pub last_used_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -57,7 +59,7 @@ impl KeySlot {
         kind: SlotKind,
         scheme: Scheme,
         label: Label,
-        wrap: Wrap,
+        wrap: Option<Wrap>,
         at: Timestamp,
     ) -> Self {
         Self {
@@ -178,7 +180,12 @@ impl Vault {
         self
     }
 
-    /// What an application server needs: whether encryption is on, and which key is current.
+    /// Whether the server holds a copy of the data key (ADR-029).
+    pub fn server_can_open(&self) -> bool {
+        self.slots.iter().any(|slot| slot.kind == SlotKind::Server)
+    }
+
+    /// What an application server needs to know which key is current.
     pub fn status(&self) -> VaultStatus {
         VaultStatus {
             kid: self.kid.clone(),
@@ -187,8 +194,7 @@ impl Vault {
     }
 }
 
-/// A data key that was replaced or turned off (ADR-023). Clients check `seal` with the key itself,
-/// and open records it still protects through `wrap`; the server can do neither.
+/// A data key that is no longer in use (ADR-023).
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RetiredKey {
@@ -196,24 +202,26 @@ pub struct RetiredKey {
     pub kid: Kid,
     /// The epoch of the vault's last header under this key.
     pub epoch: i64,
-    pub seal: Seal,
-    /// The key that replaced it and this key wrapped under that one; `None` when encryption was
-    /// turned off.
-    pub next: Option<(Kid, RetiredWrap)>,
+    /// The key that replaced it; `None` when the person started over, which nobody can prove.
+    pub next: Option<Successor>,
     pub retired_at: Timestamp,
 }
 
+/// What a client leaves when it replaces a data key. Clients check `seal` with the replaced key,
+/// and open records it still protects through `wrap`; the server can do neither.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Successor {
+    pub kid: Kid,
+    /// Made with the replaced key.
+    pub seal: Seal,
+    /// The replaced key wrapped under the new one.
+    pub wrap: RetiredWrap,
+}
+
 impl RetiredKey {
-    /// The key of `vault`, retired with none after it.
-    pub fn new(vault: &Vault, seal: Seal, at: Timestamp) -> Self {
-        Self {
-            user_id: vault.user_id,
-            kid: vault.kid.clone(),
-            epoch: vault.epoch,
-            seal,
-            next: None,
-            retired_at: at,
-        }
+    /// The key of `vault`, retired at `at` in favor of `next`.
+    pub fn new(vault: &Vault, next: Option<Successor>, at: Timestamp) -> Self {
+        Self::stored(vault.user_id, vault.kid.clone(), vault.epoch, next, at)
     }
 
     /// A stored retired key.
@@ -221,25 +229,50 @@ impl RetiredKey {
         user_id: UserId,
         kid: Kid,
         epoch: i64,
-        seal: Seal,
-        next: Option<(Kid, RetiredWrap)>,
+        next: Option<Successor>,
         retired_at: Timestamp,
     ) -> Self {
         Self {
             user_id,
             kid,
             epoch,
-            seal,
             next,
             retired_at,
         }
     }
+}
 
-    /// Replaced by `kid`, which wraps it.
-    #[must_use]
-    pub fn replaced(mut self, kid: Kid, wrap: RetiredWrap) -> Self {
-        self.next = Some((kid, wrap));
-        self
+/// An account that started over (`VaultService::started_over`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct StartedOver {
+    pub user_id: UserId,
+    pub at: Timestamp,
+}
+
+impl StartedOver {
+    pub fn new(user_id: UserId, at: Timestamp) -> Self {
+        Self { user_id, at }
+    }
+}
+
+/// The server's copy of a data key as it is stored, with what it has to match (ADR-029).
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct ServerCopy {
+    pub kid: Kid,
+    pub verifier: Verifier,
+    /// From `VaultKeys::deposit`; `None` when the account has a server slot and the copy is lost.
+    pub sealed: Option<Vec<u8>>,
+}
+
+impl ServerCopy {
+    pub fn new(kid: Kid, verifier: Verifier, sealed: Option<Vec<u8>>) -> Self {
+        Self {
+            kid,
+            verifier,
+            sealed,
+        }
     }
 }
 
@@ -248,12 +281,12 @@ impl RetiredKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Refusal {
-    /// The account's records are encrypted, and this one is not.
+    /// The record is not encrypted. No account stores readable records.
     Plaintext,
     /// The record is encrypted under another key than the account's current one.
     OtherKey,
-    /// The record is encrypted, and the account has no vault.
-    Off,
+    /// The account has no vault yet, or not any more. The client makes one first.
+    NoVault,
 }
 
 impl Refusal {
@@ -262,7 +295,7 @@ impl Refusal {
         match self {
             Self::Plaintext => "ENCRYPTION_REQUIRED",
             Self::OtherKey => "ENCRYPTION_KEY_REPLACED",
-            Self::Off => "ENCRYPTION_OFF",
+            Self::NoVault => "ENCRYPTION_NOT_SET_UP",
         }
     }
 }
@@ -270,27 +303,30 @@ impl Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
-            Self::Plaintext => "This account is encrypted. Unlock it to save changes.",
-            Self::OtherKey => "The encryption key was replaced. Unlock the account again.",
-            Self::Off => "Encryption is turned off for this account.",
+            Self::Plaintext => "Changes have to be encrypted. Reload the app and try again.",
+            Self::OtherKey => "The encryption key was replaced. Reload the account and try again.",
+            Self::NoVault => {
+                "Encryption is not set up for this account yet. Reload the app and try again."
+            }
         })
     }
 }
 
 /// Whether an application's server may store a record of the account whose
 /// [`crate::VaultService::status`] is `status`: `kid` is the key id of its envelope, `None` for
-/// plaintext. An encrypted account takes only its current key, any other only plaintext.
+/// plaintext. Every account is encrypted, so a readable record is always refused, and one under
+/// another key than the current one too.
 pub fn admit(status: Option<&VaultStatus>, kid: Option<&str>) -> Result<(), Refusal> {
     match (status, kid) {
-        (Some(_), None) => Err(Refusal::Plaintext),
+        (_, None) => Err(Refusal::Plaintext),
+        (None, Some(_)) => Err(Refusal::NoVault),
         (Some(status), Some(kid)) if status.kid.as_str() != kid => Err(Refusal::OtherKey),
-        (None, Some(_)) => Err(Refusal::Off),
-        (Some(_), Some(_)) | (None, None) => Ok(()),
+        (Some(_), Some(_)) => Ok(()),
     }
 }
 
-/// The current key of a vault, for application servers that refuse plaintext while a vault
-/// exists and records encrypted under any other key.
+/// The current key of a vault, for application servers that refuse records encrypted under any
+/// other key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct VaultStatus {

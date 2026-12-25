@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 
 use crate::error::AuthError;
-use crate::ports::{Clock, TokenIssuer, UserRepository};
+use crate::ports::{Clock, TokenIssuer, UserRepository, VaultRepository};
 use crate::values::{TokenHash, UserId};
 
 /// Whole seconds from `now` until `until`, rounded up and at least one (for `Retry-After`).
@@ -48,6 +48,25 @@ pub(crate) fn escape(value: &str) -> String {
 /// The answer for an account that does not wait for approval (any more).
 pub(crate) fn not_pending() -> AuthError {
     AuthError::forbidden("This account is not waiting for approval.")
+}
+
+/// Whether what `user` stored opens only with a key of their own ([`crate::AccessLeft`]). Asked after
+/// a password was changed or reset, which stands also when this cannot be read.
+pub(crate) async fn content_needs_key(
+    vaults: Option<&Arc<dyn VaultRepository>>,
+    user: UserId,
+) -> bool {
+    let read = async {
+        let Some(vaults) = vaults else {
+            return Ok(false);
+        };
+        let exists = vaults.status(user).await?.is_some();
+        Ok::<_, AuthError>(exists && vaults.server_copy(user).await?.is_none())
+    };
+    read.await.unwrap_or_else(|error| {
+        tracing::warn!(user_id = %user, error = %error, "rsauth.access.vault-read.failed");
+        false
+    })
 }
 
 /// Stores the end of `user`'s access ([`crate::User::access_ended_at`]) once more, after the

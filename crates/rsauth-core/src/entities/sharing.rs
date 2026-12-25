@@ -62,8 +62,7 @@ pub struct PastKey {
 pub struct GroupMember {
     pub user_id: UserId,
     pub manager: bool,
-    /// Whether they accepted: until then this is an invitation, which gives no access and does
-    /// not keep the account's encryption on.
+    /// Whether they accepted: until then this is an invitation, which gives no access.
     pub accepted: bool,
 }
 
@@ -98,6 +97,10 @@ pub struct GroupView {
     /// The member's grant of the current key.
     pub grant: SealedGrant,
     pub past: Vec<PastKey>,
+    /// The members whose account the server can open (ADR-029), and with it the group. This is
+    /// the server's word: a member who can be opened could sign anything here. An app shows it to
+    /// members whose own account only their devices can open.
+    pub open_to_server: Vec<UserId>,
 }
 
 /// One account's place in a group, or its invitation to one.

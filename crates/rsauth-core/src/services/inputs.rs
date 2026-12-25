@@ -196,6 +196,9 @@ pub struct AccessLeft {
     /// The verified address that can still sign in by mail, while email sign-in is on. When it
     /// is not the person's own, remove it.
     pub sign_in_email: Option<Email>,
+    /// Whether only the person's devices can open the account (ADR-029), so that what they stored
+    /// needs one of their other keys: a new password alone does not open it. Say so.
+    pub content_needs_key: bool,
 }
 
 /// The server's answer to the start of an OPAQUE password change: the state's token, the

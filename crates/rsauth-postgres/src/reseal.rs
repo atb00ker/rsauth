@@ -1,7 +1,7 @@
 //! `reseal(&pool, &sealer, &columns)`: encrypts stored values again after the server key
 //! (`AUTH_ENCRYPTION_KEY`) was replaced (ADR-028).
 
-use rsauth_core::{AuthError, AuthResult, Names, SealedField, Sealer, UserId};
+use rsauth_core::{AuthError, AuthResult, Names, SealedField, Sealer, UserId, VaultKeys};
 use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
@@ -83,7 +83,8 @@ impl Resealed {
     }
 }
 
-/// Encrypts the display names and `columns` again under the current key of `sealer`, a small
+/// Encrypts RSAuth's own values (display names and the server's copies of data keys) and `columns`
+/// again under the current key of `sealer`, a small
 /// transaction at a time. Safe while the application runs and from several processes at once:
 /// a row somebody else is changing is left for the next run, so call it until
 /// [`Resealed::finished`]. Values already under the current key are not touched.
@@ -96,8 +97,13 @@ pub async fn reseal(
     columns: &[SealedColumn],
 ) -> AuthResult<Resealed> {
     let mut report = Resealed::default();
-    let names = SealedColumn::of_account(Names::FIELD, "id", "id");
-    reseal_column(pool, sealer.names().sealer(), &names, &mut report).await?;
+    let own = [
+        SealedColumn::of_account(Names::FIELD, "id", "id"),
+        SealedColumn::of_account(VaultKeys::FIELD, "user_id", "user_id"),
+    ];
+    for column in &own {
+        reseal_column(pool, sealer.names().sealer(), column, &mut report).await?;
+    }
     for column in columns {
         reseal_column(pool, sealer, column, &mut report).await?;
     }

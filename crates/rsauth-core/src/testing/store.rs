@@ -15,8 +15,8 @@ use crate::entities::{
     Factors, Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, MAX_DEVICES,
     Membership, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord,
     OpaqueState, Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal,
-    Reservation, RetiredKey, Session, SharingKey, SignedHeader, SignupRequest, Subject, TotpFactor,
-    Update, User, UserPatch, Vault, VaultStatus, Verdict,
+    Reservation, RetiredKey, ServerCopy, Session, SharingKey, SignedHeader, SignupRequest,
+    StartedOver, Subject, TotpFactor, Update, User, UserPatch, Vault, VaultStatus, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -43,6 +43,8 @@ struct State {
     replays: HashMap<TokenHash, Timestamp>,
     /// End-to-end encryption vaults, by account.
     vaults: HashMap<UserId, Vault>,
+    /// The server's copies of data keys, by account.
+    server_keys: HashMap<UserId, Vec<u8>>,
     /// The keys each account's vaults no longer use, oldest first.
     retired: HashMap<UserId, Vec<RetiredKey>>,
     /// Sharing keys, by account.
@@ -158,6 +160,7 @@ impl State {
         for group in self.groups.values_mut() {
             group.members.remove(&user);
         }
+        self.server_keys.remove(&user);
     }
 
     /// [`Caller::admit`] on the stored account and session, as the Postgres adapter checks it in
@@ -1402,11 +1405,10 @@ impl SharingRepository for MemoryStore {
 
     async fn save(&self, key: &SharingKey) -> AuthResult<bool> {
         let mut state = self.open()?;
-        let stored = state
-            .sharing
-            .get(&key.user_id)
-            .map_or(0, |key| key.revision);
-        if stored + 1 != key.revision || !state.vaults.contains_key(&key.user_id) {
+        let stored = state.sharing.get(&key.user_id);
+        let kid = state.vaults.get(&key.user_id).map(|vault| &vault.kid);
+        if stored.is_none_or(|stored| stored.revision + 1 != key.revision) || kid != Some(&key.kid)
+        {
             return Ok(false);
         }
         state.sharing.insert(key.user_id, key.clone());
@@ -1463,6 +1465,15 @@ impl SharingRepository for MemoryStore {
             headers: headers.map(|(_, header)| header.clone()).collect(),
             grant: grant.clone(),
             past: group.past.clone(),
+            open_to_server: group
+                .members
+                .keys()
+                .filter(|user| {
+                    let vault = state.vaults.get(user);
+                    vault.is_some_and(Vault::server_can_open)
+                })
+                .copied()
+                .collect(),
         }))
     }
 
@@ -1564,13 +1575,22 @@ impl VaultRepository for MemoryStore {
         Ok(self.open()?.vaults.get(&user).map(Vault::status))
     }
 
-    async fn insert(&self, vault: &Vault) -> AuthResult<bool> {
+    async fn insert(
+        &self,
+        vault: &Vault,
+        sharing: &SharingKey,
+        server_key: Option<&[u8]>,
+    ) -> AuthResult<bool> {
         let mut state = self.open()?;
         state.user(vault.user_id)?;
         if state.vaults.contains_key(&vault.user_id) {
             return Ok(false);
         }
         state.vaults.insert(vault.user_id, vault.clone());
+        state.sharing.insert(vault.user_id, sharing.clone());
+        if let Some(sealed) = server_key {
+            state.server_keys.insert(vault.user_id, sealed.to_vec());
+        }
         Ok(true)
     }
 
@@ -1579,11 +1599,12 @@ impl VaultRepository for MemoryStore {
         vault: &Vault,
         epoch: i64,
         replaced: Option<Replaced<'_>>,
+        server_key: Option<&[u8]>,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
         if let Some(replaced) = replaced {
             let stored = state.sharing.get(&vault.user_id).map(|key| key.revision);
-            if stored != replaced.sharing.map(|key| key.revision - 1) {
+            if stored != Some(replaced.sharing.revision - 1) {
                 return Ok(false);
             }
         }
@@ -1594,9 +1615,12 @@ impl VaultRepository for MemoryStore {
                 if let Some(Replaced { retired, sharing }) = replaced {
                     let keys = state.retired.entry(retired.user_id).or_default();
                     keys.push(retired.clone());
-                    if let Some(sharing) = sharing {
-                        state.sharing.insert(sharing.user_id, sharing.clone());
-                    }
+                    state.sharing.insert(sharing.user_id, sharing.clone());
+                }
+                if let Some(sealed) = server_key {
+                    state.server_keys.insert(vault.user_id, sealed.to_vec());
+                } else if !vault.server_can_open() {
+                    state.server_keys.remove(&vault.user_id);
                 }
                 Ok(true)
             }
@@ -1611,7 +1635,11 @@ impl VaultRepository for MemoryStore {
             .get(&retired.user_id)
             .is_some_and(|stored| stored.epoch == retired.epoch && stored.created_at == created_at)
         {
-            state.delete_vault(retired.user_id);
+            let user = retired.user_id;
+            state
+                .groups
+                .retain(|_, group| group.members.keys().any(|member| *member != user));
+            state.delete_vault(user);
             let keys = state.retired.entry(retired.user_id).or_default();
             keys.push(retired.clone());
             Ok(true)
@@ -1620,8 +1648,39 @@ impl VaultRepository for MemoryStore {
         }
     }
 
-    async fn check_delete(&self, _: UserId) -> AuthResult<()> {
-        Ok(())
+    async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>> {
+        let state = self.open()?;
+        let ends = state.retired.values().flatten();
+        let ends = ends.filter(|end| end.next.is_none() && end.retired_at >= since);
+        let mut found: Vec<_> = ends
+            .map(|end| StartedOver::new(end.user_id, end.retired_at))
+            .collect();
+        found.sort_by_key(|account| (account.at, account.user_id));
+        Ok(found)
+    }
+
+    async fn server_copy(&self, user: UserId) -> AuthResult<Option<ServerCopy>> {
+        let state = self.open()?;
+        let vault = state.vaults.get(&user).filter(|v| v.server_can_open());
+        Ok(vault.map(|vault| {
+            let sealed = state.server_keys.get(&user).cloned();
+            ServerCopy::new(vault.kid.clone(), vault.verifier.clone(), sealed)
+        }))
+    }
+
+    async fn restore_server_copy(
+        &self,
+        user: UserId,
+        kid: &Kid,
+        sealed: &[u8],
+    ) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let vault = state.vaults.get(&user);
+        let current = vault.is_some_and(|vault| vault.server_can_open() && vault.kid == *kid);
+        if current {
+            state.server_keys.insert(user, sealed.to_vec());
+        }
+        Ok(current)
     }
 
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {

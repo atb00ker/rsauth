@@ -11,13 +11,15 @@ use crate::Random;
 use crate::encoding::{decode, encode};
 use crate::error::VaultError;
 use crate::frame::frame;
-use crate::identity::SaveSharing;
+use crate::identity::{Identity, SaveSharing};
 use crate::kdf::{KdfParams, check_passphrase};
 use crate::key::{DataKey, KEY_BYTES, Kid, NONCE_BYTES, hkdf};
+use crate::memory::Access;
 use crate::password;
 use crate::prf::Target;
 use crate::recovery::RecoveryKey;
-use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_id, check_rp_id, label};
+use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_id, check_rp_id, label, new_id};
+use crate::trust::Trust;
 
 /// The scheme of the header this library makes and reads (ADR-007, ADR-018): the key id, the
 /// verifier from `rsauth/vault/proof/v2`, and the seal from `rsauth/vault/seal/v1`. A header of
@@ -54,8 +56,8 @@ impl Header {
     }
 }
 
-/// Body of `POST /auth/vault`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// Body of `POST /auth/vault`. Holds the proof: keep it out of logs.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewVault {
     pub scheme: String,
@@ -65,6 +67,11 @@ pub struct NewVault {
     pub slots: Vec<Slot>,
     /// The start epoch the seal covers.
     pub epoch: i64,
+    /// The account's sharing key, stored together with the vault.
+    pub sharing: SaveSharing,
+    /// The data key sealed to the server, exactly when `slots` has a server slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
 }
 
 impl NewVault {
@@ -91,6 +98,9 @@ pub struct Change {
     pub add: Vec<Slot>,
     pub replace: Vec<Slot>,
     pub remove: Vec<String>,
+    /// The data key sealed to the server, exactly when `add` has a server slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
 }
 
 /// Body of `POST /auth/vault/rotate`. Holds the proof: keep it out of logs.
@@ -108,19 +118,39 @@ pub struct Rotation {
     pub retired_seal: String,
     /// The old key wrapped under the new one, for records not encrypted again yet.
     pub retired_wrap: String,
-    /// The sharing state sealed under the new key, while the account has a sharing key.
+    /// The sharing state sealed under the new key.
+    pub sharing: SaveSharing,
+    /// The new data key sealed to the server, exactly when `slots` has a server slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sharing: Option<SaveSharing>,
+    pub server_key: Option<String>,
 }
 
-/// Body of `POST /auth/vault/disable`. Holds the proof: keep it out of logs.
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Disable {
-    pub epoch: i64,
-    pub proof: String,
-    /// Retires the key with none after it ([`crate::RetiredKey`]).
-    pub retired_seal: String,
+/// The vault that a new key replaces, as this device read and checked it.
+#[derive(Clone, Copy, Debug)]
+pub struct Current<'a> {
+    pub keys: &'a Keys,
+    pub header: &'a Header,
+    /// [`crate::Memory::seen`].
+    pub seen: Option<i64>,
+}
+
+/// The sharing state that goes along with a new data key, from [`crate::Sharing::open`].
+#[derive(Clone, Copy, Debug)]
+pub struct State<'a> {
+    pub identity: &'a Identity,
+    pub trust: &'a Trust,
+    /// Of the stored state.
+    pub revision: i64,
+}
+
+/// What [`Keys::only_my_devices`] makes. Send `rotation`; once the server took it, use the rest in
+/// place of what the device had.
+#[derive(Clone, Debug)]
+pub struct Closing {
+    pub rotation: Rotation,
+    pub header: Header,
+    pub identity: Identity,
+    pub trust: Trust,
 }
 
 fn sorted(mut slots: Vec<Slot>) -> Vec<Slot> {
@@ -417,24 +447,71 @@ impl Keys {
         }
     }
 
-    /// The request that creates a vault with `slots` (at least one), sealed for `epoch`: the
-    /// higher of the server's start epoch (`GET /auth/vault/next`) and one above the highest
-    /// epoch this client stored for the account, so the rollback check never has to start
-    /// over for a new vault. Labels are trimmed as the server requires.
-    pub fn create(&self, slots: Vec<Slot>, epoch: i64) -> Result<NewVault, VaultError> {
+    /// The request that creates the account's vault and stores its sharing key `identity`. A
+    /// client sends it at the first sign-in without asking anything ([`crate::Standing::Create`]).
+    ///
+    /// `server` is the server's public key (`GET /auth/vault/server`) for an account that the
+    /// server can open: no other slot is needed then. Without it, `slots` needs at least one.
+    ///
+    /// `epoch` is the higher of the server's start epoch (`GET /auth/vault/next`) and one above
+    /// [`crate::Memory::epoch`]. Labels are trimmed as the server requires.
+    pub fn create(
+        &self,
+        source: &mut dyn Random,
+        identity: &Identity,
+        slots: Vec<Slot>,
+        server: Option<&str>,
+        epoch: i64,
+    ) -> Result<NewVault, VaultError> {
+        let (slots, server_key) = self.admit(source, slots, server, identity.account())?;
+        let header = self.header(slots, epoch)?;
+        Ok(NewVault {
+            scheme: header.scheme,
+            kid: header.kid,
+            verifier: header.verifier,
+            seal: header.seal,
+            slots: header.slots,
+            epoch,
+            sharing: identity.save(source, self, &Trust::new(), 0)?,
+            server_key,
+        })
+    }
+
+    /// `slots` with a server slot, and this key sealed to `server`; unchanged without one.
+    fn admit(
+        &self,
+        source: &mut dyn Random,
+        mut slots: Vec<Slot>,
+        server: Option<&str>,
+        account: &str,
+    ) -> Result<(Vec<Slot>, Option<String>), VaultError> {
+        if slots.iter().any(|slot| slot.kind == SlotKind::Server) {
+            return Err(VaultError::invalid(
+                "the library adds the server slot itself, from the server's key",
+            ));
+        }
+        let Some(server) = server else {
+            return Ok((slots, None));
+        };
+        let sealed = self.deposit(source, server, account)?;
+        slots.push(Slot::server(&new_id(source)));
+        Ok((slots, Some(sealed)))
+    }
+
+    /// A header with `slots`, sealed at `epoch`.
+    pub(crate) fn header(&self, slots: Vec<Slot>, epoch: i64) -> Result<Header, VaultError> {
         if epoch < 1 {
             return Err(VaultError::invalid("a vault starts at epoch 1 or later"));
         }
         let slots = check_set(slots)?;
         let verifier = self.verifier();
-        let seal = self.seal(epoch, &verifier, &slots)?;
-        Ok(NewVault {
+        Ok(Header {
             scheme: VAULT_SCHEME.to_owned(),
             kid: self.kid.to_string(),
-            verifier,
-            seal,
-            slots: sorted(slots),
             epoch,
+            seal: self.seal(epoch, &verifier, &slots)?,
+            verifier,
+            slots,
         })
     }
 
@@ -448,75 +525,107 @@ impl Keys {
             add: Vec::new(),
             replace: Vec::new(),
             remove: Vec::new(),
+            server_key: None,
         }
     }
 
-    /// The request that deletes the vault (after [`Keys::verify`] of `header` with `seen`).
+    /// The request that replaces the vault `current` with this key and `slots`, and the header the
+    /// server will store when it accepts it (one epoch above the replaced one). A holder that keeps
+    /// the vault itself, with no server in between, stores that header and its epoch.
     ///
-    /// It holds a signed end of this key, which cannot be taken back: the server can keep it,
-    /// also when it refuses the request. Call this only because the person asked to turn
-    /// encryption off, after the server said that it would accept it (`GET /auth/vault/disable`).
-    pub fn disable(&self, header: &Header, seen: Option<i64>) -> Result<Disable, VaultError> {
-        self.verify(header, seen)?;
-        Ok(Disable {
-            epoch: header.epoch,
-            proof: self.proof(),
-            retired_seal: self.retire(header.epoch, None),
-        })
-    }
-
-    /// The request that replaces `old`'s vault (`header`) with this key and `slots`, and the
-    /// header the server will store when it accepts it (one epoch above `header`). A holder that
-    /// keeps the vault itself, with no server in between, stores that header and its epoch.
-    ///
-    /// While the account has a sharing key, `sharing` is its state sealed under this key
-    /// ([`crate::Identity::save`] with these keys and the stored revision), and the server refuses
-    /// the request without it.
+    /// Who can open the account stays as it is: `server` is the server's public key exactly when
+    /// the vault has a server slot. [`Keys::only_my_devices`] takes the server's access away.
     pub fn rotate(
         &self,
         source: &mut dyn Random,
-        old: &Self,
-        header: &Header,
+        current: Current<'_>,
         slots: Vec<Slot>,
-        seen: Option<i64>,
-        sharing: Option<SaveSharing>,
+        state: State<'_>,
+        server: Option<&str>,
     ) -> Result<(Rotation, Header), VaultError> {
-        old.verify(header, seen)?;
-        let slots = check_set(slots)?;
-        if self.kid == old.kid {
-            return Err(VaultError::invalid("a new key needs a new key id"));
-        }
-        if sharing
-            .as_ref()
-            .is_some_and(|sharing| sharing.kid != self.kid.to_string())
-        {
+        if server.is_some() != (current.header.access() == Access::Server) {
             return Err(VaultError::invalid(
-                "the sharing state must be sealed under the new key",
+                "a new key does not change who can open the account",
             ));
         }
-        let epoch = next(header.epoch)?;
-        let verifier = self.verifier();
-        let seal = self.seal(epoch, &verifier, &slots)?;
-        let slots = sorted(slots);
-        let next = Header {
-            scheme: VAULT_SCHEME.to_owned(),
-            kid: self.kid.to_string(),
-            epoch,
-            verifier: verifier.clone(),
-            seal: seal.clone(),
-            slots: slots.clone(),
+        self.succeed(source, current, slots, state, server)
+    }
+
+    /// Closes the account to the server: the request that replaces the data key with this one and
+    /// the sharing key with a new one, under `slots`, none of which the server can open. Make a
+    /// slot that the server never sees the secret of, and [`Keys::confirm`] it, before calling this.
+    ///
+    /// `groups` are all groups the account is in (`GET /auth/sharing/groups`). Open each first
+    /// ([`Identity::open_group`]): one that `state` does not know could not be opened afterwards,
+    /// so it is refused here.
+    ///
+    /// It protects what is written from then on. The server had the old keys, so afterwards renew
+    /// every group the account manages ([`crate::Group::needs_renewal`]), encrypt every record
+    /// again, and say so in the setting until that is done. The accepted sharing keys count as not
+    /// compared any more ([`Trust::uncompared`]).
+    pub fn only_my_devices(
+        &self,
+        source: &mut dyn Random,
+        current: Current<'_>,
+        slots: Vec<Slot>,
+        state: State<'_>,
+        groups: &[String],
+    ) -> Result<Closing, VaultError> {
+        if let Some(group) = groups
+            .iter()
+            .find(|group| state.trust.seen(group).is_none())
+        {
+            return Err(VaultError::invalid(format!(
+                "open group {group} before the sharing key is replaced"
+            )));
+        }
+        let mut trust = state.trust.clone();
+        trust.doubt();
+        let identity = trust.replace(source, state.identity)?;
+        let state = State {
+            identity: &identity,
+            trust: &trust,
+            revision: state.revision,
         };
+        let (rotation, header) = self.succeed(source, current, slots, state, None)?;
+        Ok(Closing {
+            rotation,
+            header,
+            identity,
+            trust,
+        })
+    }
+
+    fn succeed(
+        &self,
+        source: &mut dyn Random,
+        current: Current<'_>,
+        slots: Vec<Slot>,
+        state: State<'_>,
+        server: Option<&str>,
+    ) -> Result<(Rotation, Header), VaultError> {
+        let old = current.keys;
+        old.verify(current.header, current.seen)?;
+        if self.kid == old.kid || self.key == old.key {
+            return Err(VaultError::invalid("a new key needs a new key id"));
+        }
+        let (slots, server_key) = self.admit(source, slots, server, state.identity.account())?;
+        let epoch = current.header.epoch;
+        let next = self.header(slots, next(epoch)?)?;
         let rotation = Rotation {
-            epoch: header.epoch,
+            epoch,
             proof: old.proof(),
             scheme: next.scheme.clone(),
             kid: next.kid.clone(),
-            verifier,
-            seal,
-            slots,
-            retired_seal: old.retire(header.epoch, Some(&self.kid)),
+            verifier: next.verifier.clone(),
+            seal: next.seal.clone(),
+            slots: next.slots.clone(),
+            retired_seal: old.retire(epoch, &self.kid),
             retired_wrap: self.wrap_past(source, old)?,
-            sharing,
+            sharing: state
+                .identity
+                .save(source, self, state.trust, state.revision)?,
+            server_key,
         };
         Ok((rotation, next))
     }
@@ -616,7 +725,7 @@ pub(crate) fn record_aad(algorithm: u8, label: &str, fields: &[&[u8]]) -> Vec<u8
 }
 
 /// Refuses a header of a scheme this library does not know.
-fn known(header: &Header) -> Result<(), VaultError> {
+pub(crate) fn known(header: &Header) -> Result<(), VaultError> {
     if header.scheme == VAULT_SCHEME {
         Ok(())
     } else {
@@ -659,6 +768,7 @@ fn check_set(slots: Vec<Slot>) -> Result<Vec<Slot>, VaultError> {
         (SlotKind::RecoveryKey, 10),
         (SlotKind::SecurityKey, 10),
         (SlotKind::Password, 1),
+        (SlotKind::Server, 1),
     ] {
         if slots.iter().filter(|slot| slot.kind == kind).count() > max {
             return Err(VaultError::invalid(format!(
@@ -703,9 +813,25 @@ pub struct Changes<'a> {
     add: Vec<Slot>,
     replace: Vec<Slot>,
     remove: Vec<String>,
+    server_key: Option<String>,
 }
 
 impl Changes<'_> {
+    /// Lets the server open `account` again: adds a server slot, with the data key sealed to the
+    /// server's public key `server` (`GET /auth/vault/server`). Nothing is encrypted again. The
+    /// server can read everything under this key from the moment it gets the request, also when it
+    /// refuses it, so only a new key ([`Keys::only_my_devices`]) takes that back.
+    pub fn open_to_server(
+        mut self,
+        source: &mut dyn Random,
+        server: &str,
+        account: &str,
+    ) -> Result<Self, VaultError> {
+        self.server_key = Some(self.keys.deposit(source, server, account)?);
+        self.add.push(Slot::server(&new_id(source)));
+        Ok(self)
+    }
+
     #[must_use]
     pub fn insert(mut self, slot: Slot) -> Self {
         self.add.push(slot);
@@ -757,6 +883,18 @@ impl Changes<'_> {
                 "each slot may appear only once in a change",
             ));
         }
+        let server = |slot: &&Slot| slot.kind == SlotKind::Server;
+        if add.iter().filter(server).count() != usize::from(self.server_key.is_some()) {
+            return Err(VaultError::invalid(
+                "the library adds the server slot itself, from the server's key",
+            ));
+        }
+        let mut stored = self.header.slots.iter().filter(server);
+        if stored.any(|slot| named_in(&self.remove, &replace, &slot.id)) {
+            return Err(VaultError::invalid(
+                "only a new key takes the server's access away",
+            ));
+        }
         let mut slots = self.header.slots.clone();
         for id in &self.remove {
             let position = slots
@@ -802,9 +940,14 @@ impl Changes<'_> {
             add,
             replace,
             remove: self.remove,
+            server_key: self.server_key,
         };
         Ok((change, header))
     }
+}
+
+fn named_in(remove: &[String], replace: &[Slot], id: &str) -> bool {
+    remove.iter().any(|removed| removed == id) || replace.iter().any(|slot| slot.id == id)
 }
 
 /// Opens `header` with the secret of slot `id`: unwraps the data key (only `rsauth/v1` slots
@@ -854,10 +997,11 @@ impl std::fmt::Debug for Rotation {
     }
 }
 
-impl std::fmt::Debug for Disable {
+impl std::fmt::Debug for NewVault {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
-            .debug_struct("Disable")
+            .debug_struct("NewVault")
+            .field("kid", &self.kid)
             .field("epoch", &self.epoch)
             .finish_non_exhaustive()
     }

@@ -151,6 +151,9 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
         fakes.tokens.clone(),
         fakes.clock.clone(),
     )
+    .vaults(fakes.store.clone())
+    .sharing(fakes.store.clone())
+    .vault_keys(Fakes::vault_keys())
     .identities(fakes.store.clone());
     // Without a shared record of exchanged ID tokens, the method cannot run.
     let unrecorded = RsAuth::builder()
@@ -280,6 +283,9 @@ async fn fetches_nothing_until_enabled_and_used(
             fakes.tokens.clone(),
             fakes.clock.clone(),
         )
+        .vaults(fakes.store.clone())
+        .sharing(fakes.store.clone())
+        .vault_keys(Fakes::vault_keys())
         .identities(fakes.store.clone())
         .replays(fakes.store.clone())
     };
@@ -430,6 +436,9 @@ async fn signs_in_by_email_without_a_framework() {
             fakes.tokens.clone(),
             fakes.clock.clone(),
         )
+        .vaults(fakes.store.clone())
+        .sharing(fakes.store.clone())
+        .vault_keys(Fakes::vault_keys())
         .emails(fakes.store.clone())
     };
     let built = RsAuth::builder()
@@ -472,23 +481,10 @@ async fn signs_in_by_email_without_a_framework() {
 }
 
 #[tokio::test]
-async fn the_vault_runs_only_while_it_is_on() {
+async fn every_account_has_a_vault() {
     let auth = build().await;
-    assert!(auth.vault().is_none(), "off by default");
-    let config = AuthConfig::builder()
-        .public_url(SERVER)
-        .setup_token(SETUP)
-        .opaque_setup(Fakes::SETUP)
-        .vault(true)
-        .build()
-        .expect("valid config");
-    let auth = RsAuth::builder()
-        .ports(Fakes::new().ports())
-        .config(config.clone())
-        .build()
-        .await
-        .expect("built");
-    let vault = auth.vault().expect("vault on");
+    let config = auth.config().clone();
+    let vault = auth.vault();
     assert_eq!(
         vault
             .status(rsauth::UserId::generate())
@@ -496,7 +492,6 @@ async fn the_vault_runs_only_while_it_is_on() {
             .expect("read"),
         None
     );
-    assert!(auth.sharing().is_some(), "sharing comes with the vault");
     let (mut no_vaults, mut no_sharing) = (Fakes::new().ports(), Fakes::new().ports());
     no_vaults.vaults = None;
     no_sharing.sharing = None;
@@ -509,6 +504,19 @@ async fn the_vault_runs_only_while_it_is_on() {
             .expect_err("no storage");
         assert!(matches!(error, rsauth::BuildError::VaultUnavailable { .. }));
     }
+    // Without its own boxes, the service needs `AUTH_ENCRYPTION_KEY` to make them.
+    let mut no_keys = Fakes::new().ports();
+    no_keys.vault_keys = None;
+    let error = RsAuth::builder()
+        .ports(no_keys)
+        .config(config)
+        .build()
+        .await
+        .expect_err("no server key");
+    assert!(
+        matches!(error, rsauth::BuildError::MissingEncryptionKey),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -920,12 +928,23 @@ fn the_client_and_the_server_agree_on_base64() {
 }
 
 /// What the client library makes, the service accepts, and what the service stores, the client
-/// checks: the two halves agree on the formats, the sort order, and the proof.
+/// checks: the two halves agree on the formats, the sort order, the proof, and the server slot of
+/// ADR-029, with the real boxes of `rsauth-crypto` on core's in-memory store.
 #[cfg(all(feature = "vault", feature = "crypto"))]
-#[tokio::test]
-async fn the_client_library_and_the_service_agree() {
-    use rsauth::vault::{Header, Keys, RecoveryKey, Secret, new_id, prf, unlock};
-    use rsauth::{NewVault, SlotInput, VaultChange};
+mod agreement {
+    use rsauth::vault::{
+        Access, Current, DeviceKey, Header, Identity, Keys, Memory, RecoveryKey, SaveSharing,
+        Secret, Standing, State, VaultError, new_id, prf, standing, unlock,
+    };
+    use rsauth::{
+        AuthConfig, ClientInfo, EncryptionConfig, NewVault, Principal, RsAuth, SharingInput,
+        SlotInput, VaultChange,
+    };
+    use rsauth_core::testing::{Fakes, SERVER};
+
+    use crate::fixture::{SETUP, register};
+
+    const OTHER_KEY: &str = "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg";
 
     fn input(slot: &rsauth::vault::Slot) -> SlotInput {
         let kind = serde_json::to_value(slot.kind).expect("kind");
@@ -950,6 +969,73 @@ async fn the_client_library_and_the_service_agree() {
         }
     }
 
+    fn sharing(save: &SaveSharing) -> SharingInput {
+        SharingInput::new(
+            save.revision,
+            save.proof.clone(),
+            save.kid.clone(),
+            (
+                save.public_key.scheme.clone(),
+                save.public_key.encryption.clone(),
+                save.public_key.signing.clone(),
+            ),
+            save.sealed.clone(),
+            save.trust.clone(),
+        )
+    }
+
+    fn new_vault(
+        request: &rsauth::vault::NewVault,
+        slots: &[rsauth::vault::Slot],
+        save: &SaveSharing,
+        server: Option<&String>,
+    ) -> NewVault {
+        let vault = NewVault::new(
+            request.scheme.clone(),
+            request.kid.clone(),
+            request.verifier.clone(),
+            request.seal.clone(),
+            slots.iter().map(input).collect(),
+            sharing(save),
+        )
+        .epoch(request.epoch);
+        match server {
+            Some(sealed) => vault.server_key(sealed.clone()),
+            None => vault,
+        }
+    }
+
+    fn rotation(rotation: &rsauth::vault::Rotation) -> rsauth::Rotation {
+        let vault = NewVault::new(
+            rotation.scheme.clone(),
+            rotation.kid.clone(),
+            rotation.verifier.clone(),
+            rotation.seal.clone(),
+            rotation.slots.iter().map(input).collect(),
+            sharing(&rotation.sharing),
+        );
+        let vault = match &rotation.server_key {
+            Some(sealed) => vault.server_key(sealed.clone()),
+            None => vault,
+        };
+        rsauth::Rotation::new(
+            rotation.epoch,
+            rotation.proof.clone(),
+            vault,
+            rotation.retired_seal.clone(),
+            rotation.retired_wrap.clone(),
+        )
+    }
+
+    fn change(change: &rsauth::vault::Change) -> VaultChange {
+        let mut core = VaultChange::new(change.epoch, change.proof.clone(), change.seal.clone());
+        core.add = change.add.iter().map(input).collect();
+        core.replace = change.replace.iter().map(input).collect();
+        core.remove.clone_from(&change.remove);
+        core.server_key.clone_from(&change.server_key);
+        core
+    }
+
     /// The stored vault as the server's response carries it.
     fn header(vault: &rsauth::Vault) -> Header {
         Header {
@@ -967,7 +1053,10 @@ async fn the_client_library_and_the_service_agree() {
                         .expect("kind"),
                     scheme: slot.scheme.as_str().to_owned(),
                     label: slot.label.as_str().to_owned(),
-                    wrap: slot.wrap.as_str().to_owned(),
+                    wrap: slot
+                        .wrap
+                        .as_ref()
+                        .map_or_else(String::new, |wrap| wrap.as_str().to_owned()),
                     kdf: None,
                     prf_salt: slot.prf_salt.as_ref().map(|salt| salt.as_str().to_owned()),
                     credential_id: slot.credential_id.as_ref().map(|id| id.as_str().to_owned()),
@@ -979,114 +1068,335 @@ async fn the_client_library_and_the_service_agree() {
         }
     }
 
-    let config = AuthConfig::builder()
-        .public_url(SERVER)
-        .setup_token(SETUP)
-        .opaque_setup(Fakes::SETUP)
-        .vault(true)
-        .build()
-        .expect("valid config");
-    let fakes = Fakes::new();
-    let auth = RsAuth::builder()
-        .ports(
-            fakes
-                .ports()
-                .digest(std::sync::Arc::new(rsauth::ports::ShaDigest)),
-        )
-        .config(config)
-        .build()
-        .await
-        .expect("built");
-    let client = ClientInfo::new(Some(ip("192.0.2.1")), "example-agent/1.0");
-    let signed = register(&auth, "root", &client).await;
-    let caller = auth
-        .service()
-        .verify(signed.token.expose())
-        .await
-        .expect("verified");
+    fn retired(keys: &[rsauth::RetiredKey]) -> Vec<rsauth::vault::RetiredKey> {
+        keys.iter()
+            .map(|key| rsauth::vault::RetiredKey {
+                kid: key.kid.as_str().to_owned(),
+                epoch: key.epoch,
+                next_kid: key.next.as_ref().map(|next| next.kid.as_str().to_owned()),
+                seal: key.next.as_ref().map(|next| next.seal.as_str().to_owned()),
+                wrap: key.next.as_ref().map(|next| next.wrap.as_str().to_owned()),
+            })
+            .collect()
+    }
 
-    let mut counter = 0u8;
-    let mut random = move |bytes: &mut [u8]| {
-        for byte in bytes {
-            counter = counter.wrapping_add(13);
-            *byte = counter;
+    fn random() -> impl FnMut(&mut [u8]) {
+        let mut counter = 0u8;
+        move |bytes: &mut [u8]| {
+            for byte in bytes {
+                counter = counter.wrapping_add(13);
+                *byte = counter;
+            }
         }
-    };
-    let keys = Keys::generate(&mut random);
-    let recovery = RecoveryKey::generate(&mut random);
-    let (first, second) = (new_id(&mut random), new_id(&mut random));
-    let slots = vec![
-        keys.recovery(&mut random, &first, " Paper ", &recovery)
-            .expect("slot"),
-        keys.recovery(&mut random, &second, "Safe", &recovery)
-            .expect("slot"),
-    ];
-    let start = auth
-        .vault()
-        .expect("vault on")
-        .next(&caller)
-        .await
-        .expect("start epoch");
-    let request = keys.create(slots, start).expect("request");
-    let vault = auth
-        .vault()
-        .expect("vault on")
-        .create(
-            &caller,
-            NewVault::new(
-                request.scheme.clone(),
-                request.kid.clone(),
-                request.verifier.clone(),
-                request.seal.clone(),
-                request.slots.iter().map(input).collect(),
-            )
-            .epoch(request.epoch),
-        )
-        .await
-        .expect("stored");
-    let stored = header(&vault);
-    keys.check(&stored).expect("the stored header checks");
-    let id = stored.slots[0].id.clone();
-    let opened = unlock(&stored, &id, &Secret::RecoveryKey(&recovery), None).expect("unlocks");
-    assert_eq!(opened.key(), keys.key());
+    }
 
-    // A change made by the client is accepted with its proof and checks afterwards.
-    let third = new_id(&mut random);
-    let added = keys
-        .security_key(
-            &mut random,
-            &third,
-            "Key",
-            &prf::Target::new(&[4; 32], &[5; 32]).expect("target"),
-            &[6; 32],
-            "vault.example.com",
-        )
-        .expect("slot");
-    let (change, expected) = keys
-        .change(&stored, Some(stored.epoch))
-        .remove(id)
-        .insert(added.clone())
-        .finish()
-        .expect("change");
-    let mut core = VaultChange::new(change.epoch, change.proof.clone(), change.seal.clone());
-    core.add = change.add.iter().map(input).collect();
-    core.remove = change.remove.clone();
-    let vault = auth
-        .vault()
-        .expect("vault on")
-        .change(&caller, core)
-        .await
-        .expect("accepted");
-    let stored = header(&vault);
-    assert_eq!(stored, expected);
-    keys.check(&stored).expect("checks");
-    // The relying party id comes back as sealed.
-    assert!(
-        stored
-            .slots
-            .iter()
-            .any(|slot| slot.rp_id.as_deref() == Some("vault.example.com"))
-    );
+    /// A service on `fakes` with the real boxes under `key` (and `previous` while it is replaced).
+    async fn build(fakes: &Fakes, key: &str, previous: Option<&str>) -> RsAuth {
+        let encryption = EncryptionConfig::new(key).expect("a valid key");
+        let encryption = match previous {
+            Some(previous) => encryption.previous(previous).expect("a valid key"),
+            None => encryption,
+        };
+        let config = AuthConfig::builder()
+            .public_url(SERVER)
+            .setup_token(SETUP)
+            .opaque_setup(Fakes::SETUP)
+            .encryption(encryption)
+            .build()
+            .expect("valid config");
+        let mut ports = fakes
+            .ports()
+            .digest(std::sync::Arc::new(rsauth::ports::ShaDigest));
+        ports.vault_keys = None;
+        RsAuth::builder()
+            .ports(ports)
+            .config(config)
+            .build()
+            .await
+            .expect("built")
+    }
+
+    async fn root(auth: &RsAuth) -> Principal {
+        let client = ClientInfo::new(None, "example-agent/1.0");
+        let signed = register(auth, "root", &client).await;
+        auth.service()
+            .verify(signed.token.expose())
+            .await
+            .expect("verified")
+    }
+
+    #[tokio::test]
+    async fn slots_and_changes_check_on_both_sides() {
+        let fakes = Fakes::new();
+        let auth = build(&fakes, Fakes::ENCRYPTION_KEY, None).await;
+        let caller = root(&auth).await;
+        let account = caller.user_id.to_string();
+        let mut random = random();
+        let keys = Keys::generate(&mut random);
+        let identity = Identity::generate(&mut random, &account).expect("identity");
+        let recovery = RecoveryKey::generate(&mut random);
+        let (first, second) = (new_id(&mut random), new_id(&mut random));
+        let slots = vec![
+            keys.recovery(&mut random, &first, " Paper ", &recovery)
+                .expect("slot"),
+            keys.recovery(&mut random, &second, "Safe", &recovery)
+                .expect("slot"),
+        ];
+        let start = auth.vault().next(&caller).await.expect("start epoch");
+        let request = keys
+            .create(&mut random, &identity, slots, None, start)
+            .expect("request");
+        let vault = auth
+            .vault()
+            .create(
+                &caller,
+                new_vault(&request, &request.slots, &request.sharing, None),
+            )
+            .await
+            .expect("stored");
+        let stored = header(&vault);
+        keys.check(&stored).expect("the stored header checks");
+        let id = stored.slots[0].id.clone();
+        let opened = unlock(&stored, &id, &Secret::RecoveryKey(&recovery), None).expect("unlocks");
+        assert_eq!(opened.export(), keys.export());
+
+        // A change made by the client is accepted with its proof and checks afterwards.
+        let third = new_id(&mut random);
+        let added = keys
+            .security_key(
+                &mut random,
+                &third,
+                "Key",
+                &prf::Target::new(&[4; 32], &[5; 32]).expect("target"),
+                &[6; 32],
+                "vault.example.com",
+            )
+            .expect("slot");
+        let (sent, expected) = keys
+            .change(&stored, Some(stored.epoch))
+            .remove(id)
+            .insert(added)
+            .finish()
+            .expect("change");
+        let vault = auth
+            .vault()
+            .change(&caller, change(&sent))
+            .await
+            .expect("accepted");
+        let stored = header(&vault);
+        assert_eq!(stored, expected);
+        keys.check(&stored).expect("checks");
+        assert!(
+            stored
+                .slots
+                .iter()
+                .any(|slot| slot.rp_id.as_deref() == Some("vault.example.com"))
+        );
+    }
+
+    /// The whole life of an account under ADR-029: the server opens it without a question, a new
+    /// device gets the key from the server, replacing the server's secret changes nothing anyone
+    /// sees, the switch to "Only my devices" shuts the server out, a device that saw the switch
+    /// refuses the old header, the switch back needs no new encryption, and starting over ends.
+    #[tokio::test]
+    async fn an_account_lives_through_every_setting() {
+        let fakes = Fakes::new();
+        let auth = build(&fakes, Fakes::ENCRYPTION_KEY, None).await;
+        let caller = root(&auth).await;
+        let user = caller.user_id;
+        let account = user.to_string();
+        let mut random = random();
+
+        // First sign-in: a vault with only the server slot, and nothing to ask.
+        let keys = Keys::generate(&mut random);
+        let identity = Identity::generate(&mut random, &account).expect("identity");
+        let server = auth.vault().server_key().to_owned();
+        let request = keys
+            .create(&mut random, &identity, Vec::new(), Some(&server), 1)
+            .expect("request");
+        let vault = auth
+            .vault()
+            .create(
+                &caller,
+                new_vault(
+                    &request,
+                    &request.slots,
+                    &request.sharing,
+                    request.server_key.as_ref(),
+                ),
+            )
+            .await
+            .expect("stored");
+        let first = header(&vault);
+        assert!(auth.vault().server_can_open(user).await.expect("read"));
+        let Standing::Ready(memory) =
+            standing(Some(&keys), &Memory::new(), Some(&first), &[]).expect("standing")
+        else {
+            panic!("the device holds the key");
+        };
+        assert_eq!(memory.access(), Some(Access::Server));
+
+        // A job of the application's server opens it, and drops the key.
+        let opened = auth
+            .vault()
+            .open_for(user, "test job", |key| async move {
+                Ok::<_, rsauth::AuthError>(rsauth::vault::keys_of(&key).expect("keys").export())
+            })
+            .await
+            .expect("opened");
+        assert_eq!(opened, keys.export());
+
+        // A second device asks the server and checks the answer against the header.
+        let device = DeviceKey::generate(&mut random);
+        let (kid, sealed) = auth
+            .vault()
+            .open(&caller, device.public())
+            .await
+            .expect("handed over");
+        assert_eq!(kid.as_str(), first.kid);
+        let second = device
+            .open(&Memory::new(), &first, &account, &sealed)
+            .expect("the device opens it");
+        assert_eq!(second.export(), keys.export());
+
+        // The operator replaces the server's secret: the copies are sealed again, the server
+        // still opens the account, and the header no device checks changed at all.
+        let replaced = build(&fakes, OTHER_KEY, Some(Fakes::ENCRYPTION_KEY)).await;
+        assert_ne!(replaced.vault().server_key(), server);
+        let opened = replaced
+            .vault()
+            .open_for(user, "test job", |key| async move {
+                Ok::<_, rsauth::AuthError>(rsauth::vault::keys_of(&key).expect("keys").export())
+            })
+            .await
+            .expect("opened under the previous key");
+        assert_eq!(opened, keys.export());
+        let unchanged = replaced.vault().get(&caller).await.expect("read");
+        assert_eq!(header(&unchanged), first);
+        let auth = replaced;
+        let server = auth.vault().server_key().to_owned();
+
+        // The switch to "Only my devices": new data key and sharing key, the slot goes.
+        let next = Keys::generate(&mut random);
+        let recovery = RecoveryKey::generate(&mut random);
+        let id = new_id(&mut random);
+        let slot = next
+            .recovery(&mut random, &id, "Paper", &recovery)
+            .expect("slot");
+        let state = auth.sharing().get(&caller).await.expect("read");
+        let (_, trust) = rsauth::vault::Sharing {
+            revision: state.revision,
+            kid: state.kid.as_str().to_owned(),
+            public_key: rsauth::vault::PublicKey {
+                scheme: state.public_key.scheme.as_str().to_owned(),
+                encryption: state.public_key.encryption.as_str().to_owned(),
+                signing: state.public_key.signing.as_str().to_owned(),
+            },
+            sealed: state.sealed.as_str().to_owned(),
+            trust: state.trust.as_str().to_owned(),
+        }
+        .open(&keys, &account, 0, Access::Server)
+        .expect("sharing opens");
+        let closing = next
+            .only_my_devices(
+                &mut random,
+                Current {
+                    keys: &keys,
+                    header: &first,
+                    seen: Some(memory.epoch()),
+                },
+                vec![slot],
+                State {
+                    identity: &identity,
+                    trust: &trust,
+                    revision: state.revision,
+                },
+                &[],
+            )
+            .expect("closing");
+        assert!(closing.rotation.server_key.is_none());
+        let vault = auth
+            .vault()
+            .rotate(&caller, rotation(&closing.rotation))
+            .await
+            .expect("rotated");
+        let closed = header(&vault);
+        assert_eq!(closed, closing.header);
+        assert!(!auth.vault().server_can_open(user).await.expect("read"));
+        let error = auth
+            .vault()
+            .open(&caller, device.public())
+            .await
+            .expect_err("closed");
+        assert!(matches!(error, rsauth::AuthError::VaultClosed), "{error:?}");
+        let error = auth
+            .vault()
+            .open_for(user, "test job", |_| async {
+                Ok::<_, rsauth::AuthError>(())
+            })
+            .await
+            .expect_err("closed");
+        assert!(matches!(error, rsauth::AuthError::VaultClosed), "{error:?}");
+        let gone = retired(&auth.vault().retired(&caller).await.expect("retired"));
+        let Standing::Ready(memory) =
+            standing(Some(&next), &memory, Some(&closed), &gone).expect("standing")
+        else {
+            panic!("the device holds the new key");
+        };
+        assert_eq!(memory.access(), Some(Access::OnlyMyDevices));
+
+        // A server that lies: the old header with its server slot, a server slot handed to the
+        // device, no vault at all.
+        let refused = standing(Some(&keys), &memory, Some(&first), &[]).expect_err("rollback");
+        assert!(matches!(refused, VaultError::Rollback), "{refused:?}");
+        let refused = device
+            .open(&memory, &first, &account, &sealed)
+            .expect_err("never from the server again");
+        assert!(matches!(refused, VaultError::OnlyMyDevices), "{refused:?}");
+        let refused = standing(Some(&next), &memory, None, &gone).expect_err("no vault");
+        assert!(!matches!(refused, VaultError::StartedOver), "{refused:?}");
+
+        // Switching back: a slot for the server with the proof, nothing encrypted again.
+        let (sent, expected) = next
+            .change(&closed, Some(memory.epoch()))
+            .open_to_server(&mut random, &server, &account)
+            .expect("slot")
+            .finish()
+            .expect("change");
+        let vault = auth
+            .vault()
+            .change(&caller, change(&sent))
+            .await
+            .expect("accepted");
+        let open = header(&vault);
+        assert_eq!(open, expected);
+        assert_eq!(open.kid, closed.kid);
+        let (_, sealed) = auth
+            .vault()
+            .open(&caller, device.public())
+            .await
+            .expect("handed over again");
+        let Standing::Ready(memory) =
+            standing(Some(&next), &memory, Some(&open), &gone).expect("standing")
+        else {
+            panic!("the device holds the key");
+        };
+        assert_eq!(memory.access(), Some(Access::Server));
+        let again = device
+            .open(&memory, &open, &account, &sealed)
+            .expect("the server may hand it over again");
+        assert_eq!(again.export(), next.export());
+
+        // Starting over: everything under the key goes, and the device stops and says why.
+        auth.vault()
+            .start_over(&caller, &open.kid)
+            .await
+            .expect("started over");
+        let gone = retired(&auth.vault().retired(&caller).await.expect("retired"));
+        let ended = standing(Some(&next), &memory, None, &gone).expect_err("ended");
+        assert!(matches!(ended, VaultError::StartedOver), "{ended:?}");
+        assert!(auth.sharing().get(&caller).await.is_err());
+    }
 }
 
 /// Passkey sign-in by hand (ADR-015): a sign-in passkey registered through two-factor

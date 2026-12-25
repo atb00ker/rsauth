@@ -1,4 +1,5 @@
-//! DTOs for the `/auth/vault*` routes of the end-to-end encryption vault (ADR-007). Binary values
+//! DTOs for the `/auth/vault*` routes of the encryption vault that every account has (ADR-007,
+//! ADR-029). Binary values
 //! are base64url without padding. Request bodies refuse unknown fields, so a plaintext secret
 //! (`passphrase`, `recoveryKey`) sent by mistake fails validation instead of reaching a log.
 //!
@@ -31,6 +32,9 @@ pub enum VaultSlotKind {
     /// The export key of the account's OPAQUE password (at most one, never the only slot;
     /// ADR-016). Only while password sign-in is enabled.
     Password,
+    /// The server can open the account (at most one, ADR-029). It has no wrap: the server keeps
+    /// its copy of the key apart from the header, so the person decides with this slot alone.
+    Server,
 }
 
 /// Argon2id parameters of a passphrase slot.
@@ -67,7 +71,10 @@ pub struct VaultSlotRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub label: String,
-    /// The data key wrapped under the slot's key: `nonce.ciphertext`.
+    /// The data key wrapped under the slot's key: `nonce.ciphertext`. Empty or absent for a server
+    /// slot.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub wrap: String,
     /// Passphrase slots only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,7 +105,9 @@ pub struct VaultSlotResponse {
     pub kind: VaultSlotKind,
     pub scheme: String,
     pub label: String,
-    pub wrap: String,
+    /// Absent for a server slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kdf: Option<VaultKdf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,8 +122,10 @@ pub struct VaultSlotResponse {
     pub salt: Option<String>,
     /// A password slot that no longer opens with the account's password: the password changed or
     /// was reset since the slot was wrapped, the account has none, or password sign-in is off
-    /// (ADR-016). Unlock with another slot and replace it. Always `false` for other kinds. Worked
-    /// out by the server and not sealed: a hint, while the wrap failing to open is the proof.
+    /// (ADR-016). Unlock with another slot and replace it. A server slot whose copy the server
+    /// cannot open any more, for example after its secret was replaced: an unlocked device gives
+    /// it back (`PUT /auth/vault/server`). Always `false` for other kinds. Worked out by the server
+    /// and not sealed: a hint.
     #[serde(default)]
     pub stale: bool,
     /// When a client last reported unlocking with this slot.
@@ -146,8 +157,9 @@ pub struct VaultResponse {
     pub updated_at: Timestamp,
 }
 
-/// `POST /auth/vault`: a new vault, sealed for its start epoch (`epoch`).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+/// `POST /auth/vault`: a new vault with the account's sharing key, sealed for its start epoch
+/// (`epoch`). Clients make it at the first sign-in without asking anything.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(as = rsauth::CreateVaultRequest)]
@@ -159,8 +171,25 @@ pub struct CreateVaultRequest {
     pub seal: String,
     pub slots: Vec<VaultSlotRequest>,
     /// The epoch the vault starts at and is sealed for (`GET /auth/vault/next`). Must be above
-    /// the epoch of the account's last disabled vault.
+    /// the epoch of the account's last vault.
     pub epoch: i64,
+    /// The sharing key and trust, sealed under the new key, at revision 0.
+    pub sharing: SaveSharingRequest,
+    /// The data key sealed to the server (`GET /auth/vault/server`), exactly when `slots` has a
+    /// server slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
+}
+
+impl fmt::Debug for CreateVaultRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CreateVaultRequest")
+            .field("kid", &self.kid)
+            .field("epoch", &self.epoch)
+            .field("slots", &self.slots)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `GET /auth/vault/next`: the epoch a new vault of the caller starts at.
@@ -195,6 +224,9 @@ pub struct ChangeVaultRequest {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
     pub remove: Vec<String>,
+    /// The data key sealed to the server, exactly when `add` has a server slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_key: Option<String>,
 }
 
 impl fmt::Debug for ChangeVaultRequest {
@@ -207,12 +239,13 @@ impl fmt::Debug for ChangeVaultRequest {
             .field("add", &self.add)
             .field("replace", &self.replace)
             .field("remove", &self.remove)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 /// `POST /auth/vault/rotate`: a new data key with a new key id and slot set, proven with the old
-/// one and sealed for `epoch + 1`.
+/// one and sealed for `epoch + 1`. Without the server slot it closes the account to the server,
+/// with a new sharing key.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -231,10 +264,11 @@ pub struct RotateVaultRequest {
     pub retired_seal: String,
     /// The old data key wrapped under the new one.
     pub retired_wrap: String,
-    /// The sharing key and trust sealed under the new key: required while the account has a
-    /// sharing key.
+    /// The sharing key and trust sealed under the new key, at the stored revision.
+    pub sharing: SaveSharingRequest,
+    /// The new data key sealed to the server, exactly when `slots` has a server slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sharing: Option<SaveSharingRequest>,
+    pub server_key: Option<String>,
 }
 
 impl fmt::Debug for RotateVaultRequest {
@@ -251,32 +285,72 @@ impl fmt::Debug for RotateVaultRequest {
             .field("retired_seal", &self.retired_seal)
             .field("retired_wrap", &self.retired_wrap)
             .field("sharing", &self.sharing)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
-/// `POST /auth/vault/disable`: deletes the vault, proven with the data key.
+/// `GET /auth/vault/server`: what a device seals the data key to when it gives the server a copy.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::VaultServerResponse)]
+pub struct VaultServerResponse {
+    /// The server's X-Wing public key. It changes with the server's secret: read it for each use.
+    pub public_key: String,
+}
+
+/// `PUT /auth/vault/server`: gives the server its copy of the data key again when the server slot
+/// is `stale`. The header stays as it is.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schema(as = rsauth::DisableVaultRequest)]
-pub struct DisableVaultRequest {
-    pub epoch: i64,
+#[schema(as = rsauth::RestoreServerKeyRequest)]
+pub struct RestoreServerKeyRequest {
     pub proof: String,
-    /// The key's MAC that retires it with none after it (ADR-023), the proof for the account's
-    /// other devices that a key holder turned encryption off.
-    pub retired_seal: String,
+    /// The data key sealed to the server's current public key.
+    pub server_key: String,
 }
 
-impl fmt::Debug for DisableVaultRequest {
+impl fmt::Debug for RestoreServerKeyRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_struct("DisableVaultRequest")
-            .field("epoch", &self.epoch)
+            .debug_struct("RestoreServerKeyRequest")
             .field("proof", &REDACTED)
-            .field("retired_seal", &self.retired_seal)
-            .finish()
+            .finish_non_exhaustive()
     }
+}
+
+/// `POST /auth/vault/open`: a new device of the person asks the server for the data key.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::OpenVaultRequest)]
+pub struct OpenVaultRequest {
+    /// An X-Wing public key that the device made for this one request.
+    pub device_key: String,
+}
+
+/// The answer of `POST /auth/vault/open`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::OpenVaultResponse)]
+pub struct OpenVaultResponse {
+    /// The key id of the data key.
+    pub kid: String,
+    /// The data key sealed to `deviceKey`. The device checks it against the vault's header.
+    pub sealed: String,
+}
+
+/// `POST /auth/vault/start-over`: deletes the vault that the person confirmed, for somebody who has
+/// no way left to unlock it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::StartOverRequest)]
+pub struct StartOverRequest {
+    /// The key id of the vault that the person saw before they confirmed.
+    pub kid: String,
 }
 
 /// An item of `GET /auth/vault/retired`: a data key the account's vaults no longer use (ADR-023).
@@ -288,12 +362,13 @@ pub struct VaultRetiredKeyResponse {
     pub kid: String,
     /// The epoch of the vault's last header under this key.
     pub epoch: i64,
-    /// The key that replaced it; absent when encryption was turned off.
+    /// The key that replaced it; absent when the person started over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_kid: Option<String>,
-    /// The key's MAC over the fields above. A client that holds the key checks it before it
-    /// accepts that the key is gone.
-    pub seal: String,
+    /// The key's MAC over the fields above, present with `nextKid`. A client that holds the key
+    /// checks it before it accepts that the key is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seal: Option<String>,
     /// The key wrapped under the one that replaced it; present with `nextKid`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<String>,
@@ -306,7 +381,7 @@ mod tests {
 
     #[test]
     fn requests_refuse_plaintext_secrets() {
-        let body = r#"{"scheme":"rsauth/v1","kid":"a","verifier":"b","seal":"c","slots":[],"passphrase":"hunter2"}"#;
+        let body = r#"{"scheme":"rsauth/v1","kid":"a","verifier":"b","seal":"c","slots":[],"epoch":1,"passphrase":"hunter2"}"#;
         assert!(serde_json::from_str::<CreateVaultRequest>(body).is_err());
         let slot =
             r#"{"id":"a","kind":"recovery_key","scheme":"rsauth/v1","wrap":"x","recoveryKey":"k"}"#;
@@ -323,11 +398,16 @@ mod tests {
         let parsed: ChangeVaultRequest = serde_json::from_str(body).expect("valid");
         assert!(parsed.add.is_empty() && parsed.replace.is_empty());
         assert!(!format!("{parsed:?}").contains("secret-proof"));
-        let disable = DisableVaultRequest {
-            epoch: 1,
+        let restore = RestoreServerKeyRequest {
             proof: "secret-proof".to_owned(),
-            retired_seal: "r".to_owned(),
+            server_key: "k".to_owned(),
         };
-        assert!(!format!("{disable:?}").contains("secret-proof"));
+        assert!(!format!("{restore:?}").contains("secret-proof"));
+        let server = r#"{"id":"a","kind":"server","scheme":"rsauth/v1"}"#;
+        let parsed: VaultSlotRequest = serde_json::from_str(server).expect("valid");
+        assert_eq!(
+            (parsed.kind, parsed.wrap.as_str()),
+            (VaultSlotKind::Server, "")
+        );
     }
 }

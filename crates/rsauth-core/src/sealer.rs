@@ -233,6 +233,15 @@ impl Sealer {
         &self.current.header
     }
 
+    /// 32 bytes for `label` from the current and the previous key, in this order: secrets that the
+    /// server derives instead of storing them.
+    pub(crate) fn derive(&self, label: &[u8]) -> Vec<[u8; 32]> {
+        let message = frame(&[label, &self.owner()]);
+        self.keys()
+            .map(|key| self.crypto.hmac_sha256(&key.bytes, &message))
+            .collect()
+    }
+
     fn keys(&self) -> impl Iterator<Item = &ServerKey> {
         std::iter::once(&self.current).chain(&self.previous)
     }

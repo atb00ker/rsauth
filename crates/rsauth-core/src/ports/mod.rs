@@ -23,6 +23,7 @@ mod users;
 mod vaults;
 
 use crate::name_only_debug::name_only_debug;
+use crate::vault_keys::VaultKeys;
 use std::sync::Arc;
 
 pub use crate::ports::access_tokens::AccessTokenRepository;
@@ -40,7 +41,7 @@ pub use crate::ports::sharing::SharingRepository;
 pub use crate::ports::signups::SignupRepository;
 pub use crate::ports::tokens::TokenIssuer;
 pub use crate::ports::users::UserRepository;
-pub use crate::ports::vaults::{Digest, Replaced, VaultRepository};
+pub use crate::ports::vaults::{Digest, KeyBoxes, Replaced, VaultRepository};
 
 /// The adapters the services run on. The `rsauth` facade fills it with the crypto and Postgres
 /// adapters; tests fill it with the in-memory fakes from the `testing` module.
@@ -48,7 +49,7 @@ pub use crate::ports::vaults::{Digest, Replaced, VaultRepository};
 /// Built with [`Ports::new`] (fields stay readable). Ports of sign-in methods added later are
 /// optional and set with their own methods ([`Ports::identities`], [`Ports::microsoft`],
 /// [`Ports::oidc`], [`Ports::replays`], [`Ports::emails`], [`Ports::mailer`], [`Ports::keyed`], [`Ports::vaults`], [`Ports::digest`],
-/// [`Ports::sharing`], [`Ports::mfa`],
+/// [`Ports::sharing`], [`Ports::vault_keys`], [`Ports::mfa`],
 /// [`Ports::mfa_crypto`], [`Ports::passkeys`], [`Ports::webauthn`], [`Ports::opaque_records`],
 /// [`Ports::opaque`], [`Ports::signups`], [`Ports::access_tokens`]),
 /// so code
@@ -95,12 +96,14 @@ pub struct Ports {
     /// The record of exchanged ID tokens, shared by every instance; needed for OpenID Connect
     /// sign-in.
     pub replays: Option<Arc<dyn ReplayRepository>>,
-    /// Vaults and their slots; needed while the vault is on (`AUTH_VAULT`).
+    /// Vaults and their slots; always needed, as are the next three.
     pub vaults: Option<Arc<dyn VaultRepository>>,
-    /// The hash of proofs of key possession; needed while the vault is on.
+    /// The hash of proofs of key possession.
     pub digest: Option<Arc<dyn Digest>>,
-    /// Sharing keys and groups; needed while the vault is on.
+    /// Sharing keys and groups.
     pub sharing: Option<Arc<dyn SharingRepository>>,
+    /// The server's copies of data keys, under `AUTH_ENCRYPTION_KEY`.
+    pub vault_keys: Option<VaultKeys>,
     /// Authenticators, recovery codes, and challenges; needed while two-factor authentication is
     /// on (`AUTH_MFA`).
     pub mfa: Option<Arc<dyn MfaRepository>>,
@@ -154,6 +157,7 @@ impl Ports {
             vaults: None,
             digest: None,
             sharing: None,
+            vault_keys: None,
             mfa: None,
             mfa_crypto: None,
             passkeys: None,
@@ -176,6 +180,13 @@ impl Ports {
     #[must_use]
     pub fn sharing(mut self, sharing: Arc<dyn SharingRepository>) -> Self {
         self.sharing = Some(sharing);
+        self
+    }
+
+    /// What seals the server's copies of data keys (ADR-029).
+    #[must_use]
+    pub fn vault_keys(mut self, keys: VaultKeys) -> Self {
+        self.vault_keys = Some(keys);
         self
     }
 

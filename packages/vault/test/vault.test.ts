@@ -9,20 +9,26 @@ import {
   change,
   check,
   createVault,
+  DeviceKey,
   decrypt,
-  disable,
+  deposit,
   type Envelope,
   encrypt,
   FILE_CHUNK_BYTES,
   type FileSource,
   findPasswordSlot,
+  generateIdentity,
   generateKeys,
   type Header,
   isVaultError,
   keyId,
   loadVault,
+  type Memory,
+  memoryPlace,
   newRecoveryKey,
   newSlotId,
+  newTrust,
+  onlyMyDevices,
   open,
   openFile,
   openRetired,
@@ -31,6 +37,7 @@ import {
   passwordSlot,
   type RetiredKey,
   recoverySlot,
+  repair,
   rotate,
   sealedSize,
   sealFile,
@@ -53,9 +60,21 @@ type Vectors = {
   };
   record: { label: string; kind: string; id: string; json: string; envelope: Envelope };
   file: { label: string; id: string; plaintext: string; sealed: string };
-  turnedOff: RetiredKey;
   replaced: { keys: string; header: Header; retired: RetiredKey };
+  server: { account: string; publicKey: string };
 };
+
+const ACCOUNT = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
+
+/** The sharing state of a new account, for `rotate` and `onlyMyDevices`. */
+function state(revision = 1) {
+  return { identity: generateIdentity(ACCOUNT), trust: newTrust(), revision };
+}
+
+/** `createVault` for an account only its devices open. */
+function closedVault(keys: string, slots: ReturnType<typeof recoverySlot>[], epoch = 1) {
+  return createVault(keys, generateIdentity(ACCOUNT), slots, null, epoch);
+}
 
 const root = new URL("../../../", import.meta.url);
 const vectors: Vectors = JSON.parse(
@@ -159,17 +178,16 @@ describe("the test vectors", () => {
   });
 
   test("the record, the file, and the retired keys open", async () => {
-    const { record, file, turnedOff, replaced } = vectors;
+    const { record, file, replaced } = vectors;
     const value = openValue(keys(), record.label, record.kind, record.id, record.envelope);
     assert.deepEqual(value, JSON.parse(record.json));
     const sealed = bytes(file.sealed);
     const source: FileSource = (start, end) => Promise.resolve(sealed.slice(start, end));
     const opened = await openFile(keys(), file.label, file.id, source, sealed.length);
     assert.deepEqual(opened, bytes(file.plaintext));
-    const { epoch } = vectors.header;
-    assert.equal(standing(keys(), epoch, null, [turnedOff]), "ended");
-    assert.equal(standing(keys(), epoch, null, [turnedOff], true), "off");
-    assert.equal(standing(keys(), epoch, replaced.header, [replaced.retired]), "locked");
+    assert.deepEqual(standing(keys(), null, replaced.header, [replaced.retired]), {
+      standing: "locked",
+    });
     assert.equal(openRetired(replaced.keys, replaced.retired), keys());
   });
 
@@ -188,7 +206,7 @@ describe("a vault's life", () => {
     const keys = generateKeys();
     const recovery = newRecoveryKey();
     const id = newSlotId();
-    const created = createVault(keys, [recoverySlot(keys, id, "Recovery key", recovery)], 5);
+    const created = closedVault(keys, [recoverySlot(keys, id, "Recovery key", recovery)], 5);
     assert.equal(created.epoch, 5);
     const header: Header = { ...created, epoch: 5 };
     assert.equal(open(header, id, { kind: "recovery_key", recovery }, 4), keys);
@@ -198,19 +216,18 @@ describe("a vault's life", () => {
       (error) => isVaultError(error, "Seal")
     );
     for (const bad of [0, -1, 1.5, Number.NaN]) {
-      assert.throws(() => createVault(keys, [recoverySlot(keys, id, "R", recovery)], bad));
+      assert.throws(() => closedVault(keys, [recoverySlot(keys, id, "R", recovery)], bad));
     }
   });
 
-  test("create, change, rotate, encrypt and disable", () => {
+  test("create, change, rotate and encrypt", () => {
     const keys = generateKeys();
     const recovery = newRecoveryKey();
     const recoveryId = newSlotId();
-    const created = createVault(
-      keys,
-      [recoverySlot(keys, recoveryId, "Recovery key", recovery)],
-      1
-    );
+    const created = closedVault(keys, [recoverySlot(keys, recoveryId, "Recovery key", recovery)]);
+    assert.equal(created.sharing.kid, keyId(keys));
+    assert.equal(created.sharing.revision, 0);
+    assert.equal(created.serverKey, undefined);
     assert.equal(created.kid, keyId(keys));
     assert.equal(created.scheme, "rsauth/v1");
     assert.equal(created.epoch, 1);
@@ -234,8 +251,11 @@ describe("a vault's life", () => {
       edited.header,
       [recoverySlot(next, newSlotId(), "Recovery key", newRecoveryKey())],
       2,
+      state(),
       null
     );
+    assert.equal(rotated.rotation.sharing.kid, keyId(next));
+    assert.equal(rotated.rotation.serverKey, undefined);
     assert.equal(rotated.rotation.kid, keyId(next));
     assert.equal(rotated.rotation.scheme, "rsauth/v1");
     assert.equal(rotated.rotation.epoch, 2);
@@ -249,12 +269,6 @@ describe("a vault's life", () => {
     assert.throws(
       () => decrypt(keys, "my-app/widget/v1", ["w2"], sealed),
       (error) => isVaultError(error, "Damaged")
-    );
-
-    assert.equal(disable(keys, edited.header, 2).epoch, 2);
-    assert.throws(
-      () => disable(keys, edited.header, 3),
-      (error) => isVaultError(error, "Rollback")
     );
   });
 
@@ -273,17 +287,13 @@ describe("a vault's life", () => {
     const recoveryId = newSlotId();
     const passwordId = newSlotId();
     assert.throws(
-      () => createVault(keys, [passwordSlot(keys, passwordId, "Password", oldExport)], 1),
+      () => closedVault(keys, [passwordSlot(keys, passwordId, "Password", oldExport)]),
       (error) => isVaultError(error, "Invalid")
     );
-    const created = createVault(
-      keys,
-      [
-        recoverySlot(keys, recoveryId, "Recovery key", recovery),
-        passwordSlot(keys, passwordId, "Password", oldExport),
-      ],
-      1
-    );
+    const created = closedVault(keys, [
+      recoverySlot(keys, recoveryId, "Recovery key", recovery),
+      passwordSlot(keys, passwordId, "Password", oldExport),
+    ]);
     const header: Header = { ...created, epoch: 1 };
     const slot = findPasswordSlot(header);
     assert.equal(slot?.id, passwordId);
@@ -358,24 +368,88 @@ describe("records and files", () => {
     }
   });
 
-  test("a device accepts the end of its key only with proof", () => {
+  test("a device follows the server until it saw the account closed to it", () => {
     const keys = generateKeys();
     const slots = (owner: string) => [
       recoverySlot(owner, newSlotId(), "Recovery key", newRecoveryKey()),
     ];
-    const header: Header = createVault(keys, slots(keys), 1);
-    assert.equal(standing(null, 0, null), "off");
-    assert.equal(standing(null, 0, header), "locked");
-    assert.equal(standing(keys, 1, header), "unlocked");
+    const { publicKey: server, account } = vectors.server;
+    const created = createVault(keys, generateIdentity(account), [], server, 1);
+    assert.ok(created.serverKey);
+    const open: Header = created;
+    assert.deepEqual(standing(null, null, null), { standing: "create" });
+    assert.deepEqual(standing(null, null, open), { standing: "ask_server" });
+    const ready = standing(keys, null, open);
+    assert.equal(ready.standing, "ready");
+    const memory: Memory = ready.standing === "ready" ? ready.memory : null;
+    assert.equal(memory?.access, "server");
+    assert.equal(repair(keys, open, server, account).proof.length > 0, true);
+    assert.ok(deposit(keys, server, account));
+
+    // The switch: new keys, the server slot goes, and the device remembers it.
+    const next = generateKeys();
+    const closing = onlyMyDevices(next, keys, open, slots(next), 1, state(), []);
+    assert.equal(closing.rotation.serverKey, undefined);
+    assert.ok(closing.header.slots.every((slot) => slot.kind !== "server"));
+    assert.notDeepEqual(closing.identity, undefined);
+    const retired: RetiredKey[] = [
+      {
+        kid: keyId(keys),
+        epoch: closing.rotation.epoch,
+        nextKid: closing.rotation.kid,
+        seal: closing.rotation.retiredSeal,
+        wrap: closing.rotation.retiredWrap,
+      },
+    ];
+    const closed = standing(next, memory, closing.header, retired);
+    assert.equal(closed.standing, "ready");
+    const seen: Memory = closed.standing === "ready" ? closed.memory : null;
+    assert.equal(seen?.access, "only_my_devices");
+
+    // A server that lies: its old header, no vault, its own slot for a new device.
+    assert.throws(
+      () => standing(keys, seen, open, retired),
+      (error) => isVaultError(error, "Rollback")
+    );
+    assert.throws(
+      () => standing(next, seen, null, retired),
+      (error) => isVaultError(error, "Unproven")
+    );
+    const device = new DeviceKey();
+    assert.ok(device.publicKey().length > 1600);
+    assert.throws(
+      () => device.open(seen, open, account, "AAAA"),
+      (error) => isVaultError(error, "OnlyMyDevices")
+    );
+    device.free();
+
+    // Starting over ends the key, and every device says so.
+    const ended: RetiredKey[] = [...retired, { kid: keyId(next), epoch: closing.header.epoch }];
+    assert.throws(
+      () => standing(next, seen, null, ended),
+      (error) => isVaultError(error, "StartedOver")
+    );
+    assert.equal(
+      memoryPlace("https://Auth.example/", " Ann "),
+      memoryPlace("https://auth.example", "ann")
+    );
+  });
+
+  test("a device takes a replaced key only with proof", () => {
+    const keys = generateKeys();
+    const slots = (owner: string) => [
+      recoverySlot(owner, newSlotId(), "Recovery key", newRecoveryKey()),
+    ];
+    const header: Header = closedVault(keys, slots(keys));
+    assert.deepEqual(standing(null, null, header), { standing: "locked" });
     const unproven = (error: unknown) => isVaultError(error, "Unproven");
-    assert.throws(() => standing(keys, 1, null), unproven);
-    const off = disable(keys, header, 1);
-    const ended: RetiredKey = { kid: keyId(keys), epoch: off.epoch, seal: off.retiredSeal };
-    assert.equal(standing(keys, 1, null, [ended]), "ended");
-    assert.equal(standing(keys, 1, null, [ended], true), "off");
+    const ready = standing(keys, null, header);
+    const memory: Memory = ready.standing === "ready" ? ready.memory : null;
+    assert.equal(memory?.access, "only_my_devices");
+    assert.throws(() => standing(keys, memory, null), unproven);
 
     const next = generateKeys();
-    const { rotation, header: later } = rotate(next, keys, header, slots(next), 1, null);
+    const { rotation, header: later } = rotate(next, keys, header, slots(next), 1, state(), null);
     const replaced: RetiredKey = {
       kid: keyId(keys),
       epoch: rotation.epoch,
@@ -383,8 +457,8 @@ describe("records and files", () => {
       seal: rotation.retiredSeal,
       wrap: rotation.retiredWrap,
     };
-    assert.equal(standing(keys, 1, later, [replaced]), "locked");
-    assert.throws(() => standing(keys, 1, null, [replaced]), unproven);
+    assert.deepEqual(standing(keys, memory, later, [replaced]), { standing: "locked" });
+    assert.throws(() => standing(keys, memory, null, [replaced]), unproven);
     assert.equal(openRetired(next, replaced), keys);
     assert.throws(
       () => openRetired(keys, replaced),

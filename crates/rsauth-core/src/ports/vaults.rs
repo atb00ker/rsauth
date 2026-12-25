@@ -1,25 +1,27 @@
 //! `VaultRepository`: the storage of end-to-end encryption vaults, and `Digest`, the hash the
-//! proof of key possession is checked with. Only `VaultService` uses them, and only while the
-//! vault is on (`AUTH_VAULT`).
+//! proof of key possession is checked with. `VaultService` uses them; the password services only
+//! ask whether an account's content still opens after a reset.
 
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{RetiredKey, SharingKey, Vault, VaultStatus};
+use crate::entities::{RetiredKey, ServerCopy, SharingKey, StartedOver, Vault, VaultStatus};
 use crate::error::AuthResult;
-use crate::values::{SlotId, UserId};
+use crate::values::{Kid, SlotId, UserId};
+use crate::vault_keys::AccountKey;
 
 /// What a rotation of the data key replaces, stored with the new vault.
 #[derive(Clone, Copy, Debug)]
 pub struct Replaced<'a> {
     /// The key that the rotation replaces.
     pub retired: &'a RetiredKey,
-    /// The account's sharing key sealed under the new key, `None` when it has none.
-    pub sharing: Option<&'a SharingKey>,
+    /// The account's sharing key sealed under the new key.
+    pub sharing: &'a SharingKey,
 }
 
-/// Storage for vaults (`auth.vaults`), their slots (`auth.vault_slots`), and the keys they no
-/// longer use (`auth.vault_retired_keys`). Writes are guarded
+/// Storage for vaults (`auth.vaults`), their slots (`auth.vault_slots`), the server's copies of
+/// their keys (`auth.vault_server_keys`), and the keys they no longer use
+/// (`auth.vault_retired_keys`). Writes are guarded
 /// by the epoch: the service decides the new state, and the repository stores it only when
 /// nothing changed in between.
 #[async_trait]
@@ -30,34 +32,52 @@ pub trait VaultRepository: Send + Sync {
     /// The user's key id and epoch, without the slots.
     async fn status(&self, user: UserId) -> AuthResult<Option<VaultStatus>>;
 
-    /// Stores a new vault and its slots in one transaction; `false` (and nothing stored) when
-    /// the user already has one.
-    async fn insert(&self, vault: &Vault) -> AuthResult<bool>;
+    /// Stores a new vault with its slots, the account's sharing key, and the server's copy of the
+    /// data key (with a server slot) in one transaction; `false` (and nothing stored) when the
+    /// user already has a vault.
+    async fn insert(
+        &self,
+        vault: &Vault,
+        sharing: &SharingKey,
+        server_key: Option<&[u8]>,
+    ) -> AuthResult<bool>;
 
     /// Replaces the stored header (key id, epoch, verifier, seal, `updated_at`) and the whole
     /// slot set with `vault`'s in one transaction, only while the stored vault is the one
     /// created at `vault.created_at` and its epoch is `epoch`; `false` (and nothing changed)
     /// otherwise, also when the vault is gone. For a rotation, `replaced` is stored in the same
     /// transaction: the retired key, and the sharing key in place of the stored one, which must
-    /// be at the revision before it. `false` also when it is not, or when `replaced.sharing` is
-    /// `None` and the account has a sharing key. The creation time tells a vault that was
-    /// disabled and created again (whose epoch starts at 1 again) from the one the change read.
+    /// be at the revision before it (`false` otherwise). `server_key` becomes the server's copy of
+    /// the data key; `None` keeps the stored one while `vault` has a server slot, and deletes it
+    /// otherwise. The creation time tells a vault that was deleted and created again from the one
+    /// the change read.
     async fn save(
         &self,
         vault: &Vault,
         epoch: i64,
         replaced: Option<Replaced<'_>>,
+        server_key: Option<&[u8]>,
     ) -> AuthResult<bool>;
 
-    /// Deletes the vault of `retired`'s user and its slots while it is the one created at
-    /// `created_at` and its epoch is `retired`'s, and stores `retired` in the same transaction;
-    /// `false` (and nothing changed) otherwise. `VaultInUse` when other records still
-    /// reference the vault.
+    /// The server's copy of the user's data key with the key id and verifier of the vault it
+    /// belongs to, read from one snapshot; `None` without a vault or without a server slot.
+    async fn server_copy(&self, user: UserId) -> AuthResult<Option<ServerCopy>>;
+
+    /// Stores the server's copy of the data key again; `false` (and nothing changed) unless the
+    /// user's vault has the key `kid` and a server slot.
+    async fn restore_server_copy(&self, user: UserId, kid: &Kid, sealed: &[u8])
+    -> AuthResult<bool>;
+
+    /// Deletes the vault of `retired`'s user with everything that belongs to it (its slots, the
+    /// server's copy of the key, the sharing key, and the user's place in groups), and the groups
+    /// that have no other member, while the vault is the one created at `created_at` and its epoch
+    /// is `retired`'s, and stores `retired` in the same transaction; `false` (and nothing changed)
+    /// otherwise. Records of the application that reference the vault go with it, or refuse the
+    /// deletion with `VaultInUse`, as their foreign key says.
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool>;
 
-    /// Whether [`VaultRepository::delete`] would find the user's vault free: `VaultInUse` when
-    /// other records still reference it. Changes nothing.
-    async fn check_delete(&self, user: UserId) -> AuthResult<()>;
+    /// The accounts that started over at `since` or later, oldest first.
+    async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>>;
 
     /// The keys the user's vaults no longer use, by epoch, oldest first. A new vault starts
     /// above the last one's epoch.
@@ -72,4 +92,29 @@ pub trait VaultRepository: Send + Sync {
 pub trait Digest: Send + Sync {
     /// The SHA-256 of `data`.
     fn sha256(&self, data: &[u8]) -> [u8; 32];
+}
+
+/// Hybrid public key encryption of data keys on their way between a device and the server
+/// (ADR-029), and what identifies a data key. Implemented by `rsauth-crypto` with the client
+/// library of the vault, so the format exists once.
+pub trait KeyBoxes: Send + Sync {
+    /// The public key of the server's key pair made from `seed`, base64url.
+    fn public_key(&self, seed: &[u8; 32]) -> String;
+
+    /// The data key that a device of `account` sealed to that key pair; `None` when it does not
+    /// open for this account and key id.
+    fn receive(
+        &self,
+        seed: &[u8; 32],
+        account: UserId,
+        kid: &Kid,
+        sealed: &str,
+    ) -> Option<AccountKey>;
+
+    /// `key` sealed to `device`, the public key a device of `account` made for one request;
+    /// `None` when that is not a key.
+    fn hand_over(&self, device: &str, account: UserId, key: &AccountKey) -> Option<String>;
+
+    /// The verifier that a vault under `key` has, base64url.
+    fn verifier(&self, key: &AccountKey) -> String;
 }

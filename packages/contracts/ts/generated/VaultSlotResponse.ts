@@ -5,7 +5,11 @@ import type { VaultSlotKind } from "./VaultSlotKind";
 /**
  * A stored slot.
  */
-export type VaultSlotResponse = { id: string, kind: VaultSlotKind, scheme: string, label: string, wrap: string, kdf?: VaultKdf, prfSalt?: string, credentialId?: string, 
+export type VaultSlotResponse = { id: string, kind: VaultSlotKind, scheme: string, label: string, 
+/**
+ * Absent for a server slot.
+ */
+wrap?: string, kdf?: VaultKdf, prfSalt?: string, credentialId?: string, 
 /**
  * The relying party id of a security key slot's credential.
  */
@@ -17,8 +21,10 @@ salt?: string,
 /**
  * A password slot that no longer opens with the account's password: the password changed or
  * was reset since the slot was wrapped, the account has none, or password sign-in is off
- * (ADR-016). Unlock with another slot and replace it. Always `false` for other kinds. Worked
- * out by the server and not sealed: a hint, while the wrap failing to open is the proof.
+ * (ADR-016). Unlock with another slot and replace it. A server slot whose copy the server
+ * cannot open any more, for example after its secret was replaced: an unlocked device gives
+ * it back (`PUT /auth/vault/server`). Always `false` for other kinds. Worked out by the server
+ * and not sealed: a hint.
  */
 stale: boolean, 
 /**

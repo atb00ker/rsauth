@@ -226,14 +226,17 @@ pub enum SlotKind {
     /// The export key of the account's OPAQUE password (ADR-016); at most one, never the only
     /// slot, and only while password sign-in is enabled.
     Password,
+    /// The server's own copy of the data key, beside the header (ADR-029); at most one.
+    Server,
 }
 
 impl SlotKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Passphrase,
         Self::RecoveryKey,
         Self::SecurityKey,
         Self::Password,
+        Self::Server,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -242,6 +245,7 @@ impl SlotKind {
             Self::RecoveryKey => "recovery_key",
             Self::SecurityKey => "security_key",
             Self::Password => "password",
+            Self::Server => "server",
         }
     }
 
@@ -252,7 +256,7 @@ impl SlotKind {
             .ok_or_else(|| {
                 AuthError::validation(
                     field,
-                    "Must be passphrase, recovery_key, security_key, or password.",
+                    "Must be passphrase, recovery_key, security_key, password, or server.",
                 )
             })
     }
@@ -260,7 +264,7 @@ impl SlotKind {
     /// The most slots of this kind one vault may hold.
     pub fn max(self) -> usize {
         match self {
-            Self::Passphrase | Self::Password => 1,
+            Self::Passphrase | Self::Password | Self::Server => 1,
             Self::RecoveryKey | Self::SecurityKey => 10,
         }
     }

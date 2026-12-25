@@ -181,19 +181,14 @@ impl AuthState {
             .ok_or_else(|| AuthError::forbidden("Access tokens are not enabled on this server."))
     }
 
-    /// The end-to-end encryption vault; `Forbidden` while it is off (its routes are not mounted
-    /// then).
-    pub fn vault(&self) -> AuthResult<&Arc<VaultService>> {
-        self.auth.vault().ok_or_else(|| {
-            AuthError::forbidden("End-to-end encryption is not enabled on this server.")
-        })
+    /// The encryption vault that every account has.
+    pub fn vault(&self) -> &Arc<VaultService> {
+        self.auth.vault()
     }
 
-    /// Sharing between encrypted accounts; on and off with the vault.
-    pub fn sharing(&self) -> AuthResult<&Arc<SharingService>> {
-        self.auth.sharing().ok_or_else(|| {
-            AuthError::forbidden("End-to-end encryption is not enabled on this server.")
-        })
+    /// Sharing between encrypted accounts.
+    pub fn sharing(&self) -> &Arc<SharingService> {
+        self.auth.sharing()
     }
 
     #[cfg(feature = "passkey")]

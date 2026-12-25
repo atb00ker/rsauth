@@ -10,8 +10,9 @@ use zeroize::Zeroizing;
 use crate::Random;
 use crate::encoding::decode_exact;
 use crate::error::VaultError;
-use crate::group::GroupHeader;
+use crate::group::{GroupHeader, Member};
 use crate::identity::{Identity, PublicKey};
+use crate::memory::Access;
 
 /// What this account knows about another account's key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,9 +102,12 @@ impl Trust {
     }
 
     /// The epoch of the last header of `group` this account checked: ask the server for the
-    /// headers from there on. `None` for a group it never opened.
-    pub fn epoch(&self, group: &str) -> Option<i64> {
-        self.groups.get(group).map(|seen| seen.epoch)
+    /// headers from there on. `None`, for all of them, when it never opened the group, and while
+    /// the server can open the account: a restored database may only have older ones.
+    pub fn epoch(&self, group: &str, access: Access) -> Option<i64> {
+        self.seen(group)
+            .filter(|_| access == Access::OnlyMyDevices)
+            .map(|seen| seen.epoch)
     }
 
     /// The members of `header` whose key is not the one this account accepted for them. Tell the
@@ -117,6 +121,39 @@ impl Trust {
             })
             .map(|member| &*member.account)
             .collect()
+    }
+
+    /// Accepts the key that a group lists for `member`, unless it is the accepted one: the rule
+    /// for an account that the server can open ([`Access::Server`]).
+    pub(crate) fn accept_listed(&mut self, member: &Member) {
+        let pin = self.people.get(&member.account);
+        if pin.is_some_and(|pin| pin.fingerprint == member.fingerprint) {
+            return;
+        }
+        let pin = Pin {
+            fingerprint: member.fingerprint.clone(),
+            signing: member.signing.clone(),
+            verified: false,
+        };
+        self.people.insert(member.account.clone(), pin);
+    }
+
+    /// The accounts whose key was accepted without comparing the code. Show them to a person whose
+    /// account only their devices can open.
+    pub fn uncompared(&self) -> Vec<&str> {
+        let people = self.people.iter();
+        people
+            .filter(|(_, pin)| !pin.verified)
+            .map(|(account, _)| account.as_str())
+            .collect()
+    }
+
+    /// Counts no accepted key as compared any more: whoever could open the account could have
+    /// written this list.
+    pub(crate) fn doubt(&mut self) {
+        for pin in self.people.values_mut() {
+            pin.verified = false;
+        }
     }
 
     /// Forgets a group the account left or that was deleted.

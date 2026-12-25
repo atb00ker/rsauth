@@ -76,8 +76,8 @@ pub struct AuthService {
     #[cfg(all(feature = "email", feature = "password"))]
     recovery: Option<Arc<RecoveryService>>,
     signup: Option<Arc<SignupService>>,
-    vault: Option<Arc<VaultService>>,
-    sharing: Option<Arc<SharingService>>,
+    vault: Arc<VaultService>,
+    sharing: Arc<SharingService>,
     access_tokens: Option<Arc<AccessTokenService>>,
     mfa: Option<Arc<MfaService>>,
     #[cfg(feature = "passkey")]
@@ -97,8 +97,8 @@ impl AuthService {
     /// Auth0 sign-in the same with [`Ports::google`], [`Ports::apple`], [`Ports::okta`], and
     /// [`Ports::auth0`],
     /// and email sign-in [`Ports::emails`],
-    /// [`Ports::mailer`], and [`Ports::keyed`]. The vault (`AUTH_VAULT`) needs [`Ports::vaults`],
-    /// [`Ports::digest`], and [`Ports::sharing`], and two-factor authentication (`AUTH_MFA`) [`Ports::mfa`] and
+    /// [`Ports::mailer`], and [`Ports::keyed`]. Every account has a vault, so [`Ports::vaults`],
+    /// [`Ports::digest`], [`Ports::sharing`], and [`Ports::vault_keys`] are always needed. Two-factor authentication (`AUTH_MFA`) needs [`Ports::mfa`] and
     /// [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
     /// security keys on (`AUTH_MFA_WEBAUTHN`, [`Ports::passkeys`], [`Ports::webauthn`]).
     /// Forward-auth sign-in (`forward`) needs [`Ports::identities`].
@@ -228,13 +228,8 @@ impl AuthService {
             )?)),
             _ => None,
         };
-        let (vault, sharing) = if config.vault() {
-            let vault = Arc::new(VaultService::new(&ports, &config)?);
-            let sharing = SharingService::new(&ports, &config, vault.clone())?;
-            (Some(vault), Some(Arc::new(sharing)))
-        } else {
-            (None, None)
-        };
+        let vault = Arc::new(VaultService::new(&ports, &config)?);
+        let sharing = Arc::new(SharingService::new(&ports, &config, vault.clone())?);
         let access_tokens = if config.access_tokens() {
             Some(Arc::new(AccessTokenService::new(&ports, &config)?))
         } else {
@@ -373,14 +368,14 @@ impl AuthService {
         self.signup.as_ref()
     }
 
-    /// The end-to-end encryption vault, while it is on (`AUTH_VAULT`, ADR-007).
-    pub fn vault(&self) -> Option<&Arc<VaultService>> {
-        self.vault.as_ref()
+    /// The accounts' encryption vaults (ADR-007, ADR-029).
+    pub fn vault(&self) -> &Arc<VaultService> {
+        &self.vault
     }
 
-    /// Sharing between encrypted accounts, while the vault is on (ADR-024).
-    pub fn sharing(&self) -> Option<&Arc<SharingService>> {
-        self.sharing.as_ref()
+    /// Sharing between accounts (ADR-024).
+    pub fn sharing(&self) -> &Arc<SharingService> {
+        &self.sharing
     }
 
     /// Personal access tokens for service clients, while they are on (`AUTH_ACCESS_TOKENS`,

@@ -32,6 +32,7 @@ pub mod services;
 pub mod testing;
 pub mod totp;
 pub mod values;
+mod vault_keys;
 
 pub use crate::config::{
     APPLE_ISSUER, AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig,
@@ -53,8 +54,9 @@ pub use crate::entities::{
     Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity, IdentityKey,
     KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser,
     OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Provider, Purpose,
-    Refusal, RegisterPolicy, Reservation, RetiredKey, Session, SignupRequest, Subject, TotpFactor,
-    User, UserPatch, Vault, VaultStatus, Verdict, admit,
+    Refusal, RegisterPolicy, Reservation, RetiredKey, ServerCopy, Session, SignupRequest,
+    StartedOver, Subject, Successor, TotpFactor, User, UserPatch, Vault, VaultStatus, Verdict,
+    admit,
 };
 pub use crate::entities::{
     Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
@@ -65,7 +67,7 @@ pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
 pub use crate::ports::{
     AccessTokenRepository, Clock, Digest, EmailRepository, IdentityRepository, IdentityVerifier,
-    KeyedHasher, Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer,
+    KeyBoxes, KeyedHasher, Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer,
     PasskeyRepository, PasskeyVerifier, Ports, Replaced, ReplayRepository, SessionRepository,
     SharingRepository, SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
 };
@@ -100,3 +102,4 @@ pub use crate::values::{
     SealedIdentity, SealedTrust, SessionId, SessionToken, Signature, SigningKey, SlotId, SlotKind,
     TokenHash, UserId, Username, VaultScheme, Verifier, Wrap,
 };
+pub use crate::vault_keys::{AccountKey, VaultKeys};

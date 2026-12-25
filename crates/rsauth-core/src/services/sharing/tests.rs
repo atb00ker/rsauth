@@ -26,7 +26,8 @@ fn kid(byte: u8) -> String {
     encode(&[byte; 16])
 }
 
-fn vault() -> NewVault {
+/// `byte` tells the accounts' sharing keys apart.
+fn vault(byte: u8) -> NewVault {
     let slots = [(1, "Paper"), (2, "Safe")].map(|(byte, label)| {
         SlotInput::new(
             format!("0195a2b4-7c1d-7e3f-8a9b-{byte:012x}"),
@@ -42,6 +43,7 @@ fn vault() -> NewVault {
         encode(&Fakes::new().tokens.sha256(&[1; 32])),
         encode(&[1; 32]),
         slots[..1].to_vec(),
+        key(0, byte),
     )
 }
 
@@ -61,7 +63,7 @@ fn key(revision: i64, byte: u8) -> SharingInput {
 }
 
 async fn setup() -> Setup {
-    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
     let ann = harness.root().await;
     let mut others = Vec::new();
     for name in ["bob", "cyd"] {
@@ -71,12 +73,11 @@ async fn setup() -> Setup {
     }
     let cy = others.pop().expect("cy");
     let bob = others.pop().expect("bob");
-    let sharing = harness.auth.sharing().expect("vault on").clone();
-    let vaults = harness.auth.vault().expect("vault on");
+    let sharing = harness.auth.sharing().clone();
+    let vaults = harness.auth.vault();
     for (index, who) in [&ann, &bob, &cy].into_iter().enumerate() {
-        vaults.create(who, vault()).await.expect("vault");
         let byte = u8::try_from(index).expect("small") + 1;
-        sharing.save(who, key(0, byte)).await.expect("sharing key");
+        vaults.create(who, vault(byte)).await.expect("vault");
     }
     Setup {
         harness,
@@ -187,13 +188,13 @@ async fn a_sharing_key_needs_the_vault_proof_and_the_revision() {
 
 #[tokio::test]
 async fn a_sharing_key_needs_a_vault() {
-    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
     let caller = harness.root().await;
-    let sharing = harness.auth.sharing().expect("vault on");
+    let sharing = harness.auth.sharing();
     let error = sharing.save(&caller, key(0, 1)).await;
     assert!(matches!(error, Err(AuthError::VaultMissing)));
     let error = sharing.get(&caller).await;
-    assert!(matches!(error, Err(AuthError::SharingMissing)));
+    assert!(matches!(error, Err(AuthError::VaultMissing)));
 }
 
 #[tokio::test]
@@ -376,25 +377,23 @@ async fn after_somebody_leaves_the_next_change_needs_a_new_key() {
     assert!(!setup.sharing.remove(id()).await.expect("gone already"));
 }
 
+/// Starting over ends every membership, and a group nobody else is in goes with it.
 #[tokio::test]
-async fn encryption_stays_on_while_sharing() {
+async fn starting_over_leaves_every_group() {
     let setup = setup().await;
     setup.group().await;
-    let vaults = setup.harness.auth.vault().expect("vault on");
-    let disable = |who: Principal| async move {
-        vaults
-            .disable(&who, 1, &encode(&[1; 32]), &encode(&[5; 32]))
-            .await
-    };
-    let error = vaults.check_disable(&setup.bob).await;
-    assert!(matches!(error, Err(AuthError::SharingActive)));
-    let error = disable(setup.bob.clone()).await;
-    assert!(matches!(error, Err(AuthError::SharingActive)));
-    setup.sharing.leave(&setup.bob, id()).await.expect("left");
-    vaults.check_disable(&setup.bob).await.expect("free");
-    disable(setup.bob.clone()).await.expect("off");
+    let vaults = setup.harness.auth.vault();
+    let over = vaults.start_over(&setup.bob, &kid(1)).await;
+    over.expect("bob started over");
     let error = setup.sharing.get(&setup.bob).await;
-    assert!(matches!(error, Err(AuthError::SharingMissing)));
+    assert!(matches!(error, Err(AuthError::VaultMissing)));
+    let groups = setup.sharing.groups(&setup.bob).await.expect("listed");
+    assert_eq!(groups, []);
+    let kept = setup.sharing.group(&setup.ann, id(), None).await;
+    assert!(!kept.expect("kept").group.members.is_empty());
+    let over = vaults.start_over(&setup.ann, &kid(1)).await;
+    over.expect("ann started over");
+    assert!(!setup.sharing.remove(id()).await.expect("gone with ann"));
 }
 
 #[tokio::test]
@@ -423,31 +422,28 @@ async fn changing_a_group_needs_the_vault_proof() {
 async fn a_rotation_carries_the_sharing_key() {
     let setup = setup().await;
     let ann = &setup.ann;
-    let vaults = setup.harness.auth.vault().expect("vault on");
-    let rotation = |sharing: Option<SharingInput>| {
-        let mut next = vault();
+    let vaults = setup.harness.auth.vault();
+    let rotation = |sharing: SharingInput| {
+        let mut next = vault(1);
         next.kid = kid(2);
         next.verifier = encode(&Fakes::new().tokens.sha256(&[2; 32]));
         let seal = encode(&[5; 32]);
-        let mut rotation = Rotation::new(1, proof(), next, seal, encode(&[4; 73]));
-        rotation.sharing = sharing;
-        rotation
+        next.sharing = sharing;
+        Rotation::new(1, proof(), next, seal, encode(&[4; 73]))
     };
     let moved = |revision: i64, under: u8| {
         let mut input = key(revision, 1);
         input.kid = kid(under);
         input
     };
-    let error = vaults.rotate(ann, rotation(None)).await;
-    assert_eq!(field(&error.expect_err("missing")), "sharing");
-    let error = vaults.rotate(ann, rotation(Some(moved(1, 1)))).await;
+    let error = vaults.rotate(ann, rotation(moved(1, 1))).await;
     assert_eq!(field(&error.expect_err("old key")), "sharing.kid");
-    let error = vaults.rotate(ann, rotation(Some(moved(0, 2)))).await;
+    let error = vaults.rotate(ann, rotation(moved(0, 2))).await;
     assert!(matches!(error, Err(AuthError::SharingConflict)));
     let stored = setup.sharing.get(ann).await.expect("unchanged");
     assert_eq!((stored.revision, stored.kid.as_str()), (1, kid(1).as_str()));
 
-    let rotated = vaults.rotate(ann, rotation(Some(moved(1, 2)))).await;
+    let rotated = vaults.rotate(ann, rotation(moved(1, 2))).await;
     assert_eq!(rotated.expect("rotated").kid.as_str(), kid(2));
     let stored = setup.sharing.get(ann).await.expect("moved");
     assert_eq!((stored.revision, stored.kid.as_str()), (2, kid(2).as_str()));
@@ -457,7 +453,7 @@ async fn a_rotation_carries_the_sharing_key() {
 async fn an_invitation_gives_nothing_until_it_is_accepted() {
     let setup = setup().await;
     let (ann, bob) = (&setup.ann, &setup.bob);
-    let vaults = setup.harness.auth.vault().expect("vault on");
+    let vaults = setup.harness.auth.vault();
     let header = header(1, 10, ann, &[(ann, true), (bob, true)]);
     let new = input(header, &[ann, bob]);
     setup.sharing.create(ann, new).await.expect("created");
@@ -472,12 +468,8 @@ async fn an_invitation_gives_nothing_until_it_is_accepted() {
     let error = setup.sharing.leave(ann, id()).await;
     assert!(matches!(error, Err(AuthError::LastManager)));
 
-    // Without Bob's consent their encryption can still be turned off.
-    vaults.check_disable(bob).await.expect("free");
-    vaults
-        .disable(bob, 1, &proof(), &encode(&[5; 32]))
-        .await
-        .expect("off");
+    // An invitation does not survive a start over.
+    vaults.start_over(bob, &kid(1)).await.expect("started over");
     let error = setup.sharing.accept(bob, id()).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 }
@@ -514,6 +506,6 @@ async fn a_member_can_leave_after_the_last_manager_is_gone() {
     admin.delete(ann, bob.user_id).await.expect("deleted");
 
     setup.sharing.leave(cy, id()).await.expect("left");
-    let vaults = setup.harness.auth.vault().expect("vault on");
-    vaults.check_disable(cy).await.expect("free");
+    let groups = setup.sharing.groups(cy).await.expect("listed");
+    assert_eq!(groups, []);
 }

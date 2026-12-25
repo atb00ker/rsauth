@@ -4,7 +4,8 @@ import type { VaultSlotRequest } from "./VaultSlotRequest";
 
 /**
  * `POST /auth/vault/rotate`: a new data key with a new key id and slot set, proven with the old
- * one and sealed for `epoch + 1`.
+ * one and sealed for `epoch + 1`. Without the server slot it closes the account to the server,
+ * with a new sharing key.
  */
 export type RotateVaultRequest = { epoch: number, 
 /**
@@ -24,7 +25,10 @@ retiredSeal: string,
  */
 retiredWrap: string, 
 /**
- * The sharing key and trust sealed under the new key: required while the account has a
- * sharing key.
+ * The sharing key and trust sealed under the new key, at the stored revision.
  */
-sharing?: SaveSharingRequest, };
+sharing: SaveSharingRequest, 
+/**
+ * The new data key sealed to the server, exactly when `slots` has a server slot.
+ */
+serverKey?: string, };

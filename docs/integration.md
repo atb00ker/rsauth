@@ -128,7 +128,7 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 - `ON DELETE CASCADE` removes the application's rows when an administrator deletes the account; use `ON DELETE SET NULL` on a nullable column for rows that outlive their author. A reference without either (Postgres' default `NO ACTION`, or `RESTRICT`) blocks deleting the account: `DELETE /admin/users/{id}` then answers `409 USER_IN_USE`, and the administrator can disable the account instead.
 - Application data about a person (profile fields, settings, per-application permissions) lives in the application's tables keyed by the user id, for example `user_settings (user_id uuid PRIMARY KEY REFERENCES auth.users (id) ON DELETE CASCADE, ...)`.
 - What belongs to one session, such as a push registration, references it: `session_id uuid NOT NULL REFERENCES auth.sessions (id) ON DELETE CASCADE`, with an index. `Principal::session_id` is the id. The row goes when the person signs out, the session is revoked, or `purge` deletes it after its end. Always use `ON DELETE CASCADE`: any other reference makes signing out fail.
-- Records that nobody can read without the account's vault reference it: `REFERENCES auth.vaults (user_id)`. Turning encryption off then answers `409 VAULT_IN_USE` until they are gone. Add `REFERENCES auth.users (id) ON DELETE CASCADE` on the same column, so that deleting the account still deletes them.
+- Records that nobody can read without the account's vault reference it: `REFERENCES auth.vaults (user_id) ON DELETE CASCADE`, so that they go when the person starts over ([ADR-029](./adr/029-server-vault-slot.md)). Without `ON DELETE CASCADE`, starting over answers `409 VAULT_IN_USE` until they are gone. Add `REFERENCES auth.users (id) ON DELETE CASCADE` on the same column, so that deleting the account still deletes them.
 - To resolve usernames inside a query or transaction of your own, such as the people a text mentions, use `SELECT id FROM auth.accounts_named($1) WHERE is_active` with an array of usernames. It compares them case-insensitively and leaves out unknown ones. Do not tell the caller what it found for people they have no relation to.
 - These three and `auth.users (id)` are the whole database contract ([ADR-025](./adr/025-what-applications-may-rely-on.md)). Never write to `auth` tables and never read them directly: they can change in any release, and they hold OPAQUE records and token hashes. Use the services (`auth.service()`, `auth.admin()`) and the HTTP routes. If the application needs account data that the library does not offer, add it to the library as a general capability.
 - Work outside a signed-in request (background jobs, schedulers) reads accounts with `auth.service().user(id)` or, for many at once, `auth.service().users(&ids)`: role, disabled state, username, and display name, without an administrator caller. Select the application's own rows first, then resolve their user ids this way instead of joining `auth.users` for anything but `id`.
@@ -160,14 +160,13 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout (at least the first) |
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
-| `AUTH_VAULT` | `false` | Turns on the end-to-end encryption key vault: `auth.vault()`, the `/auth/vault` routes, and storage access ([Encrypting Application Data](#14-encrypting-application-data)) |
 | `AUTH_ACCESS_TOKENS` | `false` | Turns on personal access tokens for service clients: `auth.access_tokens()`, the `/auth/tokens` routes, and storage access ([Personal Access Tokens](#personal-access-tokens)) |
 | `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | While `AUTH_ACCESS_TOKENS` is on: longest lifetime a new access token may ask for (1 to 3650 days) |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
 | `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Approval mails per hour in all; requests per client IP per hour |
-| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (creating a vault or an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
+| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (a vault after starting over, starting over, an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
 
 - The `AUTH_MICROSOFT_*` variables of [Microsoft sign-in](#11-microsoft-sign-in) are read only while `microsoft` is in `AUTH_METHODS`, and the `AUTH_OIDC_*` variables of [OpenID Connect sign-in](#12-openid-connect-sign-in) only while `oidc` is.
 - While no active administrator exists and `AUTH_SETUP_TOKEN` is unset, `build()` generates a token and logs it once (`rsauth.setup.token-issued`); the operator copies it into the first registration (or the Microsoft or OpenID Connect setup route). Set `AUTH_SETUP_TOKEN` when several instances run, since each would generate its own.
@@ -1342,7 +1341,7 @@ Because a confirmed address can then sign in, `change` needs the person's passwo
 
 ### Remove an Address
 
-A reset keeps the account's address, so someone who once got into the account may have left their own there. The answers to a password change, an enrollment, and an administrator's reset carry `signInEmail` when an address can still sign in by mail (`AccessLeft::sign_in_email` in Rust): show it. A person removes their own with `DELETE /auth/email` (`authRoutes.email`, `email.remove(&principal)`), which needs what `change` needs, ends their other sessions, and answers `403` to someone who signed in by email and has no password. An administrator sends `{ "removeEmail": true }` to `PATCH /admin/users/{id}` (`UserChanges::new().remove_email()`). The removed address gets a notice, and no code, link, or recovery mail for it works any more, nor an enrollment somebody already got with one. The removal ends every open enrollment, so an administrator removes the address first and resets the password after.
+A reset keeps the account's address, so someone who once got into the account may have left their own there. The answers to a password change, an enrollment, and an administrator's reset carry `contentNeedsKey` (see below) and `signInEmail` when an address can still sign in by mail (`AccessLeft::sign_in_email` in Rust): show it. A person removes their own with `DELETE /auth/email` (`authRoutes.email`, `email.remove(&principal)`), which needs what `change` needs, ends their other sessions, and answers `403` to someone who signed in by email and has no password. An administrator sends `{ "removeEmail": true }` to `PATCH /admin/users/{id}` (`UserChanges::new().remove_email()`). The removed address gets a notice, and no code, link, or recovery mail for it works any more, nor an enrollment somebody already got with one. The removal ends every open enrollment, so an administrator removes the address first and resets the password after.
 
 ### First Administrator
 
@@ -1369,7 +1368,7 @@ const reset = enrollmentBodySchema.parse(await (await post(authRoutes.passwordRe
 const enrollment = reset.data.enrollment;                         // then the OPAQUE enrollment calls
 ```
 
-A reset cannot recover an end-to-end encrypted vault: its data key needs a recovery key or another slot ([ADR-007](./adr/007-e2ee-vault.md)), and a vault password slot reads `stale` from then on until the person unlocks with another slot and replaces it ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)). Without axum, `auth.recovery()` is `Some` while recovery is on: `forgot(&address, &client)?` returns a `Delivery` to spawn after answering, as `EmailService::start` does, and `reset_token(&token, &client).await?` or `reset_code(&address, &code, &client).await?` returns the `Enrollment` to answer as `EnrollmentResponse`.
+While the server can open the account, a reset keeps its data: the next device gets the key from the server ([Open It on a New Device](#open-it-on-a-new-device)). For an account that only the person's devices open, the answer carries `contentNeedsKey: true` (`AccessLeft::content_needs_key`): say plainly that the content needs one of their keys, since a reset cannot recover it ([ADR-029](./adr/029-server-vault-slot.md)). A vault password slot reads `stale` from then on until the person unlocks with another slot and replaces it ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)). Without axum, `auth.recovery()` is `Some` while recovery is on: `forgot(&address, &client)?` returns a `Delivery` to spawn after answering, as `EmailService::start` does, and `reset_token(&token, &client).await?` or `reset_code(&address, &code, &client).await?` returns the `Enrollment` to answer as `EnrollmentResponse`.
 
 ### Call It Without axum
 
@@ -1392,13 +1391,20 @@ With the `testing` feature, `Fakes::new().mailer` is a `FakeMailer`: `fakes.port
 
 ## 14. Encrypting Application Data
 
-With `AUTH_VAULT=true`, RSAuth stores a per-account key vault so the application's clients can encrypt records before upload and the server keeps only ciphertext it cannot read. RSAuth stores keys, never records: the application keeps its encrypted records in its own tables (here `widgets`, referencing `auth.users (id)`) and asks RSAuth which key is current. The design, byte formats, and limits are in [ADR-007](./adr/007-e2ee-vault.md).
+Every account is encrypted ([ADR-029](./adr/029-server-vault-slot.md)). At its first sign-in, the account's client makes a key vault and a sharing key without asking anything, and the application's clients encrypt every record before upload. RSAuth stores keys, never records: the application keeps its encrypted records in its own tables (here `widgets`, referencing `auth.users (id)`) and asks RSAuth which key is current. The design, byte formats, and limits are in [ADR-007](./adr/007-e2ee-vault.md), [ADR-023](./adr/023-shared-record-encryption.md), and ADR-029.
 
-### Turn It On
+Each person picks one of two settings, and the application picks the one for new accounts:
 
-1. Set `AUTH_VAULT=true` on every instance (default `false`: no service, no routes, no table access). The `auth` migrations run with `rsauth::migrate`, whether or not the vault is on.
-2. With the default `postgres` feature nothing else is needed: `RsAuth::builder().pool(pool)` wires the vault storage and the SHA-256 digest. With custom ports, set `Ports::vaults` and `Ports::digest`, or `build()` fails with `BuildError::VaultUnavailable`.
-3. With the `axum` feature, `auth.router()` mounts the vault routes (relative to the mount point, behind the auth guard): `GET`, `POST`, and `PATCH /auth/vault`, `POST /auth/vault/rotate`, `GET` and `POST /auth/vault/disable`, `GET /auth/vault/next` and `/auth/vault/retired`, and `POST /auth/vault/slots/{id}/used`. Without axum, call `auth.vault()` (an `Option<&Arc<VaultService>>`, `None` while the vault is off): `get`, `next`, `retired`, `create`, `change`, `rotate`, `check_disable`, `disable`, `used`, and `status`.
+| Setting | Header | What the person sees |
+| --- | --- | --- |
+| "The server can open my data" (default) | Has a `server` slot; the server keeps a copy of the key | Nothing: no passphrase, recovery key, code comparison, or warning. A new device and a password reset keep the data |
+| "Only my devices can open it" | No `server` slot | Slots they keep (passphrase, recovery key, security key, password), key comparison in sharing, and every warning of a server that lies |
+
+### Set It Up
+
+1. Nothing to turn on: every server has the vault, its routes, and its storage. `AUTH_ENCRYPTION_KEY` is required ([Encryption at Rest](#encryption-at-rest)): the server's key pair for its copies is derived from it. Back it up apart from the database: losing it loses the accounts that only the server opens, unless a device gives the server its copy again.
+2. With the default `postgres` feature nothing else is needed: `RsAuth::builder().pool(pool)` wires the vault and sharing storage, the SHA-256 digest, and the boxes of the server's copies. With custom ports, set `Ports::vaults`, `Ports::sharing`, and `Ports::digest`, or `build()` fails with `BuildError::VaultUnavailable`, and `Ports::vault_keys` or `AUTH_ENCRYPTION_KEY` (`BuildError::MissingEncryptionKey`).
+3. With the `axum` feature, `auth.router()` mounts the vault routes (relative to the mount point, behind the auth guard): `GET`, `POST`, and `PATCH /auth/vault`, `POST /auth/vault/rotate`, `GET /auth/vault/next` and `/auth/vault/retired`, `GET` and `PUT /auth/vault/server`, `POST /auth/vault/open`, `POST /auth/vault/start-over`, and `POST /auth/vault/slots/{id}/used`. Without axum, call `auth.vault()`: `get`, `next`, `retired`, `create`, `change`, `rotate`, `server_key`, `restore`, `open`, `open_for`, `start_over`, `started_over`, `server_can_open`, `used`, and `status`.
 4. In clients, depend on the facade with the `vault` feature:
 
 ```toml
@@ -1407,42 +1413,84 @@ rsauth = { workspace = true, default-features = false, features = ["vault"] }
 getrandom = "0.4.3" # or any source of secure randomness
 ```
 
-Creating a vault needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED` otherwise; Microsoft callers, whose sign-in time RSAuth does not know, cannot create one). Every later write needs the proof of key possession, so a stolen session token cannot remove slots, add its own, rotate, or turn encryption off. A slot unlocked by the sign-in password is not offered: people pick an encryption passphrase (at least 12 characters), a recovery key, or a security key.
+The first vault needs only a sign-in, for every method. Every later write needs the proof of key possession, so a stolen session token cannot remove slots, add its own, open the account to the server, or rotate.
+
+### Follow the Vault
+
+Ask `standing` on every read of the vault, before anything is sent. A device keeps a `Memory` of each account at `Memory::place(server, username)`, from the server address and the username as the person typed them, outside of what a sign-out or the server deletes:
+
+```rust
+use rsauth::vault::{Memory, Standing, VaultError, standing};
+
+// `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, needed only
+// when `held` is not the key of the header. `memory`: what this device stored, `Memory::new()` the
+// first time.
+match standing(held.as_ref(), &memory, header.as_ref(), &retired) {
+    Ok(Standing::Create) => { /* make the vault: Create a Vault */ }
+    Ok(Standing::AskServer) => { /* the server can open it: Open It on a New Device */ }
+    Ok(Standing::Locked) => { /* send nothing, ask the person to unlock */ }
+    Ok(Standing::Ready(next)) => { /* store `next` as the memory, then send envelopes only */ }
+    Err(VaultError::StartedOver) => { /* the person started over: stop, say so, forget the key */ }
+    Err(error) => { /* the server changed, withheld, or rolled back the vault: send nothing, show it */ }
+}
+```
+
+While the memory says that the server can open the account, or is empty, nothing here asks the person anything. Once this device saw the account closed to the server, a header without the device's key's seal, an older header, a missing vault, or a key the server offers is refused. Forget the memory only when the person says so on this device.
+
+Keep the key in the platform's secret store, never in a file or a database. [ADR-023](./adr/023-shared-record-encryption.md#where-a-device-keeps-the-key) names the store of each platform and what to do without one.
 
 ### Create a Vault
 
 `rsauth::vault` does everything on the client. Randomness is passed in as a closure or any `Random`; the library does no IO. Slot ids are UUIDs that the client chooses with `new_id`, so it can seal the header before sending it.
 
 ```rust
-use rsauth::vault::{Keys, NewVault, RecoveryKey, new_id};
+use rsauth::vault::{Identity, Keys, NewVault, new_id};
 
 let mut random = rsauth::vault::OsRandom; // feature `vault-os`: the operating system's generator; never a fixed stream
 
-// A new data key (32 bytes) and key id (16 bytes), made on this device.
+// A new data key (32 bytes) and key id (16 bytes), and the sharing key, made on this device.
 let keys = Keys::generate(&mut random);
+let identity = Identity::generate(&mut random, account)?; // `account`: the id from GET /auth/me
 
-// One slot per secret. Labels are sent trimmed (the server refuses surrounding whitespace).
-let recovery = RecoveryKey::generate(&mut random);
-let id = new_id(&mut random);
-let passphrase_slot = keys.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
-let id = new_id(&mut random);
-let recovery_slot = keys.recovery(&mut random, &id, "Recovery key", &recovery)?;
-
-// Show `recovery.format()` once, and ask the person to store it. It cannot be shown again.
-// The body of POST /auth/vault (JSON, camelCase), sealed for the start epoch: the higher of
-// `epoch` from GET /auth/vault/next (`VaultService::next`) and one above the highest epoch
-// this device stored for the account (so its rollback check carries over to the new vault).
-let start = next.max(seen.map_or(1, |seen| seen + 1));
-let request: NewVault = keys.create(vec![passphrase_slot, recovery_slot], start)?;
-let body = serde_json::to_string(&request)?;
+// The default: only the server's slot. `server` is `publicKey` from GET /auth/vault/server.
+// The start epoch is the higher of `epoch` from GET /auth/vault/next and one above `memory.epoch()`.
+let start = next.max(memory.epoch() + 1);
+let request: NewVault = keys.create(&mut random, &identity, Vec::new(), Some(&server), start)?;
+let body = serde_json::to_string(&request)?; // POST /auth/vault, with the first sharing key and the server's copy
 
 // Keep the keys on this device if it should stay unlocked: `kid.key` in base64url, for the secret store.
 let exported = keys.export(); // Keys::import(&text) reads it back
 ```
 
-A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. Encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
+For an application whose new accounts are "Only my devices", pass slots and `None`:
+
+```rust
+let id = new_id(&mut random);
+let recovery = RecoveryKey::generate(&mut random);
+let slot = keys.recovery(&mut random, &id, "Recovery key", &recovery)?;
+// Show `recovery.format()` once, and ask the person to store it. It cannot be shown again.
+let request = keys.create(&mut random, &identity, vec![slot], None, start)?;
+```
+
+A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. For "Only my devices", encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
+
+### Open It on a New Device
+
+While the server can open the account, a new device asks it for the key, sealed to a key pair the device makes for this one request:
+
+```rust
+use rsauth::vault::DeviceKey;
+
+let device = DeviceKey::generate(&mut random);
+// POST /auth/vault/open with { "deviceKey": device.public() } answers { kid, sealed }.
+let keys = device.open(&memory, &header, account, &sealed)?; // checked against the header
+```
+
+Only a full sign-in gets the key: a personal access token (`401`), a pending account (`403 ACCOUNT_PENDING`), and a session that owes a second factor (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`) do not. `409 VAULT_CLOSED` means that only the person's devices open it; `409 SERVER_KEY_LOST` that the server lost its copy (its secret was lost or replaced without the previous one): an unlocked device sends `keys.repair(&mut random, &header, &server, account)?` to `PUT /auth/vault/server`, which changes nothing that other devices check. Command-line clients and plugins use the same call. `DeviceKey::open` refuses (`OnlyMyDevices`) when the memory says that this device saw the account closed to the server.
 
 ### Unlock It
+
+For an account that only the person's devices open:
 
 ```rust
 use rsauth::vault::{Header, RecoveryKey, Secret, SlotKind, unlock};
@@ -1455,20 +1503,16 @@ let header = serde_json::from_str::<Envelope>(&response_text)?.data;
 
 // Pick the slot the person chose (or the only one of its kind), then open it.
 let slot = header.slots.iter().find(|slot| slot.kind == SlotKind::Passphrase).ok_or("no passphrase slot")?;
-// `seen` is the highest epoch this device stored for the account (`None` only on its first
-// read): a server that serves an older, genuinely sealed copy fails with VaultError::Rollback.
-// Store `header.epoch` after each successful unlock or check.
+// `seen` is `Some(memory.epoch())` once this device stored a memory: a server that serves an older,
+// genuinely sealed copy fails with VaultError::Rollback. Then ask `standing` and store its memory.
 let keys = unlock(&header, &slot.id, &Secret::Passphrase(&typed), seen)?;
 
 // With a recovery key (`RecoveryKey::parse` reports a typo before any decryption):
 //   let key = RecoveryKey::parse(&typed)?;
 //   let keys = unlock(&header, &slot.id, &Secret::RecoveryKey(&key), seen)?;
-
-// A device that already holds the keys checks each header it reads the same way:
-keys.verify(&header, seen)?;
 ```
 
-`unlock` checks the seal with the key it opened, so a vault whose slots the server changed, dropped, or relabeled never unlocks (`VaultError::Seal`). The seal cannot tell an old copy from the current one: the server cannot be trusted with epochs, so each client must remember the highest epoch it has seen. A device with no memory (new, or wiped) cannot detect a rollback. Afterwards, `POST /auth/vault/slots/{id}/used` records that the slot was used, so a settings page can show stale keys; it needs no proof.
+`unlock` checks the seal with the key it opened, so a vault whose slots the server changed, dropped, or relabeled never unlocks (`VaultError::Seal`). Afterwards, `POST /auth/vault/slots/{id}/used` records that the slot was used, so a settings page can show stale keys; it needs no proof.
 
 ### Add, Replace, or Remove a Slot
 
@@ -1481,58 +1525,79 @@ let spare = keys.recovery(&mut random, &id, "Spare recovery key", &recovery)?;
 // will store when it accepts it.
 let (change, next) = keys.change(&header, seen).insert(spare).remove(old_slot_id).finish()?;
 let body = serde_json::to_string(&change)?;
-// After 200, remember `next.epoch`. On 409 VAULT_CONFLICT (another device changed it), read the vault again.
+// After 200, ask `standing` with `next`. On 409 VAULT_CONFLICT (another device changed it), read the vault again.
 ```
 
-`Changes::replace` rewraps or relabels a slot (a slot keeps its kind), and the whole change is atomic under one new seal. The last slot cannot be removed (`422 LAST_SLOT`). Removing a slot does not revoke a copy of its wrap that someone already holds: with the old secret, that copy still opens the same data key. To revoke, rotate.
+`Changes::replace` rewraps or relabels a slot (a slot keeps its kind), and the whole change is atomic under one new seal. The last slot cannot be removed (`422 LAST_SLOT`); a server slot may be the only one. Removing a slot does not revoke a copy of its wrap that someone already holds: with the old secret, that copy still opens the same data key. To revoke, rotate.
+
+### Switch the Setting
+
+**To "Only my devices can open it".** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot:
+
+```rust
+use rsauth::vault::{Current, State};
+
+let fresh = Keys::generate(&mut random);
+let slot = fresh.recovery(&mut random, &new_id(&mut random), "Recovery key", &recovery)?;
+let (identity, trust) = sharing.open(&keys, account, seen_revision, header.access())?;
+let closing = fresh.only_my_devices(
+    &mut random,
+    Current { keys: &keys, header: &header, seen },
+    vec![slot],
+    State { identity: &identity, trust: &trust, revision: sharing.revision },
+    &managed_groups, // the ids of the groups this account manages
+)?;
+// POST /auth/vault/rotate with `closing.rotation`. Then keep `closing.identity` and `closing.trust`,
+// renew every managed group (`group.change(.., true)`), and encrypt every record again under `fresh`.
+```
+
+The server deletes its copy in the same transaction, and refuses a closing rotation that keeps the old sharing key. Until every record is encrypted again, the settings page says so. Say what the switch protects: what is written from then on. The server had the old keys, so it keeps what it read and can forge records under the old key until they are encrypted again; refuse records under a retired key after that.
+
+**Back to "The server can open my data".** A change adds a server slot with the server's copy, proven with the data key. Nothing is encrypted again:
+
+```rust
+let (change, next) = keys.change(&header, seen).open_to_server(&mut random, &server, account)?.finish()?;
+```
+
+A refused switch back already gave the server the key: rotate to take it back.
 
 ### Rotate the Key
 
-Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof:
+Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. The sharing key moves to the new key in the same request:
 
 ```rust
 let fresh = Keys::generate(&mut random);
 let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
-// While the account has a sharing key (`GET /auth/sharing`, opened with `keys`), else `None`.
-// After a theft, `identity` is the one `trust.replace` returned.
-let state = identity.save(&mut random, &fresh, &trust, sharing.revision)?;
-let (rotation, next) = fresh.rotate(&mut random, &keys, &header, vec![slot], seen, Some(state))?; // body of POST /auth/vault/rotate
+let state = State { identity: &identity, trust: &trust, revision: sharing.revision };
+// `server`: `Some(&server)` while the header has a server slot (the new key goes to the server too).
+let (rotation, next) = fresh.rotate(&mut random, Current { keys: &keys, header: &header, seen }, vec![slot], state, server)?;
 ```
 
-`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server stores the sharing state with it, at `sharing.revision + 1`, and answers `400` without it while the account has a sharing key, `409 SHARING_CONFLICT` when another device saved it in between.
+`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server answers `409 SHARING_CONFLICT` when another device saved the sharing state in between, and refuses a rotation that adds a server slot (use a change).
 
 Then the application re-encrypts its records under `fresh`. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
 
-To turn encryption off, ask first whether the server will accept it: `GET /auth/vault/disable` (`VaultService::check_disable`) answers `204`, `409 SHARING_ACTIVE` (leave the groups first), or `409 VAULT_IN_USE`, which at this point may only mean the encrypted records that the next step writes back. It signs nothing. The end that `keys.disable` signs cannot be taken back: the server can keep it, also when it refuses the request, and show it later. So only the person's wish may lead to one, never a step the application takes on its own, such as cleaning up while encryption is being turned on.
+### Start Over
 
-Then write every record back in plaintext, through a route of the application that is only for this, since the usual ones refuse plaintext. Ask `GET /auth/vault/disable` again, and only after a `204` send `keys.disable(&header, seen)?` to `POST /auth/vault/disable`. Then read the records once more, write back those that another device encrypted in the meantime, and forget the key and the epoch. In this order an interruption loses nothing: the vault and its slots are there until every record is readable without them. Disabling first would delete the slots while records still need the key.
+Encryption cannot be turned off. A person who lost every way to unlock an account that only their devices open starts over: show them the key id of the vault, ask them to confirm that everything under it is gone for good, and send `POST /auth/vault/start-over` with `{ "kid": header.kid }`. It needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED`) and, while two-factor authentication covers the account, a step-up. The server deletes the vault, the sharing key, the account's place in every group, and the groups nobody else is in. Records in tables that reference `auth.vaults (user_id)` with `ON DELETE CASCADE` go with it; for files and other content outside such tables, ask `VaultService::started_over(since)` from a job and delete what each account stored before its time. The next vault starts above the old epoch, and every device that holds the old key stops with `VaultError::StartedOver`: say why.
 
-### Follow the Vault
+### Work on the Server
 
-Ask `standing` on every read of the vault, before anything is sent. It is the one place that decides whether a device may send plaintext:
+While the server can open an account, its jobs (search, exports, reminders, an assistant) open it for one job at a time:
 
 ```rust
-use rsauth::vault::{RetiredKey, Standing, VaultError, standing};
-
-// `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, needed only
-// when `held` is not the key of the header. `seen`: 0 when this device stored no epoch. `turning_off`:
-// the person is turning encryption off on this device right now.
-match standing(held.as_ref(), seen, header.as_ref(), &retired, turning_off) {
-    Ok(Standing::Off) => { /* records are plaintext */ }
-    Ok(Standing::Ended) => { /* send nothing; see below */ }
-    Ok(Standing::Locked) => { /* send nothing, ask the person to unlock */ }
-    Ok(Standing::Unlocked) => { /* send envelopes only, then store header.epoch */ }
-    Err(VaultError::Unproven) => { /* send nothing; see below */ }
-    Err(error) => { /* the server changed or rolled back the vault: send nothing, show it */ }
-}
+let summary = auth
+    .vault()
+    .open_for(user_id, "weekly summary", |key| async move {
+        let keys = rsauth::vault::keys_of(&key)?; // feature `vault`; dropped with the job
+        summarize(&keys).await
+    })
+    .await;
+// Err(VaultClosed): only the person's devices open it. Leave the account out.
 ```
 
-`turning_off` is `true` only from the person's wish to turn encryption off on this device until the key and the epoch are forgotten. Set it back to `false` when the attempt ends in any other way: the server refuses or does not answer, or the person cancels. Keep it in memory only, so that a restart ends it too.
-
-`Ended` means that there is a signed end of the key, but this device did not just ask for it: the owner turned encryption off elsewhere, or the server shows an end that it once refused. `Unproven` means that the server says the key is gone and this device cannot check it: the server may be hiding the vault, or the device was locked or away while the owner turned encryption off. For both, send nothing, say that encryption seems to be off, and ask the person to confirm. Only then write back in plaintext the records that the held key still opens, since the vault's slots are gone and nothing else may open them, and forget the key and the epoch; the next answer is `Off`. From then on the device knows as little about the account as a new one. After a real end, this costs one confirmation on each other device.
-
-Keep the key in the platform's secret store, never in a file or a database. [ADR-023](./adr/023-shared-record-encryption.md#where-a-device-keeps-the-key) names the store of each platform and what to do without one.
+`reason` is a fixed text that names the job, logged as `rsauth.vault.opened-for-job` with the account id; it never holds content. Keep no copy of the key.
 
 ### Encrypt Records
 
@@ -1563,44 +1628,40 @@ let chunk = opener.open(index, &sealed_chunk)?; // from FILE_HEADER_BYTES + inde
 // The file is complete only once its last chunk (opener.chunks() - 1) opened.
 ```
 
-On the application's server, check the key id of every record a client sends (`None` for plaintext):
+On the application's server, check the key id of every record a client sends (`None` for plaintext, which is always refused):
 
 ```rust
-if let Some(vault) = auth.vault() {
-    let status = vault.status(principal.user_id).await?;
-    if let Err(refusal) = rsauth::admit(status.as_ref(), envelope.as_ref().map(|envelope| envelope.kid.as_str())) {
-        // 409 with refusal.code() (ENCRYPTION_REQUIRED, ENCRYPTION_KEY_REPLACED, ENCRYPTION_OFF): the client
-        // reads the vault again. `refusal` displays a message for the person.
-    }
+let status = auth.vault().status(principal.user_id).await?;
+if let Err(refusal) = rsauth::admit(status.as_ref(), envelope.as_ref().map(|envelope| envelope.kid.as_str())) {
+    // 409 with refusal.code() (ENCRYPTION_REQUIRED, ENCRYPTION_KEY_REPLACED, ENCRYPTION_NOT_SET_UP): the client
+    // reads the vault again. `refusal` displays a message for the person.
 }
 ```
 
-The key can change between this check and the write. Clients repair it: a device that reads a record under a retired key, or plaintext in an encrypted account, encrypts it again and sends it back.
+The key can change between this check and the write. Clients repair it: a device that reads a record under a retired key encrypts it again and sends it back.
 
 Rollback of records, deletion, and metadata are outside the vault's protection: put a version and the record id into the associated data fields, and keep them in the application's format.
 
 ### Sharing Encrypted Data
 
-Encrypted accounts share a collection (a list, a project) through a **group**: a key of its own that is encrypted for each member ([ADR-024](./adr/024-sharing-between-encrypted-accounts.md)). `auth.sharing()` and the `/auth/sharing` routes are on with the vault. Each application route that touches a shared record asks who is in the group.
+Accounts share a collection (a list, a project) through a **group**: a key of its own that is encrypted for each member ([ADR-024](./adr/024-sharing-between-encrypted-accounts.md)). `auth.sharing()` and the `/auth/sharing` routes are always there. Each application route that touches a shared record asks who is in the group.
 
-Every account that shares needs a sharing key. Make it when encryption is turned on, and save it again whenever `trust` changes. A rotation of the data key carries it ([Rotate the Key](#rotate-the-key)):
+Every account has a sharing key: the first one comes with the vault ([Create a Vault](#create-a-vault)). Save it again whenever `trust` changes. A rotation of the data key carries it ([Rotate the Key](#rotate-the-key)). Most calls take `access`, who can open the caller's account (`header.access()` of a header the device checked): while it is `Access::Server`, keys are taken as the server hands them out and nothing asks.
 
 ```rust
-use rsauth::vault::{Identity, OsRandom, Sharing, Trust};
+use rsauth::vault::{OsRandom, Sharing, Trust};
 
 // `account`: the id from GET /auth/me. `keys`: the unlocked vault.
-let identity = Identity::generate(&mut OsRandom, account)?;
-let trust = Trust::new();
-let body = identity.save(&mut OsRandom, &keys, &trust, 0)?; // PUT /auth/sharing
+let body = identity.save(&mut OsRandom, &keys, &trust, sharing.revision)?; // PUT /auth/sharing
 
 // On another device, or at the next start. `seen`: the highest revision this device stored.
 let sharing: Sharing = get("/auth/sharing").await?;
-let (identity, trust) = sharing.open(&keys, account, seen)?;
+let (identity, trust) = sharing.open(&keys, account, seen, header.access())?;
 ```
 
 Open it with the vault's current keys only. Never open it with a retired key: whoever holds a replaced key can seal a state of their own under it, and a dishonest server can serve that. `VaultError::OtherKey` means that the device's keys are not the current ones.
 
-**Check the other person's key first.** The server hands it out, so a dishonest server could hand out its own:
+**Check the other person's key first**, while only the person's devices open their account. The server hands it out, so a dishonest server could hand out its own. `trust.uncompared()` lists the people whose key nobody compared:
 
 ```rust
 use rsauth::vault::{Familiarity, PublicKey};
@@ -1619,17 +1680,18 @@ Show both codes on a screen of their own: the other person's, and the account's 
 **Create the group and change its members.** Send the change, and keep the returned group and `trust` only after the server took it:
 
 ```rust
-use rsauth::vault::{Seat, new_id};
+use rsauth::vault::{Caller, Group, Seat, new_id};
 
 let seat = |account: &str, key, manager| Seat { account: account.to_owned(), key, manager };
 let me = seat(account, identity.public(), true);
 let id = new_id(&mut OsRandom);
+let caller = || Caller { identity: &identity, keys: &keys, access: header.access() };
 let (group, change) =
-    identity.create_group(&mut OsRandom, &keys, &mut trust, &id, &[me.clone(), seat(person, key, false)])?;
+    Group::create(&mut OsRandom, caller(), &mut trust, &id, &[me.clone(), seat(person, key, false)])?;
 // POST /auth/sharing/groups, then PUT /auth/sharing with the new trust.
 
 // Everybody who should be in the group from now on. Leaving somebody out replaces the key.
-let (group, change) = group.change(&mut OsRandom, &identity, &keys, &mut trust, &[me], false)?;
+let (group, change) = group.change(&mut OsRandom, caller(), &mut trust, &[me], false)?;
 // PUT /auth/sharing/groups/{id}
 ```
 
@@ -1637,14 +1699,14 @@ Both bodies hold the vault's proof, as `DELETE /auth/sharing/groups/{id}` does i
 
 `409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read.
 
-**Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None` and their encryption can be turned off. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`.
+**Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None`. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`.
 
 **Open the group.** Ask for the headers from the last epoch the account checked:
 
 ```rust
-let from = trust.epoch(&id).map_or(String::new(), |epoch| format!("?from={epoch}"));
-let state = get(&format!("/auth/sharing/groups/{id}{from}")).await?;
-let group = identity.open_group(&mut trust, &id, &state)?; // then save `trust`
+let from = trust.epoch(&id, access).map_or(String::new(), |epoch| format!("?from={epoch}"));
+let state: GroupState = get(&format!("/auth/sharing/groups/{id}{from}")).await?;
+let group = identity.open_group(&mut trust, &id, &state, access)?; // then save `trust`
 
 let envelope = group.keys().seal_value(&mut OsRandom, "my-app/record/v1", "task", task_id, &task)?;
 ```
@@ -1653,20 +1715,21 @@ let envelope = group.keys().seal_value(&mut OsRandom, "my-app/record/v1", "task"
 - `Seal`, `Rollback`, and `Unproven` mean that the server changed or withheld something. Write nothing to the group and say so.
 - Seal the collection's name under the group key, with the collection's id as the record id, and show the people from `group.header().members`. The server says which group belongs to a collection, and a wrong one is noticed only this way.
 - A record under an earlier key of the group opens with `group.key(&envelope.kid)?`. Seal it again when it is next written.
-- While `group.departed()` is not empty, somebody left or deleted their account. A manager's device changes the group without them, which replaces the key.
+- While `group.departed()` is not empty, somebody left or deleted their account, and while `group.needs_renewal(&identity)?` is true a manager's sharing key replaced one the server had. A manager's device changes the group (with `renew`), which replaces the key.
+- `state.open_to_server` lists the members whose account the server can open, from their vaults. Show it only to a person whose own account only their devices open: the group is closed to the server only while it is empty. It is not signed, so a server that lies can hide a member.
 
 **On the application's server**, store the group's id with the collection, and check each request:
 
 ```rust
 let group = GroupId::parse(&collection.group, "group")?;
-let place = auth.sharing().ok_or(off)?.membership(group, principal.user_id).await?;
+let place = auth.sharing().membership(group, principal.user_id).await?;
 let place = place.ok_or(AuthError::not_found("Collection"))?;
 admit(Some(&place.status()), record.kid.as_deref())?; // refuses plaintext and earlier keys
 ```
 
 - Every member can encrypt for the group. Viewer and editor roles and who may delete are the application's to enforce here. List a collection only for those `membership` reports.
 - Delete the group with its collection (`SharingService::remove`), also when its members' accounts are gone.
-- Everybody in a shared collection has encryption on. Say so before inviting somebody who has not, and move the collection's records under the group key before the first member joins.
+- Move the collection's records under the group key before the first member joins.
 
 **A value for one account.** `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` encrypts something that only that account opens (`identity.open`), also on a server that receives it for the person. It does not prove who sent it.
 
@@ -1674,17 +1737,17 @@ After a device was stolen:
 
 1. End its session, so that it cannot store anything more.
 2. Open every group of `GET /auth/sharing/groups`, so that `trust` knows them all. A group that the old sharing key signed and `trust` does not know is refused after the next step.
-3. Replace the sharing key (`trust.replace`) and rotate the vault with it saved under the new data key, with a new passphrase and recovery key: a dishonest server can still show the old vault to a device without the new data key.
+3. Replace the sharing key (`trust.replace`) and rotate the vault with it, with a new passphrase and recovery key: a dishonest server can still show the old vault to a device without the new data key. While the server can open the account, a rotation is enough: the thief's device asks the server, and the session ended.
 4. Change every group the account manages with the new key. Members of other groups accept it again.
 5. Ask the person to compare the codes of the people they share with again: the thief could change the accepted keys until the rotation.
 
-In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `createGroup`, `openGroup`, `changeGroup`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
+In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `uncompared`, `createGroup`, `openGroup`, `changeGroup`, `needsRenewal`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
 
 ### Web Clients
 
-`@rsauth/contracts` has the vault types and Zod schemas (`vaultBodySchema`, `createVaultRequestSchema`, `changeVaultRequestSchema`, `rotateVaultRequestSchema`, `disableVaultRequestSchema`), the routes (`authRoutes.vault`, `rotateVault`, `disableVault`, `vaultSlotUsed`), and the error codes `VAULT_EXISTS`, `VAULT_MISSING`, `VAULT_CONFLICT`, `PROOF_INVALID`, and `LAST_SLOT`. The cryptography is the package `@rsauth/vault` ([packages/vault](../packages/vault/README.md)): `rsauth-vault` compiled to WebAssembly with a typed wrapper (`generateKeys`, `passphraseSlot`, `recoverySlot`, `securityKeySlot`, `createVault`, `open`, `check`, `change`, `rotate`, `disable`, `encrypt`, `decrypt`, and the security key helpers below), taking randomness from `crypto.getRandomValues`. It installs from git like `@rsauth/contracts` and needs `make vault` (the wasm32 target and the matching `wasm-bindgen` CLI) to build its module. An application that already ships its own WebAssembly module can call `rsauth-vault` from it instead. Request bodies refuse unknown fields, so a body that carries a passphrase or recovery key fails validation instead of reaching storage.
+`@rsauth/contracts` has the vault types and Zod schemas (`vaultBodySchema`, `createVaultRequestSchema`, `changeVaultRequestSchema`, `rotateVaultRequestSchema`, `vaultServerBodySchema`, `openVaultRequestSchema`, `openVaultBodySchema`, `restoreServerKeyRequestSchema`, `startOverRequestSchema`), the routes (`authRoutes.vault`, `rotateVault`, `vaultServer`, `openVault`, `startOver`, `vaultSlotUsed`), and the error codes `VAULT_EXISTS`, `VAULT_MISSING`, `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `LAST_SLOT`. The cryptography is the package `@rsauth/vault` ([packages/vault](../packages/vault/README.md)): `rsauth-vault` compiled to WebAssembly with a typed wrapper (`generateKeys`, `passphraseSlot`, `recoverySlot`, `securityKeySlot`, `createVault`, `standing`, `memoryPlace`, `DeviceKey`, `deposit`, `repair`, `open`, `check`, `change`, `rotate`, `onlyMyDevices`, `encrypt`, `decrypt`, and the security key helpers below), taking randomness from `crypto.getRandomValues`. It installs from git like `@rsauth/contracts` and needs `make vault` (the wasm32 target and the matching `wasm-bindgen` CLI) to build its module. An application that already ships its own WebAssembly module can call `rsauth-vault` from it instead. Request bodies refuse unknown fields, so a body that carries a passphrase or recovery key fails validation instead of reaching storage.
 
-Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on creation (ask the person to sign in again).
+Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on starting over (ask the person to sign in again).
 
 ### Security Keys and Passkeys
 
@@ -2175,7 +2238,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With password recovery (`AUTH_PASSWORD_RECOVERY_URL`): OPAQUE on, a recovery page that reads the token from the fragment, removes it from the address bar, and registers the new password with the enrollment; a way back for vault users (a recovery key or another slot).
 - [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state` and `iss`, sends the random value of the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
-- [ ] With the key vault (`AUTH_VAULT=true`): clients use `rsauth::vault` (feature `vault`), remember the highest epoch seen per account and call `Keys::current`, and urge two slots of different kinds; the application's server refuses plaintext and other key ids while `auth.vault().status` is `Some`; `VAULT_CONFLICT`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
+- [ ] Encryption ([ADR-029](./adr/029-server-vault-slot.md)): clients make the vault and the sharing key at the first sign-in without a question, keep a `Memory` per server address and typed username, and ask `standing` before they send anything; nothing asks or warns while the server can open the account; for "Only my devices" they urge two slots of different kinds; the application's server refuses plaintext and other key ids (`admit`), opens accounts only through `open_for` with a fixed reason, and deletes content kept outside cascading tables after a start over (`started_over`); `AUTH_ENCRYPTION_KEY` is backed up apart from the database; `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
 - [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
 - [ ] With security keys (`AUTH_MFA_WEBAUTHN=true`): the facade's `webauthn` feature; `AUTH_WEBAUTHN_RP_ID` set to the domain you will keep and `AUTH_WEBAUTHN_ORIGINS` to the web app's exact origins; the web app offers `webauthn` when the challenge lists it and sends `credential.toJSON()` back.

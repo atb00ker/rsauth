@@ -2,11 +2,12 @@
 import type { SharingPublicKey } from "./SharingPublicKey";
 
 /**
- * `PUT /auth/sharing`: the caller's sharing key, or its next revision.
+ * `PUT /auth/sharing`: the next revision of the caller's sharing key. The first one comes with the
+ * vault.
  */
 export type SaveSharingRequest = { 
 /**
- * The revision the client read, 0 when there is none.
+ * The revision the client read, 0 in a new vault.
  */
 revision: number, 
 /**

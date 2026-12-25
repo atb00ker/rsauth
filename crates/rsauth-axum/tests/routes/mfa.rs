@@ -282,7 +282,7 @@ async fn wrong_codes_lock_the_second_step() {
 
 #[tokio::test]
 async fn vault_writes_ask_for_a_step_up() {
-    let app = App::with(enabled().vault(true)).await;
+    let app = App::with(enabled()).await;
     let token = app.root().await;
     enroll(&app, &token).await;
     app.fakes.clock.advance(SignedDuration::from_mins(11));
@@ -293,11 +293,12 @@ async fn vault_writes_ask_for_a_step_up() {
         .send(patch("/auth/vault").token(&token).json(change))
         .await;
     refused.assert_error(StatusCode::UNAUTHORIZED, "STEP_UP_REQUIRED");
-    let disable = json!({ "epoch": 1, "proof": proof, "retiredSeal": seal });
+    // Starting over asks for a new sign-in before anything else, since no key proves the caller.
+    let start = json!({ "kid": rsauth_core::values::base64::encode(&[1; 16]) });
     let refused = app
-        .send(post("/auth/vault/disable").token(&token).json(disable))
+        .send(post("/auth/vault/start-over").token(&token).json(start))
         .await;
-    refused.assert_error(StatusCode::UNAUTHORIZED, "STEP_UP_REQUIRED");
+    refused.assert_error(StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED");
 }
 
 #[tokio::test]

@@ -3,7 +3,8 @@
 //! sign everything; this service checks who may do what, and that a removed member's key is
 //! replaced.
 //!
-//! Built by `AuthService::new` with the vault, only while it is on (`AUTH_VAULT`).
+//! Who may open an account is not decided here: an account that the server can open shares like any
+//! other, and [`GroupView::open_to_server`] names the members it can open (ADR-029).
 
 #[cfg(test)]
 mod tests;
@@ -38,7 +39,7 @@ const HEADER_CHARS: usize = 64 * 1024;
 #[derive(Clone, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct SharingInput {
-    /// The stored revision, 0 when there is none.
+    /// The stored revision, 0 for a new vault.
     pub revision: i64,
     /// The proof of the vault's data key, as for every change of the vault.
     pub proof: String,
@@ -272,17 +273,18 @@ impl SharingService {
         self.sharing.delete_group(group).await
     }
 
-    /// The caller's own sharing key. `SharingMissing` when there is none.
+    /// The caller's own sharing key, which the vault came with. `VaultMissing` when there is none.
     pub async fn get(&self, principal: &Principal) -> AuthResult<SharingKey> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.sharing
             .find(principal.user_id)
             .await?
-            .ok_or(AuthError::SharingMissing)
+            .ok_or(AuthError::VaultMissing)
     }
 
-    /// Stores the caller's sharing key, or its next revision, proven with the vault's data key.
+    /// Stores the next revision of the caller's sharing key, which the vault was created with,
+    /// proven with the vault's data key.
     /// A new public key also needs what every change of the vault needs (a step-up while
     /// `AUTH_MFA` is on). `VaultMissing` without a vault; `VaultConflict` when the key is sealed
     /// under another data key than the current one; `SharingConflict` when `revision` is not the
@@ -296,16 +298,16 @@ impl SharingService {
             return Err(AuthError::VaultConflict);
         }
         let now = self.clock.now();
-        let mut key = input.stored(principal.user_id, kid, now, now)?;
         let stored = self.sharing.find(principal.user_id).await?;
-        let known = stored.as_ref().map(|stored| &stored.public_key) == Some(&key.public_key);
+        let stored = stored.ok_or(AuthError::SharingConflict)?;
+        let key = input.stored(principal.user_id, kid, stored.created_at, now)?;
+        let known = stored.public_key == key.public_key;
         if !known {
             self.step.check(principal).await?;
         }
-        if stored.as_ref().map_or(0, |stored| stored.revision) != input.revision {
+        if stored.revision != input.revision {
             return Err(AuthError::SharingConflict);
         }
-        key.created_at = stored.map_or(now, |stored| stored.created_at);
         if !self.sharing.save(&key).await? {
             return Err(AuthError::SharingConflict);
         }
@@ -431,8 +433,7 @@ impl SharingService {
         self.group(principal, id, Some(update.epoch)).await
     }
 
-    /// Accepts the invitation to a group: from then on the caller is a member, and cannot turn
-    /// encryption off without leaving. `NotFound` when there is no invitation or membership.
+    /// Accepts the invitation to a group: from then on the caller is a member. `NotFound` when there is no invitation or membership.
     pub async fn accept(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -562,7 +563,7 @@ impl SharingService {
         if self.sharing.public_keys(&added).await?.len() != added.len() {
             return Err(AuthError::validation(
                 "header",
-                "Everybody in the group needs an active account with end-to-end encryption.",
+                "Everybody in the group needs an active account that signed in to the app once.",
             ));
         }
         Ok(GroupUpdate {

@@ -1,6 +1,6 @@
 # @rsauth/vault
 
-The client side of the RSAuth end-to-end encryption key vault ([ADR-007](../../docs/adr/007-e2ee-vault.md)) for browsers, web views, and Node: the Rust crate `rsauth-vault` compiled to WebAssembly, with a typed wrapper. It makes the data key, wraps it into slots, seals the header, opens a slot, checks for rollback, builds the change, rotation, and disable bodies, builds the WebAuthn options of security key slots, and encrypts records. It does no network requests: the application calls the `/auth/vault` routes itself, with the types and schemas of `@rsauth/contracts`.
+The client side of the RSAuth end-to-end encryption key vault ([ADR-007](../../docs/adr/007-e2ee-vault.md)) for browsers, web views, and Node: the Rust crate `rsauth-vault` compiled to WebAssembly, with a typed wrapper. It makes the data key, wraps it into slots, seals the header, opens a slot or the server's answer, remembers what the device saw and refuses a server that offers less, builds the change, rotation, and switch bodies, builds the WebAuthn options of security key slots, and encrypts records. It does no network requests: the application calls the `/auth/vault` routes itself, with the types and schemas of `@rsauth/contracts`.
 
 ## Build
 
@@ -16,38 +16,55 @@ The module lands in `packages/vault/pkg` (git-ignored).
 
 ## Use
 
+Every account has a vault ([ADR-029](../../docs/adr/029-server-vault-slot.md)). By default the server can open it ("The server can open my data") and nothing asks the person anything; a person can switch to "Only my devices can open it".
+
 ```ts
 import {
-  check,
   createVault,
+  DeviceKey,
+  generateIdentity,
   generateKeys,
   loadVault,
-  newRecoveryKey,
-  newSlotId,
-  open,
-  passphraseSlot,
-  recoverySlot,
+  memoryPlace,
+  standing,
 } from "@rsauth/vault";
 
 await loadVault(); // in Node: loadVault(readFileSync(".../rsauth_vault_wasm_bg.wasm"))
 
-// Create: the body of POST /auth/vault, sealed for the start epoch: the higher of the
-// `epoch` of GET /auth/vault/next and one above the highest epoch stored for the account.
-const keys = generateKeys(); // `kid.key`: a secret, keep it in the platform's secret store
-const recovery = newRecoveryKey(); // show once
-const body = createVault(keys, [
-  passphraseSlot(keys, newSlotId(), "Passphrase", passphrase),
-  recoverySlot(keys, newSlotId(), "Recovery key", recovery),
-], startEpoch);
+// What this device remembers of the account, kept as JSON at memoryPlace(server, typedUsername),
+// outside of what a sign-out deletes. `null` the first time.
+const place = memoryPlace(server, typedUsername);
 
-// Unlock: `header` is the `data` of GET /auth/vault.
-// `seenEpoch`: the highest epoch stored for the account, `null` only on this device's first read.
-// Throws Rollback when the server serves an older copy; store `header.epoch` after.
-const unlocked = open(header, slotId, { kind: "passphrase", passphrase }, seenEpoch);
-check(unlocked, header, seenEpoch); // for each later read of the header
+// On every read of the vault, before sending anything. `header`: the `data` of GET /auth/vault,
+// `null` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired.
+const state = standing(held, memory, header, retired);
+switch (state.standing) {
+  case "create": {
+    // The first sign-in: the body of POST /auth/vault, without a question.
+    const keys = generateKeys(); // `kid.key`: a secret, keep it in the platform's secret store
+    const identity = generateIdentity(me.id);
+    const start = Math.max(next.epoch, (memory?.epoch ?? 0) + 1); // GET /auth/vault/next
+    const body = createVault(keys, identity, [], serverKey, start); // serverKey: GET /auth/vault/server
+    break;
+  }
+  case "ask_server": {
+    const device = new DeviceKey();
+    // POST /auth/vault/open with { deviceKey: device.publicKey() } answers { kid, sealed }.
+    const keys = device.open(memory, header, me.id, sealed);
+    device.free();
+    break;
+  }
+  case "locked": // only the person's devices open it: send nothing, ask the person to unlock
+    break;
+  case "ready": // store state.memory at `place`, then send envelopes only
+    break;
+}
+// Errors (`Rollback`, `Unproven`, `Seal`, `MissingSlot`, `OnlyMyDevices`): the server changed,
+// withheld, or rolled back the vault. Send nothing and show it. `StartedOver`: the person started
+// over, say so and forget the key.
 ```
 
-`change`, `rotate`, and `disable` take the same `seen` and return the `PATCH /auth/vault`, `POST /auth/vault/rotate`, and `POST /auth/vault/disable` bodies (`change` and `rotate` beside the header the server will store); `encrypt` and `decrypt` handle bytes: `encrypt` returns one `Uint8Array` to store whole (an algorithm id byte, the nonce, and the ciphertext), and `decrypt` throws `UnknownAlgorithm` for an id it does not know and `Damaged` for anything else that does not open. Headers carry their `scheme` (`rsauth/v1`); `open` and `check` throw `UnknownVaultScheme` for another. Failures throw an `Error` whose `name` is a `VaultErrorName` (`isVaultError(error, "WrongSecret")`).
+For an account that only the person's devices open, `open(header, slotId, secret, seenEpoch)` unlocks a slot and `check(keys, header, seenEpoch)` checks each later read. `change` and `rotate` return the `PATCH /auth/vault` and `POST /auth/vault/rotate` bodies beside the header the server will store; `onlyMyDevices` makes the switch (a new data key and sharing key, then renew the groups and encrypt the records again), and `change` with `{ openToServer: { server, account } }` switches back, without encrypting again. `repair` gives the server its copy again when it lost it (`SERVER_KEY_LOST`). `encrypt` and `decrypt` handle bytes: `encrypt` returns one `Uint8Array` to store whole (an algorithm id byte, the nonce, and the ciphertext), and `decrypt` throws `UnknownAlgorithm` for an id it does not know and `Damaged` for anything else that does not open. Headers carry their `scheme` (`rsauth/v1`); `open` and `check` throw `UnknownVaultScheme` for another. Failures throw an `Error` whose `name` is a `VaultErrorName` (`isVaultError(error, "WrongSecret")`). The steps are in the [integration guide](../../docs/integration.md#14-encrypting-application-data).
 
 A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes), about half a second in Node and longer on phones. It blocks the thread, so run `passphraseSlot` and `open` with a passphrase in a worker or after the input handler returns. Passphrases are NFC-normalized before use, so the same words typed on another platform still unlock.
 
@@ -56,13 +73,7 @@ A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes),
 The formats and the rules behind them are in [ADR-023](../../docs/adr/023-shared-record-encryption.md).
 
 ```ts
-import { openFile, openRetired, openValue, sealFile, sealValue, standing } from "@rsauth/vault";
-
-// On every read of the vault, before sending anything. `held` and `header` may be null, and
-// `retired` is the `items` of GET /auth/vault/retired. Throws Unproven when the server cannot
-// prove that the key ended: send nothing. `turningOff` is true only while the person is turning
-// encryption off on this device. "ended": send nothing and ask the person to confirm.
-const state = standing(held, seenEpoch, header, retired, turningOff); // "off", "ended", "locked" or "unlocked"
+import { openFile, openRetired, openValue, sealFile, sealValue } from "@rsauth/vault";
 
 const envelope = sealValue(keys, "my-app/record/v1", "widgets", widget.id, widget); // { kid, sealed }
 const value = openValue(keys, "my-app/record/v1", "widgets", widget.id, envelope); // check its shape
@@ -159,23 +170,23 @@ if (count > 0) {
 
 ## Sharing
 
-Accounts share records under the key of a group ([ADR-024](../../docs/adr/024-sharing-between-encrypted-accounts.md)). Functions never change what they are given: they return the new `trust`, which goes back to the server with `saveSharing`.
+Accounts share records under the key of a group ([ADR-024](../../docs/adr/024-sharing-between-encrypted-accounts.md)). Every account has a sharing key from its first vault. Functions never change what they are given: they return the new `trust`, which goes back to the server with `saveSharing`. `access` is the account's setting (`"server"` with a server slot, else `"only_my_devices"`): key codes and acceptance are asked only for `"only_my_devices"`, so nothing asks the person anything while the server can open the account.
 
 ```ts
 import {
-  acceptKey, createGroup, familiarity, generateIdentity, keyCode, newSlotId, newTrust, openGroup,
-  publicKey, saveSharing, sealValue,
+  acceptKey, createGroup, familiarity, keyCode, newSlotId, openGroup, openSharing, publicKey,
+  saveSharing, sealValue,
 } from "@rsauth/vault";
 
-let identity = generateIdentity(account); // kept with the data key, or read with openSharing
-let trust = newTrust();
+// GET /auth/sharing, opened with the current keys.
+let { identity, trust } = openSharing(sharing, keys, account, seenRevision, access); // seenRevision: 0 for none
 
 // `key`: GET /auth/sharing/people/{id}. Accept it only when the person said so.
-if (familiarity(trust, person, key) !== "verified") {
+if (access === "only_my_devices" && familiarity(trust, person, key) !== "verified") {
   show(keyCode(person, key));
   trust = acceptKey(trust, person, key, compared);
 }
-const made = createGroup(identity, keys, trust, newSlotId(), [
+const made = createGroup(identity, keys, trust, access, newSlotId(), [
   { account, key: publicKey(identity), manager: true },
   { account: person, key, manager: false },
 ]);
@@ -184,11 +195,11 @@ trust = made.trust;
 await put("/auth/sharing", saveSharing(identity, keys, trust, revision));
 
 // The other person, after accepting the manager's key:
-const { group } = openGroup(identity, trust, id, state); // GET /auth/sharing/groups/{id}
+const { group } = openGroup(identity, trust, id, state, access); // GET /auth/sharing/groups/{id}
 const envelope = sealValue(group.keys, "my-app/record/v1", "task", taskId, task);
 ```
 
-`createGroup` and `changeGroup` take the account's own keys, whose proof the server asks for. `openSharing` takes the current keys only, never a retired one. While the account has a sharing key, `rotate` takes `saveSharing` made with the new keys as its last argument.
+`createGroup` and `changeGroup` take the account's own keys, whose proof the server asks for. `openSharing` takes the current keys only, never a retired one. `rotate` and `onlyMyDevices` carry the sharing state over to the new keys. A group's state says which members the server can open (`openToServer`, unsigned and only as true as the server); `needsRenewal` tells a manager that a member switched to "Only my devices" and the group key must be renewed (`changeGroup(..., true)`).
 
 `Untrusted` and `KeyChanged` errors carry the account they are about (`errorAccount(error)`). The steps, and what the application's server checks, are in the [integration guide](../../docs/integration.md#sharing-encrypted-data).
 

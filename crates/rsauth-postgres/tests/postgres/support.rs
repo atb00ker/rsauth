@@ -230,3 +230,20 @@ pub(crate) async fn blocked(gate: &mut PgConnection, count: i64) {
         "every task should be blocked before the gate opens"
     );
 }
+
+/// `ports` with the vault storage every account needs, on `pool`, and the fakes' boxes.
+pub(crate) fn with_vaults(
+    ports: rsauth_core::ports::Ports,
+    pool: &PgPool,
+) -> rsauth_core::ports::Ports {
+    let tokens = Arc::new(FakeTokens::default());
+    ports
+        .vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
+            pool.clone(),
+        )))
+        .sharing(Arc::new(rsauth_postgres::SqlxSharingRepository::new(
+            pool.clone(),
+        )))
+        .digest(tokens)
+        .vault_keys(rsauth_core::testing::Fakes::vault_keys())
+}
