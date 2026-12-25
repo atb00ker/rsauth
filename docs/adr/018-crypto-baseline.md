@@ -40,7 +40,7 @@ Issue #13 asked for an inventory of every primitive, an agility rule, and a writ
 | Vault recovery keys | 256 random bits plus a 16-bit SHA-256 checksum, Crockford base32; HKDF-SHA256 to the wrap key | `rsauth-vault` | Safe | None |
 | Vault security key slots | WebAuthn PRF (the authenticator's `hmac-secret`, HMAC-SHA256), 32-byte output, HKDF-SHA256 with the slot's 16 to 64-byte salt | `rsauth-vault::prf`, the authenticator | Safe (symmetric; the credential's signature plays no part) | None |
 | Vault password slots | HKDF-SHA256 of OPAQUE's 64-byte export key with a 32-byte salt | `rsauth-vault::password` | Inherits OPAQUE's exposure (below) | Follows the hybrid aPAKE |
-| Vault seal and proof of key possession | HMAC-SHA256 under HKDF(data key, `rsauth/vault/seal/v1`); proof from HKDF(data key, `rsauth/vault/proof/v1`), stored as its SHA-256 (`ShaDigest`), compared in constant time | `rsauth-vault`, `rsauth-crypto`, core | Safe | Header scheme `rsauth/v1` in `auth.vaults.scheme` (follow-up 3, done) |
+| Vault seal and proof of key possession | HMAC-SHA256 under HKDF(data key, `rsauth/vault/seal/v1`); proof from HKDF(data key, `rsauth/vault/proof/v2` framed with the vault scheme), stored as its SHA-256 (`ShaDigest`), compared in constant time | `rsauth-vault`, `rsauth-crypto`, core | Safe | Header scheme `rsauth/v1` in `auth.vaults.scheme` (follow-up 3, done) |
 | OPAQUE client key stretching | Argon2id, 64 MiB, 3 passes, 4 lanes, fixed salt (the OPRF output is already unique per record), the parameters of `@serenity-kit/opaque` | `rsauth-opaque` (`Stretch`) and the browser package | Safe | Fixed by the suite: a change is a new suite |
 
 ### Public Key
@@ -101,7 +101,7 @@ Gaps found by the inventory, to fix in their own changes (none is fixed by this 
 7. **The OPAQUE setup value names no suite.** `AUTH_OPAQUE_SETUP` is the bare 128-byte `opaque-v1` setup. A second suite needs a setup of its own: either a prefixed value or a variable per suite, decided with the hybrid suite. **Done:** the value is `<suite>:<base64url>` (`opaque-v1:...`, as `generate_setup` writes it); a value without a suite is a configuration error, and the server refuses at startup a current or previous setup of another suite than it runs (`rsauth.opaque.suite-mismatch`, [ADR-011](./011-opaque-password-authentication.md)).
 8. **One constant-time helper.** Replace the two hand-written comparisons with one shared, tested helper (or `subtle`, which the core's dependency rules allow), and use it for TOTP codes too, as the security notes promise. **Done:** `rsauth_core::values::same` on `subtle` serves token and code hashes, vault proofs, and passkey user handles; TOTP checks compute and compare every step of the window with it (`totp::find`); the vault client's data key compares in constant time too.
 
-9. **The vault `scheme` is not bound into slot seals.** The header's `scheme` is checked before any slot opens, but the slot wraps and the proof do not include it in their associated data. **Open, on purpose:** the slots carry their own `scheme`, and a second vault scheme needs new derivations anyway; bind it then.
+9. **The vault `scheme` is not bound into slot seals.** The header's `scheme` was checked before any slot opened, but the slot wraps and the proof did not include it. **Done:** the slot wraps (`rsauth/vault/wrap/v2`) carry the vault scheme in their associated data, and the proof derivation (`rsauth/vault/proof/v2`) carries it in its info ([ADR-007](./007-e2ee-vault.md)).
 
 ## Consequences
 

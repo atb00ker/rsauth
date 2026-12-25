@@ -10,6 +10,9 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: the vault scheme is bound into every slot wrap and into the proof of key possession ([ADR-007](./docs/adr/007-e2ee-vault.md)), so a key wrapped for one vault format never opens under another ([#61](https://github.com/atb00ker/rsauth/issues/61)). Upgrade:
+  - Recreate the database and set vaults up again. A vault made before this no longer opens.
+  - Update the server, `@rsauth/vault`, and native clients on `rsauth-vault` together.
 - Security: after 100 wrong passwords in a row, a new device can no longer try one ([ADR-002](./docs/adr/002-lockout-and-upgrades.md)). The answer is that of an unknown username (`INVALID_CREDENTIALS`), also for the right password, until a sign-in on a known device, a password recovery, or an administrator's reset or unlock. Upgrade:
   - Recreate the database (`failed_streak` in the baseline migration).
   - Tell people who cannot sign in on a new device to use a known one, reset the password, or ask an administrator.

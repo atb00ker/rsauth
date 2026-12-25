@@ -123,10 +123,14 @@ impl std::fmt::Display for Kid {
 }
 
 /// `HKDF-SHA256(ikm, salt, info)`, 32 bytes.
-pub(crate) fn hkdf(ikm: &[u8], salt: Option<&[u8]>, info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
+pub(crate) fn hkdf(
+    ikm: &[u8],
+    salt: Option<&[u8]>,
+    info: impl AsRef<[u8]>,
+) -> Zeroizing<[u8; KEY_BYTES]> {
     let mut out = Zeroizing::new([0u8; KEY_BYTES]);
     Hkdf::<Sha256>::new(salt, ikm)
-        .expand(info.as_bytes(), out.as_mut())
+        .expand(info.as_ref(), out.as_mut())
         // 32 bytes is far below HKDF-SHA256's limit of 8160.
         .unwrap_or_default();
     out

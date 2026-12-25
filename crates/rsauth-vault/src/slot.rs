@@ -13,6 +13,7 @@ use crate::error::VaultError;
 use crate::frame::frame;
 use crate::kdf::KdfParams;
 use crate::key::{DataKey, KEY_BYTES, Kid, NONCE_BYTES, hkdf};
+use crate::keys::VAULT_SCHEME;
 use crate::password;
 use crate::recovery::RecoveryKey;
 use crate::{Random, random};
@@ -28,7 +29,7 @@ pub const PRF_OUTPUT_BYTES: usize = 32;
 /// Longest relying party id (a DNS name).
 pub const RP_ID_CHARS: usize = 253;
 
-const WRAP: &str = "rsauth/vault/wrap/v1";
+const WRAP: &str = "rsauth/vault/wrap/v2";
 /// The label of a slot's relying party id in its seal frame.
 const RP_ID_PART: &str = "rsauth/vault/slot/rp_id/v1";
 /// The label of a password slot's salt in its seal frame.
@@ -318,9 +319,10 @@ impl Slot {
         Ok(credential)
     }
 
-    /// The associated data of a `rsauth/v1` wrap.
+    /// The associated data of a wrap: the vault scheme, then the slot's own fields.
     fn aad(&self, kid: &Kid) -> Result<Vec<u8>, VaultError> {
         let mut fields: Vec<Vec<u8>> = vec![
+            VAULT_SCHEME.as_bytes().to_vec(),
             kid.bytes().to_vec(),
             self.id.as_bytes().to_vec(),
             self.kind.as_str().as_bytes().to_vec(),
