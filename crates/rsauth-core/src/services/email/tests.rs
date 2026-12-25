@@ -7,9 +7,11 @@ use crate::testing::SERVER;
 use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
-use crate::entities::{Caller, NewUser, Principal, Purpose, UserPatch, read_code};
+use crate::entities::{
+    Caller, NewUser, Principal, Purpose, UserPatch, code_tag, read_code, read_tagged_code,
+};
 use crate::error::AuthError;
-use crate::ports::{EmailRepository, Mail, UserRepository};
+use crate::ports::{EmailRepository, Mail, TokenIssuer, UserRepository};
 use crate::services::fixture::{PASSWORD, SETUP, client, client_at};
 use crate::services::{AuthService, EmailService};
 use crate::testing::{FakeMailer, Fakes};
@@ -59,7 +61,7 @@ fn last(fakes: &Fakes, address: &str) -> Mail {
 }
 
 fn code(mail: &Mail) -> String {
-    mail.code().to_owned()
+    mail.code()[..9].to_owned()
 }
 
 fn token(mail: &Mail) -> String {
@@ -71,6 +73,24 @@ fn wrong(code: &str) -> String {
     let code = read_code(code).expect("a code");
     let first = if code.starts_with('A') { 'B' } else { 'A' };
     format!("{first}{}", &code[1..])
+}
+
+#[tokio::test]
+async fn the_mailed_code_carries_the_tag_of_this_server() {
+    let fakes = Fakes::new();
+    let auth = start(&fakes, Signups::Open).await;
+    let email = auth.email().expect("enabled").clone();
+    send(&email, "jane@example.com").await;
+    let shown = last(&fakes, "jane@example.com").code().to_owned();
+    let (code, tag) = read_tagged_code(&shown).expect("a code and a tag");
+    let hash = fakes.tokens.hash(&format!("{SERVER}\n{code}"));
+    assert_eq!(tag, code_tag(&hash));
+    // The server takes the code alone: a client that skips the check is refused.
+    let error = email
+        .verify_code("jane@example.com", &shown, &client())
+        .await
+        .expect_err("the tag is not part of the code");
+    assert!(matches!(error, AuthError::InvalidCode));
 }
 
 #[tokio::test]
@@ -842,11 +862,11 @@ async fn codes_and_tokens_are_stored_as_keyed_hashes() {
     let mail = last(&fakes, JANE);
     let stored = fakes.store.all_challenges().pop().expect("stored");
     // Neither the plain token hash nor any unkeyed hash of the code is stored.
-    let plain = crate::ports::TokenIssuer::hash(fakes.tokens.as_ref(), &token(&mail));
+    let plain = TokenIssuer::hash(fakes.tokens.as_ref(), &token(&mail));
     assert_ne!(stored.token_hash, plain);
-    let code = read_code(mail.code()).expect("a code");
+    let code = read_code(&mail.code()[..9]).expect("a code");
     let salt = crate::entities::ChallengeKey::SignIn(Email::new(JANE).expect("valid")).salt();
-    let unkeyed = crate::ports::TokenIssuer::hash(fakes.tokens.as_ref(), &format!("{salt}:{code}"));
+    let unkeyed = TokenIssuer::hash(fakes.tokens.as_ref(), &format!("{salt}:{code}"));
     assert_ne!(stored.code_hash, unkeyed);
 }
 

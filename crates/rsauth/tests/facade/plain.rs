@@ -459,7 +459,7 @@ async fn signs_in_by_email_without_a_framework() {
     delivery.send().await.expect("delivered");
     let mail = mailer.last("jane@example.com").expect("mailed");
     let signed = email
-        .verify_code("jane@example.com", mail.code(), &client)
+        .verify_code("jane@example.com", &mail.code()[..9], &client)
         .await
         .expect("signed in");
     let header = format!("Bearer {}", signed.token.expose());
@@ -1259,7 +1259,7 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
             .await
             .expect("sent");
         let mail = fakes.mailer.last(address).expect("mail");
-        mail.code().to_owned()
+        mail.code()[..9].to_owned()
     };
     let code = change(OLD).await;
     email

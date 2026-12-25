@@ -17,9 +17,11 @@ pub(crate) fn compose(
     to: Email,
     purpose: Purpose,
     code: &str,
+    tag: &str,
     link: Option<String>,
 ) -> Mail {
-    let code = display_code(code);
+    // The client checks the tag against the server it talks to before it sends the code.
+    let code = display_code(code, tag);
     let lifetime = minutes(config.ttl());
     let product = config.product();
     let (subject, intro, closing) = match purpose {
@@ -173,16 +175,17 @@ mod tests {
             email(),
             Purpose::SignIn,
             "ABCDEFGH",
+            "JKMN",
             Some(link),
         );
         assert_eq!(mail.to(), "jane@example.com");
         assert_eq!(mail.subject(), "Your sign-in code");
-        assert_eq!(mail.code(), "ABCD-EFGH");
+        assert_eq!(mail.code(), "ABCD-EFGH-JKMN");
         assert_eq!(
             mail.link(),
             Some("https://app.example/auth/email#token=tok")
         );
-        assert!(mail.text().contains("ABCD-EFGH"));
+        assert!(mail.text().contains("ABCD-EFGH-JKMN"));
         assert!(mail.text().contains(SERVER) && mail.html().contains(SERVER));
         assert!(
             mail.text()
@@ -210,6 +213,7 @@ mod tests {
             email(),
             Purpose::SignIn,
             "ABCDEFGH",
+            "JKMN",
             Some(link),
         );
         assert_eq!(mail.subject(), "Your sign-in code for A <b> & \"c\"");
@@ -226,10 +230,18 @@ mod tests {
             .build()
             .expect("valid");
         let link = config.recovery_link("tok");
-        let mail = compose(&config, SERVER, email(), Purpose::Recover, "ABCDEFGH", link);
+        let mail = compose(
+            &config,
+            SERVER,
+            email(),
+            Purpose::Recover,
+            "ABCDEFGH",
+            "JKMN",
+            link,
+        );
         assert_eq!(mail.purpose(), Purpose::Recover);
         assert_eq!(mail.subject(), "Reset your password for Example");
-        assert_eq!(mail.code(), "ABCD-EFGH");
+        assert_eq!(mail.code(), "ABCD-EFGH-JKMN");
         assert_eq!(
             mail.link(),
             Some("https://app.example/auth/reset#token=tok")
@@ -245,7 +257,15 @@ mod tests {
         let config = EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
             .build()
             .expect("valid");
-        let mail = compose(&config, SERVER, email(), Purpose::Change, "ABCDEFGH", None);
+        let mail = compose(
+            &config,
+            SERVER,
+            email(),
+            Purpose::Change,
+            "ABCDEFGH",
+            "JKMN",
+            None,
+        );
         assert_eq!(mail.subject(), "Confirm your email address");
         assert_eq!(mail.link(), None);
         assert!(!mail.text().contains("#token="));

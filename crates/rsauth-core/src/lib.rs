@@ -59,6 +59,7 @@ pub use crate::entities::{
     Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
     PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Update,
 };
+pub use crate::entities::{code_tag, read_tagged_code};
 pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
 pub use crate::ports::{

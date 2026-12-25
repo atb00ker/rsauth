@@ -13,6 +13,8 @@ use crate::values::{ChallengeId, Email, TokenHash, UserId};
 pub const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Characters in a code (40 bits).
 pub const CODE_CHARS: usize = 8;
+/// Characters of the server tag a mail shows after a code (20 bits, ADR-027).
+pub const TAG_CHARS: usize = 4;
 
 /// What a challenge proves when it is redeemed, and what a [`Mail`](crate::ports::Mail) is for.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -168,19 +170,41 @@ pub fn code(random: &TokenHash) -> String {
         .collect()
 }
 
-/// The code as mail shows it: `ABCD-EFGH`.
-pub fn display_code(code: &str) -> String {
-    let (head, tail) = code.split_at(code.len() / 2);
-    format!("{head}-{tail}")
+/// The server tag of a code (ADR-027), from the SHA-256 (`hash`) of the server's origin, a line
+/// feed, and the code: what [`display_code`] shows after the code, and what a client checks
+/// before it sends the code.
+pub fn code_tag(hash: &TokenHash) -> String {
+    let mut tag = code(hash);
+    tag.truncate(TAG_CHARS);
+    tag
 }
 
-/// A typed code in its stored form, or `None` when it cannot be one: letter case, spaces, and
-/// hyphens are ignored, `O` reads as `0`, and `I` and `L` as `1`.
+/// The code and its server tag as mail shows them: `ABCD-EFGH-JKMN`.
+pub fn display_code(code: &str, tag: &str) -> String {
+    let (head, tail) = code.split_at(code.len() / 2);
+    format!("{head}-{tail}-{tag}")
+}
+
+/// A typed code in its stored form (without the server tag), or `None` when it cannot be one:
+/// letter case, spaces, and hyphens are ignored, `O` reads as `0`, and `I` and `L` as `1`.
 pub fn read_code(input: &str) -> Option<String> {
-    if input.len() > 4 * CODE_CHARS {
+    read_symbols(input, CODE_CHARS)
+}
+
+/// A typed code with its server tag, split into the two in their stored forms, or `None` when
+/// the input cannot be a code and a tag. Read as [`read_code`] reads.
+pub fn read_tagged_code(input: &str) -> Option<(String, String)> {
+    let mut code = read_symbols(input, CODE_CHARS + TAG_CHARS)?;
+    let tag = code.split_off(CODE_CHARS);
+    Some((code, tag))
+}
+
+/// `input` as exactly `count` symbols of [`CODE_ALPHABET`].
+fn read_symbols(input: &str, count: usize) -> Option<String> {
+    if input.len() > 4 * count {
         return None;
     }
-    let mut code = String::with_capacity(CODE_CHARS);
+    let mut symbols = String::with_capacity(count);
     for char in input.chars() {
         let char = match char.to_ascii_uppercase() {
             ' ' | '-' => continue,
@@ -191,9 +215,9 @@ pub fn read_code(input: &str) -> Option<String> {
         if !char.is_ascii() || !CODE_ALPHABET.contains(&(char as u8)) {
             return None;
         }
-        code.push(char);
+        symbols.push(char);
     }
-    (code.len() == CODE_CHARS).then_some(code)
+    (symbols.len() == count).then_some(symbols)
 }
 
 #[cfg(test)]
@@ -249,7 +273,9 @@ mod tests {
         assert_eq!(code, "ZZZZZZZZ");
         let code = super::code(&TokenHash::new([33; 32]));
         assert_eq!(code, "11111111");
-        assert_eq!(display_code("ABCDEFGH"), "ABCD-EFGH");
+        assert_eq!(display_code("ABCDEFGH", "JKMN"), "ABCD-EFGH-JKMN");
+        // The server takes the code alone, so a client must check and drop the tag.
+        assert_eq!(read_code("ABCD-EFGH-JKMN"), None);
     }
 
     #[test]

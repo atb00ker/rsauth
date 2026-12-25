@@ -30,7 +30,15 @@ The server computes the same with `AUTH_PUBLIC_URL` and refuses anything else.
 | Passkeys and security keys (sign-in, second step, step-up, registration) | `options.challenge`, as received | puts it in `options.challenge` before the browser call |
 | OPAQUE (sign-in, confirmation, password change) | the session key of `finishLogin`, as base64url | sends it as `serverProof` with the finish |
 
+| A mailed code (sign-in, address change, password recovery) | the code | checks the tag after the code against its server and sends the code alone, or nothing |
+
 Every mail with a code or a link names the address.
+
+### Mailed Codes
+
+A code is typed, so the client cannot turn it into something bound without a password-authenticated exchange. Instead the mail carries the proof: after the 8-character code it shows a tag of 4 more, the first symbols of `SHA-256(origin || "\n" || code)`. The client computes the same with the address it talks to (`codeForServer`, `rsauth::code_for_server`) and sends nothing when the two differ. The server accepts only the 8 characters, so a client has to take the tag off, and the check is in the function that does it.
+
+A server in the middle does not know a code before the person types it, so it cannot choose an address whose tag matches: it is right by chance, once in 2^20. Running the code through OPAQUE as a password would not leave that chance, but would make every client of every application that mails a code run the OPAQUE client and library, also without password sign-in, and the server make a record for every code.
 
 ### The Password Proof
 
@@ -45,9 +53,10 @@ Their SDKs may make the nonce themselves, and each was decided on its own. Both 
 
 ## What This Does Not Cover
 
-- **A typed code.** A person can be made to type a mailed code (sign-in or password recovery) into a client that is connected to another server, which passes it on. The server cannot tell. The mail names the address the code is for, and the person has to read it.
+- **A client that skips the tag check.** The check runs on the person's device, and the server cannot see whether it did.
+- **A page the other party serves.** It is their code, so it can take a typed code and use it elsewhere.
 - **Microsoft.** The client sends a Microsoft access token with every request, not a sign-in made for RSAuth. An application that connects to servers of other people must not get a token for an API it was not configured for by itself.
-- **Authenticator and recovery codes**, which are typed codes too and only a second step.
+- **Authenticator and recovery codes**, which an authenticator app or an earlier list gives out, so they carry no tag. They are only a second step or a step-up: without a first step, which is bound, a server in the middle has nothing to use them on.
 - **A pasted secret**, such as the setup token or an enrollment token. Whoever gets it can use it.
 - **Servers that share an origin.** The address is an origin, without a path, so two servers under different paths of one host accept each other's sign-ins. Give each server a host or port of its own.
 - **The client.** The binding protects only a client that takes the address from where it sends its requests. A client that reaches the server under a private address needs the public one from its own configuration.

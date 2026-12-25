@@ -58,7 +58,8 @@ impl Mail {
         &self.html
     }
 
-    /// The one-time code as the mail shows it (`ABCD-EFGH`); empty for a notice
+    /// The one-time code as the mail shows it, with its server tag (`ABCD-EFGH-JKMN`, ADR-027:
+    /// show it whole in a template of your own); empty for a notice
     /// ([`Purpose::Changed`]). Secret.
     pub fn code(&self) -> &str {
         &self.code

@@ -436,7 +436,7 @@ mod tests {
         let verify = Request::post("/api/auth/email/verify")
             .header("content-type", "application/json")
             .body(Body::from(
-                json!({ "email": "jane@example.com", "code": mail.code() }).to_string(),
+                json!({ "email": "jane@example.com", "code": &mail.code()[..9] }).to_string(),
             ))
             .expect("valid request");
         let (status, body) = send(&router, verify).await;

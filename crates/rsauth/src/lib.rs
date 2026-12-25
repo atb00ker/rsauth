@@ -197,6 +197,10 @@ pub use rsauth_core::{Delivery, EmailService};
 /// security key challenges, and the OPAQUE server proof.
 #[cfg(feature = "crypto")]
 pub use rsauth_crypto::bind_to_server;
+/// The code to send for a code typed from a mail, checked against the server the client talks
+/// to (ADR-027).
+#[cfg(feature = "crypto")]
+pub use rsauth_crypto::code_for_server;
 /// base64url without padding (RFC 4648, section 5), the text form of every binary WebAuthn and
 /// vault value: `encode`, and a strict `decode` that accepts only the canonical form.
 pub mod base64url {

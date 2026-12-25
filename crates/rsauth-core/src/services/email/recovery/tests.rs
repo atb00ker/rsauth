@@ -254,7 +254,11 @@ async fn a_code_resets_and_clears_the_lockout() {
     forgot(&recovery, JANE).await;
     let mail = last(&fakes, JANE);
     let enrollment = recovery
-        .reset_code("Jane@Example.com", &mail.code().to_lowercase(), &client())
+        .reset_code(
+            "Jane@Example.com",
+            &mail.code()[..9].to_lowercase(),
+            &client(),
+        )
         .await
         .expect("reset");
     enroll(&auth, &enrollment, NEW).await;
@@ -633,7 +637,7 @@ async fn an_enrollment_of_a_recovery_ends_with_the_address() {
                 change.send().await.expect("delivered");
                 let mail = last(&fakes, own);
                 email
-                    .confirm(&jane, mail.code(), &client())
+                    .confirm(&jane, &mail.code()[..9], &client())
                     .await
                     .expect("changed");
             }

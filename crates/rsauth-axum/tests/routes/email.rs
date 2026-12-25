@@ -72,7 +72,7 @@ async fn signs_in_with_the_mailed_code() {
     assert_eq!(mail.to(), JANE);
     assert_eq!(mail.subject(), "Your sign-in code for Example");
     let reply = app
-        .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": mail.code() })))
+        .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": &mail.code()[..9] })))
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["data"]["user"]["pending"], true);
@@ -103,7 +103,7 @@ async fn signs_in_with_the_mailed_code() {
     assert_eq!(reply.body["items"][0]["methods"], json!(["email"]));
     // The code works once.
     let reply = app
-        .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": mail.code() })))
+        .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": &mail.code()[..9] })))
         .await;
     reply.assert_error(StatusCode::UNAUTHORIZED, "INVALID_CODE");
     assert_eq!(
@@ -193,7 +193,7 @@ async fn adds_an_address_to_a_password_account() {
         .send(
             post("/auth/email/confirm")
                 .token(&root)
-                .json(json!({ "code": mail.code() })),
+                .json(json!({ "code": &mail.code()[..9] })),
         )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
@@ -202,7 +202,7 @@ async fn adds_an_address_to_a_password_account() {
     start(&app, JANE).await;
     let mail = mailed(&app, 2).await.remove(1);
     let reply = app
-        .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": mail.code() })))
+        .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": &mail.code()[..9] })))
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert_eq!(reply.body["data"]["user"]["username"], "root");
@@ -296,7 +296,10 @@ async fn verify_answers_as_before_while_mfa_is_off() {
         start(app, JANE).await;
         let mail = mailed(app, 1).await.remove(0);
         let reply = app
-            .send(post("/auth/email/verify").json(json!({ "email": JANE, "code": mail.code() })))
+            .send(
+                post("/auth/email/verify")
+                    .json(json!({ "email": JANE, "code": &mail.code()[..9] })),
+            )
             .await;
         answers.push(reply);
     }
@@ -326,7 +329,9 @@ async fn confirmed(app: &App, token: &str, to: &str) {
     settle().await;
     let mail = app.fakes.mailer.last(to).expect("mailed");
     let confirm = post("/auth/email/confirm").token(token);
-    let reply = app.send(confirm.json(json!({ "code": mail.code() }))).await;
+    let reply = app
+        .send(confirm.json(json!({ "code": &mail.code()[..9] })))
+        .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
 }
 

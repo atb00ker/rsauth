@@ -41,7 +41,7 @@ For a client that can connect to more than one server. Run the client against a 
 
 - [ ] The client binds each sign-in (`bindToServer`) to the address it sends to, from its own configuration, never from an answer of a server ([The Server's Address](./integration.md#the-servers-address)).
 - [ ] `AUTH_PUBLIC_URL` is set to that address, not filled from `Host` or another request header.
-- [ ] Screens that take a mailed code show which server they send it to.
+- [ ] Every screen that takes a mailed code (sign-in, address change, password recovery) sends what `codeForServer` (`rsauth::code_for_server`) returns, and nothing when it returns nothing.
 - [ ] With `microsoft`: the client gets a token only for the API it was configured for, never one a server names.
 
 ### Every Request

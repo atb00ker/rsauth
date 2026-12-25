@@ -464,7 +464,7 @@ async fn email_sign_in(auth: &AuthService, fakes: &Fakes, address: &str) -> Sign
         .expect("delivered");
     let mail = fakes.mailer.last(address).expect("mailed");
     email
-        .verify_code(address, mail.code(), &client())
+        .verify_code(address, &mail.code()[..9], &client())
         .await
         .expect("signed in")
 }

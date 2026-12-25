@@ -2,7 +2,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rsauth_core::{SessionToken, TokenHash, TokenIssuer};
+use rsauth_core::{SessionToken, TokenHash, TokenIssuer, code_tag, read_tagged_code};
 use sha2::{Digest as _, Sha256};
 
 /// Session tokens of 32 bytes (256 bits) from the OS random number generator, encoded as
@@ -47,6 +47,17 @@ pub fn bind_to_server(server: &str, value: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{server}\n{value}")))
 }
 
+/// The code to send for what a person typed from a mail (`ABCD-EFGH-JKMN`), or `None` when the
+/// mail was not made for the server at `server`, or the code is mistyped (ADR-027). Send only
+/// what this returns: a server that only passes on another server's sign-in cannot make the
+/// mail carry its own tag. `server` is the same address [`bind_to_server`] takes.
+pub fn code_for_server(server: &str, typed: &str) -> Option<String> {
+    let (code, tag) = read_tagged_code(typed)?;
+    let server = server.trim_end_matches('/');
+    let hash = RandomTokens.hash(&format!("{server}\n{code}"));
+    (code_tag(&hash) == tag).then_some(code)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -80,6 +91,20 @@ mod tests {
     fn returns_the_hash_of_the_issued_token() {
         let (token, hash) = RandomTokens.issue();
         assert_eq!(RandomTokens.hash(token.expose()), hash);
+    }
+
+    #[test]
+    fn sends_a_code_only_to_the_server_it_was_mailed_for() {
+        // The same vector as `codeForServer` of `@rsauth/contracts`.
+        let server = "https://auth.example";
+        let typed = "abcd efgh TAGX";
+        let tag = code_tag(&RandomTokens.hash(&format!("{server}\nABCDEFGH")));
+        assert_eq!(tag, "E35D");
+        assert_eq!(code_for_server("https://auth.example/", typed), None);
+        let typed = format!("abcd-efgh-{}", tag.to_lowercase());
+        assert_eq!(code_for_server(server, &typed).as_deref(), Some("ABCDEFGH"));
+        assert_eq!(code_for_server("https://other.example", &typed), None);
+        assert_eq!(code_for_server(server, "ABCD-EFGH"), None);
     }
 
     #[test]

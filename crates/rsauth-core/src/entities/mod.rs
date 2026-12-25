@@ -23,8 +23,8 @@ pub use crate::entities::access_token::{
     ACCESS_TOKEN_PREFIX, AccessToken, MAX_ACCESS_TOKENS, MAX_TOKEN_NAME_CHARS,
 };
 pub use crate::entities::challenge::{
-    Attempt, CODE_ALPHABET, CODE_CHARS, Challenge, ChallengeKey, Purpose, code, display_code,
-    read_code,
+    Attempt, CODE_ALPHABET, CODE_CHARS, Challenge, ChallengeKey, Purpose, TAG_CHARS, code,
+    code_tag, display_code, read_code, read_tagged_code,
 };
 #[cfg(feature = "email")]
 pub(crate) use crate::entities::identity::derive_username;
