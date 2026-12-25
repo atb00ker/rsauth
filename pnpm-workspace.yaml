@@ -10,6 +10,6 @@ catalog:
   typescript: ~7.0.2
   zod: ^4.6.7
 
-# New versions wait seven days before pnpm resolves them, like Dependabot's cooldown, so a
-# compromised release is likely pulled before it reaches the lock file.
-minimumReleaseAge: 10080
+# New versions do not wait before 1.0.0, see docs/dependency-updates.md.
+# Without the zero, pnpm 11 and later wait a day.
+minimumReleaseAge: 0
