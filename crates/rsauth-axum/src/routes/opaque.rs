@@ -86,7 +86,7 @@ pub(crate) async fn login_finish(
     let finalization = decode("credentialFinalization", &body.credential_finalization)?;
     let outcome = state
         .opaque()?
-        .login_finish(&body.login, &finalization, &client)
+        .login_finish(&body.login, &finalization, &body.server_proof, &client)
         .await?;
     Ok(to_password(outcome)?)
 }
@@ -279,7 +279,13 @@ pub(crate) async fn confirm(
     let finalization = decode("credentialFinalization", &body.credential_finalization)?;
     state
         .opaque()?
-        .confirm_finish(&user, &body.login, &finalization, &client)
+        .confirm_finish(
+            &user,
+            &body.login,
+            &finalization,
+            &body.server_proof,
+            &client,
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -309,7 +315,14 @@ pub(crate) async fn password_finish(
     let record = decode("registrationRecord", &body.registration_record)?;
     let access = state
         .opaque()?
-        .change_finish(&user, &body.change, &finalization, &record, &client)
+        .change_finish(
+            &user,
+            &body.change,
+            &finalization,
+            &body.server_proof,
+            &record,
+            &client,
+        )
         .await?;
     Ok(details(to_password_set(&access)))
 }

@@ -1,5 +1,6 @@
 //! The auth router over core's in-memory fakes, and a small request builder.
 
+use rsauth_core::testing::SERVER;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, Once};
@@ -54,7 +55,7 @@ impl App {
     }
 
     pub(crate) async fn start() -> Self {
-        Self::with(AuthConfig::builder()).await
+        Self::with(AuthConfig::builder().public_url(SERVER)).await
     }
 
     pub(crate) async fn send(&self, call: Call) -> Reply {
@@ -158,6 +159,7 @@ impl App {
                 .json(json!({
                     "login": start.body["data"]["login"],
                     "credentialFinalization": encode(&FakeOpaque::finalization(password)),
+                    "serverProof": FakeOpaque::proof(SERVER, password),
                 })),
         )
         .await
@@ -191,6 +193,7 @@ impl App {
             .send(post("/auth/opaque/confirm").token(token).json(json!({
                 "login": start.body["data"]["login"],
                 "credentialFinalization": encode(&FakeOpaque::finalization(PASSWORD)),
+                "serverProof": FakeOpaque::proof(SERVER, PASSWORD),
             })))
             .await;
         assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
@@ -218,6 +221,7 @@ impl App {
                 .json(json!({
                     "change": start.body["data"]["change"],
                     "credentialFinalization": encode(&FakeOpaque::finalization(current)),
+                    "serverProof": FakeOpaque::proof(SERVER, current),
                     "registrationRecord": encode(&FakeOpaque::upload(new)),
                 })),
         )

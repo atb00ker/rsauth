@@ -24,6 +24,7 @@ Password sign-in is OPAQUE only, in two round trips; the OPAQUE client (`@sereni
 import * as opaque from "@serenity-kit/opaque";
 import {
   authRoutes,
+  bindToServer,
   errorResponseSchema,
   opaqueLoginStartBodySchema,
   signInBodySchema,
@@ -49,6 +50,8 @@ if (!finished) throw new Error("Invalid username or password.");
 const response = await post(authRoutes.opaqueLoginFinish, {
   login: step.login,
   credentialFinalization: finished.finishLoginRequest,
+  // Made for the server the requests go to (its AUTH_PUBLIC_URL), so no other can pass them on.
+  serverProof: await bindToServer(window.location.origin, finished.sessionKey),
 });
 if (!response.ok) throw errorResponseSchema.parse(await response.json());
 const { data } = signInBodySchema.parse(await response.json());

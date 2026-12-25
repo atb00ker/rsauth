@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::SERVER;
 
 use crate::config::{AuthConfig, Signups};
 use crate::services::fixture::{Harness, client, client_at};
@@ -16,6 +17,7 @@ fn settings() -> crate::config::SignupBuilder {
 async fn harness(signup: crate::config::SignupBuilder) -> Harness {
     Harness::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .registration(Signups::Pending)
             .signup(signup.build().expect("valid")),
     )

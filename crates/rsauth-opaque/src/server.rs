@@ -103,15 +103,12 @@ impl OpaqueServer for Server {
         )))
     }
 
-    fn finish(&self, state: &[u8], finalization: &[u8]) -> bool {
-        let Ok(state) = ServerLogin::<Suite>::deserialize(state) else {
-            return false;
-        };
-        let Ok(finalization) = CredentialFinalization::<Suite>::deserialize(finalization) else {
-            return false;
-        };
+    fn finish(&self, state: &[u8], finalization: &[u8]) -> Option<Vec<u8>> {
+        let state = ServerLogin::<Suite>::deserialize(state).ok()?;
+        let finalization = CredentialFinalization::<Suite>::deserialize(finalization).ok()?;
         state
             .finish(finalization, ServerLoginParameters::default())
-            .is_ok()
+            .ok()
+            .map(|result| result.session_key.to_vec())
     }
 }

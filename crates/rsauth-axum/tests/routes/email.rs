@@ -2,6 +2,7 @@
 //! `verify` takes the code or the token once for a session, the setup route makes the first
 //! administrator, an address is added by code, and with `email` off none of its routes exist.
 
+use rsauth_core::testing::SERVER;
 use std::future::{Future, poll_fn};
 use std::task::Poll;
 
@@ -21,7 +22,13 @@ async fn app(methods: &[AuthMethod], new_accounts: Signups) -> App {
         .new_accounts(new_accounts)
         .build()
         .expect("valid");
-    App::with(AuthConfig::builder().methods(methods.to_vec()).email(email)).await
+    App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .methods(methods.to_vec())
+            .email(email),
+    )
+    .await
 }
 
 /// Waits for the spawned delivery to mail `count` messages in all.
@@ -262,12 +269,14 @@ async fn verify_answers_as_before_while_mfa_is_off() {
     };
     let off = App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Email])
             .email(email()),
     )
     .await;
     let enabled = App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Email])
             .email(email())
             .mfa(

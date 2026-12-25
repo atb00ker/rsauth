@@ -2,6 +2,7 @@
 //! real server through `OpaqueService`, over core's in-memory storage. Registration, sign-in,
 //! a wrong password, and a password change.
 
+use rsauth_core::testing::SERVER;
 use std::sync::Arc;
 
 use rsauth_core::testing::Fakes;
@@ -18,11 +19,13 @@ const NEW_PASSWORD: &str = "another long passphrase";
 
 async fn build() -> RsAuth {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .build()
         .expect("valid config");
     let mut ports = Fakes::new().ports();
+    ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     ports.opaque = Some(Arc::new(Server::new()));
     RsAuth::builder()
         .ports(ports)
@@ -82,10 +85,21 @@ async fn login(
         Err(error) => panic!("client failed: {error}"),
     };
     let outcome = opaque
-        .login_finish(step.token.expose(), &logged.finalization, &client())
+        .login_finish(
+            step.token.expose(),
+            &logged.finalization,
+            &proof(&logged),
+            &client(),
+        )
         .await
         .map_err(Some)?;
     Ok(outcome.session().expect("no second step"))
+}
+
+/// What the Rust client of the server at [`SERVER`] sends with a finalization.
+fn proof(logged: &rsauth::opaque::LoggedIn) -> String {
+    let key = rsauth::base64url::encode(&logged.session_key);
+    rsauth::bind_to_server(SERVER, &key)
 }
 
 async fn principal(auth: &RsAuth, signed: &SignedIn) -> Principal {
@@ -134,6 +148,7 @@ async fn registers_signs_in_and_changes_the_password_with_the_real_protocol() {
             &caller,
             change.token.expose(),
             &proven.finalization,
+            &proof(&proven),
             &registered.upload,
             &client(),
         )
@@ -148,6 +163,7 @@ async fn registers_signs_in_and_changes_the_password_with_the_real_protocol() {
 #[tokio::test]
 async fn the_builder_needs_storage_and_a_server_for_opaque() {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(generate_setup())
         .build()
         .expect("valid config");
@@ -175,8 +191,9 @@ async fn the_builder_needs_storage_and_a_server_for_opaque() {
     );
     // Password sign-in needs an OPAQUE setup, and without the method there is no OPAQUE
     // service at all.
-    assert!(AuthConfig::builder().build().is_err());
+    assert!(AuthConfig::builder().public_url(SERVER).build().is_err());
     let others = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(
             rsauth::EmailConfig::builder(
@@ -257,6 +274,7 @@ async fn a_password_vault_slot_follows_the_password() {
     };
 
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .vault(true)
@@ -265,6 +283,7 @@ async fn a_password_vault_slot_follows_the_password() {
     let mut ports = Fakes::new()
         .ports()
         .digest(Arc::new(rsauth::ports::ShaDigest));
+    ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     ports.opaque = Some(Arc::new(Server::new()));
     let auth = RsAuth::builder()
         .ports(ports)
@@ -365,6 +384,7 @@ async fn a_password_vault_slot_follows_the_password() {
             &caller,
             change.token.expose(),
             &proven.finalization,
+            &proof(&proven),
             &renewed.upload,
             &client(),
         )
@@ -423,6 +443,7 @@ async fn a_password_vault_slot_follows_the_password() {
 /// The services over `fakes` with `setup` as the OPAQUE setup and `previous` as the previous one.
 async fn restart(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Result<RsAuth, BuildError> {
     let mut config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .registration(rsauth::Signups::Open)
         .opaque_setup(setup);
@@ -430,6 +451,7 @@ async fn restart(fakes: &Fakes, setup: &str, previous: Option<&str>) -> Result<R
         config = config.opaque_previous(previous);
     }
     let mut ports = fakes.ports();
+    ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     ports.opaque = Some(Arc::new(Server::new()));
     RsAuth::builder()
         .ports(ports)
@@ -454,7 +476,12 @@ async fn prove(
         .finish(password, &step.response)
         .expect("the password");
     let proven = opaque
-        .login_finish(step.token.expose(), &logged.finalization, &client())
+        .login_finish(
+            step.token.expose(),
+            &logged.finalization,
+            &proof(&logged),
+            &client(),
+        )
         .await
         .expect("signs in");
     (proven, logged)
@@ -529,6 +556,7 @@ async fn a_previous_setup_must_be_a_readable_other_one() {
     let setup = generate_setup();
     // The same setup again is refused by the configuration.
     let same = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(&setup)
         .opaque_previous(&setup)
         .build()
@@ -578,6 +606,7 @@ async fn a_setup_of_another_suite_is_refused_at_startup() {
     // A setup without its suite does not even configure.
     assert_eq!(
         AuthConfig::builder()
+            .public_url(SERVER)
             .opaque_setup(encoded)
             .build()
             .expect_err("no suite")
@@ -585,4 +614,33 @@ async fn a_setup_of_another_suite_is_refused_at_startup() {
         ["AUTH_OPAQUE_SETUP"]
     );
     assert!(restart(&fakes, &setup, None).await.is_ok());
+}
+
+/// The same with the real protocol: a relaying server passes every message on and the password
+/// is right, but the client made its proof for the address it is connected to.
+#[tokio::test]
+async fn refuses_a_real_sign_in_relayed_through_another_server() {
+    let auth = build().await;
+    let opaque = auth.opaque().expect("OPAQUE on");
+    register(opaque, "root", PASSWORD).await;
+    let (login, request) = Login::start(PASSWORD).expect("starts");
+    let step = opaque
+        .login_start("root", &request, &client())
+        .await
+        .expect("answered");
+    let logged = login
+        .finish(PASSWORD, &step.response)
+        .expect("the password");
+    let key = rsauth::base64url::encode(&logged.session_key);
+    let relayed = rsauth::bind_to_server("https://other.example", &key);
+    let error = opaque
+        .login_finish(
+            step.token.expose(),
+            &logged.finalization,
+            &relayed,
+            &client(),
+        )
+        .await
+        .expect_err("relayed");
+    assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
 }

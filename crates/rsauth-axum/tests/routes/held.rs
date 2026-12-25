@@ -3,6 +3,7 @@
 //! (`100 Continue`) only once the guard has admitted the headers, so each test ends the access
 //! between the two without waiting on a clock.
 
+use rsauth_core::testing::SERVER;
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -194,8 +195,8 @@ async fn a_held_password_change_does_not_replace_the_owners() {
         &thief,
         &json!({
             "change": start.body["data"]["change"],
-            "credentialFinalization":
-                encode(&FakeOpaque::finalization(PASSWORD)),
+            "credentialFinalization": encode(&FakeOpaque::finalization(PASSWORD)),
+            "serverProof": FakeOpaque::proof(SERVER, PASSWORD),
             "registrationRecord":
                 encode(&FakeOpaque::upload("the thief's password")),
         }),
@@ -219,6 +220,7 @@ async fn a_held_address_confirmation_changes_no_address() {
     .expect("valid");
     let app = App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Password, AuthMethod::Email])
             .email(email),
     )
@@ -256,7 +258,7 @@ async fn a_held_address_confirmation_changes_no_address() {
 
 #[tokio::test]
 async fn a_held_request_makes_no_access_token() {
-    let app = App::with(AuthConfig::builder().access_tokens(true)).await;
+    let app = App::with(AuthConfig::builder().public_url(SERVER).access_tokens(true)).await;
     let token = app.root().await;
     let other = app.login("root").await;
     let held = Held::start(
@@ -399,6 +401,7 @@ async fn an_overtaken_password_change_stores_nothing() {
                 .json(json!({
                     "change": start.body["data"]["change"],
                     "credentialFinalization": encode(&FakeOpaque::finalization(PASSWORD)),
+                    "serverProof": FakeOpaque::proof(SERVER, PASSWORD),
                     "registrationRecord": encode(&FakeOpaque::upload("an older choice")),
                 })),
         )

@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use jiff::Timestamp;
 
 use crate::error::AuthError;
-use crate::ports::{Clock, UserRepository};
-use crate::values::UserId;
+use crate::ports::{Clock, TokenIssuer, UserRepository};
+use crate::values::{TokenHash, UserId};
 
 /// Whole seconds from `now` until `until`, rounded up and at least one (for `Retry-After`).
 pub(crate) fn seconds_until(now: Timestamp, until: Timestamp) -> u64 {
@@ -20,6 +20,13 @@ pub(crate) fn seconds_until(now: Timestamp, until: Timestamp) -> u64 {
 /// consistent data and is used as is.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a client makes of `value` (a random nonce, a `WebAuthn` challenge, or an OPAQUE session
+/// key) for the server at `address`: the SHA-256 of both. A server compares it with its own
+/// `AUTH_PUBLIC_URL`, so what was made for one server is refused at another (ADR-027).
+pub(crate) fn server_bound(tokens: &dyn TokenIssuer, address: &str, value: &str) -> TokenHash {
+    tokens.hash(&format!("{address}\n{value}"))
 }
 
 /// `value` with the characters HTML gives meaning to replaced by entities.

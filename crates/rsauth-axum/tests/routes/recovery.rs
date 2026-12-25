@@ -4,6 +4,7 @@
 //! is on.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
 use rsauth_core::testing::{FakeMailer, FakeOpaque};
 use rsauth_core::values::base64;
 use rsauth_core::{AuthConfig, AuthMethod, EmailConfig, Mail, Purpose};
@@ -24,6 +25,7 @@ async fn app(recovery: bool) -> App {
         email
     };
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .opaque_setup(base64::encode(&[5; 128]))
         .email(email.build().expect("valid"));
@@ -63,6 +65,7 @@ async fn login(app: &App, password: &str) -> Reply {
     app.send(post("/auth/opaque/login/finish").json(json!({
         "login": start.body["data"]["login"],
         "credentialFinalization": base64::encode(&FakeOpaque::finalization(password)),
+        "serverProof": FakeOpaque::proof(SERVER, password),
     })))
     .await
 }

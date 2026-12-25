@@ -1,3 +1,4 @@
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -24,7 +25,7 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
-    let harness = Harness::with(AuthConfig::builder().vault(true)).await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
     let vault = harness.auth.vault().expect("vault on").clone();
     let caller = harness.root().await;
     Setup {
@@ -1182,7 +1183,10 @@ async fn a_rekey_makes_the_slot_stale_until_it_is_rewrapped() {
         .expect("saved");
     let harness = Harness::on(
         setup.harness.fakes.clone(),
-        AuthConfig::builder().vault(true).opaque_previous(previous),
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .vault(true)
+            .opaque_previous(previous),
     )
     .await;
     let vault = harness.auth.vault().expect("vault on").clone();
@@ -1202,6 +1206,7 @@ async fn a_rekey_makes_the_slot_stale_until_it_is_rewrapped() {
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &client(),
         )
         .await
@@ -1467,6 +1472,7 @@ async fn an_off_vault_has_no_service_and_touches_no_port() {
         .vaults(Arc::new(Sealed))
         .digest(Arc::new(Sealed));
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(Fakes::SETUP)
         .setup_token("setup-token-for-tests")
         .build()
@@ -1488,6 +1494,7 @@ async fn an_on_vault_needs_its_ports() {
     let mut ports = fakes.ports();
     ports.vaults = None;
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(Fakes::SETUP)
         .setup_token("setup-token-for-tests")
         .vault(true)

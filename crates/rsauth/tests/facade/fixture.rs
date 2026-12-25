@@ -2,6 +2,7 @@
 //! `FakeOpaque`, so tests without the `opaque` feature still register and sign in.
 
 use rsauth_core::testing::FakeOpaque;
+use rsauth_core::testing::SERVER;
 
 use rsauth::{ClientInfo, Principal, RsAuth, SignIn, SignedIn};
 
@@ -42,6 +43,7 @@ pub(crate) async fn sign_in(
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(password),
+            &FakeOpaque::proof(SERVER, password),
             client,
         )
         .await
@@ -72,6 +74,7 @@ pub(crate) async fn confirm(auth: &RsAuth, principal: &Principal, client: &Clien
             principal,
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             client,
         )
         .await

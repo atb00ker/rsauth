@@ -97,7 +97,7 @@ pub struct Identity {
     /// the email when a new account's username is derived. Never selects an account.
     pub preferred_username: Option<String>,
     /// The `nonce` claim of an OpenID Connect ID token, which the service compares with the
-    /// nonce the client started its sign-in with.
+    /// nonce made for this server from the value the client sends (ADR-027).
     pub nonce: Option<String>,
 }
 

@@ -72,7 +72,7 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 
 ### Positive
 
-- People sign in with one touch and no username, phishing resistant, at `aal2`.
+- People sign in with one touch and no username, at `aal2`. The browser binds the answer to the origin of the page and the client binds the challenge to the server it talks to ([ADR-027](./027-sign-in-bound-to-the-server.md)), so a passkey answer resists phishing by a look-alike page and by a dishonest server.
 - No new registration routes, ports, or verifier: the method reuses ADR-009's ceremony, storage, verifier, and lockout, so the new attack surface is two public routes and one table.
 - The user handle names no account.
 - Administrators can recover a locked-out person without database access, with the reset logged and opt-in.

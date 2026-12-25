@@ -1,0 +1,59 @@
+# ADR 027: A Sign-In Is Made for One Server
+
+## Status
+
+Accepted (issue #171)
+
+## Date
+
+2026-12-25
+
+## Context
+
+An application whose client can connect to servers of other people can be connected to a dishonest one. That server starts a sign-in at the person's real server and passes the questions and answers on. The provider nonce, the passkey challenge, and the OPAQUE messages say nothing about the server they are meant for, so the real server accepts the result and the dishonest one holds the session. A browser binds a passkey answer to the origin of the page, not to the server that receives it.
+
+## Decision
+
+The server knows its own address from `AUTH_PUBLIC_URL` (`AuthConfigBuilder::public_url`): an origin in lowercase, `https://` or `http://` to the loopback host. It is never taken from the `Host` header, and the server never tells it to clients. `build` requires it unless the only methods are `microsoft` and `forward`, without security keys and self-signup.
+
+A client binds what it sends to the address it sends its requests to, with one function (`bindToServer` in `@rsauth/contracts`, `rsauth::bind_to_server` in Rust):
+
+```text
+base64url(SHA-256(origin || "\n" || value))
+```
+
+The server computes the same with `AUTH_PUBLIC_URL` and refuses anything else.
+
+| Sign-in | `value` | What the client does with the result |
+| --- | --- | --- |
+| `oidc`, `google`, `apple`, `okta`, `auth0` | a fresh random value | gives it to the provider as `nonce`, and sends `value` to RSAuth as `nonce` |
+| Passkeys and security keys (sign-in, second step, step-up, registration) | `options.challenge`, as received | puts it in `options.challenge` before the browser call |
+| OPAQUE (sign-in, confirmation, password change) | the session key of `finishLogin`, as base64url | sends it as `serverProof` with the finish |
+
+Every mail with a code or a link names the address.
+
+### The Password Proof
+
+RFC 9807 offers two places for the address. The identifiers are part of the stored record, so a new address would make every password useless. The context is not, but `@serenity-kit/opaque` 1.1.0, the browser client of this design, cannot set it. Both sides of a login share the session key and a relaying server does not learn it, so a hash of the address and the session key proves the same as the context would, with every client library and without changing a record.
+
+### Apple and Auth0
+
+Their SDKs may make the nonce themselves, and each was decided on its own. Both are bound like the other providers, with no exception.
+
+- **Apple.** `ASAuthorizationOpenIDRequest.nonce` (native) and the `nonce` of Sign in with Apple JS take the string the application gives, and the token's claim holds it. An application that used to pass the SHA-256 of a random value now passes the bound value.
+- **Auth0.** `Auth0.swift` (`nonce(_:)`) and `Auth0.Android` (`withNonce`) take the application's nonce. `@auth0/auth0-spa-js` (2.32.0) always makes its own and overwrites one given in `authorizationParams`, so a web application cannot use it to sign in at RSAuth: it runs the authorization code flow with PKCE itself, or with a library that takes a nonce ([integration guide](../integration.md#sign-in-from-the-web-app)). Accepting an unbound nonce for `auth0` would have left the relay open.
+
+## What This Does Not Cover
+
+- **A typed code.** A person can be made to type a mailed code (sign-in or password recovery) into a client that is connected to another server, which passes it on. The server cannot tell. The mail names the address the code is for, and the person has to read it.
+- **Microsoft.** The client sends a Microsoft access token with every request, not a sign-in made for RSAuth. An application that connects to servers of other people must not get a token for an API it was not configured for by itself.
+- **Authenticator and recovery codes**, which are typed codes too and only a second step.
+- **A pasted secret**, such as the setup token or an enrollment token. Whoever gets it can use it.
+- **Servers that share an origin.** The address is an origin, without a path, so two servers under different paths of one host accept each other's sign-ins. Give each server a host or port of its own.
+- **The client.** The binding protects only a client that takes the address from where it sends its requests. A client that reaches the server under a private address needs the public one from its own configuration.
+
+## Consequences
+
+- Operators set one more variable, and every client that signs in changes.
+- A server has one address. An application that is reached under several names picks one, and its clients bind to that one.
+- A wrong `AUTH_PUBLIC_URL` fails every sign-in, logged as `rsauth.opaque.server-mismatch` for passwords.

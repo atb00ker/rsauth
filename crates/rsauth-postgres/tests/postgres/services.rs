@@ -1,6 +1,7 @@
 //! Core's services on the Postgres repositories (with the in-memory OPAQUE server, tokens, and
 //! clock from core's `testing` feature): the adapters must uphold the rules the services rely on.
 
+use rsauth_core::testing::SERVER;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
@@ -50,7 +51,7 @@ impl OpaqueServer for Suited {
         self.0.start(setup, record, request, identifier)
     }
 
-    fn finish(&self, state: &[u8], finalization: &[u8]) -> bool {
+    fn finish(&self, state: &[u8], finalization: &[u8]) -> Option<Vec<u8>> {
         self.0.finish(state, finalization)
     }
 }
@@ -84,6 +85,7 @@ fn setup() -> String {
 
 async fn services(pool: &PgPool, fakes: &Fakes) -> (AuthService, AdminService) {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP_TOKEN)
         .opaque_setup(setup())
         .lockout_threshold(3)
@@ -137,6 +139,7 @@ async fn login(auth: &AuthService, username: &str, password: &str) -> AuthResult
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(password),
+            &FakeOpaque::proof(SERVER, password),
             &client(),
         )
         .await?;

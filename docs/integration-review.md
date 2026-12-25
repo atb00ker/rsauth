@@ -35,6 +35,15 @@ Answer each question with a place in the code or a test. "The client does not do
 - [ ] `AUTH_TRUSTED_PROXIES` names the proxy and nothing wider, and the server's own port is not reachable around it.
 - [ ] An application that depends on a setting, such as `AUTH_VAULT` for encrypted accounts, refuses to start without it.
 
+### A Second, Dishonest Server
+
+For a client that can connect to more than one server. Run the client against a server of your own that passes every request on to the real one, and sign in with each method: the real server must refuse.
+
+- [ ] The client binds each sign-in (`bindToServer`) to the address it sends to, from its own configuration, never from an answer of a server ([The Server's Address](./integration.md#the-servers-address)).
+- [ ] `AUTH_PUBLIC_URL` is set to that address, not filled from `Host` or another request header.
+- [ ] Screens that take a mailed code show which server they send it to.
+- [ ] With `microsoft`: the client gets a token only for the API it was configured for, never one a server names.
+
 ### Every Request
 
 - [ ] The guard is in front of every route, also unknown paths, other methods, exports, files, and tool servers. Each route without it has a written reason, and a test walks the OpenAPI document and expects `401` from the rest.

@@ -3,6 +3,8 @@
 //! once across sign-in methods, approval, and the cascade on delete.
 
 use rsauth_core::Signups;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind;
 use std::sync::Arc;
 
 use rsauth_core::testing::{FAKE_TENANT, FakeVerifier, Fakes};
@@ -302,6 +304,7 @@ async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Microsoft])
         .microsoft(microsoft)
         .setup_token("a-long-enough-setup-token")
@@ -337,16 +340,26 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
     let fakes = Fakes::new();
     fakes.oidc.accept(
         "id.jane",
-        FakeVerifier::openid("sub-jane", Some("Jane.Doe"), Some("Jane Doe"), NONCE),
+        FakeVerifier::openid(
+            "sub-jane",
+            Some("Jane.Doe"),
+            Some("Jane Doe"),
+            &bind(SERVER, NONCE),
+        ),
     );
     fakes.oidc.accept(
         "id.jane-2",
-        FakeVerifier::openid("sub-jane", Some("Jane.Doe"), Some("Jane Doe"), NONCE),
+        FakeVerifier::openid(
+            "sub-jane",
+            Some("Jane.Doe"),
+            Some("Jane Doe"),
+            &bind(SERVER, NONCE),
+        ),
     );
     // Another subject with the same preferred username is another person.
     fakes.oidc.accept(
         "id.other",
-        FakeVerifier::openid("sub-other", Some("Jane.Doe"), None, NONCE),
+        FakeVerifier::openid("sub-other", Some("Jane.Doe"), None, &bind(SERVER, NONCE)),
     );
     let ports = Ports::new(
         Arc::new(SqlxUserRepository::new(
@@ -367,6 +380,7 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
     .oidc(fakes.oidc.clone())
     .replays(Arc::new(SqlxReplayRepository::new(pool.clone())));
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Oidc])
         .oidc(
             OidcConfig::builder(FAKE_ISSUER, "my-app")

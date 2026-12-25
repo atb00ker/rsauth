@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::routing::get as get_route;
 use jiff::Timestamp;
 use rsauth_axum::{AuthUser, OptionalAuthUser};
+use rsauth_core::testing::SERVER;
 use rsauth_core::testing::{FAKE_TENANT, FakeVerifier};
 use rsauth_core::{
     AuthConfig, AuthMethod, DisplayName, MicrosoftConfig, NewAccounts, NewUser, Principal, Role,
@@ -25,6 +26,7 @@ async fn app(methods: &[AuthMethod], new_accounts: NewAccounts) -> App {
         .expect("valid");
     let app = App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(methods.to_vec())
             .microsoft(microsoft)
             .registration(Signups::Open),

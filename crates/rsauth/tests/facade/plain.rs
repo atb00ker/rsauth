@@ -1,6 +1,8 @@
 //! The functions-first flow without any HTTP framework, over core's in-memory fakes: what an
 //! application on another framework does by hand. These tests build without the `axum` feature.
 
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind_challenge;
 use std::net::IpAddr;
 
 use rsauth_core::testing::Fakes;
@@ -21,6 +23,7 @@ const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
 async fn build() -> RsAuth {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .rate_limit_per_minute(1)
@@ -91,13 +94,14 @@ async fn the_limiter_answers_429_with_a_wait() {
 #[cfg(feature = "oidc")]
 #[tokio::test]
 async fn exchanges_an_oidc_id_token_without_a_framework() {
-    use rsauth_core::testing::{FAKE_ISSUER, FakeVerifier};
+    use rsauth_core::testing::{FAKE_ISSUER, FakeVerifier, bind};
 
     use rsauth::ports::Ports;
     use rsauth::{AuthMethod, BuildError, OidcConfig};
 
     let config = || {
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Oidc])
             .oidc(
                 OidcConfig::builder(FAKE_ISSUER, "my-app")
@@ -111,7 +115,7 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
     let fakes = Fakes::new();
     fakes.oidc.accept(
         "id.jane",
-        FakeVerifier::openid("sub-jane", Some("jane"), None, "nonce-1"),
+        FakeVerifier::openid("sub-jane", Some("jane"), None, &bind(SERVER, "nonce-1")),
     );
     let auth = RsAuth::builder()
         .ports(fakes.ports())
@@ -181,6 +185,7 @@ async fn exchanges_a_forward_identity_without_a_framework() {
 
     let config = || {
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Forward])
             .forward(
                 ForwardConfig::builder("authelia", vec!["172.18.0.2".parse().expect("range")])
@@ -286,7 +291,7 @@ async fn fetches_nothing_until_enabled_and_used(
                 .opaque(fakes.opaque.clone()),
         )
         .config(
-            set(AuthConfig::builder())
+            set(AuthConfig::builder().public_url(SERVER))
                 .methods(vec![AuthMethod::Password])
                 .opaque_setup(Fakes::SETUP)
                 .build()
@@ -300,7 +305,7 @@ async fn fetches_nothing_until_enabled_and_used(
     let enabled = RsAuth::builder()
         .ports(bare())
         .config(
-            set(AuthConfig::builder())
+            set(AuthConfig::builder().public_url(SERVER))
                 .methods(vec![method])
                 .build()
                 .expect("valid"),
@@ -405,6 +410,7 @@ async fn signs_in_by_email_without_a_framework() {
 
     let config = || {
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Email])
             .email(
                 EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
@@ -470,6 +476,7 @@ async fn the_vault_runs_only_while_it_is_on() {
     let auth = build().await;
     assert!(auth.vault().is_none(), "off by default");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .vault(true)
@@ -509,6 +516,7 @@ async fn access_tokens_run_only_while_they_are_on() {
     let auth = build().await;
     assert!(auth.access_tokens().is_none(), "off by default");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .access_tokens(true)
@@ -540,6 +548,7 @@ async fn two_factor_sign_in_runs_without_a_framework() {
     use rsauth_core::{Clock, totp};
 
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .mfa(
@@ -629,6 +638,7 @@ async fn security_keys_run_without_a_framework() {
             .build()
             .expect("valid relying party");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .mfa(
@@ -657,7 +667,11 @@ async fn security_keys_run_without_a_framework() {
     confirm(&auth, &root, &client).await;
     // What the browser sends back, as base64url text in `credential.toJSON()`.
     let options = mfa.register_options(&root, false).await.expect("options");
-    let made = FakeKeys::attestation(b"key-1", b"public-1", &options.challenge);
+    let made = FakeKeys::attestation(
+        b"key-1",
+        b"public-1",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     let response = Attestation::decode(
         &base64::encode(&made.credential_id),
         &base64::encode(&made.client_data),
@@ -682,7 +696,12 @@ async fn security_keys_run_without_a_framework() {
         .await
         .expect("options");
     assert_eq!(options.allow.len(), 1);
-    let asserted = FakeKeys::assertion(b"key-1", b"public-1", &options.challenge, 1);
+    let asserted = FakeKeys::assertion(
+        b"key-1",
+        b"public-1",
+        &bind_challenge(SERVER, &options.challenge),
+        1,
+    );
     let assertion = Assertion::decode(
         &base64::encode(&asserted.credential_id),
         &base64::encode(&asserted.client_data),
@@ -745,6 +764,7 @@ async fn security_key_json_runs_without_a_framework() {
             .build()
             .expect("valid relying party");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .mfa(
@@ -780,7 +800,11 @@ async fn security_key_json_runs_without_a_framework() {
     );
     assert_eq!(json["extensions"]["credProps"], true);
     assert_eq!(json["challenge"], base64url::encode(&options.challenge));
-    let made = FakeKeys::attestation(b"key-1", b"public-1", &options.challenge);
+    let made = FakeKeys::attestation(
+        b"key-1",
+        b"public-1",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     let raw_id = base64url::encode(&made.credential_id);
     let browser = |id: &str, kind: &str| {
         serde_json::from_value::<WebAuthnRegistration>(serde_json::json!({
@@ -956,6 +980,7 @@ async fn the_client_library_and_the_service_agree() {
     }
 
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .vault(true)
@@ -1080,6 +1105,7 @@ async fn passkey_sign_in_runs_without_a_framework() {
             .build()
             .expect("valid relying party");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Passkey])
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -1109,7 +1135,11 @@ async fn passkey_sign_in_runs_without_a_framework() {
     confirm(&auth, &root, &client).await;
     let options = mfa.register_options(&root, true).await.expect("options");
     assert_eq!(options.resident(), "required");
-    let made = FakeKeys::attestation(b"key-1", b"public-1", &options.challenge);
+    let made = FakeKeys::attestation(
+        b"key-1",
+        b"public-1",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     let key = mfa
         .register(&root, &made, None, true)
         .await
@@ -1122,7 +1152,7 @@ async fn passkey_sign_in_runs_without_a_framework() {
     let asserted = FakeKeys::flagged(
         b"key-1",
         b"public-1",
-        &start.options.challenge,
+        &bind_challenge(SERVER, &start.options.challenge),
         1,
         FAKE_PRESENT | 4,
     );
@@ -1188,6 +1218,7 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
         sent: Notify::new(),
     });
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![
             rsauth::AuthMethod::Password,
             rsauth::AuthMethod::Email,

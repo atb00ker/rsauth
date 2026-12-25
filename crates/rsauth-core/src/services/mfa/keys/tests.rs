@@ -4,6 +4,8 @@
 //! recovery codes that a key alone keeps valid, enrollment through a challenge, the lockout,
 //! and, while `AUTH_MFA_WEBAUTHN` is off, no call to the key ports.
 
+use crate::testing::SERVER;
+use crate::testing::bind_challenge;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -30,7 +32,9 @@ fn relying_party() -> WebAuthnConfig {
 
 async fn harness(settings: MfaBuilder) -> (Harness, Arc<MfaService>) {
     let settings = settings.webauthn(relying_party());
-    let config = AuthConfig::builder().mfa(settings.build().expect("valid settings"));
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .mfa(settings.build().expect("valid settings"));
     let harness = Harness::with(config).await;
     let mfa = harness.auth.mfa().expect("two-factor on").clone();
     (harness, mfa)
@@ -76,11 +80,16 @@ impl SoftKey {
     }
 
     fn attest(&self, challenge: &[u8]) -> Attestation {
-        FakeKeys::attestation(&self.id, &self.public, challenge)
+        FakeKeys::attestation(&self.id, &self.public, &bind_challenge(SERVER, challenge))
     }
 
     fn assert(&self, challenge: &[u8], count: u32) -> Assertion {
-        FakeKeys::assertion(&self.id, &self.public, challenge, count)
+        FakeKeys::assertion(
+            &self.id,
+            &self.public,
+            &bind_challenge(SERVER, challenge),
+            count,
+        )
     }
 }
 
@@ -288,7 +297,11 @@ async fn refuses_absent_users_counter_regressions_and_keys_of_other_accounts() {
                 .await
                 .expect("options");
             let assertion = Assertion {
-                client_data: [b"get:".as_slice(), &options.challenge].concat(),
+                client_data: [
+                    b"get:".as_slice(),
+                    &bind_challenge(SERVER, &options.challenge),
+                ]
+                .concat(),
                 ..assertion
             };
             mfa.verify(&challenge, &assertion, &client()).await
@@ -376,7 +389,13 @@ async fn wrong_assertions_count_toward_the_lockout() {
             .sign_in_options(&challenge, &client())
             .await
             .expect("options");
-        let absent = FakeKeys::flagged(&blue.id, &blue.public, &options.challenge, 1, 0);
+        let absent = FakeKeys::flagged(
+            &blue.id,
+            &blue.public,
+            &bind_challenge(SERVER, &options.challenge),
+            1,
+            0,
+        );
         let result = mfa.verify(&challenge, &absent, &client()).await;
         assert!(matches!(result, Err(AuthError::InvalidCode)));
     }
@@ -384,7 +403,13 @@ async fn wrong_assertions_count_toward_the_lockout() {
         .sign_in_options(&challenge, &client())
         .await
         .expect("options");
-    let absent = FakeKeys::flagged(&blue.id, &blue.public, &options.challenge, 1, 0);
+    let absent = FakeKeys::flagged(
+        &blue.id,
+        &blue.public,
+        &bind_challenge(SERVER, &options.challenge),
+        1,
+        0,
+    );
     let locked = mfa.verify(&challenge, &absent, &client()).await;
     assert!(matches!(locked, Err(AuthError::MfaLocked { .. })));
     let options = mfa
@@ -804,6 +829,7 @@ async fn turning_keys_off_keeps_the_second_step_of_key_accounts() {
     let root = harness.root().await;
     register(&mfa, &root, &SoftKey::new("blue")).await;
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(crate::testing::Fakes::SETUP)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(crate::services::fixture::SETUP)
@@ -851,6 +877,7 @@ async fn while_keys_are_off_a_stored_key_is_not_the_last_factor() {
         .await
         .expect("confirms");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(crate::testing::Fakes::SETUP)
         .mfa(
             MfaConfig::builder(KEY)
@@ -958,6 +985,7 @@ async fn while_keys_are_off_no_key_port_is_touched() {
         .passkeys(Arc::new(SealedKeys))
         .webauthn(Arc::new(SealedKeys));
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(crate::testing::Fakes::SETUP)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(crate::services::fixture::SETUP)
@@ -1044,6 +1072,7 @@ async fn while_keys_are_on_their_ports_are_required() {
     let mut ports = fakes.ports();
     ports.webauthn = None;
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(crate::testing::Fakes::SETUP)
         .mfa(
             MfaConfig::builder(KEY)
@@ -1058,4 +1087,27 @@ async fn while_keys_are_on_their_ports_are_required() {
         .await
         .expect_err("refuses to start");
     assert!(matches!(error, AuthError::Internal { .. }));
+}
+
+/// A server that passes a second step on: the client is connected to it, so what the security
+/// key signs is made for its address.
+#[tokio::test]
+async fn refuses_a_security_key_answer_made_for_another_server() {
+    let (harness, mfa) = on().await;
+    let first = harness.register("root").await.expect("registers");
+    let root = harness.principal(&first).await;
+    let blue = SoftKey::new("blue");
+    register(&mfa, &root, &blue).await;
+    let (challenge, _) = token(sign_in(&harness, "root").await);
+    let options = mfa
+        .sign_in_options(&challenge, &client())
+        .await
+        .expect("options");
+    let signed = bind_challenge("https://other.example", &options.challenge);
+    let relayed = FakeKeys::assertion(&blue.id, &blue.public, &signed, 1);
+    let refused = mfa.verify(&challenge, &relayed, &client()).await;
+    assert!(
+        matches!(refused, Err(AuthError::InvalidCode)),
+        "{refused:?}"
+    );
 }

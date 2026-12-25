@@ -68,7 +68,11 @@ fn signs_in_with_the_registered_password() {
     let logged = login.finish(PASSWORD, &response).expect("opens the record");
     assert_eq!(*logged.export_key, export_key, "the same export key");
     assert_eq!(logged.export_key.len(), 64);
-    assert!(server.finish(&state, &logged.finalization));
+    assert_eq!(
+        server.finish(&state, &logged.finalization).expect("proven"),
+        *logged.session_key,
+        "both sides share the session key"
+    );
     // A state is bound to its login: another login's finalization fails.
     let (other, request) = Login::start(PASSWORD).expect("starts");
     let (_, response) = server
@@ -76,7 +80,7 @@ fn signs_in_with_the_registered_password() {
         .expect("setup")
         .expect("parses");
     let other = other.finish(PASSWORD, &response).expect("opens");
-    assert!(!server.finish(&state, &other.finalization));
+    assert!(server.finish(&state, &other.finalization).is_none());
 }
 
 #[test]
@@ -128,7 +132,7 @@ fn malformed_messages_and_setups() {
             .expect("setup"),
         None
     );
-    assert!(!server.finish(b"short", b"short"));
+    assert!(server.finish(b"short", b"short").is_none());
     assert!(server.public_key(&[0; 16]).is_err());
     assert!(
         server
@@ -192,5 +196,5 @@ fn opens_a_record_that_the_npm_client_made() {
         .expect("the same suite and key stretching");
     assert_eq!(base64::encode(&logged.export_key), serenity::EXPORT_KEY);
     assert_eq!(base64::encode(&logged.server_key), serenity::SERVER_KEY);
-    assert!(server.finish(&state, &logged.finalization));
+    assert!(server.finish(&state, &logged.finalization).is_some());
 }

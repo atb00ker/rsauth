@@ -145,6 +145,8 @@ pub struct MfaService {
     /// The failure window the second-step lockout counts in.
     window: SignedDuration,
     config: MfaConfig,
+    /// `AUTH_PUBLIC_URL`, which a security key's answer is made for.
+    address: String,
     /// Security keys, while `AUTH_MFA_WEBAUTHN` is on.
     keys: Option<Keys>,
     /// OPAQUE records, while password sign-in is enabled: a password challenge is checked
@@ -203,6 +205,7 @@ impl MfaService {
             recent: config.recent_sign_in(),
             window: config.failure_window(),
             config: settings.clone(),
+            address: config.public_url().to_owned(),
             keys,
             records: config
                 .enabled(AuthMethod::Password)

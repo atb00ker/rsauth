@@ -8,6 +8,7 @@ import {
   AUTH_ERROR_CODES,
   accessTokenListBodySchema,
   authRoutes,
+  bindToServer,
   changeVaultRequestSchema,
   createAccessTokenRequestSchema,
   createdAccessTokenBodySchema,
@@ -1005,4 +1006,15 @@ test("a sign-in under the previous OPAQUE setup carries a rekey token", () => {
   assert.equal(during.data.previous, 3);
   const after = opaqueRecordsBodySchema.parse({ data: { current: 15 } });
   assert.equal(after.data.previous, undefined);
+});
+
+test("binds a value to one server, as `rsauth::bind_to_server` does", async () => {
+  assert.equal(
+    await bindToServer("https://AUTH.example:443/api", "value"),
+    "aAgbm3Ppo5hHcjKB8ZG6kNKYpT9CVV5mk7FFTbzqa80"
+  );
+  assert.notEqual(
+    await bindToServer("https://other.example", "value"),
+    "aAgbm3Ppo5hHcjKB8ZG6kNKYpT9CVV5mk7FFTbzqa80"
+  );
 });

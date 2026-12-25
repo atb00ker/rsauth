@@ -1,3 +1,4 @@
+use crate::testing::SERVER;
 use jiff::SignedDuration;
 
 use super::*;
@@ -17,7 +18,7 @@ struct Setup {
 }
 
 async fn setup() -> Setup {
-    let harness = Harness::with(AuthConfig::builder().access_tokens(true)).await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).access_tokens(true)).await;
     let tokens = harness
         .auth
         .access_tokens()
@@ -329,7 +330,13 @@ async fn expiry_revocation_and_account_state_end_a_token() {
 /// cover tokens).
 #[tokio::test]
 async fn a_token_caller_reaches_no_rsauth_operation() {
-    let harness = Harness::with(AuthConfig::builder().access_tokens(true).vault(true)).await;
+    let harness = Harness::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .access_tokens(true)
+            .vault(true),
+    )
+    .await;
     let tokens = harness.auth.access_tokens().expect("on").clone();
     let root = harness.root().await;
     let alice = harness.create(&root, "alice", Role::User).await;

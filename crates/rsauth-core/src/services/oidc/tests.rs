@@ -10,6 +10,8 @@ use crate::error::AuthError;
 use crate::ports::UserRepository;
 use crate::services::AuthService;
 use crate::services::fixture::{SETUP, client};
+use crate::testing::SERVER;
+use crate::testing::bind;
 use crate::testing::{FAKE_ISSUER, FakeVerifier, Fakes};
 use crate::values::{AuthMethod, Role, SessionId, Username};
 
@@ -22,6 +24,7 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod], new_accounts: NewAccounts)
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .oidc(oidc)
         .registration(Signups::Open)
@@ -37,7 +40,12 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod], new_accounts: NewAccounts)
 fn accept(fakes: &Fakes, token: &str, subject: &str, username: &str) {
     fakes.oidc.accept(
         token,
-        FakeVerifier::openid(subject, Some(username), Some("Jane Doe"), NONCE),
+        FakeVerifier::openid(
+            subject,
+            Some(username),
+            Some("Jane Doe"),
+            &bind(SERVER, NONCE),
+        ),
     );
 }
 
@@ -95,7 +103,7 @@ async fn refuses_a_nonce_that_does_not_match() {
     accept(&fakes, "id.jane", "sub-jane", "jane");
     fakes.oidc.accept(
         "id.bare",
-        FakeVerifier::openid("sub-bare", Some("bare"), None, NONCE).nonce(None),
+        FakeVerifier::openid("sub-bare", Some("bare"), None, &bind(SERVER, NONCE)).nonce(None),
     );
     let auth = start(&fakes, &[AuthMethod::Oidc], NewAccounts::Active).await;
     let oidc = auth.oidc().expect("enabled");
@@ -280,10 +288,10 @@ async fn a_failing_record_refuses_the_exchange() {
 #[tokio::test]
 async fn identities_of_another_provider_or_issuer_are_refused() {
     let fakes = Fakes::new();
-    let mut other = FakeVerifier::openid("sub-jane", Some("jane"), None, NONCE);
+    let mut other = FakeVerifier::openid("sub-jane", Some("jane"), None, &bind(SERVER, NONCE));
     other.key.tenant = "https://other.example.com".to_owned();
     fakes.oidc.accept("id.issuer", other);
-    let mut microsoft = FakeVerifier::openid("sub-jane", Some("jane"), None, NONCE);
+    let mut microsoft = FakeVerifier::openid("sub-jane", Some("jane"), None, &bind(SERVER, NONCE));
     microsoft.key.provider = Provider::Microsoft;
     fakes.oidc.accept("id.microsoft", microsoft);
     let auth = start(&fakes, &[AuthMethod::Oidc], NewAccounts::Active).await;
@@ -371,4 +379,26 @@ async fn another_encoding_of_the_signature_is_a_replay() {
         .await
         .expect_err("replayed");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
+}
+
+/// A server that passes a sign-in on: the client is connected to it, so the nonce it asks the
+/// provider for is made for its address.
+#[tokio::test]
+async fn refuses_an_oidc_sign_in_made_for_another_server() {
+    let fakes = Fakes::new();
+    let nonce = bind("https://other.example", NONCE);
+    fakes.oidc.accept(
+        "id.relayed",
+        FakeVerifier::openid("sub-jane", Some("jane"), None, &nonce),
+    );
+    let auth = start(&fakes, &[AuthMethod::Oidc], NewAccounts::Active).await;
+    let service = auth.oidc().expect("enabled");
+    for sent in [NONCE, &nonce] {
+        let error = service
+            .sign_in("id.relayed", sent, &client())
+            .await
+            .expect_err("relayed");
+        assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
+    }
+    assert_eq!(fakes.store.count().await.expect("counted"), 0);
 }

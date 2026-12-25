@@ -31,9 +31,9 @@ use std::sync::Arc;
 pub use crate::testing::clock::FakeClock;
 pub use crate::testing::keys::{FAKE_PRESENT, FakeKeys};
 pub use crate::testing::mailer::FakeMailer;
-pub use crate::testing::opaque::FakeOpaque;
+pub use crate::testing::opaque::{FakeOpaque, SERVER};
 pub use crate::testing::store::MemoryStore;
-pub use crate::testing::tokens::FakeTokens;
+pub use crate::testing::tokens::{FakeTokens, bind, bind_challenge};
 pub use crate::testing::verifier::{
     FAKE_AUTH0_DOMAIN, FAKE_ISSUER, FAKE_OKTA_ISSUER, FAKE_TENANT, FakeVerifier,
 };

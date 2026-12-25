@@ -9,4 +9,9 @@ export type OpaqueConfirmRequest = { login: string,
 /**
  * base64url.
  */
-credentialFinalization: string, };
+credentialFinalization: string, 
+/**
+ * The base64url SHA-256 of the address of the server the client talks to, a line feed, and
+ * the session key of `finishLogin`.
+ */
+serverProof: string, };

@@ -4,6 +4,7 @@
 //! the server setup (ADR-017), and no route taking or logging a password.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
 use rsauth_core::testing::{FakeOpaque, Fakes};
 use rsauth_core::values::base64;
 use rsauth_core::{AuthConfig, AuthMethod, EmailConfig};
@@ -67,6 +68,7 @@ async fn login(app: &App, username: &str, password: &str) -> crate::support::Rep
     app.send(post("/auth/opaque/login/finish").json(json!({
         "login": start.body["data"]["login"],
         "credentialFinalization": finalization(password),
+        "serverProof": FakeOpaque::proof(SERVER, password),
     })))
     .await
 }
@@ -85,6 +87,7 @@ async fn only_password_sign_in_mounts_the_opaque_routes() {
         .expect("valid");
     let app = App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Email])
             .email(email),
     )
@@ -151,6 +154,7 @@ async fn registers_and_signs_in_in_two_round_trips() {
         .send(post("/auth/opaque/login/finish").json(json!({
             "login": "not-a-token",
             "credentialFinalization": finalization(PASSWORD),
+            "serverProof": FakeOpaque::proof(SERVER, PASSWORD),
         })))
         .await;
     reply.assert_error(StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS");
@@ -202,6 +206,7 @@ async fn changes_the_password_after_proving_the_current_one() {
                 .json(json!({
                     "change": data["change"],
                     "credentialFinalization": finalization(PASSWORD),
+                    "serverProof": FakeOpaque::proof(SERVER, PASSWORD),
                     "registrationRecord": upload(NEW_PASSWORD),
                 })),
         )
@@ -354,7 +359,12 @@ async fn a_new_password_is_only_an_enrollment() {
 
 #[tokio::test]
 async fn the_enrollment_routes_are_rate_limited() {
-    let app = App::with(AuthConfig::builder().rate_limit_per_minute(2)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .rate_limit_per_minute(2),
+    )
+    .await;
     for _ in 0..2 {
         let reply = app
             .send(post("/auth/opaque/enroll/start").json(json!({
@@ -388,13 +398,16 @@ async fn a_rotated_record_signs_in_and_moves_to_the_current_setup() {
     let fakes = Fakes::new();
     let before = App::on(
         fakes.clone(),
-        AuthConfig::builder().opaque_setup(old_setup()),
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .opaque_setup(old_setup()),
     )
     .await;
     register(&before, "root", PASSWORD).await;
     let app = App::on(
         fakes,
         AuthConfig::builder()
+            .public_url(SERVER)
             .opaque_setup(Fakes::SETUP)
             .opaque_previous(old_setup()),
     )

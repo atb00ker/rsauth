@@ -1,6 +1,7 @@
 //! `AdminService` rules: administrators only, every change revokes the user's sessions, a
 //! password reset (an enrollment) unlocks, an explicit unlock, and the last-administrator guard.
 
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -395,6 +396,7 @@ async fn the_end_of_access_is_later_than_the_write_that_ended_it() {
     let mut ports = harness.fakes.ports();
     ports.clock = Arc::new(Ticking(FakeClock::default()));
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid config");

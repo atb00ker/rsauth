@@ -3,6 +3,7 @@
 //! the setup token.
 
 use crate::config::Signups;
+use crate::testing::SERVER;
 use jiff::Timestamp;
 
 use crate::config::{AuthConfig, MicrosoftConfig, NewAccounts};
@@ -22,6 +23,7 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod], new_accounts: NewAccounts)
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .microsoft(microsoft)
         .registration(Signups::Open)

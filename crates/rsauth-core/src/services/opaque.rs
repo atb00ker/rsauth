@@ -40,10 +40,10 @@ use crate::services::notices::{FactorChange, Notices};
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
 use crate::services::setups::Setups;
-use crate::services::shared::{seconds_until, stamp_access_end};
+use crate::services::shared::{seconds_until, server_bound, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{
-    AuthMethod, ClientInfo, DisplayName, Role, SessionToken, TokenHash, UserId, Username,
+    AuthMethod, ClientInfo, DisplayName, Role, SessionToken, TokenHash, UserId, Username, base64,
 };
 
 /// How long the server keeps its half of a protocol run. The client stretches the password
@@ -227,9 +227,12 @@ impl OpaqueService {
         &self,
         login: &str,
         finalization: &[u8],
+        server_proof: &str,
         client: &ClientInfo,
     ) -> AuthResult<OpaqueSignIn> {
-        let (user, state) = self.prove_login(login, finalization, client).await?;
+        let (user, state) = self
+            .prove_login(login, finalization, server_proof, client)
+            .await?;
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
         }
@@ -274,6 +277,32 @@ impl OpaqueService {
         })
     }
 
+    /// Whether `finalization` proves the password of the run `state` holds, and `server_proof`
+    /// that the client made it for this server: the base64url SHA-256 of `AUTH_PUBLIC_URL`, a
+    /// line feed, and the base64url session key (ADR-027). A relaying server does not learn the
+    /// session key, so it cannot make the proof for this one.
+    fn proves(&self, state: &OpaqueState, finalization: &[u8], server_proof: &str) -> bool {
+        let Some(key) = state
+            .state
+            .as_deref()
+            .and_then(|server| self.server.finish(server, finalization))
+        else {
+            return false;
+        };
+        let expected = server_bound(
+            self.ports.tokens.as_ref(),
+            self.config.public_url(),
+            &base64::encode(&key),
+        );
+        let proven = base64::decode(server_proof)
+            .and_then(|proof| TokenHash::try_from(proof.as_slice()).ok())
+            .is_some_and(|proof| proof.matches(&expected));
+        if !proven {
+            tracing::warn!("rsauth.opaque.server-mismatch");
+        }
+        proven
+    }
+
     /// Finishes the OPAQUE run a [`OpaqueService::login_start`] began: the account and the state
     /// of a proven password, with the attempt's failure count given back.
     /// `InvalidCredentials` or `AccountLocked` otherwise.
@@ -281,6 +310,7 @@ impl OpaqueService {
         &self,
         login: &str,
         finalization: &[u8],
+        server_proof: &str,
         client: &ClientInfo,
     ) -> AuthResult<(User, OpaqueState)> {
         let now = self.ports.clock.now();
@@ -289,10 +319,7 @@ impl OpaqueService {
             return Err(AuthError::InvalidCredentials);
         };
         let subject = subject(&state)?;
-        let proven = state
-            .state
-            .as_deref()
-            .is_some_and(|server| self.server.finish(server, finalization));
+        let proven = self.proves(&state, finalization, server_proof);
         let user = match (proven, state.user_id) {
             (true, Some(id)) => self.ports.users.get(id).await?,
             _ => None,
@@ -325,10 +352,12 @@ impl OpaqueService {
         principal: &Principal,
         login: &str,
         finalization: &[u8],
+        server_proof: &str,
         client: &ClientInfo,
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
-        let (user, state) = match self.prove_login(login, finalization, client).await {
+        let proof = self.prove_login(login, finalization, server_proof, client);
+        let (user, state) = match proof.await {
             Err(AuthError::InvalidCredentials) => return Err(wrong_password()),
             other => other?,
         };
@@ -632,6 +661,7 @@ impl OpaqueService {
         principal: &Principal,
         change: &str,
         finalization: &[u8],
+        server_proof: &str,
         upload: &[u8],
         client: &ClientInfo,
     ) -> AuthResult<AccessLeft> {
@@ -647,11 +677,7 @@ impl OpaqueService {
             .ok_or_else(|| expired("change"))?;
         let subject = account(principal.user_id, state.device);
         let now = self.ports.clock.now();
-        let proven = state
-            .state
-            .as_deref()
-            .is_some_and(|server| self.server.finish(server, finalization));
-        if !proven {
+        if !self.proves(&state, finalization, server_proof) {
             self.guard.failed(client, &subject, state.failures);
             return Err(refusal(
                 &state,

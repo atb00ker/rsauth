@@ -4,6 +4,8 @@
 //! factors behind `AUTH_MFA_ADMIN_RESET`. The verifier is core's `FakeKeys`.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind_challenge;
 use rsauth_core::testing::{FAKE_PRESENT, FakeKeys};
 use rsauth_core::values::base64;
 use rsauth_core::{AuthConfig, AuthConfigBuilder, AuthMethod, MfaConfig, WebAuthnConfig};
@@ -18,13 +20,16 @@ fn settings(methods: Vec<AuthMethod>, reset: bool) -> AuthConfigBuilder {
         WebAuthnConfig::builder("example.com", vec!["https://example.com".to_owned()])
             .build()
             .expect("valid relying party");
-    AuthConfig::builder().methods(methods).mfa(
-        MfaConfig::builder(KEY)
-            .webauthn(relying_party)
-            .admin_reset(reset)
-            .build()
-            .expect("valid settings"),
-    )
+    AuthConfig::builder()
+        .public_url(SERVER)
+        .methods(methods)
+        .mfa(
+            MfaConfig::builder(KEY)
+                .webauthn(relying_party)
+                .admin_reset(reset)
+                .build()
+                .expect("valid settings"),
+        )
 }
 
 fn on() -> AuthConfigBuilder {
@@ -58,8 +63,13 @@ impl SoftKey {
 
     /// `AuthenticationResponseJSON` with the user verified, for `options`.
     fn assertion(&self, options: &Value, count: u32, flags: u8) -> Value {
-        let assertion =
-            FakeKeys::flagged(&self.id, &self.public, &challenge(options), count, flags);
+        let assertion = FakeKeys::flagged(
+            &self.id,
+            &self.public,
+            &bind_challenge(SERVER, &challenge(options)),
+            count,
+            flags,
+        );
         json!({
             "id": self.credential_id(),
             "rawId": self.credential_id(),
@@ -96,7 +106,11 @@ async fn register(app: &App, token: &str, key: &mut SoftKey) -> Value {
         .as_str()
         .expect("handle")
         .clone_into(&mut key.handle);
-    let attestation = FakeKeys::attestation(&key.id, &key.public, &challenge(data));
+    let attestation = FakeKeys::attestation(
+        &key.id,
+        &key.public,
+        &bind_challenge(SERVER, &challenge(data)),
+    );
     let credential = json!({
         "id": key.credential_id(),
         "rawId": key.credential_id(),

@@ -2,6 +2,7 @@
 
 use axum::http::StatusCode;
 use jiff::SignedDuration;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{AuthConfig, IpRange};
 use serde_json::json;
 
@@ -9,7 +10,12 @@ use crate::support::{App, PASSWORD, WRONG, get, post};
 
 #[tokio::test]
 async fn public_routes_are_rate_limited_per_client_ip() {
-    let app = App::with(AuthConfig::builder().rate_limit_per_minute(2)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .rate_limit_per_minute(2),
+    )
+    .await;
     for _ in 0..2 {
         assert_eq!(app.send(get("/auth/setup")).await.status, StatusCode::OK);
     }
@@ -34,7 +40,12 @@ async fn public_routes_are_rate_limited_per_client_ip() {
 #[tokio::test]
 async fn signed_in_routes_are_not_rate_limited() {
     // Two public requests: the start and the finish of the registration.
-    let app = App::with(AuthConfig::builder().rate_limit_per_minute(2)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .rate_limit_per_minute(2),
+    )
+    .await;
     let token = app.root().await;
     for _ in 0..5 {
         let reply = app.send(get("/auth/me").token(&token)).await;
@@ -44,7 +55,12 @@ async fn signed_in_routes_are_not_rate_limited() {
 
 #[tokio::test]
 async fn without_a_peer_address_requests_are_not_limited() {
-    let app = App::with(AuthConfig::builder().rate_limit_per_minute(1)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .rate_limit_per_minute(1),
+    )
+    .await;
     for _ in 0..3 {
         let reply = app.send(get("/auth/setup").peer(None)).await;
         assert_eq!(reply.status, StatusCode::OK);
@@ -54,6 +70,7 @@ async fn without_a_peer_address_requests_are_not_limited() {
 #[tokio::test]
 async fn trusted_proxies_pass_the_client_address_on() {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .rate_limit_per_minute(1)
         .trusted_proxies(vec!["10.0.0.0/8".parse::<IpRange>().expect("valid range")]);
     let app = App::with(config).await;
@@ -89,7 +106,12 @@ async fn trusted_proxies_pass_the_client_address_on() {
 
 #[tokio::test]
 async fn repeated_wrong_passwords_lock_the_account_with_retry_after() {
-    let app = App::with(AuthConfig::builder().lockout_threshold(2)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .lockout_threshold(2),
+    )
+    .await;
     app.root().await;
     app.sign_in("root", WRONG)
         .await
@@ -112,6 +134,7 @@ async fn repeated_wrong_passwords_lock_the_account_with_retry_after() {
 #[tokio::test]
 async fn too_many_failures_from_one_client_answer_429() {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .ip_failure_limit(2)
         .lockout_threshold(10);
     let app = App::with(config).await;

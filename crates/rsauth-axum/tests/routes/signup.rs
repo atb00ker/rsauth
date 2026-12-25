@@ -4,6 +4,7 @@
 
 use axum::http::StatusCode;
 use rsauth_core::testing::FakeMailer;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{AuthConfig, Email, Mail, Purpose, SignupConfig, Signups};
 use serde_json::json;
 
@@ -19,6 +20,7 @@ pub(crate) async fn app() -> App {
         .expect("valid");
     App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .registration(Signups::Pending)
             .signup(signup),
     )
@@ -174,7 +176,12 @@ async fn administrators_reject_pending_accounts_only() {
 
 #[tokio::test]
 async fn the_routes_exist_only_while_signup_is_on() {
-    let app = App::with(AuthConfig::builder().registration(Signups::Pending)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .registration(Signups::Pending),
+    )
+    .await;
     app.root().await;
     let reply = app
         .send(post("/auth/signup/review").json(json!({ "token": "x" })))

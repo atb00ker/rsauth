@@ -1,8 +1,8 @@
 //! `OidcService`: the sign-in methods that exchange an ID token for a session, one instance per
 //! method: `oidc` (any OpenID Connect provider), `google`, `apple`, `okta`, and `auth0`. The
 //! application's front end signs the person in at the provider (authorization code flow with PKCE,
-//! or the provider's own SDK) and hands the ID token it got, with the nonce it started the flow
-//! with, to [`OidcService::sign_in`]. The [`IdentityVerifier`] checks the token; the account linked
+//! or the provider's own SDK) and hands the ID token it got, with the value it made the
+//! nonce from, to [`OidcService::sign_in`]. The [`IdentityVerifier`] checks the token; the account linked
 //! to the provider, issuer, and subject is loaded, or created on the first sign-in (pending unless
 //! the method's `NEW_ACCOUNTS` setting is `active`); and an RSAuth session is issued, which the
 //! client then uses like a password session.
@@ -26,7 +26,8 @@ use crate::services::inputs::SignedIn;
 use crate::services::provision::provision;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
-use crate::values::{AuthMethod, ClientInfo};
+use crate::services::shared::server_bound;
+use crate::values::{AuthMethod, ClientInfo, base64};
 
 /// Longest nonce accepted from a client.
 const MAX_NONCE_CHARS: usize = 512;
@@ -46,6 +47,8 @@ pub struct OidcService {
     /// The first-run setup token, shared with the other sign-in methods.
     setup: Arc<Setup>,
     config: OidcConfig,
+    /// `AUTH_PUBLIC_URL`, which the nonce of a sign-in was made for.
+    address: String,
     /// The ID tokens already exchanged, on any instance, so each is accepted once.
     replays: Arc<dyn ReplayRepository>,
 }
@@ -60,6 +63,7 @@ impl OidcService {
         ports: &Ports,
         method: AuthMethod,
         config: &OidcConfig,
+        address: &str,
         sessions: Arc<SessionService>,
         setup: Arc<Setup>,
     ) -> AuthResult<Self> {
@@ -89,6 +93,7 @@ impl OidcService {
             sessions,
             setup,
             config: config.clone(),
+            address: address.to_owned(),
             replays,
         })
     }
@@ -103,8 +108,10 @@ impl OidcService {
         &self.config
     }
 
-    /// Exchanges an ID token for an RSAuth session. `nonce` is the value the client sent in its
-    /// authorization request; the token's `nonce` claim must equal it. An invalid token, a
+    /// Exchanges an ID token for an RSAuth session. `nonce` is the random value the client made
+    /// the nonce of its authorization request from: the token's `nonce` claim must be the
+    /// base64url SHA-256 of [`AuthConfig::public_url`](crate::AuthConfig::public_url), a line
+    /// feed, and `nonce` (ADR-027). An invalid token, a
     /// nonce that does not match, or a token already exchanged (on any instance: the record is
     /// in [`ReplayRepository`]) fails with `Unauthorized`; a disabled account with `Forbidden`;
     /// a missing or oversized `id_token` or `nonce` with a validation error. The first sign-in
@@ -200,8 +207,9 @@ impl OidcService {
         {
             return Err("wrong provider");
         }
-        // Compared as hashes, in constant time.
-        let expected = self.tokens.hash(nonce);
+        // The claim must be the nonce made for this server. Compared as hashes, in constant time.
+        let expected = server_bound(self.tokens.as_ref(), &self.address, nonce);
+        let expected = self.tokens.hash(&base64::encode(expected.as_bytes()));
         let matches = identity
             .nonce
             .as_deref()

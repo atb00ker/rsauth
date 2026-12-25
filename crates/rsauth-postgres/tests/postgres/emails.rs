@@ -2,6 +2,7 @@
 //! redeemed once (also under concurrency), and counted on wrong codes; accounts are found by
 //! verified email only, unique case-insensitively; and the email service runs end to end.
 
+use rsauth_core::testing::SERVER;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
@@ -608,6 +609,7 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(settings)
         .setup_token("setup-token-for-tests")

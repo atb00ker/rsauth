@@ -139,6 +139,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` (required in a build without the `password` feature) | Enabled sign-in methods, comma-separated: `password`, `microsoft`, `oidc`, `email`, `passkey` (for example `password,oidc`), each only if the build has its feature. A method that is off has no routes and its tokens are refused unread |
+| `AUTH_PUBLIC_URL` | required unless the only methods are `microsoft` and `forward`, without security keys and self-signup | The address clients reach this server at, as an origin such as `https://auth.example.com` (lowercase; `http://` only to the loopback host). A sign-in is made for it ([The Server's Address](#the-servers-address)) |
 | `AUTH_OPAQUE_SETUP` | required while `password` is enabled | The OPAQUE server setup, `opaque-v1:` and base64url (step 16); password sign-in is OPAQUE only |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while records still move off it ([Rotate the Setup](#rotate-the-setup)); refused at startup when unreadable, of another suite, equal to the current setup, or set while password sign-in is off |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment link from an administrator stays valid, 1 to 720 hours (step 16; read only while `password` is enabled) |
@@ -167,6 +168,26 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 - Behind a reverse proxy, list the proxy in `AUTH_TRUSTED_PROXIES`, or every client shares the proxy's address in the per-IP limits.
 - Applications that keep configuration elsewhere build it with `AuthConfig::builder()` (for example `.registration(Signups::Pending).setup_token(token).build()?`). Two settings exist only there: `failure_window` (15 minutes) and `touch_interval` (1 hour).
 - Document the `AUTH_*` variables with the application's own environment variables.
+
+### The Server's Address
+
+`AUTH_PUBLIC_URL` is the one address of this server. A client makes its sign-in for the address it sends its requests to, and the server refuses a sign-in made for another one, so a dishonest server cannot pass yours on ([ADR-027](./adr/027-sign-in-bound-to-the-server.md)). Never fill it from the `Host` header.
+
+`bindToServer(server, value)` of `@rsauth/contracts` (`rsauth::bind_to_server` in Rust) is the base64url SHA-256 of the server's origin, a line feed, and `value`:
+
+| Sign-in | The client |
+| --- | --- |
+| `oidc`, `google`, `apple`, `okta`, `auth0` | makes a random value, gives the provider `bindToServer(server, random)` as `nonce`, and sends `random` as `nonce` to RSAuth |
+| Passkeys and security keys | replaces `options.challenge` with `bindToServer(server, options.challenge)` before `navigator.credentials` |
+| OPAQUE finishes (sign-in, confirmation, password change) | sends `serverProof: bindToServer(server, sessionKey)` |
+
+**Applications with several servers** (a client that lets a person add a server) check this themselves, since RSAuth sees only its own side:
+
+- `server` is the address the client really sends its requests to. Never take it from an answer of a server, such as a setup or discovery field.
+- A web app served by the API's own origin still binds the address it sends to, not `window.location.origin`, when the two can differ.
+- A client that reaches the server under a private address needs the public one from its own configuration.
+- Show the server's address on every screen that asks for a code: a mailed code cannot be bound, and the mail names the server it is for.
+- Keep sessions, passwords, and device tokens per server, and send each only to its own.
 
 ### Display Names at Rest
 
@@ -199,11 +220,11 @@ Every operation is a method on `auth.service()` (`AuthService`, what every sign-
 | --- | --- | --- |
 | First-run status | `service().setup_status()` | anyone; rate limited |
 | Create an account and sign in | `opaque().register_start(username, request)`, then `register_finish(registration, display_name, setup_token, record, &client)` | anyone; rate limited; the first account needs the setup token |
-| Sign in | `opaque().login_start(username, request, &client)`, then `login_finish(login, finalization, &client)` | anyone; rate limited |
+| Sign in | `opaque().login_start(username, request, &client)`, then `login_finish(login, finalization, server_proof, &client)` | anyone; rate limited |
 | Check a request | `service().verify(token)` | every signed-in request |
 | Sign out | `sessions().logout(&principal)` | signed in |
 | Own account | `service().me(&principal)`, `service().update_profile(&principal, display_name)` | signed in |
-| Change password | `opaque().change_start(&principal, credential_request, registration_request, &client)`, then `change_finish(&principal, change, finalization, record, &client)` | signed in; revokes the other sessions |
+| Change password | `opaque().change_start(&principal, credential_request, registration_request, &client)`, then `change_finish(&principal, change, finalization, server_proof, record, &client)` | signed in; revokes the other sessions |
 | Move a record to the current setup | `opaque().rekey_start(&principal, rekey, registration_request)`, then `rekey_finish(&principal, registration, record)` | signed in, right after a sign-in that answered `rekey` |
 | Own sessions (devices) | `sessions().list(&principal)`, `sessions().revoke(&principal, id)`, `sessions().revoke_others(&principal)` | signed in |
 | Account administration | `admin().list`, `get`, `invite`, `enroll`, `update`, `unlock`, `delete`, `opaque_records`, each with the caller's `&principal` first | administrator (the service checks) |
@@ -243,10 +264,10 @@ async fn sign_in_start(auth: &RsAuth, client: &ClientInfo, username: &str, reque
     opaque.login_start(username, request, client).await // answer step.response and step.token.expose()
 }
 
-async fn sign_in_finish(auth: &RsAuth, client: &ClientInfo, login: &str, finalization: &[u8]) -> Result<OpaqueSignIn, AuthError> {
+async fn sign_in_finish(auth: &RsAuth, client: &ClientInfo, login: &str, finalization: &[u8], server_proof: &str) -> Result<OpaqueSignIn, AuthError> {
     auth.limiter().check(client.ip())?;
     let opaque = auth.opaque().ok_or(AuthError::MethodDisabled { method: "password" })?;
-    opaque.login_finish(login, finalization, client).await // answer signed.outcome, and signed.rekey when set
+    opaque.login_finish(login, finalization, server_proof, client).await // answer signed.outcome, and signed.rekey when set
 }
 ```
 
@@ -606,6 +627,7 @@ export async function apiFetch<T extends z.ZodType>(
 import * as opaque from "@serenity-kit/opaque";
 import {
   authRoutes,
+  bindToServer,
   hasRole,
   opaqueLoginStartBodySchema,
   retryAfterSecs,
@@ -615,6 +637,9 @@ import {
   type UserResponse,
 } from "@rsauth/contracts";
 import { z } from "zod";
+
+// The origin the requests go to (the server's AUTH_PUBLIC_URL), from the app's own configuration.
+const SERVER = "https://auth.example.com";
 
 let token: string | null = null;
 
@@ -639,7 +664,11 @@ export async function signIn(username: string, password: string): Promise<UserRe
   if (!login) throw new Error("Invalid username or password.");
   const { data } = await apiFetch(signInBodySchema, authRoutes.opaqueLoginFinish, {
     method: "POST",
-    body: { login: started.data.login, credentialFinalization: login.finishLoginRequest },
+    body: {
+      login: started.data.login,
+      credentialFinalization: login.finishLoginRequest,
+      serverProof: await bindToServer(SERVER, login.sessionKey),
+    },
   });
   token = data.token;
   return data.user;
@@ -881,7 +910,7 @@ AUTH_GOOGLE_HOSTED_DOMAINS=example.com
 | `AUTH_GOOGLE_HOSTED_DOMAINS` | empty | Domains the `hd` claim must name (at most 32, any letter case); set, consumer accounts (no `hd`) and other domains are refused |
 | `AUTH_GOOGLE_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Google sign-in creates |
 
-The client signs the person in with Google itself and exchanges the ID token, with the nonce it asked Google to include, at `POST /auth/google/session`; then it uses the session token like any other. On the web, Google Identity Services returns the ID token (`credential`) to the page directly, so no client secret or token proxy is needed. On Android, Credential Manager's Google ID option with the web client id as `serverClientId` returns a token whose `aud` is the web client and `azp` the Android client. The first administrator uses `POST /auth/google/setup` with the setup token. Accounts are linked by provider `google`, the issuer, and the `sub` claim; the email only seeds the username. Configuration in code: `OidcConfig::google(client_id)` and `AuthConfig::builder().google(...)`.
+The client signs the person in with Google itself and exchanges the ID token, asking Google to include `bindToServer(server, random)` as the nonce and sending `random` as `nonce`, at `POST /auth/google/session`; then it uses the session token like any other. On the web, Google Identity Services returns the ID token (`credential`) to the page directly, so no client secret or token proxy is needed. On Android, Credential Manager's Google ID option with the web client id as `serverClientId` returns a token whose `aud` is the web client and `azp` the Android client. The first administrator uses `POST /auth/google/setup` with the setup token. Accounts are linked by provider `google`, the issuer, and the `sub` claim; the email only seeds the username. Configuration in code: `OidcConfig::google(client_id)` and `AuthConfig::builder().google(...)`.
 
 `AUTH_GOOGLE_HOSTED_DOMAINS` checks the `hd` claim, which Google sets for Workspace and Cloud Identity accounts only. The `hd` request parameter of Google's sign-in only preselects an account and is no check: the server's `hd` check is.
 
@@ -904,7 +933,7 @@ AUTH_APPLE_CLIENTS=com.example.app
 | `AUTH_APPLE_CLIENTS` | empty | Other client ids (at most 16), usually the bundle ids of the apps; an identity token must name one of the client ids in `aud` |
 | `AUTH_APPLE_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Apple sign-in creates |
 
-The client signs the person in with Apple and exchanges the identity token at `POST /auth/apple/session`, with the nonce whose value Apple put in the token's `nonce` claim. On Apple platforms `ASAuthorizationAppleIDProvider` returns the identity token directly; apps usually pass Apple the SHA-256 of a random nonce, and then send RSAuth that hash, since it is what the claim holds. On the web, Sign in with Apple JS with `response_type=code id_token` (popup mode) returns the identity token to the page, so no client secret is needed. The first administrator uses `POST /auth/apple/setup`. Accounts are linked by provider `apple`, the issuer, and `sub`. Apple's tokens carry no name, and the email may be a private relay address, so a new account's username comes from that address or the subject; the application can let the person change their display name. Configuration in code: `OidcConfig::apple(client_id)` and `AuthConfig::builder().apple(...)`.
+The client signs the person in with Apple and exchanges the identity token at `POST /auth/apple/session`, with the random value the nonce was made from: give Apple `bindToServer(server, random)` as `request.nonce` (or `nonce` of Sign in with Apple JS) exactly, without hashing it again, and send `random` as `nonce`. On Apple platforms `ASAuthorizationAppleIDProvider` returns the identity token directly. On the web, Sign in with Apple JS with `response_type=code id_token` (popup mode) returns the identity token to the page, so no client secret is needed. The first administrator uses `POST /auth/apple/setup`. Accounts are linked by provider `apple`, the issuer, and `sub`. Apple's tokens carry no name, and the email may be a private relay address, so a new account's username comes from that address or the subject; the application can let the person change their display name. Configuration in code: `OidcConfig::apple(client_id)` and `AuthConfig::builder().apple(...)`.
 
 ### Sign In With Okta
 
@@ -927,7 +956,7 @@ AUTH_OKTA_CLIENTS=<native client id>
 | `AUTH_OKTA_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
 | `AUTH_OKTA_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Okta sign-in creates |
 
-The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`; Okta's SDKs do this) and exchanges the ID token with that nonce at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
+The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and `bindToServer(server, random)` as `nonce`, which Okta's SDKs accept) and exchanges the ID token with `random` as `nonce` at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
 
 ### Sign In With Auth0
 
@@ -950,16 +979,19 @@ AUTH_AUTH0_CLIENTS=<native client id>
 | `AUTH_AUTH0_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
 | `AUTH_AUTH0_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Auth0 sign-in creates |
 
-The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`) and exchanges the ID token with that nonce at `POST /auth/auth0/session`; then it uses the session token like any other. Auth0's SDKs create the nonce themselves; it is the `nonce` claim of the ID token they return. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
+The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and `bindToServer(server, random)` as `nonce`) and exchanges the ID token with `random` as `nonce` at `POST /auth/auth0/session`; then it uses the session token like any other. `Auth0.swift` (`.nonce(_:)`) and `Auth0.Android` (`withNonce`) take that nonce. `@auth0/auth0-spa-js` makes its own and ignores yours, so it cannot be used: run the flow as in [Sign In From the Web App](#sign-in-from-the-web-app), or with a library that takes a nonce. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
 
 An Auth0 tenant may let anyone sign up (a database connection with sign-ups on, or a social connection). Keep `AUTH_AUTH0_NEW_ACCOUNTS=pending` for such a tenant, or everyone who signs up there gets an active account here.
 
 ### Sign In From the Web App
 
-The web app starts the flow with a fresh `state`, `nonce`, and PKCE verifier, keeps them until the callback, and sends the nonce with the ID token. A certified OpenID Connect client library can run the redirect and token steps instead, as long as it lets the app read the nonce it sent. Without a library:
+The web app starts the flow with a fresh `state`, random value, and PKCE verifier, keeps them until the callback, gives the provider the nonce made from the random value and the server's address, and sends the random value with the ID token ([The Server's Address](#the-servers-address)). A certified OpenID Connect client library can run the redirect and token steps instead, as long as it lets the app set the nonce. Without a library:
 
 ```ts
-import { authRoutes, oidcSessionRequestSchema, setupStatusBodySchema, signInBodySchema } from "@rsauth/contracts";
+import { authRoutes, bindToServer, oidcSessionRequestSchema, setupStatusBodySchema, signInBodySchema } from "@rsauth/contracts";
+
+// The origin of the API the requests below go to (its AUTH_PUBLIC_URL).
+const server = window.location.origin;
 
 const status = setupStatusBodySchema.parse(await (await fetch(`/api${authRoutes.setup}`)).json()).data;
 // status.oidc: { name, issuer, clientId } while the server enables "oidc".
@@ -988,7 +1020,7 @@ export async function signIn(): Promise<void> {
     redirect_uri: redirectUri,
     scope: "openid profile email",
     state: flow.state,
-    nonce: flow.nonce,
+    nonce: await bindToServer(server, flow.nonce),
     code_challenge: await challenge(flow.verifier),
     code_challenge_method: "S256",
   });
@@ -1025,7 +1057,7 @@ export async function callback(): Promise<string> {
 }
 ```
 
-The exchange answers `401 UNAUTHORIZED` for any token that fails a check (signature, issuer, audience, `azp`, expiry, a nonce that differs, a token older than `max_age`, a token already exchanged) and `403 FORBIDDEN` for a disabled account; the reason is logged at debug level as `rsauth.oidc.token-rejected`, never the token. Store the session token as in [Storing the Token](#storing-the-token); the provider's tokens can be dropped right after the exchange (each ID token is exchanged once across every instance, recorded in `auth.oidc_exchanges`, so a retry after a lost response needs a new sign-in at the provider; an exchange that fails on the server's side, such as a disabled account, releases the token for another try). Custom ports need `Ports::replays` for this record.
+The exchange answers `401 UNAUTHORIZED` for any token that fails a check (signature, issuer, audience, `azp`, expiry, a nonce not made for this server, a token older than `max_age`, a token already exchanged) and `403 FORBIDDEN` for a disabled account; the reason is logged at debug level as `rsauth.oidc.token-rejected`, never the token. Store the session token as in [Storing the Token](#storing-the-token); the provider's tokens can be dropped right after the exchange (each ID token is exchanged once across every instance, recorded in `auth.oidc_exchanges`, so a retry after a lost response needs a new sign-in at the provider; an exchange that fails on the server's side, such as a disabled account, releases the token for another try). Custom ports need `Ports::replays` for this record.
 
 Applications without axum call the service with the same values: `auth.oidc().expect("oidc enabled").sign_in(&id_token, &nonce, &client).await?` returns the session token, its expiry, and the user.
 
@@ -1042,12 +1074,13 @@ Changing `AUTH_OIDC_ISSUER` changes every account link: people get new accounts 
 With the `testing` feature, `Fakes::oidc` accepts ID tokens a test registers:
 
 ```rust,ignore
-use rsauth::testing::{FAKE_ISSUER, FakeVerifier, Fakes};
+use rsauth::testing::{FAKE_ISSUER, FakeVerifier, Fakes, SERVER, bind};
 use rsauth::{AuthConfig, AuthMethod, OidcConfig, RsAuth};
 
 let fakes = Fakes::new();
-fakes.oidc.accept("id.jane", FakeVerifier::openid("sub-jane", Some("jane"), Some("Jane Doe"), "nonce-1"));
+fakes.oidc.accept("id.jane", FakeVerifier::openid("sub-jane", Some("jane"), Some("Jane Doe"), &bind(SERVER, "nonce-1")));
 let config = AuthConfig::builder()
+    .public_url(SERVER)
     .methods(vec![AuthMethod::Oidc])
     .oidc(OidcConfig::builder(FAKE_ISSUER, "my-app").build()?)
     .build()?;
@@ -1234,7 +1267,7 @@ AUTH_OKTA_CLIENTS=<native client id>
 | `AUTH_OKTA_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
 | `AUTH_OKTA_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Okta sign-in creates |
 
-The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`; Okta's SDKs do this) and exchanges the ID token with that nonce at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
+The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and `bindToServer(server, random)` as `nonce`, which Okta's SDKs accept) and exchanges the ID token with `random` as `nonce` at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
 
 ### Sign In With Auth0
 
@@ -1257,7 +1290,7 @@ AUTH_AUTH0_CLIENTS=<native client id>
 | `AUTH_AUTH0_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
 | `AUTH_AUTH0_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Auth0 sign-in creates |
 
-The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and a fresh `nonce`) and exchanges the ID token with that nonce at `POST /auth/auth0/session`; then it uses the session token like any other. Auth0's SDKs create the nonce themselves; it is the `nonce` claim of the ID token they return. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
+The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and `bindToServer(server, random)` as `nonce`) and exchanges the ID token with `random` as `nonce` at `POST /auth/auth0/session`; then it uses the session token like any other. `Auth0.swift` (`.nonce(_:)`) and `Auth0.Android` (`withNonce`) take that nonce. `@auth0/auth0-spa-js` makes its own and ignores yours, so it cannot be used: run the flow as in [Sign In From the Web App](#sign-in-from-the-web-app), or with a library that takes a nonce. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
 
 An Auth0 tenant may let anyone sign up (a database connection with sign-ups on, or a social connection). Keep `AUTH_AUTH0_NEW_ACCOUNTS=pending` for such a tenant, or everyone who signs up there gets an active account here.
 
@@ -1662,8 +1695,10 @@ The package README has the full snippet. Options require user verification (a PI
 **One touch for sign-in and unlock.** With security keys as a second factor (`AUTH_MFA_WEBAUTHN`) and a vault slot on the same credential, with the slot's `rpId` equal to `AUTH_WEBAUTHN_RP_ID`, the second step (or a step-up) also unlocks. At the second step there is no session, so the slots come from the header the device cached at its last unlock; nothing read from it is trusted. After sign-in, fetch the vault and open the fresh header, which checks the seal and the rollback epoch on what the server serves now:
 
 ```ts
-// `server`: the `data` of POST /auth/mfa/webauthn/begin; `cached`: this device's last header.
-const { options, count } = extendRequestOptions(server, cached.slots);
+// `begin`: the `data` of POST /auth/mfa/webauthn/begin; `cached`: this device's last header;
+// `server`: the origin the requests go to.
+const bound = { ...begin, challenge: await bindToServer(server, begin.challenge) };
+const { options, count } = extendRequestOptions(bound, cached.slots);
 const answer = await navigator.credentials.get({
   publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
 });
@@ -1675,7 +1710,7 @@ if (count > 0) {
 }
 ```
 
-`extendRequestOptions` removes any `extensions.prf` the server set, whatever `count` is, so a key only evaluates the vault's own salts; `extendCreationOptions(options, salt)` replaces the whole `prf` object at the factor's registration, so one ceremony makes both the factor and a slot's credential (post `splitCredential(made).body`, make the slot from its `prf`). Never post `credential.toJSON()` itself: the PRF output is the slot's secret, and the server answers `400 VALIDATION_ERROR` on `credential.clientExtensionResults.prf` to a body that carries it (`rsauth::check_prf` for applications that read the JSON themselves), so a leak shows in development.
+`extendRequestOptions` removes any `extensions.prf` the server set, whatever `count` is, so a key only evaluates the vault's own salts; `extendCreationOptions(options, salt)` replaces the whole `prf` object at the factor's registration (bind the challenge there too), so one ceremony makes both the factor and a slot's credential (post `splitCredential(made).body`, make the slot from its `prf`). Never post `credential.toJSON()` itself: the PRF output is the slot's secret, and the server answers `400 VALIDATION_ERROR` on `credential.clientExtensionResults.prf` to a body that carries it (`rsauth::check_prf` for applications that read the JSON themselves), so a leak shows in development.
 
 Native Rust clients use the same policy through `rsauth::vault::prf` (`Setup::options`, `request_options`, `extend_request`, `extend_creation`, `split`, `Credential::created` and `asserted`, `open`) and `Keys::confirm` with a fresh assertion, passing the JSON to the platform's WebAuthn API. A client that talks CTAP2 directly must hash the salt as browsers do (`SHA-256("WebAuthn PRF" || 0x00 || salt)`, `prf::native::hmac_salt`).
 
@@ -1728,7 +1763,7 @@ While `AUTH_MFA` is off (the default), `auth.mfa()` is `None`, no MFA route exis
 use rsauth::SignIn;
 
 // `login` and `finalization` come from the request body of the second OPAQUE round trip.
-match auth.opaque().expect("password enabled").login_finish(&login, &finalization, &client).await?.outcome {
+match auth.opaque().expect("password enabled").login_finish(&login, &finalization, &server_proof, &client).await?.outcome {
     SignIn::Session(signed) => { /* no second step: answer the token as before */ }
     SignIn::MfaRequired(step) => {
         // answer step.challenge.expose(), step.factors, and step.expires_at; then:
@@ -1758,7 +1793,7 @@ The older email calls `verify_code` and `verify_token` keep returning `SignedIn`
 | Delete recovery codes | `mfa().clear(&principal, code, &client)` | `DELETE /auth/mfa/recovery-codes` |
 | Current state | `mfa().summary(&user, principal.method)`; `required` is `false` for Microsoft and OpenID Connect callers | `mfa` in `GET /auth/me` |
 
-The account's first factor, and every sign-in passkey, need the person to confirm it is them in the current session, within `AUTH_RECENT_SIGNIN_MINUTES`: `begin`, `confirm`, and both halves of a key registration answer `401 REAUTH_REQUIRED` without it. Ask for the password, run the OPAQUE sign-in's first round for the person's username and send the second to `POST /auth/opaque/confirm` (`authRoutes.opaqueConfirm`; without axum `opaque().confirm_finish(&principal, login, finalization, &client)`), then retry. An account without a password confirms with a mailed code instead: `email change` to the address it has, then `confirm`. While the account has a security key, `begin` also needs a step-up (`401 STEP_UP_REQUIRED`: step up with the key, then retry).
+The account's first factor, and every sign-in passkey, need the person to confirm it is them in the current session, within `AUTH_RECENT_SIGNIN_MINUTES`: `begin`, `confirm`, and both halves of a key registration answer `401 REAUTH_REQUIRED` without it. Ask for the password, run the OPAQUE sign-in's first round for the person's username and send the second, with its `serverProof`, to `POST /auth/opaque/confirm` (`authRoutes.opaqueConfirm`; without axum `opaque().confirm_finish(&principal, login, finalization, server_proof, &client)`), then retry. An account without a password confirms with a mailed code instead: `email change` to the address it has, then `confirm`. While the account has a security key, `begin` also needs a step-up (`401 STEP_UP_REQUIRED`: step up with the key, then retry).
 
 A password change, an enrollment, a recovery, and an administrator's reset delete the account's sign-in passkeys; their answers carry `passkeysEnded` (`AccessLeft` in Rust), so tell the person to register them again. With email sign-in, the account's address gets a notice when an authenticator or key is added or removed. Removing the authenticator and both recovery code operations need a step-up and a fresh code in the request (or, with security keys on, a key's assertion: the `code` parameter takes anything that converts into `MfaProof`, and the routes take `{ "credential": ... }` instead of `{ "code": ... }`). While an account has a factor, changing the password, starting an address change, administrator writes, and vault writes answer `401 STEP_UP_REQUIRED` unless the session signed in with two factors or stepped up within `AUTH_RECENT_SIGNIN_MINUTES`: ask for a code, call step-up, and retry. An account whose role is in `AUTH_MFA_REQUIRED_ROLES` and has no factor yet (it registered, or signed in before MFA was turned on) gets `401 MFA_ENROLLMENT_REQUIRED` for those operations instead: send the person to enrollment (`begin` and `confirm` stay open to it), then retry. Administrator reads (`AdminService::list` and `get`) answer the same two codes to a session that does not meet the sign-in policy (a one-factor session of an administrator with a factor, or of a required role without one), but accept an `aal2` session of any age.
 
@@ -1768,7 +1803,7 @@ Right after enrollment, generate recovery codes and ask the person to store them
 
 ### Security Keys and Passkeys
 
-With `AUTH_MFA_WEBAUTHN=true`, security keys and passkeys (WebAuthn) are a second factor beside the authenticator app, up to 10 per account. They resist phishing: the browser binds every answer to your origin.
+With `AUTH_MFA_WEBAUTHN=true`, security keys and passkeys (WebAuthn) are a second factor beside the authenticator app, up to 10 per account. The browser binds every answer to the origin of the page, and the client binds it to the server it talks to ([The Server's Address](#the-servers-address)), so neither a look-alike page nor a dishonest server can use it.
 
 1. Turn on the facade's `webauthn` feature (`rsauth = { ..., features = ["webauthn"] }`); it brings the verifier (`rsauth-webauthn`, on ring, without OpenSSL). Without it, `build()` fails with `BuildError::MfaUnavailable` while keys are on.
 2. Set `AUTH_MFA_WEBAUTHN=true`, `AUTH_WEBAUTHN_RP_ID` (your site's domain, for example `example.com`; keys work on it and its subdomains, and changing it later makes every key unusable), and `AUTH_WEBAUTHN_ORIGINS` (the exact origins the web app runs on, for example `https://app.example.com`; `http://localhost:4000` works for development). `AUTH_WEBAUTHN_RP_NAME` defaults to `AUTH_MFA_ISSUER`.
@@ -1787,11 +1822,12 @@ Generate recovery codes right after the first key is registered (`mfa().generate
 | Step-up, or the fresh factor of a change | `mfa().step_up_options(&principal)`, then `mfa().step_up(&principal, &assertion, &client)` or the change with `&assertion` | `POST /auth/mfa/step-up/webauthn/begin` and `/finish`, or `credential` in the change's body |
 | List, rename, remove | `mfa().passkeys(&principal)`, `mfa().rename(&principal, id, label)`, `mfa().remove_key(&principal, id, proof, &client)` | `GET /auth/mfa/webauthn`, `PATCH` and `DELETE /auth/mfa/webauthn/{id}` |
 
-**From the browser.** The begin routes answer WebAuthn Level 3 options JSON and the finish routes read what `credential.toJSON()` returns, so no base64 handling is needed in browsers with the Level 3 helpers (use a small polyfill for older ones). `post` is your fetch helper that sends JSON with the bearer token:
+**From the browser.** The begin routes answer WebAuthn Level 3 options JSON and the finish routes read what `credential.toJSON()` returns, so no base64 handling is needed in browsers with the Level 3 helpers (use a small polyfill for older ones). Before each browser call, replace the challenge with the one made for your server. `post` is your fetch helper that sends JSON with the bearer token:
 
 ```ts
 import {
   authRoutes,
+  bindToServer,
   passkeyBodySchema,
   signInBodySchema,
   webauthnCreationBodySchema,
@@ -1800,8 +1836,12 @@ import {
 
 // Register a key while signed in.
 const creation = webauthnCreationBodySchema.parse(await post(authRoutes.webauthnRegisterBegin, {}));
+const bound = async <T extends { challenge: string }>(options: T) => ({
+  ...options,
+  challenge: await bindToServer(server, options.challenge), // the server the requests go to
+});
 const created = await navigator.credentials.create({
-  publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(creation.data),
+  publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(await bound(creation.data)),
 });
 if (!(created instanceof PublicKeyCredential)) throw new Error("No key was registered.");
 const key = passkeyBodySchema.parse(
@@ -1811,7 +1851,7 @@ const key = passkeyBodySchema.parse(
 // The second step of a sign-in that answered `202` with `mfa_required` and `webauthn` in `factors`.
 const request = webauthnRequestBodySchema.parse(await post(authRoutes.webauthnBegin, { challenge }));
 const asserted = await navigator.credentials.get({
-  publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(request.data),
+  publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(await bound(request.data)),
 });
 if (!(asserted instanceof PublicKeyCredential)) throw new Error("No key answered.");
 const session = signInBodySchema.parse(
@@ -1867,12 +1907,15 @@ AUTH_MFA_WEBAUTHN=true
 2. **Sign in.** `passkey().begin(&client)` (`POST /auth/passkey/begin`) returns a token and request options without `allowCredentials`; pass them to `navigator.credentials.get` with `mediation: "conditional"` for autofill. `passkey().finish(&token, &assertion, &client)` (`POST /auth/passkey/finish` with `{ token, credential }`) answers like a sign-in, or `401 PASSKEY_REJECTED`. A ceremony lasts 5 minutes and is used once.
 
 ```ts
-import { authRoutes, passkeyBeginBodySchema, signInBodySchema } from "@rsauth/contracts";
+import { authRoutes, bindToServer, passkeyBeginBodySchema, signInBodySchema } from "@rsauth/contracts";
 
 const begin = passkeyBeginBodySchema.parse(await post(authRoutes.passkeyBegin, {}));
 const asserted = await navigator.credentials.get({
   mediation: "conditional",
-  publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(begin.data.options),
+  publicKey: PublicKeyCredential.parseRequestOptionsFromJSON({
+    ...begin.data.options,
+    challenge: await bindToServer(server, begin.data.options.challenge),
+  }),
 });
 if (!(asserted instanceof PublicKeyCredential)) throw new Error("No passkey answered.");
 const session = signInBodySchema.parse(
@@ -1967,6 +2010,7 @@ if (!login) throw new Error("Invalid username or password."); // wrong password:
 const response = await post(authRoutes.opaqueLoginFinish, {
   login: started.data.login,
   credentialFinalization: login.finishLoginRequest,
+  serverProof: await bindToServer(server, login.sessionKey), // the server the requests go to
 });
 // 200: signInBodySchema; 202: a second step (mfaChallengeBodySchema, step 15).
 ```
@@ -1991,7 +2035,7 @@ SELECT auth.unlock_account(id) FROM auth.users WHERE lower(username) = lower('ro
 
 Registration is the same shape: `opaque.client.startRegistration({ password })`, `POST authRoutes.opaqueRegisterStart` with `{ username, registrationRequest }`, `opaque.client.finishRegistration({ clientRegistrationState, registrationResponse, password })`, then `POST authRoutes.opaqueRegisterFinish` with `{ registration, displayName, setupToken?, registrationRecord }` (`201`, a session; the first account needs the setup token, later ones open registration). A taken username shows at the finish (`409 USERNAME_TAKEN`).
 
-A password change runs a login and a registration at once: `POST authRoutes.opaquePasswordStart` with `{ credentialRequest, registrationRequest }` (from `startLogin` with the current password and `startRegistration` with the new one), then `finishLogin` and `finishRegistration` on the answer's `credentialResponse` and `registrationResponse`, then `POST authRoutes.opaquePasswordFinish` with `{ change, credentialFinalization, registrationRecord }` (`204`; the other sessions end). A wrong current password fails as `400 VALIDATION_ERROR` on `current` and counts toward the lockout; an account without an OPAQUE record (an invited account that has not enrolled) fails at the start with the same error, before anything counts; with a second factor, the change needs a recent step-up (`STEP_UP_REQUIRED`).
+A password change runs a login and a registration at once: `POST authRoutes.opaquePasswordStart` with `{ credentialRequest, registrationRequest }` (from `startLogin` with the current password and `startRegistration` with the new one), then `finishLogin` and `finishRegistration` on the answer's `credentialResponse` and `registrationResponse`, then `POST authRoutes.opaquePasswordFinish` with `{ change, credentialFinalization, serverProof, registrationRecord }` (`serverProof` from `finishLogin`'s `sessionKey`) (`204`; the other sessions end). A wrong current password fails as `400 VALIDATION_ERROR` on `current` and counts toward the lockout; an account without an OPAQUE record (an invited account that has not enrolled) fails at the start with the same error, before anything counts; with a second factor, the change needs a recent step-up (`STEP_UP_REQUIRED`).
 
 `exportKey` from `finishLogin` and `finishRegistration` is a 64-byte key that only this password and this server's record give back. It can unlock the vault ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)); never send it to the server. After a password change, rewrap the vault's password slot with the new one right away.
 
@@ -2037,7 +2081,8 @@ let finished = match login.finish(password, &decode(&credential_response).ok_or(
     Err(ClientError::Rejected) => return Err("Invalid username or password.".into()),
     Err(error) => return Err(error.into()),
 };
-// POST /auth/opaque/login/finish { login, credentialFinalization: encode(&finished.finalization) }
+// let proof = rsauth::bind_to_server(server, &encode(&finished.session_key)); // facade feature `crypto`
+// POST /auth/opaque/login/finish { login, credentialFinalization: encode(&finished.finalization), serverProof: proof }
 ```
 
 On the server without axum, `auth.opaque()` is `Some` while password sign-in is on; `rsauth::contracts::opaque::decode(field, value)` reads a message with the field's name in its error, and the `From` conversions build the answers:
@@ -2047,7 +2092,7 @@ let opaque = auth.opaque().expect("password sign-in on");
 auth.limiter().check(client.ip())?;
 let step = opaque.login_start(&body.username, &decode("credentialRequest", &body.credential_request)?, &client).await?;
 // answer { "data": OpaqueLoginStartResponse::from(&step) }
-let signed = opaque.login_finish(&body.login, &decode("credentialFinalization", &body.credential_finalization)?, &client).await?;
+let signed = opaque.login_finish(&body.login, &decode("credentialFinalization", &body.credential_finalization)?, &body.server_proof, &client).await?;
 // signed.outcome: SignIn::Session, or a second step while AUTH_MFA is on (step 15);
 // signed.rekey: answer it as `rekey` while the record uses the previous setup
 ```
@@ -2120,7 +2165,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With Microsoft sign-in: a single-tenant registration with v2 access tokens and the API scope; "Assignment required" or `AUTH_MICROSOFT_NEW_ACCOUNTS=pending` decides who gets in; outbound HTTPS to the sign-in host; the web app handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With email sign-in: a `Mailer` that sends real mail (never the example's `LogMailer`, never `AUTH_SMTP_LOG` outside development), either the `smtp` feature with `AUTH_SMTP_URL` over TLS or STARTTLS, `AUTH_SMTP_FROM`, and `AUTH_SMTP_CHECK=true`, or your own; a random `AUTH_EMAIL_SECRET` from the secret store, the same on every instance; the web app handles `REAUTH_REQUIRED` on address changes; `AUTH_EMAIL_LINK_URL` pointing at a page that redeems the token only when a button is pressed, with `Referrer-Policy: no-referrer`; the sign-in screen says the same thing for every address.
 - [ ] With password recovery (`AUTH_PASSWORD_RECOVERY_URL`): OPAQUE on, a recovery page that reads the token from the fragment, removes it from the address bar, and registers the new password with the enrollment; a way back for vault users (a recovery key or another slot).
-- [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state`, sends the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
+- [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state`, sends the random value of the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
 - [ ] With the key vault (`AUTH_VAULT=true`): clients use `rsauth::vault` (feature `vault`), remember the highest epoch seen per account and call `Keys::current`, and urge two slots of different kinds; the application's server refuses plaintext and other key ids while `auth.vault().status` is `Some`; `VAULT_CONFLICT`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
@@ -2128,6 +2173,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With security keys (`AUTH_MFA_WEBAUTHN=true`): the facade's `webauthn` feature; `AUTH_WEBAUTHN_RP_ID` set to the domain you will keep and `AUTH_WEBAUTHN_ORIGINS` to the web app's exact origins; the web app offers `webauthn` when the challenge lists it and sends `credential.toJSON()` back.
 - [ ] Without axum: every protected request goes through `bearer` and `verify`; the public operations run `auth.limiter().check` first; a request with a body is verified again after the body has arrived; the client address comes from `client_ip` with the connection's own peer address; errors answer with `status()`, `public_message()`, `code()`, and the `WWW-Authenticate` and `Retry-After` headers; every answer carries `RESPONSE_HEADERS`.
 - [ ] With axum: `auth.router()` merged into the API router and its OpenAPI document; `auth.guard()` in front of every other protected route, with larger body limits outside it; routes behind `.stream()` check the token again after the body ([requests held open](#requests-held-open)); the server has a request deadline; served with `into_make_service_with_connect_info`.
+- [ ] `AUTH_PUBLIC_URL` is the address clients use, and every client makes its sign-in for the address it sends to ([The Server's Address](#the-servers-address)).
 - [ ] One adapter module maps `AuthError` and the caller (`Principal` or `AuthUser`) into the application's own types.
 - [ ] Expired sessions and stale failure records purged periodically (`auth.service().purge()`).
 - [ ] `argon2` and `blake2` compiled with `opt-level = 3` in the application's `[profile.dev]` (step 9).

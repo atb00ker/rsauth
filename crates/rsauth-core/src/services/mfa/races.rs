@@ -3,6 +3,8 @@
 //! stored. The change revokes the account's sessions before the new one exists, so the second
 //! step must withdraw it itself, as `OpaqueService::login_finish` does for one-step sign-in.
 
+use crate::testing::SERVER;
+use crate::testing::bind_challenge;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -152,6 +154,7 @@ async fn setup(keys: bool) -> (Harness, Arc<MfaService>, Arc<Racing>) {
         settings = settings.webauthn(relying_party);
     }
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .mfa(settings.build().expect("valid settings"))
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -339,7 +342,11 @@ async fn key_enrollment_withdraws_the_session_of_a_password_changed_before_it_wa
         .enroll_options(&token, &client())
         .await
         .expect("options");
-    let attestation = FakeKeys::attestation(b"id-blue", b"public-blue", &options.challenge);
+    let attestation = FakeKeys::attestation(
+        b"id-blue",
+        b"public-blue",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     racing.arm(mgr.id, Change::Password);
     let raced = mfa.enroll_key(&token, &attestation, None, &client()).await;
     assert!(!racing.armed(), "the change landed before the insert");

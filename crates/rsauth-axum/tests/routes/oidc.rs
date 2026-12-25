@@ -3,6 +3,8 @@
 //! makes the first administrator, and with `oidc` off none of its routes exist.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind;
 use rsauth_core::testing::{FAKE_ISSUER, FakeVerifier};
 use rsauth_core::{AuthConfig, AuthMethod, NewAccounts, OidcConfig};
 use serde_json::json;
@@ -17,14 +19,20 @@ async fn app(methods: &[AuthMethod]) -> App {
         .new_accounts(NewAccounts::Pending)
         .build()
         .expect("valid");
-    let app = App::with(AuthConfig::builder().methods(methods.to_vec()).oidc(oidc)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .methods(methods.to_vec())
+            .oidc(oidc),
+    )
+    .await;
     for (token, subject, username) in [
         ("id.jane", "sub-jane", "jane"),
         ("id.sam", "sub-sam", "sam"),
     ] {
         app.fakes.oidc.accept(
             token,
-            FakeVerifier::openid(subject, Some(username), None, NONCE),
+            FakeVerifier::openid(subject, Some(username), None, &bind(SERVER, NONCE)),
         );
     }
     app

@@ -168,14 +168,15 @@ pub struct OidcProviderResponse {
 }
 
 /// `POST /auth/oidc/session`: the ID token the client got from the provider (authorization code
-/// flow with PKCE), with the nonce it sent in its authorization request.
+/// flow with PKCE), with the random value it made the nonce of its authorization request from.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 #[schema(as = rsauth::OidcSessionRequest)]
 pub struct OidcSessionRequest {
     pub id_token: String,
-    /// The `nonce` of the authorization request; the ID token's `nonce` claim must equal it.
+    /// The random value: the ID token's `nonce` claim must be the base64url SHA-256 of the
+    /// address of the server the client talks to, a line feed, and this value.
     pub nonce: String,
 }
 

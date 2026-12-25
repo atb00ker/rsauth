@@ -18,4 +18,4 @@ pub mod tokens;
 pub use crate::digest::ShaDigest;
 pub use crate::keyed::HmacHasher;
 pub use crate::mfa::MfaCipher;
-pub use crate::tokens::RandomTokens;
+pub use crate::tokens::{RandomTokens, bind_to_server};

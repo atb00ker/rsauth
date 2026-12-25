@@ -10,6 +10,11 @@ export type OpaquePasswordFinishRequest = { change: string,
  */
 credentialFinalization: string, 
 /**
+ * The base64url SHA-256 of the address of the server the client talks to, a line feed, and
+ * the session key of `finishLogin`.
+ */
+serverProof: string, 
+/**
  * base64url.
  */
 registrationRecord: string, };
