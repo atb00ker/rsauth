@@ -134,26 +134,28 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 
 `AuthConfig::parse(&env)` reads these variables from a `HashMap` of the environment; blank values count as unset. One `ConfigError` (`rsauth.config.invalid AUTH_...`) names every invalid variable, so startup fails with the whole list.
 
+A setting that would do nothing stops the start too, so a typo or a forgotten switch never leaves you with less protection than you asked for: a variable that begins with `AUTH_` and belongs to a method or feature that is off (also when set to `false`), or that no setting is called (the error names the closest one). An application with `AUTH_*` variables of its own names them: `AuthConfig::parse_with(&env, &["AUTH_MY_SETTING"])`. `AUTH_MFA` also needs a method a second factor covers (`password`, `email`, or `passkey`). The variables Kubernetes adds for a service called `auth` or `auth-...` (`AUTH_SERVICE_HOST`, `AUTH_PORT_80_TCP`) are left alone.
+
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `AUTH_METHODS` | `password` (required in a build without the `password` feature) | Enabled sign-in methods, comma-separated: `password`, `microsoft`, `oidc`, `email`, `passkey` (for example `password,oidc`), each only if the build has its feature. A method that is off has no routes and its tokens are refused unread |
 | `AUTH_OPAQUE_SETUP` | required while `password` is enabled | The OPAQUE server setup, `opaque-v1:` and base64url (step 16); password sign-in is OPAQUE only |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while records still move off it ([Rotate the Setup](#rotate-the-setup)); refused at startup when unreadable, of another suite, equal to the current setup, or set while password sign-in is off |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment link from an administrator stays valid, 1 to 720 hours (step 16; read only while `password` is enabled) |
-| `AUTH_REGISTRATION` | `off` | Password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for an administrator's approval), or `open` |
+| `AUTH_REGISTRATION` | `off` | While `password` is enabled: password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for an administrator's approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration (16 or more characters, no whitespace) |
 | `AUTH_ENCRYPTION_KEY` | required with Postgres storage | 32 random bytes as base64url (`openssl rand -base64 32 \| tr '+/' '-_'`), the server key for encryption at rest, which seals display names in the database ([Display Names at Rest](#display-names-at-rest)); the same on every instance, from the secret store |
-| `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime |
+| `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime (this and the next while a method other than `microsoft` is enabled) |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime (at least the TTL) |
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
-| `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks |
+| `AUTH_LOCKOUT_THRESHOLD` | `5` | While `password` is enabled, as the next two: wrong passwords in a row before the account locks |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
 | `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout (at least the first) |
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_VAULT` | `false` | Turns on the end-to-end encryption key vault: `auth.vault()`, the `/auth/vault` routes, and storage access ([Encrypting Application Data](#14-encrypting-application-data)) |
 | `AUTH_ACCESS_TOKENS` | `false` | Turns on personal access tokens for service clients: `auth.access_tokens()`, the `/auth/tokens` routes, and storage access ([Personal Access Tokens](#personal-access-tokens)) |
-| `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | Longest lifetime a new access token may ask for (1 to 3650 days) |
+| `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | While `AUTH_ACCESS_TOKENS` is on: longest lifetime a new access token may ask for (1 to 3650 days) |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
@@ -1181,7 +1183,7 @@ if let Some(mailer) = mailer {
 let auth = builder.build().await?;
 ```
 
-`SmtpConfig::parse` reports every invalid variable in one `ConfigError`. `SmtpMailer::start` connects once when `AUTH_SMTP_CHECK` is on, so a wrong host or wrong credentials stop the application at startup; `SmtpMailer::new` skips that check. Build a config in code with `SmtpConfig::builder(url, from)` (then `reply_to`, `timeout`, `check`, `allow_plain`, `build`).
+`SmtpConfig::parse` reports every invalid variable in one `ConfigError`, also an `AUTH_SMTP_*` setting without `AUTH_SMTP_URL` or `AUTH_SMTP_LOG`. `SmtpMailer::start` connects once when `AUTH_SMTP_CHECK` is on, so a wrong host or wrong credentials stop the application at startup; `SmtpMailer::new` skips that check. Build a config in code with `SmtpConfig::builder(url, from)` (then `reply_to`, `timeout`, `check`, `allow_plain`, `build`).
 
 | Variable | Default | Purpose |
 | --- | --- | --- |

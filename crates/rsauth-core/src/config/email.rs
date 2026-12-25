@@ -97,9 +97,7 @@ impl FromStr for Signups {
             "off" => Ok(Self::Off),
             "pending" => Ok(Self::Pending),
             "open" | "active" => Ok(Self::Open),
-            _ => Err(ConfigError {
-                fields: vec![NEW_ACCOUNTS],
-            }),
+            _ => Err(ConfigError::new(vec![NEW_ACCOUNTS])),
         }
     }
 }
@@ -414,7 +412,7 @@ impl EmailBuilder {
         if fields.is_empty() {
             Ok(config)
         } else {
-            Err(ConfigError { fields })
+            Err(ConfigError::new(fields))
         }
     }
 }

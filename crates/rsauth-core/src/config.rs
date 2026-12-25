@@ -1,7 +1,8 @@
 //! `AuthConfig`: settings for the services, built by hand with [`AuthConfig::builder`] or parsed
 //! from the `AUTH_*` variables with [`AuthConfig::parse`]. The sign-in methods a server accepts
 //! (`AUTH_METHODS`) are chosen here, at startup; the settings of a method that is not enabled
-//! are not even read.
+//! are not read. A variable that begins with `AUTH_` and is not read, because its feature is off
+//! or no setting has that name, stops the parse.
 
 mod apple;
 mod auth0;
@@ -18,7 +19,8 @@ mod signup;
 mod webauthn;
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::str::FromStr;
@@ -181,6 +183,55 @@ const ORDER: &[&str] = &[
     auth0::MAX_AGE,
 ];
 
+/// Variables of other RSAuth crates (`rsauth-smtp`, `rsauth-https`), which read them themselves.
+const ELSEWHERE: &[&str] = &[
+    "AUTH_SMTP_URL",
+    "AUTH_SMTP_FROM",
+    "AUTH_SMTP_REPLY_TO",
+    "AUTH_SMTP_TIMEOUT_SECONDS",
+    "AUTH_SMTP_CHECK",
+    "AUTH_SMTP_ALLOW_PLAIN",
+    "AUTH_SMTP_LOG",
+    "AUTH_TLS_HYBRID_ONLY",
+];
+
+/// Every variable RSAuth knows: the part of [`ORDER`] before the builder-only settings, and
+/// [`ELSEWHERE`].
+fn variables() -> impl Iterator<Item = &'static str> {
+    let own = ORDER.iter().take_while(|name| **name != FAILURE_WINDOW);
+    own.chain(ELSEWHERE).copied()
+}
+
+/// Whether a container platform sets `name` for a service called `auth` or `auth-...`: Kubernetes
+/// gives every pod `AUTH_SERVICE_HOST`, `AUTH_SERVICE_PORT`, `AUTH_PORT`, and
+/// `AUTH_PORT_80_TCP_ADDR`. Nobody chose them, and no setting is called like them. A plain
+/// `AUTH_..._PORT` is one only with an address like `tcp://10.0.0.1:80`, not with a number.
+fn service_link(name: &str, value: &str) -> bool {
+    name.ends_with("_SERVICE_HOST")
+        || name.contains("_SERVICE_PORT")
+        || (name.ends_with("_PORT") && value.contains("://"))
+        || name
+            .split_once("_PORT_")
+            .is_some_and(|(_, rest)| rest.starts_with(|first: char| first.is_ascii_digit()))
+}
+
+/// The number of one-character edits that turn `from` into `to`.
+fn distance(from: &str, to: &str) -> usize {
+    let mut row: Vec<usize> = (0..=to.len()).collect();
+    for (i, a) in from.bytes().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, b) in to.bytes().enumerate() {
+            let next = (diagonal + usize::from(a != b))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            diagonal = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[to.len()]
+}
+
 /// Longest session lifetimes accepted (about ten years), which keeps date arithmetic in range.
 const MAX_SESSION_DAYS: u32 = 3650;
 /// The default longest lifetime of a personal access token (a year).
@@ -194,9 +245,42 @@ const MAX_RECENT_SIGNIN_MINUTES: u32 = 1440;
 
 /// Invalid configuration: names every offending variable (or builder setting) at once.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("rsauth.config.invalid {}", fields.join(", "))]
+#[error("rsauth.config.invalid {}", self.describe())]
+#[non_exhaustive]
 pub struct ConfigError {
+    /// Settings that are missing or invalid.
     pub fields: Vec<&'static str>,
+    /// Settings that would have no effect, by name.
+    pub ignored: Vec<Ignored>,
+}
+
+/// A setting that would have no effect.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct Ignored {
+    pub name: String,
+    /// The closest known name when no setting is called `name`; `None` when the setting exists,
+    /// but nothing that is enabled uses it.
+    pub closest: Option<String>,
+}
+
+impl ConfigError {
+    /// An error that names `fields`.
+    pub fn new(fields: Vec<&'static str>) -> Self {
+        Self {
+            fields,
+            ignored: Vec::new(),
+        }
+    }
+
+    fn describe(&self) -> String {
+        let fields = self.fields.iter().map(|field| (*field).to_owned());
+        let ignored = self.ignored.iter().map(|ignored| match &ignored.closest {
+            Some(closest) => format!("{} (unknown, did you mean {closest}?)", ignored.name),
+            None => format!("{} (nothing enabled uses it)", ignored.name),
+        });
+        fields.chain(ignored).collect::<Vec<_>>().join(", ")
+    }
 }
 
 /// Settings for the auth services. Defaults match the design; see the table under
@@ -296,15 +380,32 @@ impl AuthConfig {
 
     /// Reads the `AUTH_*` variables from a name to value map (for example
     /// `std::env::vars().collect()`). Blank values count as unset. Every invalid variable is
-    /// reported in one [`ConfigError`].
+    /// reported in one [`ConfigError`], also one that begins with `AUTH_` and would have no
+    /// effect ([`ConfigError::ignored`]). An application with `AUTH_*` variables of its own uses
+    /// [`AuthConfig::parse_with`].
     pub fn parse<K, V, S>(env: &HashMap<K, V, S>) -> Result<Self, ConfigError>
     where
         K: Borrow<str> + Eq + Hash,
         V: AsRef<str>,
         S: BuildHasher,
     {
+        Self::parse_with(env, &[])
+    }
+
+    /// [`AuthConfig::parse`] for an application that reads variables of its own that begin with
+    /// `AUTH_`: `own` names them, so they are not refused.
+    pub fn parse_with<K, V, S>(env: &HashMap<K, V, S>, own: &[&str]) -> Result<Self, ConfigError>
+    where
+        K: Borrow<str> + Eq + Hash,
+        V: AsRef<str>,
+        S: BuildHasher,
+    {
+        let read = RefCell::new(HashSet::new());
         let mut reader = Reader {
-            lookup: &|name: &str| env.get(name).map(AsRef::as_ref),
+            lookup: &|name: &str| {
+                read.borrow_mut().insert(name.to_owned());
+                env.get(name).map(AsRef::as_ref)
+            },
             invalid: Vec::new(),
         };
         let defaults = Self::default();
@@ -329,14 +430,46 @@ impl AuthConfig {
         // Read whatever the methods: `build` refuses a previous setup without password sign-in,
         // since it would silently answer nothing.
         let opaque_previous = reader.text(opaque::SETUP_PREVIOUS);
-        let registration = reader.choice(REGISTRATION, defaults.registration);
+        // Only password sign-in registers accounts and locks them.
+        let password = methods.contains(&AuthMethod::Password);
+        let registration = if password {
+            reader.choice(REGISTRATION, defaults.registration)
+        } else {
+            defaults.registration
+        };
+        let (lockout_threshold, lockout_minutes, lockout_max_minutes) = if password {
+            (
+                reader.number(LOCKOUT_THRESHOLD, 5, u32::MAX),
+                reader.number(LOCKOUT_MINUTES, 15, MAX_LOCKOUT_MINUTES),
+                reader.number(LOCKOUT_MAX_MINUTES, 60, MAX_LOCKOUT_MINUTES),
+            )
+        } else {
+            (5, 15, 60)
+        };
+        // Microsoft sign-in has no session of RSAuth: its access tokens end by themselves.
+        let (session_ttl, session_max) = if methods
+            .iter()
+            .any(|method| *method != AuthMethod::Microsoft)
+        {
+            (
+                reader.number(SESSION_TTL_DAYS, 30, MAX_SESSION_DAYS),
+                reader.number(SESSION_MAX_DAYS, 90, MAX_SESSION_DAYS),
+            )
+        } else {
+            (30, 90)
+        };
         let vault = reader.flag(VAULT, defaults.vault);
         let access_tokens = reader.flag(ACCESS_TOKENS, defaults.access_tokens);
-        let access_token_days = reader.number(
-            ACCESS_TOKEN_MAX_DAYS,
-            DEFAULT_ACCESS_TOKEN_DAYS,
-            MAX_SESSION_DAYS,
-        );
+        // Read only while access tokens are on.
+        let access_token_days = if access_tokens {
+            reader.number(
+                ACCESS_TOKEN_MAX_DAYS,
+                DEFAULT_ACCESS_TOKEN_DAYS,
+                MAX_SESSION_DAYS,
+            )
+        } else {
+            DEFAULT_ACCESS_TOKEN_DAYS
+        };
         // Two-factor settings are read only while it is on.
         let mfa = if reader.flag(mfa::MFA, false) {
             MfaConfig::parse(&mut reader)
@@ -345,12 +478,7 @@ impl AuthConfig {
         };
         let encryption = EncryptionConfig::parse(&mut reader);
         let setup_token = reader.text(SETUP_TOKEN);
-        let session_ttl = reader.number(SESSION_TTL_DAYS, 30, MAX_SESSION_DAYS);
-        let session_max = reader.number(SESSION_MAX_DAYS, 90, MAX_SESSION_DAYS);
         let trusted_proxies = reader.list::<IpRange>(TRUSTED_PROXIES);
-        let lockout_threshold = reader.number(LOCKOUT_THRESHOLD, 5, u32::MAX);
-        let lockout_minutes = reader.number(LOCKOUT_MINUTES, 15, MAX_LOCKOUT_MINUTES);
-        let lockout_max_minutes = reader.number(LOCKOUT_MAX_MINUTES, 60, MAX_LOCKOUT_MINUTES);
         let ip_failure_limit = reader.number(IP_FAILURE_LIMIT, 30, u32::MAX);
         let rate_limit_per_minute = reader.number(RATE_LIMIT_PER_MINUTE, 60, u32::MAX);
         let recent_minutes = reader.number(RECENT_SIGNIN_MINUTES, 10, MAX_RECENT_SIGNIN_MINUTES);
@@ -393,39 +521,62 @@ impl AuthConfig {
             builder = builder.encryption(encryption);
         }
         let mut fields = reader.invalid;
-        match builder.build() {
-            Ok(config) if fields.is_empty() => Ok(config),
-            Ok(_) => {
-                fields.sort_by_key(|field| ORDER.iter().position(|name| name == field));
-                Err(ConfigError { fields })
-            }
-            Err(error) => {
-                // The reader already named what is wrong with the Microsoft registration; the
-                // builder would only add that it is missing.
-                let read = [
-                    microsoft::TENANT_ID,
-                    microsoft::CLIENT_ID,
-                    oidc::ISSUER,
-                    oidc::CLIENT_ID,
-                    google::CLIENT_ID,
-                    apple::CLIENT_ID,
-                    okta::ISSUER,
-                    okta::CLIENT_ID,
-                    auth0::DOMAIN,
-                    auth0::CLIENT_ID,
-                    email::LINK_URL,
-                    email::SECRET,
-                    forward::PROVIDER,
-                    forward::PROXIES,
-                    opaque::SETUP,
-                ];
-                for field in error.fields {
-                    if !fields.contains(&field) && !read.contains(&field) {
-                        fields.push(field);
-                    }
+        let read = read.into_inner();
+        let mut ignored: Vec<Ignored> = env
+            .iter()
+            .map(|(name, value)| (name.borrow(), value.as_ref().trim()))
+            .filter(|(name, value)| !value.is_empty() && !service_link(name, value))
+            .map(|(name, _)| name)
+            .filter(|name| name.starts_with("AUTH_") && !read.contains(*name))
+            .filter(|name| !ELSEWHERE.contains(name) && !own.contains(name))
+            .map(|name| Ignored {
+                name: name.to_owned(),
+                closest: variables()
+                    .all(|known| known != name)
+                    .then(|| {
+                        variables()
+                            .map(|known| -> &str { known })
+                            .chain(own.iter().copied())
+                            .min_by_key(|known| distance(name, known))
+                    })
+                    .flatten()
+                    .map(str::to_owned),
+            })
+            .collect();
+        let built = builder.build();
+        if let Err(error) = &built {
+            // The reader already named what is wrong with a registration; the builder would
+            // only add that it is missing.
+            let registrations = [
+                microsoft::TENANT_ID,
+                microsoft::CLIENT_ID,
+                oidc::ISSUER,
+                oidc::CLIENT_ID,
+                google::CLIENT_ID,
+                apple::CLIENT_ID,
+                okta::ISSUER,
+                okta::CLIENT_ID,
+                auth0::DOMAIN,
+                auth0::CLIENT_ID,
+                email::LINK_URL,
+                email::SECRET,
+                forward::PROVIDER,
+                forward::PROXIES,
+                opaque::SETUP,
+            ];
+            for field in &error.fields {
+                if !fields.contains(field) && !registrations.contains(field) {
+                    fields.push(field);
                 }
+            }
+            ignored.extend(error.ignored.iter().cloned());
+        }
+        match built {
+            Ok(config) if fields.is_empty() && ignored.is_empty() => Ok(config),
+            _ => {
                 fields.sort_by_key(|field| ORDER.iter().position(|name| name == field));
-                Err(ConfigError { fields })
+                ignored.sort_by(|a, b| a.name.cmp(&b.name));
+                Err(ConfigError { fields, ignored })
             }
         }
     }
@@ -1038,10 +1189,22 @@ impl AuthConfigBuilder {
             .filter(|(_, ok)| !ok)
             .map(|(field, _)| field)
             .collect();
-        if fields.is_empty() {
+        // Without a sign-in method that a second factor covers, nobody would be asked for one.
+        let uncovered = config
+            .mfa
+            .as_ref()
+            .is_some_and(|mfa| !config.methods.iter().any(|method| mfa.covers(*method)));
+        let ignored: Vec<Ignored> = uncovered
+            .then(|| Ignored {
+                name: mfa::MFA.to_owned(),
+                closest: None,
+            })
+            .into_iter()
+            .collect();
+        if fields.is_empty() && ignored.is_empty() {
             Ok(config)
         } else {
-            Err(ConfigError { fields })
+            Err(ConfigError { fields, ignored })
         }
     }
 }
@@ -1246,8 +1409,17 @@ mod tests {
     }
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        let mut env: HashMap<String, String> =
-            HashMap::from([("AUTH_OPAQUE_SETUP".to_owned(), setup())]);
+        let mut env: HashMap<String, String> = HashMap::new();
+        // Unless the pairs list methods without it: the setup is refused then.
+        let password = pairs.iter().all(|(name, value)| {
+            let value = value.to_ascii_lowercase();
+            *name != "AUTH_METHODS"
+                || value.contains("password")
+                || !value.contains(char::is_alphabetic)
+        });
+        if password {
+            env.insert("AUTH_OPAQUE_SETUP".to_owned(), setup());
+        }
         env.extend(
             pairs
                 .iter()
@@ -1263,6 +1435,13 @@ mod tests {
 
     fn fields(pairs: &[(&str, &str)]) -> Vec<&'static str> {
         AuthConfig::parse(&env(pairs)).expect_err("invalid").fields
+    }
+
+    /// The names refused because nothing would read them.
+    fn ignored(pairs: &[(&str, &str)]) -> Vec<String> {
+        let error = AuthConfig::parse(&env(pairs)).expect_err("ignored");
+        assert!(error.fields.is_empty(), "{error}");
+        error.ignored.into_iter().map(|item| item.name).collect()
     }
 
     const TENANT: &str = "11111111-2222-3333-4444-555555555555";
@@ -1380,17 +1559,17 @@ mod tests {
                 .fields,
             ["AUTH_OPAQUE_ENROLL_HOURS"]
         );
-        // Without password sign-in neither variable is read.
-        let email = AuthConfig::parse(&env(&[
-            ("AUTH_METHODS", "email"),
-            ("AUTH_EMAIL_LINK_URL", "https://app.example/auth/email"),
-            ("AUTH_EMAIL_SECRET", "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya"),
-            ("AUTH_OPAQUE_SETUP", "not read"),
-            ("AUTH_OPAQUE_ENROLL_HOURS", "0"),
-        ]))
-        .expect("valid");
-        assert!(email.opaque_setup().is_none());
-        assert_eq!(email.opaque_enrollment(), SignedDuration::from_hours(72));
+        // Without password sign-in both variables are refused.
+        assert_eq!(
+            ignored(&[
+                ("AUTH_METHODS", "email"),
+                ("AUTH_EMAIL_LINK_URL", "https://app.example/auth/email"),
+                ("AUTH_EMAIL_SECRET", "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya"), // gitleaks:allow (made up for this test)
+                ("AUTH_OPAQUE_SETUP", "not read"),
+                ("AUTH_OPAQUE_ENROLL_HOURS", "0"),
+            ]),
+            ["AUTH_OPAQUE_ENROLL_HOURS", "AUTH_OPAQUE_SETUP"]
+        );
         let built = AuthConfig::builder().build();
         assert_eq!(built.expect_err("no setup").fields, ["AUTH_OPAQUE_SETUP"]);
     }
@@ -1435,7 +1614,7 @@ mod tests {
             fields(&[
                 ("AUTH_METHODS", "email"),
                 ("AUTH_EMAIL_LINK_URL", "https://app.example/auth/email"),
-                ("AUTH_EMAIL_SECRET", "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya"),
+                ("AUTH_EMAIL_SECRET", "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya"), // gitleaks:allow (made up for this test)
                 ("AUTH_OPAQUE_SETUP_PREVIOUS", &previous),
             ]),
             ["AUTH_OPAQUE_SETUP_PREVIOUS"]
@@ -1459,8 +1638,7 @@ mod tests {
 
     #[test]
     fn reads_the_two_factor_settings_only_while_on() {
-        let off = AuthConfig::parse(&env(&[("AUTH_MFA_KEY", "not a key")])).expect("valid");
-        assert!(off.mfa().is_none());
+        assert_eq!(ignored(&[("AUTH_MFA_KEY", "not a key")]), ["AUTH_MFA_KEY"]);
         let enabled = AuthConfig::parse(&env(&[
             ("AUTH_MFA", "true"),
             ("AUTH_MFA_KEY", MFA_KEY),
@@ -1523,13 +1701,10 @@ mod tests {
     #[test]
     fn reads_the_relying_party_only_while_security_keys_are_on() {
         let base = [("AUTH_MFA", "true"), ("AUTH_MFA_KEY", MFA_KEY)];
-        let off = AuthConfig::parse(&env(&[
-            base[0],
-            base[1],
-            ("AUTH_WEBAUTHN_RP_ID", "not a domain"),
-        ]))
-        .expect("valid");
-        assert!(off.mfa().expect("on").webauthn().is_none());
+        assert_eq!(
+            ignored(&[base[0], base[1], ("AUTH_WEBAUTHN_RP_ID", "not a domain")]),
+            ["AUTH_WEBAUTHN_RP_ID"]
+        );
         let enabled = AuthConfig::parse(&env(&[
             base[0],
             base[1],
@@ -1620,7 +1795,6 @@ mod tests {
             fields(&[
                 ("AUTH_REGISTRATION", "yes"),
                 ("AUTH_ACCESS_TOKENS", "maybe"),
-                ("AUTH_ACCESS_TOKEN_MAX_DAYS", "3651"),
                 ("AUTH_SESSION_TTL_DAYS", "0"),
                 ("AUTH_TRUSTED_PROXIES", "10.0.0.0/8,proxy.local"),
                 ("AUTH_LOCKOUT_THRESHOLD", "-1"),
@@ -1631,7 +1805,6 @@ mod tests {
             [
                 "AUTH_REGISTRATION",
                 "AUTH_ACCESS_TOKENS",
-                "AUTH_ACCESS_TOKEN_MAX_DAYS",
                 "AUTH_SESSION_TTL_DAYS",
                 "AUTH_TRUSTED_PROXIES",
                 "AUTH_LOCKOUT_THRESHOLD",
@@ -1735,6 +1908,107 @@ mod tests {
     }
 
     #[test]
+    fn refuses_settings_that_would_do_nothing() {
+        assert_eq!(
+            ignored(&[("AUTH_MFA_REQUIRED_ROLES", "administrator")]),
+            ["AUTH_MFA_REQUIRED_ROLES"]
+        );
+        assert_eq!(
+            fields(&[
+                ("AUTH_ACCESS_TOKENS", "true"),
+                ("AUTH_ACCESS_TOKEN_MAX_DAYS", "3651"),
+            ]),
+            ["AUTH_ACCESS_TOKEN_MAX_DAYS"]
+        );
+        for (name, closest) in [
+            ("AUTH_REGISTRATON", "AUTH_REGISTRATION"),
+            ("AUTH_LOCKOUT_TRESHOLD", "AUTH_LOCKOUT_THRESHOLD"),
+            ("AUTH_TRUSTED_PROXY", "AUTH_TRUSTED_PROXIES"),
+        ] {
+            let error = AuthConfig::parse(&env(&[(name, "3")])).expect_err("unknown");
+            assert_eq!(
+                error.to_string(),
+                format!("rsauth.config.invalid {name} (unknown, did you mean {closest}?)")
+            );
+        }
+        // Blank values count as unset, other prefixes are not RSAuth's, other RSAuth crates
+        // read their own, and an application names its own.
+        let env = env(&[
+            ("AUTH_REGISTRATON", " "),
+            ("OTHER_REGISTRATON", "off"),
+            ("AUTH_SMTP_URL", "smtps://mail.example.com"),
+            ("AUTH_WIDGETS", "on"),
+        ]);
+        AuthConfig::parse_with(&env, &["AUTH_WIDGETS"]).expect("valid");
+        AuthConfig::parse(&env).expect_err("not registered");
+    }
+
+    #[test]
+    fn refuses_lockout_and_session_settings_without_what_they_limit() {
+        let microsoft = [
+            ("AUTH_METHODS", "microsoft"),
+            ("AUTH_MICROSOFT_TENANT_ID", TENANT),
+            ("AUTH_MICROSOFT_CLIENT_ID", CLIENT),
+        ];
+        let limits = [
+            ("AUTH_LOCKOUT_THRESHOLD", "3"),
+            ("AUTH_LOCKOUT_MINUTES", "5"),
+            ("AUTH_LOCKOUT_MAX_MINUTES", "60"),
+            ("AUTH_SESSION_TTL_DAYS", "1"),
+            ("AUTH_SESSION_MAX_DAYS", "2"),
+        ];
+        let mut names = ignored(&[&microsoft[..], &limits[..]].concat());
+        let mut expected = limits.map(|(name, _)| name);
+        names.sort();
+        expected.sort_unstable();
+        assert_eq!(names, expected);
+        // With password sign-in beside it, all of them are used.
+        let both = [
+            &[("AUTH_METHODS", "microsoft,password")],
+            &microsoft[1..],
+            &limits[..],
+        ];
+        AuthConfig::parse(&env(&both.concat())).expect("valid");
+    }
+
+    #[test]
+    fn accepts_the_variables_a_platform_sets_for_a_service() {
+        let service = env(&[
+            ("AUTH_SERVICE_HOST", "10.0.0.1"),
+            ("AUTH_SERVICE_PORT", "80"),
+            ("AUTH_SERVICE_PORT_HTTP", "80"),
+            ("AUTH_PORT", "tcp://10.0.0.1:80"),
+            ("AUTH_PORT_80_TCP", "tcp://10.0.0.1:80"),
+            ("AUTH_PORT_80_TCP_ADDR", "10.0.0.1"),
+            ("AUTH_WEB_SERVICE_HOST", "10.0.0.2"),
+            ("AUTH_WEB_PORT_443_TCP_PROTO", "tcp"),
+        ]);
+        AuthConfig::parse(&service).expect("valid");
+        assert_eq!(ignored(&[("AUTH_SMTP_PORT", "587")]), ["AUTH_SMTP_PORT"]);
+    }
+
+    #[test]
+    fn refuses_two_factor_settings_that_no_method_uses() {
+        let mfa = MfaConfig::builder(MFA_KEY)
+            .required_roles(vec![crate::values::Role::Administrator])
+            .build()
+            .expect("valid");
+        let microsoft = MicrosoftConfig::builder(TENANT, CLIENT)
+            .build()
+            .expect("valid");
+        let error = AuthConfig::builder()
+            .methods(vec![AuthMethod::Microsoft])
+            .microsoft(microsoft)
+            .mfa(mfa)
+            .build()
+            .expect_err("nobody would be asked");
+        assert_eq!(
+            error.to_string(),
+            "rsauth.config.invalid AUTH_MFA (nothing enabled uses it)"
+        );
+    }
+
+    #[test]
     fn rejects_unknown_or_empty_method_lists() {
         assert_eq!(
             fields(&[("AUTH_METHODS", "password,saml")]),
@@ -1751,7 +2025,7 @@ mod tests {
         );
         assert_eq!(
             fields(&[
-                ("AUTH_METHODS", "microsoft"),
+                ("AUTH_METHODS", "microsoft,password"),
                 ("AUTH_MICROSOFT_TENANT_ID", "common"),
                 ("AUTH_MICROSOFT_CLIENT_ID", CLIENT),
                 ("AUTH_MICROSOFT_CLOUD", "azure"),
@@ -1781,13 +2055,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_of_disabled_methods_are_not_read() {
-        let config = AuthConfig::parse(&env(&[
-            ("AUTH_MICROSOFT_TENANT_ID", "not a guid"),
-            ("AUTH_MICROSOFT_CLOUD", "azure"),
-        ]))
-        .expect("microsoft is off");
-        assert!(config.microsoft().is_none());
+    fn settings_of_disabled_methods_are_refused_from_the_environment_only() {
+        assert_eq!(
+            ignored(&[
+                ("AUTH_MICROSOFT_TENANT_ID", "not a guid"),
+                ("AUTH_MICROSOFT_CLOUD", "azure"),
+            ]),
+            ["AUTH_MICROSOFT_CLOUD", "AUTH_MICROSOFT_TENANT_ID"]
+        );
         let microsoft = MicrosoftConfig::builder(TENANT, CLIENT)
             .build()
             .expect("valid");
@@ -1848,9 +2123,14 @@ mod tests {
         );
         let error = read(&[("AUTH_METHODS", "email")]).expect_err("no password sign-in");
         assert_eq!(error.fields, ["AUTH_PASSWORD_RECOVERY_URL"]);
-        // Without email sign-in the variable is not read.
-        let config = read(&[("AUTH_METHODS", "password")]).expect("valid");
-        assert!(!config.recovery());
+        // Without email sign-in the variable is refused.
+        let error = read(&[("AUTH_METHODS", "password")]).expect_err("no email sign-in");
+        assert!(
+            error
+                .ignored
+                .iter()
+                .any(|item| item.name == "AUTH_PASSWORD_RECOVERY_URL")
+        );
     }
 
     const SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
@@ -1912,9 +2192,10 @@ mod tests {
             .build()
             .expect_err("no email settings");
         assert_eq!(error.fields, ["AUTH_EMAIL_LINK_URL"]);
-        let config =
-            AuthConfig::parse(&env(&[("AUTH_EMAIL_LINK_URL", "not a url")])).expect("email is off");
-        assert!(config.email().is_none());
+        assert_eq!(
+            ignored(&[("AUTH_EMAIL_LINK_URL", "not a url")]),
+            ["AUTH_EMAIL_LINK_URL"]
+        );
     }
 
     #[test]
@@ -1953,8 +2234,6 @@ mod tests {
             ("AUTH_GOOGLE_CLIENTS", "android.apps.googleusercontent.com"),
             ("AUTH_GOOGLE_HOSTED_DOMAINS", "Example.com"),
             ("AUTH_GOOGLE_NEW_ACCOUNTS", "active"),
-            // Settings of methods that are not enabled stay unread.
-            ("AUTH_OIDC_ISSUER", "not a url"),
         ]))
         .expect("valid");
         assert!(config.sessions());
@@ -1975,13 +2254,10 @@ mod tests {
 
     #[test]
     fn google_is_off_unless_listed_and_needs_a_client() {
-        let config = AuthConfig::parse(&env(&[(
-            "AUTH_GOOGLE_CLIENT_ID",
-            "web.apps.googleusercontent.com",
-        )]))
-        .expect("valid");
-        assert!(!config.enabled(AuthMethod::Google));
-        assert!(config.google().is_none());
+        assert_eq!(
+            ignored(&[("AUTH_GOOGLE_CLIENT_ID", "web.apps.googleusercontent.com")]),
+            ["AUTH_GOOGLE_CLIENT_ID"]
+        );
         assert_eq!(
             fields(&[("AUTH_METHODS", "google")]),
             ["AUTH_GOOGLE_CLIENT_ID"]
@@ -2028,9 +2304,10 @@ mod tests {
 
     #[test]
     fn apple_is_off_unless_listed_and_needs_a_client() {
-        let config =
-            AuthConfig::parse(&env(&[("AUTH_APPLE_CLIENT_ID", "com.example.web")])).expect("valid");
-        assert!(config.apple().is_none());
+        assert_eq!(
+            ignored(&[("AUTH_APPLE_CLIENT_ID", "com.example.web")]),
+            ["AUTH_APPLE_CLIENT_ID"]
+        );
         assert_eq!(
             fields(&[("AUTH_METHODS", "apple")]),
             ["AUTH_APPLE_CLIENT_ID"]
@@ -2076,15 +2353,13 @@ mod tests {
 
     #[test]
     fn okta_and_auth0_are_off_unless_listed_and_need_their_settings() {
-        let config = AuthConfig::parse(&env(&[
-            ("AUTH_OKTA_ISSUER", "https://example.okta.com"),
-            ("AUTH_OKTA_CLIENT_ID", "web"),
-            ("AUTH_AUTH0_DOMAIN", "example.auth0.com"),
-            ("AUTH_AUTH0_CLIENT_ID", "web"),
-        ]))
-        .expect("valid");
-        assert!(config.okta().is_none());
-        assert!(config.auth0().is_none());
+        assert_eq!(
+            ignored(&[
+                ("AUTH_OKTA_ISSUER", "https://example.okta.com"),
+                ("AUTH_AUTH0_DOMAIN", "example.auth0.com"),
+            ]),
+            ["AUTH_AUTH0_DOMAIN", "AUTH_OKTA_ISSUER"]
+        );
         assert_eq!(
             fields(&[("AUTH_METHODS", "auth0,okta")]),
             [
@@ -2160,10 +2435,11 @@ mod tests {
             .build()
             .expect_err("missing settings");
         assert_eq!(error.fields, ["AUTH_OIDC_ISSUER", "AUTH_OIDC_CLIENT_ID"]);
-        // Settings of a disabled method are not read.
-        let config = AuthConfig::parse(&env(&[("AUTH_OIDC_ISSUER", "nonsense")])).expect("off");
-        assert!(config.oidc().is_none());
-        assert!(config.sessions());
+        // Settings of a disabled method are refused.
+        assert_eq!(
+            ignored(&[("AUTH_OIDC_ISSUER", "nonsense")]),
+            ["AUTH_OIDC_ISSUER"]
+        );
         let microsoft = AuthConfig::builder()
             .methods(vec![AuthMethod::Microsoft])
             .microsoft(
@@ -2225,9 +2501,11 @@ mod tests {
             error.fields,
             ["AUTH_FORWARD_PROVIDER", "AUTH_FORWARD_PROXIES"]
         );
-        // Off by default, and its settings are not read while it is off.
-        let config = AuthConfig::parse(&env(&[("AUTH_FORWARD_PROXIES", "nonsense")])).expect("off");
-        assert!(config.forward().is_none());
+        // Off by default, and then its settings are refused.
+        assert_eq!(
+            ignored(&[("AUTH_FORWARD_PROXIES", "nonsense")]),
+            ["AUTH_FORWARD_PROXIES"]
+        );
     }
 
     #[test]

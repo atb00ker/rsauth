@@ -170,7 +170,7 @@ impl ForwardBuilder {
         if fields.is_empty() {
             Ok(self.config)
         } else {
-            Err(ConfigError { fields })
+            Err(ConfigError::new(fields))
         }
     }
 }

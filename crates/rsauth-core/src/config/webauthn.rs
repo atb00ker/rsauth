@@ -137,7 +137,7 @@ impl WebAuthnBuilder {
         if fields.is_empty() {
             Ok(config)
         } else {
-            Err(ConfigError { fields })
+            Err(ConfigError::new(fields))
         }
     }
 }
