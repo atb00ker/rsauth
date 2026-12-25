@@ -8,6 +8,10 @@ The owner decides every version: before `1.0.0` it changes only when the owner a
 
 The first release of RSAuth: reusable authentication and authorization for Rust applications on sqlx and Postgres, functions first with an opt-in axum adapter. Licensed under MIT. The [design](./docs/design/rsauth.md) holds the full specification and the [integration guide](./docs/integration.md) the steps for applications.
 
+### Added
+
+- A browser stays unlocked until sign-out ([ADR-030](./docs/adr/030-browser-stays-unlocked.md), [#196](https://github.com/atb00ker/rsauth/issues/196)). `@rsauth/vault/kept` keeps the data key in IndexedDB under a WebCrypto key that cannot be exported, and deletes it when the sign-in ends, the key is replaced, or another account signs in. Web clients call `keepUnlocked` once signed in, read the vault through `kept.standing`, and call `forgetKept` at sign-out, when the server ends the session, and at a start without one ([integration guide](./docs/integration.md#keep-a-browser-unlocked)).
+
 ### Changed
 
 - Every account is encrypted, and each person decides whether the server can open it ([ADR-029](./docs/adr/029-server-vault-slot.md), [#195](https://github.com/atb00ker/rsauth/issues/195)). Clients make the vault and the sharing key at the first sign-in without a question. "The server can open my data", the default, adds a server slot: the server keeps a copy of the key sealed under `AUTH_ENCRYPTION_KEY`, hands it to a new device (`POST /auth/vault/open`) and to the application's jobs (`VaultService::open_for`, logged with a reason), and nothing asks or warns. "Only my devices can open it" replaces the data key and the sharing key, renews the account's groups, and protects what is written from then on; switching back adds the slot without encrypting again. A device remembers each account per server address and typed username (`Memory`) and refuses a server that offers less. A person who lost every way to unlock starts over (`POST /auth/vault/start-over`). Upgrade:

@@ -1749,6 +1749,35 @@ In TypeScript, `@rsauth/vault` has the same steps as functions that return the n
 
 Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on starting over (ask the person to sign in again).
 
+### Keep a Browser Unlocked
+
+A browser keeps the data key until the sign-in ends, so that a reload asks nothing ([ADR-030](./adr/030-browser-stays-unlocked.md)). `@rsauth/vault/kept` stores it in IndexedDB, encrypted under a WebCrypto key that cannot be exported, one entry for each server. Add no option for it.
+
+```ts
+import { forgetKept, keepUnlocked } from "@rsauth/vault/kept";
+
+// Once signed in, at every start too. It deletes the key of another account of this server.
+const kept = await keepUnlocked(server, me.id, lock); // `lock` drops the key from memory
+
+// On every read of the vault, in place of `standing`. It uses the kept key, keeps a key that is
+// `ready`, and deletes one that was replaced.
+let state = await kept.standing(memory, header, retired);
+if (state.standing === "ask_server") {
+  const keys = device.open(memory, header, me.id, sealed);
+  state = await kept.standing(memory, header, retired, keys);
+}
+// After unlocking with a slot: `kept.standing(memory, header, retired, unlocked)`.
+// After the server took a rotation or `onlyMyDevices`: `await kept.save(fresh)`.
+
+// At sign-out, at a `401` that ends the session, and at a start without a session.
+await forgetKept(server);
+```
+
+- `lock` runs in every tab when the sign-in ends, in this tab or another. That tab's `save` then answers `false`, so it cannot put the key back.
+- Offline, take `me.id`, the header, and the retired keys from what the application cached, and ask `kept.standing` with them.
+- An application with a WebAssembly module of its own uses `load`, `save`, and `drop` around its own `standing`.
+- **The limit.** A script that runs in the page can use the key, and read it, while the person is signed in, as it can while the page is open. A copy of the disk may hold both keys. Keep a strict Content Security Policy. A person on a shared computer signs out.
+
 ### Security Keys and Passkeys
 
 A hardware security key or a platform passkey can be a slot of its own, through the WebAuthn PRF extension ([ADR-012](./adr/012-vault-security-keys.md)). The server verifies no ceremony for this and never sees the PRF output: the client creates the credential, reads the output, wraps the data key, and sends the slot with `PATCH /auth/vault`. The slot stores the credential's relying party id (`rpId`, sealed), so a client offers only the slots it can use. Nothing changes on the server beyond running the migrate step.
