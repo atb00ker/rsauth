@@ -2114,7 +2114,7 @@ A start fails with `400 VALIDATION_ERROR` on `rekey` for an unknown, expired, or
 
 1. Bump the `rev` or `tag` of `rsauth` in `Cargo.toml` and of `@rsauth/contracts` in `package.json` together, in one commit.
 2. Read the "Upgrade Notes" of every release in between in [CHANGELOG.md](../CHANGELOG.md), which also spells out deploy and rollback; before `1.0`, a minor release may break and lists the exact steps.
-3. Run the migrate step: new auth migrations apply automatically. Until after 1.0.0 there is no backward compatibility: a release may squash or change migrations, and its upgrade notes say when the `auth` schema must be recreated.
+3. Run the migrate step: new auth migrations apply automatically. Until 1.0.0 there is no backward compatibility: a release may squash or change migrations, and its upgrade notes say when the `auth` schema must be recreated.
 4. Run the full test suite, including the database tests.
 
 ## Checklist
