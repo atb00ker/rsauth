@@ -31,7 +31,7 @@ The design follows the same clean/DDD layering as the RustInit template (`atb00k
 - Account administration: invite (the person sets a password with a single-use enrollment token), disable, reset password (a fresh enrollment), change role, delete, with a last-administrator guard.
 - Session management: list own sessions (devices), revoke one, revoke all others.
 - Brute-force protection: temporary account lockout after repeated wrong passwords (even the correct password is refused until the lock ends), per-IP failure limits, and request rate limits on the public auth routes, with trusted-proxy handling.
-- Upgrades: the library is maintained and released separately from the apps that use it; until after 1.0.0 it keeps no backward compatibility, and each release says what to change ([Upgrades and Compatibility](#upgrades-and-compatibility)).
+- Upgrades: the library is maintained and released separately from the apps that use it; until 1.0.0 it keeps no backward compatibility, and each release says what to change ([Upgrades and Compatibility](#upgrades-and-compatibility)).
 - Postgres storage in its own schema, `auth`, with its own migrations.
 
 ### Later (Designed For, Not Built)
@@ -1123,7 +1123,7 @@ The cryptography baseline ([ADR-018](../adr/018-crypto-baseline.md)) lists every
 
 ## Upgrades and Compatibility
 
-Until the first release after `1.0.0`, RSAuth keeps **no backward compatibility**: old protocols, formats, deprecated APIs, migration shims, and upgrade guarantees are removed instead of carried, and new ones are not added. Each release's changelog says what an application must change. The upgrade policy of [ADR-002](../adr/002-lockout-and-upgrades.md) (expand then contract, deprecation periods, rollbacks across releases, upgrade testing in CI) is deferred until then.
+Until `1.0.0`, RSAuth keeps **no backward compatibility**: old protocols, formats, deprecated APIs, migration shims, and upgrade guarantees are removed instead of carried, and new ones are not added. Each release's changelog says what an application must change. The upgrade policy of [ADR-002](../adr/002-lockout-and-upgrades.md) (expand then contract, deprecation periods, rollbacks across releases, upgrade testing in CI) is deferred until then, and [Decided for 1.0.0](../adr/002-lockout-and-upgrades.md#decided-for-100) says what was settled about it.
 
 ### Versions and Releases
 

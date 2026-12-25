@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for brute-force protection. The upgrade policy is **deferred until after the first release past 1.0.0**: until then RSAuth keeps no backward compatibility (no expand then contract, deprecation periods, rollbacks across releases, or upgrade testing), the migrations were squashed into one baseline, and the upgrade harness, its CI job, and `allow_newer_schema` were removed ([#31](https://github.com/atb00ker/rsauth/issues/31)). The lenient readers of point 5 went too ([#92](https://github.com/atb00ker/rsauth/issues/92)): stored roles, methods, assurance levels, and purposes are read strictly, and contract responses refuse values the release does not know. The reasoning below stays as the plan for after 1.0.
+Accepted for brute-force protection. The upgrade policy is **deferred until 1.0.0**, which the owner announces: until then RSAuth keeps no backward compatibility (no expand then contract, deprecation periods, rollbacks across releases, or upgrade testing), the migrations were squashed into one baseline, and the upgrade harness, its CI job, and `allow_newer_schema` were removed ([#31](https://github.com/atb00ker/rsauth/issues/31)). The lenient readers of point 5 went too ([#92](https://github.com/atb00ker/rsauth/issues/92)): stored roles, methods, assurance levels, and purposes are read strictly, and contract responses refuse values the release does not know. The reasoning below stays as the plan from 1.0.0 on, as changed by [Decided for 1.0.0](#decided-for-100).
 
 ## Context
 
@@ -34,6 +34,15 @@ Three layers, all on by default and configurable:
 3. **Unknown usernames behave the same.** A username without an account goes through the same steps with the same columns, in a table of its own keyed by the lowercase name, and is answered with a fake OPAQUE record. It locks after the same number of attempts, costs the same storage work, and gets the same answer, so neither messages, timing, nor lockout reveal which accounts exist. Input that is not a valid username is never tracked by name. Records that no longer count are purged: no failure inside the window and no lock within 72 hours.
 4. **Per-IP limits, in memory.** Failed sign-ins per client IP (30 per 15 minutes) and requests to the public routes per client IP (60 per minute, token bucket) are limited per instance. An IPv6 client counts under its /64 and also under its /56 (4 times the limit) and its /48 (16 times), because a network can hold 65,536 /64s: one /48 gets at most 480 wrong passwords per 15 minutes and 960 requests per minute with the defaults. Each instance keeps at most 10,000 counters for IPv4 and 10,000 for IPv6, one /48 at most 1,000 of them; a full table drops the counters of the /16 (IPv4) or /32 (IPv6) that holds most, so no address is ever refused because others filled the table. Someone who holds a whole /32 can fill it and so start their own counts again; the account lockout still holds. They stop one client from locking out many accounts quickly and are a cheap first layer, not the authoritative one. The client IP is the peer address, or for configured trusted proxies the first untrusted hop of `X-Forwarded-For` read from the right.
 5. **Clear answers.** Locked and rate-limited requests answer `429` with `Retry-After` and the stable codes `ACCOUNT_LOCKED` and `RATE_LIMITED`. Failures, locks, and unlocks are logged with dotted keys; passwords and tokens never are.
+
+### Decided for 1.0.0
+
+The owner decided these on 2026-12-25. Where the policy below differs, these win.
+
+- **The promise starts at 1.0.0.** Before it everything may change, and a database is recreated.
+- **A short outage is acceptable** when upgrading a server: stop, back up, upgrade, start. Rolling deploys and rollbacks without restoring the backup are not required.
+- **Compatibility is kept from 1.0.0 on.** An installed app keeps working with a newer server of the same major version.
+- **A new major version comes with a way to port.** A one-time porting tool, or at least a written guide from one major version to the next, stays available for a long time, possibly for good, so anyone on an older version can still upgrade.
 
 ### Upgrade Policy
 
