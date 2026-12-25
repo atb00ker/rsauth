@@ -36,3 +36,5 @@ To add a new ADR:
 - [024 - Sharing Between Encrypted Accounts](./024-sharing-between-encrypted-accounts.md)
 - [025 - What Applications May Rely On When Access Ends](./025-what-applications-may-rely-on.md)
 - [026 - Okta and Auth0 Sign-In](./026-okta-and-auth0-sign-in.md)
+- [027 - A Sign-In Is Made for One Server](./027-sign-in-bound-to-the-server.md)
+- [028 - Encryption at Rest for What the Server Reads, With a Replaceable Key](./028-server-side-encryption.md)

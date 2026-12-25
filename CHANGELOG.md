@@ -10,6 +10,10 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Encryption at rest for what a server has to read ([ADR-028](./docs/adr/028-server-side-encryption.md), [#194](https://github.com/atb00ker/rsauth/issues/194)). Applications seal their own secrets and content with `rsauth::sealer(&encryption, "my-app")`, which keys every application, purpose, and account apart under `AUTH_ENCRYPTION_KEY` and binds each value to its table, column, and row, with keyed hashes for exact lookups. The key can be replaced: `AUTH_ENCRYPTION_KEY_PREVIOUS` keeps old values readable, and `rsauth::reseal` encrypts display names and the application's columns again and tells when the previous key can go. Display names use the same module. Upgrade:
+  - Recreate the database: display names have a new format.
+  - Replace any cipher of your own for server-read values with `rsauth::sealer`, and list those columns for `reseal`.
+  - Custom ports: `Names` is built on `Sealer`; `MfaCrypto` also serves it.
 - Security: a mailed code cannot be passed on by a server in the middle ([ADR-027](./docs/adr/027-sign-in-bound-to-the-server.md), [#171](https://github.com/atb00ker/rsauth/issues/171)). The mail shows the code with a tag of the server's address (`ABCD-EFGH-JKMN`), and the server accepts the code alone. [SECURITY.md](./SECURITY.md) lists the ways to sign in and what stays open. Upgrade:
   - Every client that takes a mailed code (sign-in, address change, password recovery) sends what `codeForServer(server, typed)` of `@rsauth/contracts` (`rsauth::code_for_server`) returns, and nothing when it returns nothing.
   - A mail template of your own shows `Mail::code()` whole.

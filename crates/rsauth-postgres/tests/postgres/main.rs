@@ -12,6 +12,7 @@ mod migrate;
 mod opaque;
 mod passkeys;
 mod replays;
+mod reseal;
 mod services;
 mod sessions;
 mod sharing;

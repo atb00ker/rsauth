@@ -26,6 +26,7 @@ mod name_only_debug;
 mod names;
 pub mod ports;
 pub mod request;
+mod sealer;
 pub mod services;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -69,6 +70,7 @@ pub use crate::ports::{
     SharingRepository, SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
+pub use crate::sealer::{Place, SealedField, Sealer};
 #[cfg(feature = "forward")]
 pub use crate::services::ForwardService;
 #[cfg(feature = "microsoft")]

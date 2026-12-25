@@ -13,11 +13,13 @@
 //!   [`SqlxEmailRepository`], [`SqlxVaultRepository`], [`SqlxMfaRepository`],
 //!   [`SqlxPasskeyRepository`], and [`SqlxOpaqueRepository`]: the repository ports. The ones that
 //!   read or write accounts take [`Names`](rsauth_core::Names) and store display names sealed.
+//! - [`reseal`](fn@reseal): encrypts stored values again after the server key was replaced.
 //!
 //! This crate must not depend on HTTP, OpenAPI, or crypto crates (`pnpm boundaries`).
 
 pub mod migrate;
 pub mod repositories;
+pub mod reseal;
 pub mod schema;
 
 pub use crate::migrate::{MIGRATIONS_TABLE, MIGRATOR, SCHEMA, migrate};
@@ -26,4 +28,5 @@ pub use crate::repositories::{
     SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxReplayRepository, SqlxSessionRepository,
     SqlxSharingRepository, SqlxSignupRepository, SqlxUserRepository, SqlxVaultRepository,
 };
+pub use crate::reseal::{Resealed, SealedColumn, reseal};
 pub use crate::schema::{SchemaStatus, schema_status};

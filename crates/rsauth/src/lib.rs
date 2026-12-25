@@ -206,9 +206,6 @@ pub use rsauth_crypto::code_for_server;
 pub mod base64url {
     pub use rsauth_core::values::base64::{decode, encode};
 }
-/// Encryption at rest (ADR-020): the server key (`AUTH_ENCRYPTION_KEY`) that display names are
-/// sealed under, which Postgres storage needs.
-pub use rsauth_core::EncryptionConfig;
 /// Password sign-in over OPAQUE (ADR-011): [`OpaqueService`] at `auth.opaque()` while `password`
 /// is enabled, what the round trips return (a sign-in's [`OpaqueSignIn`] carries the rekey token
 /// of a rotation, ADR-017), the enrollments administrators hand out ([`AdminService::invite`],
@@ -219,6 +216,10 @@ pub use rsauth_core::OpaqueService;
 pub use rsauth_core::{
     AccessLeft, Enrollment, Invitee, OpaqueChange, OpaqueSignIn, OpaqueStep, RecordCounts,
 };
+/// Encryption at rest (ADR-028) for what the server has to read: the server key
+/// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
+/// application's own values and display names under it. [`sealer`] makes one.
+pub use rsauth_core::{EncryptionConfig, Place, SealedField, Sealer};
 /// Two-factor authentication (ADR-008): [`MfaService`] at `auth.mfa()` while `AUTH_MFA` is on,
 /// its configuration, the sign-in outcome with a second step, and what it returns.
 pub use rsauth_core::{
@@ -245,8 +246,39 @@ pub use rsauth_axum::{
     QueryParams, REQUEST_ID_HEADER, SECURITY_SCHEME, request_scope,
 };
 
+/// After the server key was replaced: [`reseal`](fn@reseal) encrypts display names and the
+/// application's columns again, and tells when the previous key can go.
+#[cfg(feature = "postgres")]
+pub use rsauth_postgres::{Resealed, SealedColumn, reseal};
 #[cfg(feature = "migrate")]
 pub use rsauth_postgres::{SchemaStatus, migrate, schema_status};
+
+/// The sealer of `application`'s own values, with the default cipher.
+///
+/// ```
+/// use rsauth::{EncryptionConfig, SealedField, UserId, sealer};
+///
+/// const TOKEN: SealedField =
+///     SealedField::new("calendar-tokens", "app.calendars", "refresh_token");
+///
+/// # fn example(encryption: &EncryptionConfig, user: UserId) -> Result<(), rsauth::AuthError> {
+/// let sealer = sealer(encryption, "my-app"); // `encryption` from `AuthConfig::encryption`
+/// let place = TOKEN.at(user, 7); // the account, and the primary key of the row
+/// let stored = sealer.seal(&place, b"the token");
+/// assert_eq!(sealer.open(&place, &stored)?, b"the token");
+/// # Ok(())
+/// # }
+/// # let key = EncryptionConfig::new("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8").unwrap();
+/// # example(&key, UserId::generate()).unwrap();
+/// ```
+#[cfg(feature = "crypto")]
+pub fn sealer(encryption: &EncryptionConfig, application: impl Into<String>) -> Sealer {
+    Sealer::new(
+        std::sync::Arc::new(rsauth_crypto::MfaCipher),
+        encryption,
+        application,
+    )
+}
 
 /// The version of this library, from `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

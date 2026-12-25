@@ -148,6 +148,7 @@ const ORDER: &[&str] = &[
     mfa::LOCK_MINUTES,
     mfa::ADMIN_RESET,
     encryption::KEY,
+    encryption::KEY_PREVIOUS,
     webauthn::WEBAUTHN,
     webauthn::RP_ID,
     webauthn::RP_NAME,
@@ -750,9 +751,9 @@ impl AuthConfig {
         self.mfa.as_ref()
     }
 
-    /// The server key that encrypts data at rest (`AUTH_ENCRYPTION_KEY`, ADR-020), today the
-    /// display names. Postgres storage needs it (the facade refuses to build without); custom
-    /// ports may use it through [`Names`](crate::names::Names). Default `None`.
+    /// The server key that encrypts data at rest (`AUTH_ENCRYPTION_KEY`, ADR-028): the display
+    /// names, and what the application seals with a [`Sealer`](crate::sealer::Sealer). Postgres
+    /// storage needs it (the facade refuses to build without). Default `None`.
     pub fn encryption(&self) -> Option<&EncryptionConfig> {
         self.encryption.as_ref()
     }
@@ -995,7 +996,7 @@ impl AuthConfigBuilder {
         self
     }
 
-    /// The server key that encrypts data at rest (ADR-020).
+    /// The server key that encrypts data at rest (ADR-028).
     pub fn encryption(mut self, encryption: EncryptionConfig) -> Self {
         self.config.encryption = Some(encryption);
         self
@@ -1718,6 +1719,21 @@ mod tests {
         assert_eq!(
             fields(&[("AUTH_ENCRYPTION_KEY", "short")]),
             ["AUTH_ENCRYPTION_KEY"]
+        );
+        for previous in ["short", MFA_KEY] {
+            assert_eq!(
+                fields(&[
+                    ("AUTH_ENCRYPTION_KEY", MFA_KEY),
+                    ("AUTH_ENCRYPTION_KEY_PREVIOUS", previous),
+                ]),
+                ["AUTH_ENCRYPTION_KEY_PREVIOUS"],
+                "{previous}"
+            );
+        }
+        assert_eq!(
+            ignored(&[("AUTH_ENCRYPTION_KEY_PREVIOUS", MFA_KEY)]),
+            ["AUTH_ENCRYPTION_KEY_PREVIOUS"],
+            "without a current key"
         );
     }
 

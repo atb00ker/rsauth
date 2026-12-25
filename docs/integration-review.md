@@ -30,9 +30,10 @@ Answer each question with a place in the code or a test. "The client does not do
 
 ### Settings
 
-- [ ] The server refuses every secret of its sample files outside local development: `AUTH_SETUP_TOKEN`, `AUTH_ENCRYPTION_KEY`, `AUTH_OPAQUE_SETUP` and its `_PREVIOUS`, `AUTH_EMAIL_SECRET`, and `AUTH_MFA_KEY`. RSAuth cannot know that a value is public. With a known setup token, a stranger becomes the first administrator.
+- [ ] The server refuses every secret of its sample files outside local development: `AUTH_SETUP_TOKEN`, `AUTH_ENCRYPTION_KEY` and its `_PREVIOUS`, `AUTH_OPAQUE_SETUP` and its `_PREVIOUS`, `AUTH_EMAIL_SECRET`, and `AUTH_MFA_KEY`. RSAuth cannot know that a value is public. With a known setup token, a stranger becomes the first administrator.
 - [ ] `AUTH_SMTP_LOG`, `AUTH_SMTP_ALLOW_PLAIN`, and any switch that turns sign-in off work only in local development.
 - [ ] `AUTH_TRUSTED_PROXIES` names the proxy and nothing wider, and the server's own port is not reachable around it.
+- [ ] Secrets and content the server has to read are sealed with `rsauth::sealer` under the application's own name, bound to their row, and never with a cipher of the application's own. Lookups of typed codes use `Sealer::hashes`.
 - [ ] An application that depends on a setting, such as `AUTH_VAULT` for encrypted accounts, refuses to start without it.
 
 ### A Second, Dishonest Server
