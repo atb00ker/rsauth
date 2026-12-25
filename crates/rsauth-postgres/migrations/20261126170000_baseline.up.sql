@@ -427,7 +427,7 @@ CREATE TABLE auth.opaque_states (
   created_at   timestamptz NOT NULL,
   expires_at   timestamptz NOT NULL,
   locked_until timestamptz,
-  ip_window    timestamptz,
+  ip_counted_at    timestamptz,
   failures     integer     NOT NULL DEFAULT 0 CHECK (failures >= 0),
   user_id      uuid        REFERENCES auth.users (id) ON DELETE CASCADE,
   token_hash   bytea       PRIMARY KEY CHECK (octet_length(token_hash) = 32),
@@ -439,7 +439,7 @@ CREATE TABLE auth.opaque_states (
   enrollment   bytea       CHECK (octet_length(enrollment) = 32),
   proved       bytea,
   ip           inet,
-  CHECK ((ip IS NULL) = (ip_window IS NULL))
+  CHECK ((ip IS NULL) = (ip_counted_at IS NULL))
 );
 
 CREATE INDEX opaque_states_expires_at_idx ON auth.opaque_states (expires_at);

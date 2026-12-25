@@ -10,6 +10,9 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: one IPv6 network can no longer shut out every new visitor ([#165](https://github.com/atb00ker/rsauth/issues/165), [ADR-002](./docs/adr/002-lockout-and-upgrades.md)). The limits per client IP also count an IPv6 client under its /56 (4 times the limit) and /48 (16 times), and a full table drops the counters of the network that holds most instead of putting new addresses under one shared counter. Upgrade:
+  - Recreate the database (`auth.opaque_states.ip_window` is now `ip_counted_at` in the baseline migration).
+  - Many people behind one IPv6 /48 share its limits: raise `AUTH_IP_FAILURE_LIMIT` or `AUTH_RATE_LIMIT_PER_MINUTE` if they are too small.
 - Security: a changed email address is always told to the old one, and ends the access that was there before ([#164](https://github.com/atb00ker/rsauth/issues/164), [ADR-006](./docs/adr/006-email-sign-in.md)). The notice no longer depends on the request staying open (the axum routes run each request on a task of its own); confirming another address ends the account's other sessions, access tokens, and open second-step challenges, spends the codes and links of the old address and an open password enrollment, and sets `User::access_ended_at`. Upgrade:
   - Tell people that changing the address signs out their other devices, and expect `401` from their access tokens afterwards. Application credentials checked with `User::admits` end too.
   - Custom ports: `EmailRepository::verify` returns the account with the address it had verified before, and ends the access in the same transaction. `OpaqueRepository::offer` takes the address the recovery was mailed to and refuses one the account no longer has.
