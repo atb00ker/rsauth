@@ -116,7 +116,7 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - Sharing between encrypted accounts, with the vault (signed in): `GET` and
 ///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `GET` and `POST /auth/sharing/groups`,
 ///   `GET`, `PUT`, and `DELETE /auth/sharing/groups/{id}`, and
-///   `POST /auth/sharing/groups/{id}/leave`.
+///   `POST /auth/sharing/groups/{id}/accept`, `/leave`, and `/rejoin`.
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
 ///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
 ///   routes admit the tokens with `auth.guard().scope(...)`.
@@ -402,7 +402,9 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(sharing::person))
         .routes(routes!(sharing::groups, sharing::create))
         .routes(routes!(sharing::group, sharing::change, sharing::delete))
+        .routes(routes!(sharing::accept))
         .routes(routes!(sharing::leave))
+        .routes(routes!(sharing::rejoin))
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID

@@ -230,12 +230,14 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/sharing` | vault | user | The caller's sharing key and trust, sealed |
 | `PUT /auth/sharing` | vault | user, proof | Store the sharing key or its next revision |
 | `GET /auth/sharing/people/{id}` | vault | user | Another account's public sharing key |
-| `GET /auth/sharing/groups` | vault | user | The caller's groups |
+| `GET /auth/sharing/groups` | vault | user | The caller's groups and invitations |
 | `POST /auth/sharing/groups` | vault | user, proof | Create a group |
 | `GET /auth/sharing/groups/{id}` | vault | member | The group's headers, the caller's grant, and the earlier keys |
 | `PUT /auth/sharing/groups/{id}` | vault | manager, proof | Change the members or the key |
 | `DELETE /auth/sharing/groups/{id}` | vault | manager, proof | Delete the group |
-| `POST /auth/sharing/groups/{id}/leave` | vault | member | Leave the group |
+| `POST /auth/sharing/groups/{id}/accept` | vault | invited | Accept the invitation |
+| `POST /auth/sharing/groups/{id}/leave` | vault | member or invited | Leave the group, or decline the invitation |
+| `POST /auth/sharing/groups/{id}/rejoin` | vault | user who left | Allow being invited again |
 | `GET /auth/tokens` | tokens | user, session | The caller's unexpired personal access tokens, without the secret |
 | `POST /auth/tokens` | tokens | user, session, recent sign-in | Create a token with a name, scopes, and `expiresInDays`; returns the token once |
 | `DELETE /auth/tokens/{id}` | tokens | user, session | Revoke one of the caller's tokens |

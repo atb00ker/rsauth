@@ -88,6 +88,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] The client keeps the `device` token of a password sign-in for each account, also after signing out, and sends it with the next sign-in and password change. Without it, a stranger who knows the username can keep the person locked out.
 - [ ] The client acts on `rekey` after a sign-in, or the operator knows that the OPAQUE setup cannot be rotated without locking people out.
 - [ ] With sharing: the client opens `GET /auth/sharing` with the current keys only, never a retired one, and sends the sharing state with every rotation.
+- [ ] With sharing: the client accepts an invitation only when the person says so, and the application gives an invited account nothing of the collection. Denied cases to test: an invited account reads the collection (`membership` is `None`), and an account is added again after it left.
 
 ## Record the Result
 

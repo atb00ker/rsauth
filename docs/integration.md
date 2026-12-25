@@ -1594,7 +1594,9 @@ let (group, change) = group.change(&mut OsRandom, &identity, &keys, &mut trust, 
 
 Both bodies hold the vault's proof, as `DELETE /auth/sharing/groups/{id}` does in `{ "proof": keys.proof() }`: keep them out of logs.
 
-`409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read. Adding a member to a group they did not ask for shows them nothing until they accept the manager's key, but list only collections whose invitation they accepted.
+`409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read.
+
+**Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None` and their encryption can be turned off. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`.
 
 **Open the group.** Ask for the headers from the last epoch the account checked:
 
@@ -1621,7 +1623,7 @@ let place = place.ok_or(AuthError::not_found("Collection"))?;
 admit(Some(&place.status()), record.kid.as_deref())?; // refuses plaintext and earlier keys
 ```
 
-- Every member can encrypt for the group. Viewer and editor roles, invitations, and who may delete are the application's to enforce here.
+- Every member can encrypt for the group. Viewer and editor roles and who may delete are the application's to enforce here. List a collection only for those `membership` reports.
 - Delete the group with its collection (`SharingService::remove`), also when its members' accounts are gone.
 - Everybody in a shared collection has encryption on. Say so before inviting somebody who has not, and move the collection's records under the group key before the first member joins.
 

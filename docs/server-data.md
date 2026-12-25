@@ -58,7 +58,8 @@ The server stores these for data that the application encrypts end to end. It ca
 | `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions |
 | `sharing_keys` | Private sharing key, and the list of accepted people | Public keys and revision |
 | `sharing_groups`, `sharing_headers` | | Which groups exist, and the signed list of members |
-| `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in the group, who manages it, and since when |
+| `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in or invited to the group, who accepted, who manages it, and since when |
+| `sharing_departures` | | Who left which group, and when |
 
 Records and files that an application seals with the [record format](adr/023-shared-record-encryption.md) show the id of their key and their size. Records are padded in steps of 256 bytes. Files are not padded, so their size is exact within the known overhead.
 

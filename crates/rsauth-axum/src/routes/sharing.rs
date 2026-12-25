@@ -152,7 +152,7 @@ pub(crate) async fn person(
     }))
 }
 
-/// The caller's groups.
+/// The caller's groups and invitations.
 #[utoipa::path(
     get,
     path = "/auth/sharing/groups",
@@ -175,6 +175,7 @@ pub(crate) async fn groups(
         kid: membership.kid.as_str().to_owned(),
         epoch: membership.epoch,
         manager: membership.manager,
+        accepted: membership.accepted,
     });
     Ok(Json(ListResponse {
         items: items.collect(),
@@ -182,7 +183,7 @@ pub(crate) async fn groups(
     }))
 }
 
-/// Creates a group that the caller manages.
+/// Creates a group that the caller manages, and invites the other members.
 #[utoipa::path(
     post,
     path = "/auth/sharing/groups",
@@ -207,7 +208,7 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, to_group(view)))
 }
 
-/// A group the caller is in: its headers, the caller's grant, and the earlier keys.
+/// A group the caller is in or invited to: its headers, the caller's grant, and the earlier keys.
 #[utoipa::path(
     get,
     path = "/auth/sharing/groups/{id}",
@@ -294,7 +295,53 @@ pub(crate) async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Takes the caller out of a group, which is deleted with its last member.
+/// Accepts an invitation to a group.
+#[utoipa::path(
+    post,
+    path = "/auth/sharing/groups/{id}/accept",
+    operation_id = "rsauth_sharing_group_accept",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The group's id")),
+    responses(
+        (status = 204, description = "A member now"),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "No such group, or the caller is not invited (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn accept(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+) -> Result<StatusCode, HttpError> {
+    state.sharing()?.accept(&user, GroupId::from(id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Allows a manager to invite the caller again to a group they left.
+#[utoipa::path(
+    post,
+    path = "/auth/sharing/groups/{id}/rejoin",
+    operation_id = "rsauth_sharing_group_rejoin",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    params(("id" = uuid::Uuid, Path, description = "The group's id")),
+    responses(
+        (status = 204, description = "May be invited again"),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "The caller did not leave such a group (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn rejoin(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    IdPath(id): IdPath,
+) -> Result<StatusCode, HttpError> {
+    state.sharing()?.rejoin(&user, GroupId::from(id)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes the caller out of a group or declines its invitation. The group is deleted with its last member.
 #[utoipa::path(
     post,
     path = "/auth/sharing/groups/{id}/leave",

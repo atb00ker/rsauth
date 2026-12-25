@@ -723,12 +723,13 @@ impl VaultService {
         Ok(())
     }
 
-    /// `SharingActive` while the user is in a group.
+    /// `SharingActive` while the user is in a group. Invitations they did not accept do not count.
     async fn unshared(&self, user: UserId) -> AuthResult<()> {
-        if self.sharing.memberships(user).await?.is_empty() {
-            Ok(())
-        } else {
+        let groups = self.sharing.memberships(user).await?;
+        if groups.iter().any(|group| group.accepted) {
             Err(AuthError::SharingActive)
+        } else {
+            Ok(())
         }
     }
 

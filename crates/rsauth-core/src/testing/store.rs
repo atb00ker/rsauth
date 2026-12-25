@@ -3,7 +3,7 @@
 //! last-administrator guard, cascading deletes, atomic lockout steps for accounts and for
 //! usernames without one, and identity links with first-run setup).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -87,8 +87,11 @@ struct StoredGroup {
     kid: Kid,
     /// With their epochs, oldest first.
     headers: Vec<(i64, SignedHeader)>,
-    /// Whether the member manages the group, the epoch that added them, and their grant.
-    members: BTreeMap<UserId, (bool, i64, SealedGrant)>,
+    /// Whether the member manages the group and accepted it, the epoch that added them, and
+    /// their grant.
+    members: BTreeMap<UserId, (bool, bool, i64, SealedGrant)>,
+    /// Who left and has not asked to rejoin.
+    left: BTreeSet<UserId>,
     past: Vec<PastKey>,
 }
 
@@ -101,18 +104,25 @@ impl StoredGroup {
             kid: self.kid.clone(),
             header: self.headers.last().expect("a group has a header").1.clone(),
             members: members
-                .map(|(&user_id, &(manager, _, _))| GroupMember { user_id, manager })
+                .map(|(&user_id, &(manager, accepted, ..))| GroupMember {
+                    user_id,
+                    manager,
+                    accepted,
+                })
                 .collect(),
         }
     }
 
     fn membership(&self, group: GroupId, user: UserId) -> Option<Membership> {
-        self.members.get(&user).map(|&(manager, _, _)| Membership {
-            group,
-            kid: self.kid.clone(),
-            epoch: self.epoch,
-            manager,
-        })
+        self.members
+            .get(&user)
+            .map(|&(manager, accepted, ..)| Membership {
+                group,
+                kid: self.kid.clone(),
+                epoch: self.epoch,
+                manager,
+                accepted,
+            })
     }
 
     /// Applies the members, header, and key of `update`.
@@ -120,14 +130,17 @@ impl StoredGroup {
         let mut before = std::mem::take(&mut self.members);
         for (member, change) in &update.members {
             let stored = before.remove(&member.user_id);
-            let since = stored.as_ref().map_or(update.epoch, |(_, since, _)| *since);
+            let (accepted, since) = stored.as_ref().map_or(
+                (member.accepted, update.epoch),
+                |&(_, accepted, since, _)| (accepted, since),
+            );
             let grant = match change {
                 Update::Add(grant) | Update::Renew(grant) => Some(grant.clone()),
-                Update::Keep => stored.map(|(_, _, grant)| grant),
+                Update::Keep => stored.map(|(.., grant)| grant),
             };
             if let Some(grant) = grant {
                 self.members
-                    .insert(member.user_id, (member.manager, since, grant));
+                    .insert(member.user_id, (member.manager, accepted, since, grant));
             }
         }
         self.epoch = update.epoch;
@@ -1417,7 +1430,7 @@ impl SharingRepository for MemoryStore {
         let Some(group) = state.groups.get(&id) else {
             return Ok(None);
         };
-        let Some((_, since, grant)) = group.members.get(&user) else {
+        let Some((.., since, grant)) = group.members.get(&user) else {
             return Ok(None);
         };
         let from = from.unwrap_or(*since);
@@ -1444,6 +1457,7 @@ impl SharingRepository for MemoryStore {
             headers: Vec::new(),
             members: BTreeMap::new(),
             past: Vec::new(),
+            left: BTreeSet::new(),
         };
         group.apply(update);
         state.groups.insert(update.id, group);
@@ -1463,12 +1477,31 @@ impl SharingRepository for MemoryStore {
             let added = matches!(change, Update::Add(_));
             inside != added && sharing.contains_key(&member.user_id)
         });
+        let invited_again = update.members.iter().any(|(member, change)| {
+            matches!(change, Update::Add(_)) && group.left.contains(&member.user_id)
+        });
         let reused = group.past.iter().any(|past| past.kid == update.kid);
         if group.epoch + 1 != update.epoch || !as_expected || reused {
             return Ok(false);
         }
+        if invited_again {
+            return Err(AuthError::validation("header", AuthError::LEFT_GROUP));
+        }
         group.apply(update);
         Ok(true)
+    }
+
+    async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let stored = state.groups.get_mut(&group);
+        let member = stored.and_then(|stored| stored.members.get_mut(&user));
+        Ok(member.map(|member| member.1 = true).is_some())
+    }
+
+    async fn rejoin(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let stored = state.groups.get_mut(&group);
+        Ok(stored.is_some_and(|stored| stored.left.remove(&user)))
     }
 
     async fn leave(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
@@ -1476,18 +1509,20 @@ impl SharingRepository for MemoryStore {
         let Some(stored) = state.groups.get_mut(&group) else {
             return Ok(false);
         };
-        if !stored.members.contains_key(&user) {
+        let Some(&(manager, accepted, ..)) = stored.members.get(&user) else {
             return Ok(false);
-        }
+        };
         if stored.members.len() == 1 {
             state.groups.remove(&group);
             return Ok(true);
         }
         let mut others = stored.members.iter().filter(|(id, _)| **id != user);
-        if !others.any(|(_, (manager, _, _))| *manager) {
+        if manager && accepted && !others.any(|(_, (manager, accepted, ..))| *manager && *accepted)
+        {
             return Err(AuthError::LastManager);
         }
         stored.members.remove(&user);
+        stored.left.insert(user);
         Ok(true)
     }
 

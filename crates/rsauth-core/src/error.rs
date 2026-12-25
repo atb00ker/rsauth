@@ -188,6 +188,8 @@ pub enum AuthError {
 impl AuthError {
     /// The message every service uses when a role check fails.
     pub const FORBIDDEN: &'static str = "You do not have permission to do this.";
+    /// The message when a manager invites somebody who left the group.
+    pub const LEFT_GROUP: &str = "Somebody left this group and has to ask to rejoin it.";
 
     /// The message when a personal access token lacks the scope a route needs (ADR-022).
     pub const SCOPE_MISSING: &'static str = "This access token does not allow this.";

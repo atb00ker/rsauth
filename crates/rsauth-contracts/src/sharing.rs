@@ -141,7 +141,7 @@ impl fmt::Debug for DeleteSharingGroupRequest {
     }
 }
 
-/// An item of `GET /auth/sharing/groups`.
+/// An item of `GET /auth/sharing/groups`: a group or an invitation to one.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -153,6 +153,8 @@ pub struct SharingMembership {
     pub epoch: i64,
     /// Whether the caller may change the group.
     pub manager: bool,
+    /// `false` for an invitation the caller has not accepted.
+    pub accepted: bool,
 }
 
 /// Query of `GET /auth/sharing/groups/{id}`.

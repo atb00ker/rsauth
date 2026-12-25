@@ -287,6 +287,8 @@ export const authRoutes = {
   sharingPerson: (id: string) => `/auth/sharing/people/${encodeURIComponent(id)}`,
   sharingGroups: "/auth/sharing/groups",
   sharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}`,
+  acceptSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/accept`,
+  rejoinSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/rejoin`,
   leaveSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/leave`,
   mfaVerify: "/auth/mfa/verify",
   mfaStepUp: "/auth/mfa/step-up",
@@ -1391,6 +1393,7 @@ export const sharingMembershipSchema = z.object({
   kid: z.string(),
   epoch: z.number().int(),
   manager: z.boolean(),
+  accepted: z.boolean(),
 }) satisfies z.ZodType<SharingMembership>;
 
 /** The query of `GET /auth/sharing/groups/{id}`. */
