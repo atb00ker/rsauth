@@ -20,8 +20,17 @@ const STORE = "kept";
 const CHANNEL = "rsauth/vault/kept";
 const LABEL = "rsauth/vault/kept/v1";
 
-/** The stored entry of a server. `signIn` changes whenever a sign-in ends or another begins. */
-type Entry = { account: string; signIn: string; sealed?: SealedKey };
+/**
+ * The stored entry of a server. `signIn` changes whenever a sign-in ends or another begins. `kid`
+ * names the last key kept, and `replaced` the ones before it, which are never kept again.
+ */
+type Entry = {
+  account: string;
+  signIn: string;
+  kid?: string;
+  replaced?: string[];
+  sealed?: SealedKey;
+};
 type SealedKey = { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer };
 
 /** What `KeptKeys.standing` answers: `standing`, with the keys to use when it is `ready`. */
@@ -33,7 +42,10 @@ export type KeptStanding =
 export type KeptKeys = {
   /** The kept key, or `null`: none, no usable storage, or this sign-in ended. */
   load(): Promise<Keys | null>;
-  /** Keeps `keys`. `false` when this sign-in ended, or without usable storage. */
+  /**
+   * Keeps `keys`. `false` when this sign-in ended, when a later key took their place, or without
+   * usable storage.
+   */
   save(keys: Keys): Promise<boolean>;
   /** Deletes the kept key while the person stays signed in: it was replaced. */
   drop(): Promise<void>;
@@ -191,11 +203,14 @@ export async function keepUnlocked(
   const save = async (keys: Keys): Promise<boolean> => {
     try {
       const sealed = await seal(name, account, keys);
+      const kid = keys.slice(0, keys.indexOf("."));
       return await transaction((store, entry) => {
-        if (!current(entry)) {
+        if (!current(entry) || entry.replaced?.includes(kid)) {
           return false;
         }
-        store.put({ ...entry, sealed }, name);
+        const replaced = entry.replaced ?? [];
+        const before = entry.kid === undefined || entry.kid === kid ? [] : [entry.kid];
+        store.put({ ...entry, kid, replaced: [...replaced, ...before], sealed }, name);
         return true;
       }, name);
     } catch {
@@ -209,7 +224,8 @@ export async function keepUnlocked(
     }
     await transaction((store, entry) => {
       if (current(entry)) {
-        store.put({ account: entry.account, signIn: entry.signIn }, name);
+        const { sealed: _, ...rest } = entry;
+        store.put(rest, name);
       }
     }, name);
   };
@@ -235,7 +251,8 @@ export async function keepUnlocked(
         await save(keys);
         return { ...stood, keys };
       }
-      if (stood.standing === "ask_server" || stood.standing === "locked") {
+      // Without a key to compare, a failed read must not delete a good one.
+      if (keys !== null && (stood.standing === "ask_server" || stood.standing === "locked")) {
         await drop();
       }
       return stood as Exclude<Standing, { standing: "ready" }>;
