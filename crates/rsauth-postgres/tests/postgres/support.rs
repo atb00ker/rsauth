@@ -7,11 +7,11 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
-    Assurance, AuthMethod, Caller, DisplayName, EncryptionConfig, Names, NewRecord, NewUser,
-    OpaqueEnrollment, OpaqueRepository, Role, Session, SessionId, TokenHash, User, UserId,
-    UserRepository, Username,
+    Assurance, AuthMethod, Caller, DisplayName, Email, EmailRepository, EncryptionConfig, Names,
+    NewRecord, NewUser, OpaqueEnrollment, OpaqueRepository, Role, Session, SessionId, TokenHash,
+    User, UserId, UserRepository, Username,
 };
-use rsauth_postgres::{SqlxOpaqueRepository, SqlxUserRepository};
+use rsauth_postgres::{SqlxEmailRepository, SqlxOpaqueRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::task::JoinSet;
 
@@ -92,19 +92,35 @@ pub(crate) async fn insert(pool: &PgPool, username: &str, role: Role) -> User {
 /// Creates an account the way an administrator would: with an enrollment and no password yet.
 pub(crate) async fn create(pool: &PgPool, username: &str, role: Role) -> User {
     let user = insert(pool, username, role).await;
-    let offer = enrollment(user.id);
+    enrolling(pool, user.id).await;
+    user
+}
+
+/// Stores the [`enrollment`] of `user` in place of any earlier one.
+async fn enrolling(pool: &PgPool, user: UserId) {
+    let offer = enrollment(user);
     sqlx::query(
         "INSERT INTO auth.opaque_enrollments (created_at, expires_at, user_id, token_hash) \
-         VALUES ($1, $2, $3, $4)",
+         VALUES ($1, $2, $3, $4) ON CONFLICT (user_id) DO UPDATE SET \
+         expires_at = EXCLUDED.expires_at, token_hash = EXCLUDED.token_hash",
     )
     .bind(jiff_sqlx::Timestamp::from(offer.created_at))
     .bind(jiff_sqlx::Timestamp::from(offer.expires_at))
-    .bind(user.id.as_uuid())
+    .bind(user.as_uuid())
     .bind(offer.token_hash.as_bytes().as_slice())
     .execute(pool)
     .await
     .expect("offered");
-    user
+}
+
+/// Gives the account a verified address, which a recovery needs.
+pub(crate) async fn address(pool: &PgPool, user: UserId) -> Email {
+    let address = Email::new(&format!("{user}@example.com")).expect("valid address");
+    SqlxEmailRepository::new(pool.clone(), names())
+        .verify(&owner(user), &address, at(0))
+        .await
+        .expect("verified");
+    address
 }
 
 /// The account `user` as the caller of its own write, without a session.
@@ -125,12 +141,11 @@ pub(crate) async fn operator(pool: &PgPool) -> Caller {
 }
 
 /// Gives the account `record` as its password, by spending a fresh enrollment.
-pub(crate) async fn password(records: &SqlxOpaqueRepository, user: UserId, record: NewRecord) {
-    let offer = enrollment(user);
-    records.offer(&offer).await.expect("offered");
+pub(crate) async fn password(pool: &PgPool, user: UserId, record: NewRecord) {
+    enrolling(pool, user).await;
     assert!(
-        records
-            .enroll(user, &offer.token_hash, record)
+        SqlxOpaqueRepository::new(pool.clone(), names())
+            .enroll(user, &enrollment(user).token_hash, record)
             .await
             .expect("enrolled")
             .is_some()
@@ -180,18 +195,29 @@ where
     for task in tasks {
         running.spawn(task);
     }
+    blocked(&mut gate, count).await;
+    sqlx::query("COMMIT")
+        .execute(&mut gate)
+        .await
+        .expect("gate opened");
+    gate.close().await.expect("gate disconnected");
+    running.join_all().await
+}
+
+/// Waits on `gate` until `count` transactions of this database wait for a lock.
+pub(crate) async fn blocked(gate: &mut PgConnection, count: i64) {
     let mut blocked = 0;
     for _ in 0..1000 {
         // Statistics views keep one snapshot per transaction unless it is cleared.
         sqlx::query("SELECT pg_stat_clear_snapshot()")
-            .execute(&mut gate)
+            .execute(&mut *gate)
             .await
             .expect("cleared the statistics snapshot");
         blocked = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity \
              WHERE datname = current_database() AND wait_event_type = 'Lock'",
         )
-        .fetch_one(&mut gate)
+        .fetch_one(&mut *gate)
         .await
         .expect("counted blocked transactions");
         if blocked >= count {
@@ -203,10 +229,4 @@ where
         blocked, count,
         "every task should be blocked before the gate opens"
     );
-    sqlx::query("COMMIT")
-        .execute(&mut gate)
-        .await
-        .expect("gate opened");
-    gate.close().await.expect("gate disconnected");
-    running.join_all().await
 }

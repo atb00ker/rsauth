@@ -150,9 +150,9 @@ pub(crate) async fn end_password(
     Ok(Ended { sessions, passkeys })
 }
 
-/// Spends the open email challenges of the account and of `address`, which the account no
-/// longer has, so no code or link mailed there works.
-pub(crate) async fn spend_challenges(
+/// Spends what was mailed for the account and to `address`, which the account no longer has: the
+/// open email challenges, and the password enrollment, which a recovery mail may have opened.
+pub(crate) async fn spend_mailed(
     conn: &mut PgConnection,
     user: UserId,
     address: &str,
@@ -166,9 +166,14 @@ pub(crate) async fn spend_challenges(
     .bind(at.sql())
     .bind(user.as_uuid())
     .bind(address)
-    .execute(conn)
+    .execute(&mut *conn)
     .await
     .map_err(internal(key))?;
+    sqlx::query("DELETE FROM auth.opaque_enrollments WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .execute(conn)
+        .await
+        .map_err(internal(key))?;
     Ok(())
 }
 

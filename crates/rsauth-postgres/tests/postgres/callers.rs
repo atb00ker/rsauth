@@ -14,7 +14,7 @@ use rsauth_postgres::{
 use sqlx::PgPool;
 
 use crate::support::{
-    at, create, enrollment, names, new_user, operator, owner, password, record, session,
+    address, at, create, enrollment, names, new_user, operator, owner, password, record, session,
 };
 
 fn token(user: UserId) -> AccessToken {
@@ -35,7 +35,7 @@ fn token(user: UserId) -> AccessToken {
 async fn a_caller_without_its_session_writes_nothing(pool: PgPool) {
     let alice = create(&pool, "alice", Role::User).await;
     let records = SqlxOpaqueRepository::new(pool.clone(), names());
-    password(&records, alice.id, record(1, 0)).await;
+    password(&pool, alice.id, record(1, 0)).await;
     let sessions = SqlxSessionRepository::new(pool.clone(), names());
     let stored = session(alice.id, 1);
     sessions.insert(&stored).await.expect("inserted");
@@ -176,8 +176,16 @@ async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
         ..enrollment(alice.id)
     };
 
+    let mailbox = address(&pool, alice.id).await;
     sign_in(1).await;
-    assert_eq!(records.offer(&offer(1)).await.expect("offered").sessions, 1);
+    assert_eq!(
+        records
+            .offer(&offer(1), &mailbox)
+            .await
+            .expect("offered")
+            .sessions,
+        1
+    );
     ended(1).await;
 
     sign_in(2).await;

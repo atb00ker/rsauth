@@ -11,7 +11,7 @@ use crate::entities::{
     RegisterPolicy, User,
 };
 use crate::error::AuthResult;
-use crate::values::{TokenHash, UserId, Username};
+use crate::values::{Email, TokenHash, UserId, Username};
 
 /// The OPAQUE protocol on the server (`rsauth-opaque` implements it with opaque-ke). Stateless:
 /// every call receives the server setup (`AUTH_OPAQUE_SETUP`), and the core stores the states
@@ -149,8 +149,8 @@ pub trait OpaqueRepository: Send + Sync {
     /// keeps the account's password until the enrollment is used (`enroll`), so a recovery
     /// the person does not finish locks nobody out. Ends the account's access and sign-in
     /// passkeys in the same transaction, as [`OpaqueRepository::reset`] does. `NotFound` when
-    /// the account is missing.
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended>;
+    /// `email`, which the recovery was mailed to, is no longer the account's verified address.
+    async fn offer(&self, enrollment: &OpaqueEnrollment, email: &Email) -> AuthResult<Ended>;
 
     /// The account and its enrollment stored under `hash`, if it has not expired at `at`.
     async fn enrollment(

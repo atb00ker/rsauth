@@ -19,7 +19,7 @@ use rsauth_postgres::{
 use sqlx::PgPool;
 use tokio::task::JoinSet;
 
-use crate::support::{at, create, enrollment, names, operator, owner, password, record};
+use crate::support::{address, at, create, enrollment, names, operator, owner, password, record};
 
 async fn account(pool: &PgPool, name: &str) -> User {
     create(pool, name, Role::User).await
@@ -487,7 +487,8 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
     let alice = account(&pool, "alice").await;
     let caller = owner(alice.id);
     let offer = enrollment(alice.id);
-    password(&records, alice.id, record(1, 0)).await;
+    let mailbox = address(&pool, alice.id).await;
+    password(&pool, alice.id, record(1, 0)).await;
     for way in 0..4 {
         // Odd seeds sign in (`key`).
         let plant = key(alice.id, 1);
@@ -499,9 +500,9 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
                 .expect("saves")
                 .expect("saved"),
             1 => records.reset(&root, &offer).await.expect("reset"),
-            2 => records.offer(&offer).await.expect("offered"),
+            2 => records.offer(&offer, &mailbox).await.expect("offered"),
             _ => {
-                records.offer(&offer).await.expect("offered");
+                records.offer(&offer, &mailbox).await.expect("offered");
                 keys.add(None, &plant, 10, None).await.expect("adds");
                 records
                     .enroll(alice.id, &offer.token_hash, record(1, 0))
@@ -512,7 +513,7 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
         };
         assert_eq!(ended.passkeys, 1, "way {way}");
         assert!(keys.list(alice.id).await.expect("lists").is_empty());
-        password(&records, alice.id, record(1, 0)).await;
+        password(&pool, alice.id, record(1, 0)).await;
     }
 
     keys.add(None, &key(alice.id, 1), 10, None)
@@ -526,7 +527,7 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
             .await
             .expect("stored")
     );
-    records.offer(&offer).await.expect("offered");
+    records.offer(&offer, &mailbox).await.expect("offered");
     let kept = keys.list(alice.id).await.expect("lists");
     assert_eq!(kept.len(), 1);
     assert!(!kept[0].sign_in);
@@ -546,7 +547,7 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
             .await
             .expect("stored")
     );
-    records.offer(&offer).await.expect("offered");
+    records.offer(&offer, &mailbox).await.expect("offered");
     assert_eq!(
         mfa.factors(alice.id).await.expect("reads").recovery_codes,
         0

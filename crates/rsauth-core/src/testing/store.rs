@@ -205,8 +205,10 @@ impl State {
         }
     }
 
-    /// Spends the open email challenges of the account and of `address`.
-    fn spend_challenges(&mut self, user: UserId, address: &Email, at: Timestamp) {
+    /// Spends the open email challenges of the account and of `address`, and the account's
+    /// password enrollment.
+    fn spend_mailed(&mut self, user: UserId, address: &Email, at: Timestamp) {
+        self.enrollments.remove(&user);
         for challenge in self.challenges.values_mut() {
             let theirs = challenge.user_id == Some(user)
                 || challenge
@@ -486,7 +488,7 @@ impl UserRepository for MemoryStore {
         let address = user.email.clone().filter(|_| patch.remove_email);
         *user = updated.clone();
         if let Some(address) = address {
-            state.spend_challenges(id, &address, at);
+            state.spend_mailed(id, &address, at);
         }
         if patch.end_access {
             state.end_access(id, None, at);
@@ -779,9 +781,11 @@ impl OpaqueRepository for MemoryStore {
         Ok(state.end_password(user, None, enrollment.created_at))
     }
 
-    async fn offer(&self, enrollment: &OpaqueEnrollment) -> AuthResult<Ended> {
+    async fn offer(&self, enrollment: &OpaqueEnrollment, email: &Email) -> AuthResult<Ended> {
         let mut state = self.open()?;
-        state.user(enrollment.user_id)?;
+        if state.user(enrollment.user_id)?.verified_email() != Some(email) {
+            return Err(AuthError::not_found("User"));
+        }
         state
             .enrollments
             .insert(enrollment.user_id, enrollment.clone());
@@ -1202,18 +1206,28 @@ impl EmailRepository for MemoryStore {
         Ok((stored.clone(), true))
     }
 
-    async fn verify(&self, caller: &Caller, email: &Email, at: Timestamp) -> AuthResult<User> {
+    async fn verify(
+        &self,
+        caller: &Caller,
+        email: &Email,
+        at: Timestamp,
+    ) -> AuthResult<(User, Option<Email>)> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = caller.user_id;
         if state.verified(email).is_some_and(|other| other.id != user) {
             return Err(AuthError::EmailTaken);
         }
+        let previous = state.user(user)?.verified_email().cloned();
+        if let Some(old) = previous.as_ref().filter(|old| *old != email) {
+            state.spend_mailed(user, old, at);
+            state.end_access(user, caller.session_id, at);
+        }
         let stored = state.user(user)?;
         stored.email = Some(email.clone());
         stored.email_verified_at = Some(at);
         stored.updated_at = at;
-        Ok(stored.clone())
+        Ok((stored.clone(), previous))
     }
 
     async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)> {
@@ -1225,7 +1239,7 @@ impl EmailRepository for MemoryStore {
         user.email_verified_at = None;
         user.updated_at = at;
         if let Some(address) = address {
-            state.spend_challenges(caller.user_id, &address, at);
+            state.spend_mailed(caller.user_id, &address, at);
         }
         state.end_access(caller.user_id, caller.session_id, at);
         Ok((state.user(caller.user_id)?.clone(), removed))

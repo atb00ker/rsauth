@@ -70,6 +70,16 @@ impl Notices {
         user.verified_email().filter(|_| self.email).cloned()
     }
 
+    /// Tells the address `previous` that the account of `user` now has `new`.
+    #[cfg(feature = "email")]
+    pub(crate) async fn changed(&self, user: UserId, previous: Email, new: &Email) {
+        let Some((mailer, config)) = &self.mail else {
+            return;
+        };
+        let mail = crate::services::email::message::notice(config, previous, new);
+        send(mailer.as_ref(), user, mail).await;
+    }
+
     /// Tells the address `to` that the account of `user` no longer has it.
     pub(crate) async fn removed(&self, user: UserId, to: Email) {
         let Some((mailer, config)) = &self.mail else {

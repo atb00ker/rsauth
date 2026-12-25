@@ -8,6 +8,15 @@ use rsauth_core::testing::Fakes;
 use crate::fixture::{PASSWORD, SETUP, confirm, login, register, sign_in};
 use rsauth::{AuthConfig, AuthError, ClientInfo, IpRange, Role, RsAuth, bearer, client_ip};
 
+#[cfg(feature = "email")]
+use {
+    async_trait::async_trait,
+    rsauth::{AuthResult, EmailConfig, Mail, Mailer, NewAccessToken, Purpose, Scope},
+    rsauth_core::testing::FakeMailer,
+    std::time::Duration,
+    tokio::sync::Notify,
+};
+
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
 async fn build() -> RsAuth {
@@ -1138,4 +1147,127 @@ async fn passkey_sign_in_runs_without_a_framework() {
         .expect("verifies");
     assert_eq!(caller.method, AuthMethod::Passkey);
     assert_eq!(caller.assurance, rsauth::Assurance::Aal2);
+}
+
+/// Keeps every mail in [`Fakes`], but holds the notice of a changed address until the test
+/// releases it: a mail server that takes its time.
+#[cfg(feature = "email")]
+struct Slow {
+    mailer: std::sync::Arc<FakeMailer>,
+    started: Notify,
+    release: Notify,
+    sent: Notify,
+}
+
+#[cfg(feature = "email")]
+#[async_trait]
+impl Mailer for Slow {
+    async fn send(&self, mail: &Mail) -> AuthResult<()> {
+        if mail.purpose() != Purpose::Changed {
+            return self.mailer.send(mail).await;
+        }
+        self.started.notify_one();
+        self.release.notified().await;
+        let result = self.mailer.send(mail).await;
+        self.sent.notify_one();
+        result
+    }
+}
+
+/// A change of the address: the old one hears of it even when the client hangs up while the mail
+/// server is busy, and the account's other sessions and access tokens end.
+#[cfg(feature = "email")]
+#[tokio::test]
+async fn a_changed_address_is_told_and_ends_the_other_access() {
+    const OLD: &str = "old@example.com";
+    let fakes = Fakes::new();
+    let slow = std::sync::Arc::new(Slow {
+        mailer: fakes.mailer.clone(),
+        started: Notify::new(),
+        release: Notify::new(),
+        sent: Notify::new(),
+    });
+    let config = AuthConfig::builder()
+        .methods(vec![
+            rsauth::AuthMethod::Password,
+            rsauth::AuthMethod::Email,
+        ])
+        .email(
+            EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
+                .build()
+                .expect("valid"),
+        )
+        .access_tokens(true)
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .ports(fakes.ports())
+        .mailer(slow.clone())
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let client = ClientInfo::default();
+    register(&auth, "root", &client).await;
+    let signed = login(&auth, "root", &client).await;
+    let caller = auth
+        .service()
+        .verify(signed.token.expose())
+        .await
+        .expect("verified");
+    let email = auth.email().expect("email on").clone();
+    let change = async |address: &str| {
+        email
+            .change(&caller, address, &client)
+            .await
+            .expect("started")
+            .send()
+            .await
+            .expect("sent");
+        let mail = fakes.mailer.last(address).expect("mail");
+        mail.code().to_owned()
+    };
+    let code = change(OLD).await;
+    email
+        .confirm(&caller, &code, &client)
+        .await
+        .expect("first address");
+
+    let other = login(&auth, "root", &client).await;
+    let script = auth
+        .access_tokens()
+        .expect("on")
+        .create(
+            &caller,
+            NewAccessToken::new("script", vec![Scope::Read], 30),
+        )
+        .await
+        .expect("created");
+
+    let code = change("new@example.com").await;
+    let request = tokio::spawn({
+        let (email, caller, client) = (email.clone(), caller.clone(), client.clone());
+        async move { email.confirm(&caller, &code, &client).await }
+    });
+    slow.started.notified().await;
+    // The client hangs up while the notice is on its way.
+    request.abort();
+    let _ = request.await;
+    slow.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), slow.sent.notified())
+        .await
+        .expect("the notice goes out");
+    let notice = fakes.mailer.last(OLD).expect("told");
+    assert_eq!(notice.purpose(), Purpose::Changed);
+
+    for token in [other.token.expose(), script.token.expose()] {
+        let error = auth.service().verify(token).await.expect_err("ended");
+        assert_eq!(error.status(), 401);
+    }
+    auth.service()
+        .verify(signed.token.expose())
+        .await
+        .expect("the caller stays signed in");
 }

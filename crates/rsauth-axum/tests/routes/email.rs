@@ -2,12 +2,15 @@
 //! `verify` takes the code or the token once for a session, the setup route makes the first
 //! administrator, an address is added by code, and with `email` off none of its routes exist.
 
+use std::future::{Future, poll_fn};
+use std::task::Poll;
+
 use axum::http::StatusCode;
 use rsauth_core::testing::FakeMailer;
-use rsauth_core::{AuthConfig, AuthMethod, EmailConfig, Mail, Signups};
-use serde_json::json;
+use rsauth_core::{AuthConfig, AuthMethod, EmailConfig, Mail, Purpose, Signups};
+use serde_json::{Value, json};
 
-use crate::support::{App, SETUP, get, post};
+use crate::support::{App, PASSWORD, SETUP, delete, get, patch, post};
 
 const JANE: &str = "jane@example.com";
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
@@ -43,7 +46,7 @@ async fn settle() {
     }
 }
 
-async fn start(app: &App, email: &str) -> serde_json::Value {
+async fn start(app: &App, email: &str) -> Value {
     let reply = app
         .send(post("/auth/email/start").json(json!({ "email": email })))
         .await;
@@ -274,9 +277,9 @@ async fn verify_answers_as_before_while_mfa_is_off() {
             ),
     )
     .await;
-    let without_id = |body: &serde_json::Value| {
+    let without_id = |body: &Value| {
         let mut body = body.clone();
-        body["data"]["user"]["id"] = serde_json::Value::Null;
+        body["data"]["user"]["id"] = Value::Null;
         body
     };
     let mut answers = Vec::new();
@@ -304,4 +307,67 @@ async fn verify_answers_as_before_while_mfa_is_off() {
     // An account without a factor gets the very same answer while MFA is on.
     assert_eq!(after.status, before.status);
     assert_eq!(without_id(&after.body), without_id(&before.body));
+}
+
+/// Gives the caller of `token` the address `to` over HTTP.
+async fn confirmed(app: &App, token: &str, to: &str) {
+    let change = post("/auth/email/change").token(token);
+    let reply = app.send(change.json(json!({ "email": to }))).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
+    settle().await;
+    let mail = app.fakes.mailer.last(to).expect("mailed");
+    let confirm = post("/auth/email/confirm").token(token);
+    let reply = app.send(confirm.json(json!({ "code": mail.code() }))).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+}
+
+#[tokio::test]
+async fn a_person_and_an_administrator_remove_an_address() {
+    let app = app(&[AuthMethod::Password, AuthMethod::Email], Signups::Off).await;
+    let root = app.root().await;
+    let id = app.create(&root, "jane", "user").await;
+    let jane = app.login("jane").await;
+    confirmed(&app, &jane, JANE).await;
+    let changed = app.change(&jane, PASSWORD, "a brand new passphrase").await;
+    assert_eq!(changed.body["data"]["signInEmail"], JANE);
+
+    let reply = app.send(delete("/auth/email")).await;
+    reply.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    let reply = app.send(delete("/auth/email").token(&jane)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["data"]["email"], Value::Null);
+
+    confirmed(&app, &jane, JANE).await;
+    let path = format!("/admin/users/{id}");
+    let change = patch(&path).token(&root);
+    let reply = app.send(change.json(json!({ "removeEmail": true }))).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["data"]["email"], Value::Null);
+    let reply = app.send(get("/auth/me").token(&jane)).await;
+    reply.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    start(&app, JANE).await;
+    settle().await;
+    let last = app.fakes.mailer.last(JANE).expect("mailed");
+    assert_eq!(last.purpose(), Purpose::Changed);
+
+    app.fakes.clock.advance(jiff::SignedDuration::from_mins(11));
+    let reply = app.send(delete("/auth/email").token(&root)).await;
+    reply.assert_error(StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED");
+}
+
+/// A client that hangs up as soon as its change is stored cannot stop the notice.
+#[tokio::test]
+async fn a_dropped_request_finishes_its_work() {
+    let app = app(&[AuthMethod::Password, AuthMethod::Email], Signups::Off).await;
+    let root = app.root().await;
+    confirmed(&app, &root, JANE).await;
+    let mut request = Box::pin(app.send(delete("/auth/email").token(&root)));
+    // Polled once, then dropped, as a server does when the connection closes.
+    let waits = poll_fn(|context| Poll::Ready(request.as_mut().poll(context).is_pending())).await;
+    assert!(waits, "answered before it was dropped");
+    drop(request);
+    settle().await;
+    assert_eq!(app.fakes.store.all_users()[0].email, None);
+    let notice = app.fakes.mailer.last(JANE).expect("mailed");
+    assert_eq!(notice.purpose(), Purpose::Changed);
 }

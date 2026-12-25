@@ -859,7 +859,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` is 
 | `POST /auth/email/start` | email | public; rate limited | `email`; `202` `{ expiresInSecs }` for every address, then mails a code and a link |
 | `POST /auth/email/verify` | email | public; rate limited | `email` and `code`, or `token`; returns token, expiry, and user like login |
 | `POST /auth/email/change` | email | user | `email`; `202` `{ expiresInSecs }`, then mails a code to confirm the address |
-| `POST /auth/email/confirm` | email | user | `code`; the address becomes the caller's verified email; returns the user |
+| `POST /auth/email/confirm` | email | user | `code`; the address becomes the caller's verified email; a changed one ends the other sessions and access tokens and mails the old one a notice; returns the user |
 | `POST /auth/password/forgot` | recovery | public; rate limited | `email`; `202` `{ expiresInSecs }` for every address, then mails a recovery code and link to an account with a password whose verified address it is |
 | `POST /auth/password/reset` | recovery | public; rate limited | `email` and `code`, or `token`; revokes every session, clears the lockout, and offers an enrollment (the old password works until it is used); returns `user`, `enrollment`, `expiresAt` for `/auth/opaque/enroll/start` and `/finish` |
 | `DELETE /auth/email` | email | user | removes the caller's address, spends its codes and links, ends the other sessions, and mails it a notice; returns the user |
