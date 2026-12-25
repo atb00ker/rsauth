@@ -15,6 +15,7 @@ Applications keep things of their own that should end with a session or with an 
   - `auth.sessions (id)`, for `REFERENCES ... ON DELETE CASCADE` only. The row goes when the session is signed out, revoked, or purged after its end.
   - `auth.vaults (user_id)`, for `REFERENCES` only. While records reference it, encryption cannot be turned off: `VaultService::disable` fails with `VaultInUse` (`409 VAULT_IN_USE`).
   - `auth.accounts_named(usernames text[])`, which returns `id` and `is_active` of the accounts with these usernames, compared case-insensitively, for a query or transaction of the application.
+  - `auth.unlock_account(account uuid)`, which lifts the lock of an account and of its devices and returns whether there is such an account, for an operator at the database.
 - Every other column and table stays private, and `scripts/check-integration.sh` fails on it.
 
 ## Consequences

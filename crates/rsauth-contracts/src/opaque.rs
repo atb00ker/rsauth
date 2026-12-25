@@ -41,6 +41,10 @@ pub struct OpaqueLoginStartRequest {
     pub username: String,
     /// base64url.
     pub credential_request: String,
+    /// The device token an earlier sign-in of this account answered (`SignInResponse::device`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub device: Option<String>,
 }
 
 impl fmt::Debug for OpaqueLoginStartRequest {
@@ -49,6 +53,7 @@ impl fmt::Debug for OpaqueLoginStartRequest {
             .debug_struct("OpaqueLoginStartRequest")
             .field("username", &self.username)
             .field("credential_request", &REDACTED)
+            .field("device", &self.device.as_ref().map(|_| REDACTED))
             .finish()
     }
 }
@@ -237,6 +242,10 @@ pub struct OpaquePasswordStartRequest {
     pub credential_request: String,
     /// base64url.
     pub registration_request: String,
+    /// The device token an earlier sign-in of this account answered (`SignInResponse::device`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub device: Option<String>,
 }
 
 impl fmt::Debug for OpaquePasswordStartRequest {
@@ -245,6 +254,7 @@ impl fmt::Debug for OpaquePasswordStartRequest {
             .debug_struct("OpaquePasswordStartRequest")
             .field("credential_request", &REDACTED)
             .field("registration_request", &REDACTED)
+            .field("device", &self.device.as_ref().map(|_| REDACTED))
             .finish()
     }
 }

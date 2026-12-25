@@ -1,15 +1,15 @@
 //! `Lockout`: the failed sign-in state of an account or of a username without one, the
 //! [`Subject`] it belongs to, and the [`Reservation`] a password check starts with.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
-use crate::values::{UserId, Username};
+use crate::values::{TokenHash, UserId, Username};
 
 /// Failed sign-in state. Accounts keep it on `auth.users`; a username without an account keeps
 /// the same state in the same storage (see [`Subject`]), so both behave the same. See
 /// "Brute-Force Protection" in the design.
 ///
-/// The transitions ([`Lockout::reserve`], [`Lockout::fail`], [`Lockout::lock`]) and the
+/// The transitions ([`Lockout::forget`], [`Lockout::reserve`], [`Lockout::fail`], [`Lockout::lock`]) and the
 /// conditions the repositories apply ([`Lockout::holds`], [`Lockout::is_stale`]) are defined
 /// here so every store applies the same rules; the Postgres adapter performs each step
 /// atomically in SQL.
@@ -18,7 +18,8 @@ pub struct Lockout {
     /// Failures in the current window, password checks still running included (a check counts
     /// as a failure from the moment it is reserved until its password proves right).
     pub failed_count: u32,
-    /// Consecutive lockouts since the last successful sign-in; each one doubles the next duration.
+    /// Consecutive lockouts since the last successful sign-in or quiet [`Lockout::MEMORY`]; each
+    /// one doubles the next duration.
     pub lockouts: u32,
     pub last_failed_at: Option<Timestamp>,
     /// Sign-in is refused until this time, even with the correct password.
@@ -26,6 +27,24 @@ pub struct Lockout {
 }
 
 impl Lockout {
+    /// How long after its end the last lock still counts. Then the next lock starts at the first
+    /// length again, and the state of a username without an account can go.
+    pub const MEMORY: SignedDuration = SignedDuration::from_hours(72);
+
+    /// The state at `at`: without the lockouts that are older than [`Lockout::MEMORY`].
+    /// Repositories apply it before [`Lockout::reserve`].
+    #[must_use]
+    pub fn forget(self, at: Timestamp) -> Self {
+        match self.locked_until {
+            Some(until) if until <= at - Self::MEMORY => Self {
+                lockouts: 0,
+                locked_until: None,
+                ..self
+            },
+            _ => self,
+        }
+    }
+
     /// The end of the lock, if the account is locked at `now`.
     pub fn locked(&self, now: Timestamp) -> Option<Timestamp> {
         self.locked_until.filter(|until| *until > now)
@@ -82,11 +101,12 @@ impl Lockout {
         self.lockouts == seen.lockouts && self.failed_count >= seen.failed_count
     }
 
-    /// Whether the state no longer matters at the window start `since`: never locked and no
-    /// failure inside the window, so it behaves exactly like no state at all. Stores delete such
-    /// states of usernames without an account.
-    pub fn is_stale(&self, since: Timestamp) -> bool {
-        self.lockouts == 0 && self.locked_until.is_none() && self.failures(since) == 0
+    /// Whether the state no longer matters at `at`, with the window starting at `since`: no
+    /// lock within [`Lockout::MEMORY`] and no failure inside the window, so it behaves exactly
+    /// like no state at all. Stores delete such states of usernames without an account.
+    pub fn is_stale(&self, since: Timestamp, at: Timestamp) -> bool {
+        let kept = self.forget(at);
+        kept.lockouts == 0 && kept.locked_until.is_none() && kept.failures(since) == 0
     }
 
     /// Whether there is anything to reset after a successful sign-in.
@@ -105,6 +125,28 @@ pub enum Subject {
     /// restarts) and lockout cannot reveal which usernames exist. Input that is not a valid
     /// username is never tracked: no account can have it, so it could only collide with one.
     Name(Username),
+    /// A device that signed in to the account before, by the hash of its device token. It
+    /// counts on its own, so what strangers do to the account does not lock it out.
+    Device(UserId, TokenHash),
+}
+
+impl Subject {
+    /// The key of a state that is not stored with an account: the lowercase username, or for a
+    /// device a key no username can have. `None` for an account.
+    pub fn key(&self) -> Option<String> {
+        match self {
+            Self::User(_) => None,
+            Self::Name(name) => Some(name.canonical()),
+            Self::Device(_, hash) => {
+                let hex: String = hash
+                    .as_bytes()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                Some(format!("device:{hex}"))
+            }
+        }
+    }
 }
 
 /// The outcome of [`Lockout::reserve`] (and of `UserRepository::reserve`, which applies it).
@@ -217,12 +259,19 @@ mod tests {
     }
 
     #[test]
-    fn only_never_locked_states_outside_the_window_are_stale() {
+    fn states_are_stale_once_their_lock_is_forgotten() {
         let failed = Lockout::default().fail(at(0), at(-15));
-        assert!(!failed.is_stale(at(-15)));
-        assert!(failed.is_stale(at(1)));
+        assert!(!failed.is_stale(at(-15), at(0)));
+        assert!(failed.is_stale(at(1), at(16)));
         let locked = failed.lock(at(15));
-        assert!(!locked.is_stale(at(30)), "keeps doubling the next lock");
-        assert!(Lockout::default().is_stale(at(0)));
+        let memory = 72 * 60;
+        assert!(
+            !locked.is_stale(at(30), at(45)),
+            "keeps doubling the next lock"
+        );
+        assert_eq!(locked.forget(at(memory + 14)), locked);
+        assert_eq!(locked.forget(at(memory + 15)).lockouts, 0);
+        assert!(locked.is_stale(at(memory), at(memory + 15)));
+        assert!(Lockout::default().is_stale(at(0), at(0)));
     }
 }

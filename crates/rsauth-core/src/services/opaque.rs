@@ -42,7 +42,9 @@ use crate::services::setup::Setup;
 use crate::services::setups::Setups;
 use crate::services::shared::{seconds_until, stamp_access_end};
 use crate::services::stepup::StepUp;
-use crate::values::{AuthMethod, ClientInfo, DisplayName, Role, SessionToken, UserId, Username};
+use crate::values::{
+    AuthMethod, ClientInfo, DisplayName, Role, SessionToken, TokenHash, UserId, Username,
+};
 
 /// How long the server keeps its half of a protocol run. The client stretches the password
 /// (Argon2id) between the two round trips, which takes seconds at most.
@@ -158,8 +160,12 @@ impl OpaqueService {
             return Err(AuthError::InvalidCredentials);
         };
         let found = self.records.find(&username).await?;
+        let owner = found
+            .as_ref()
+            .and_then(|(user, record)| Some((user.id, record.as_ref()?)));
+        let device = self.device(owner, client).await?;
         let subject = match &found {
-            Some((user, _)) => Subject::User(user.id),
+            Some((user, _)) => account(user.id, device),
             None => Subject::Name(username.clone()),
         };
         let seen = match self.guard.begin(&subject).await {
@@ -197,6 +203,7 @@ impl OpaqueService {
         draft.failures = seen.failed_count;
         draft.locked_until = locked_until;
         draft.ip = counted;
+        draft.device = device;
         self.records.start(&draft).await?;
         Ok(OpaqueStep {
             token,
@@ -226,6 +233,7 @@ impl OpaqueService {
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
         }
+        let device = self.remember(user.id, &state).await?;
         if let Some(mfa) = &self.mfa {
             let Some(record) = self.proved(&user, state.identifier.as_deref()).await? else {
                 tracing::info!(user_id = %user.id, "rsauth.login.superseded");
@@ -236,6 +244,7 @@ impl OpaqueService {
                 return Ok(OpaqueSignIn {
                     outcome: step,
                     rekey,
+                    device,
                 });
             }
         }
@@ -261,6 +270,7 @@ impl OpaqueService {
         Ok(OpaqueSignIn {
             outcome: SignIn::Session(Box::new(signed)),
             rekey,
+            device,
         })
     }
 
@@ -295,8 +305,10 @@ impl OpaqueService {
             Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCredentials),
             other => other?,
         }
-        // The failures were cleared: the account read before says otherwise.
-        user.lockout = Lockout::default();
+        if let Subject::User(_) = subject {
+            // The failures were cleared: the account read before says otherwise.
+            user.lockout = Lockout::default();
+        }
         self.guard.forgive(state.ip);
         Ok((user, state))
     }
@@ -567,7 +579,8 @@ impl OpaqueService {
             ));
         };
         let slot = self.guard.admit(client)?;
-        let subject = Subject::User(user.id);
+        let device = self.device(Some((user.id, &record)), client).await?;
+        let subject = account(user.id, device);
         let seen = self.guard.begin(&subject).await.map_err(stale)?;
         let counted = slot.defer();
         let locked_until = self.guard.hold(&subject, seen).await?;
@@ -598,6 +611,7 @@ impl OpaqueService {
         draft.failures = seen.failed_count;
         draft.locked_until = locked_until;
         draft.ip = counted;
+        draft.device = device;
         self.records.start(&draft).await?;
         Ok(OpaqueChange {
             token,
@@ -611,7 +625,8 @@ impl OpaqueService {
     /// password (a wrong one fails as a validation error on `current`, so clients do not take
     /// it for an expired session), then the new record replaces the old one, and
     /// the caller's other sessions, access tokens, open second-step challenges, and sign-in
-    /// passkeys end, in one transaction. Answers what ended ([`AccessLeft`]).
+    /// passkeys end, in one transaction. The other devices are forgotten too; the one the start
+    /// named stays known. Answers what ended ([`AccessLeft`]).
     pub async fn change_finish(
         &self,
         principal: &Principal,
@@ -630,7 +645,7 @@ impl OpaqueService {
             .take(change, OpaquePurpose::Change, Some(principal.user_id))
             .await?
             .ok_or_else(|| expired("change"))?;
-        let subject = Subject::User(principal.user_id);
+        let subject = account(principal.user_id, state.device);
         let now = self.ports.clock.now();
         let proven = state
             .state
@@ -655,6 +670,7 @@ impl OpaqueService {
                 &principal.caller(Role::User),
                 &proved,
                 self.new_record(identifier, record),
+                state.device.as_ref(),
             )
             .await
             .map_err(stale)?
@@ -742,7 +758,7 @@ impl OpaqueService {
     }
 
     /// Deletes server states of protocol runs and enrollments that expired, and the sign-in
-    /// failures of usernames without an account that no longer count
+    /// failures of usernames without an account and of devices that no longer count
     /// ([`crate::Lockout::is_stale`]); returns how many rows in all.
     pub async fn purge(&self) -> AuthResult<u64> {
         let now = self.ports.clock.now();
@@ -750,7 +766,7 @@ impl OpaqueService {
         let names = self
             .ports
             .users
-            .prune(now - self.config.failure_window())
+            .prune(now - self.config.failure_window(), now)
             .await?;
         Ok(states + names)
     }
@@ -804,10 +820,52 @@ impl OpaqueService {
     /// set, or clears the count unless a concurrent attempt locked the account (that lock
     /// wins).
     async fn lift(&self, subject: &Subject, state: &OpaqueState) -> AuthResult<()> {
-        match (subject, state.locked_until) {
-            (Subject::User(id), Some(_)) => self.ports.users.unlock(None, *id).await,
-            _ => self.guard.succeed(subject).await,
+        match state.locked_until {
+            Some(until) => self.guard.succeed_at(subject, until).await,
+            None => self.guard.succeed(subject).await,
         }
+    }
+
+    /// The hash of the device token `client` sent, when `owner` (an account with its record)
+    /// remembers it for the password it has now. A token is looked up without an owner too, so
+    /// the time of the answer does not reveal whether the account exists.
+    async fn device(
+        &self,
+        owner: Option<(UserId, &OpaqueRecord)>,
+        client: &ClientInfo,
+    ) -> AuthResult<Option<TokenHash>> {
+        let Some(token) = client.device() else {
+            return Ok(None);
+        };
+        let hash = self.ports.tokens.hash(token);
+        let known = self.records.device(&hash).await?;
+        Ok(known
+            .zip(owner)
+            .filter(|((id, identifier), (user, record))| {
+                id == user && *identifier == record.identifier
+            })
+            .map(|_| hash))
+    }
+
+    /// Remembers the device of a sign-in that proved the password; answers the token of one
+    /// that had none.
+    async fn remember(
+        &self,
+        user: UserId,
+        state: &OpaqueState,
+    ) -> AuthResult<Option<SessionToken>> {
+        let Some(identifier) = state.identifier.as_deref() else {
+            return Ok(None);
+        };
+        let (token, hash) = if let Some(hash) = state.device {
+            (None, hash)
+        } else {
+            let (token, hash) = self.ports.tokens.issue();
+            (Some(token), hash)
+        };
+        let now = self.ports.clock.now();
+        self.records.remember(user, &hash, identifier, now).await?;
+        Ok(token)
     }
 
     /// The record a new session's sign-in proved; withdraws the session when that record was
@@ -885,6 +943,7 @@ impl OpaqueService {
             locked_until: None,
             enrollment: None,
             ip: None,
+            device: None,
             created_at: now,
             expires_at: now + SignedDuration::from_secs(STATE_TTL_SECS),
         };
@@ -923,9 +982,17 @@ fn bound(principal: &Principal, at: Timestamp) -> bool {
 /// The account or username a sign-in state counts against.
 fn subject(state: &OpaqueState) -> AuthResult<Subject> {
     match (state.user_id, &state.username) {
-        (Some(id), _) => Ok(Subject::User(id)),
+        (Some(id), _) => Ok(account(id, state.device)),
         (None, Some(name)) => Ok(Subject::Name(name.clone())),
         (None, None) => Err(broken()),
+    }
+}
+
+/// Whose failures a password check of `user` counts: the device's own, or the account's.
+fn account(user: UserId, device: Option<TokenHash>) -> Subject {
+    match device {
+        Some(hash) => Subject::Device(user, hash),
+        None => Subject::User(user),
     }
 }
 

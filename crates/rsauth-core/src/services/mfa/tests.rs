@@ -1194,6 +1194,7 @@ async fn replace_password(harness: &Harness, user: UserId) {
         &caller,
         &held.identifier,
         record,
+        None,
     )
     .await
     .expect("replaced");

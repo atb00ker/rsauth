@@ -10,6 +10,11 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: a stranger can no longer keep an owner locked out ([#166](https://github.com/atb00ker/rsauth/issues/166), [ADR-002](./docs/adr/002-lockout-and-upgrades.md)). A sign-in that proves the password answers a device token (`data.device`, `OpaqueSignIn::device`), and attempts that send it have a lockout of their own. Locks of everybody else now end at 1 hour by default (`AUTH_LOCKOUT_MAX_MINUTES`, was 1440), the lockout counter starts over 72 hours after the last lock, the purge deletes the rows of unknown usernames then, and `auth.unlock_account` unlocks an account from the database. Upgrade:
+  - Recreate the database (`auth.devices`, `auth.opaque_states.device`, `auth.unlock_account` in the baseline migration).
+  - Keep the device token on the client, per account, and send it as `device` with `POST /auth/opaque/login/start` and `/password/start` ([integration guide](./docs/integration.md)). Without axum, set it with `ClientInfo::with_device`. Take the matching `@rsauth/contracts`.
+  - Set `AUTH_LOCKOUT_MAX_MINUTES=1440` to keep the old cap.
+  - Custom ports: `OpaqueRepository` gains `device` and `remember`, `save` takes the device to keep, and `rekey` moves the devices of the record; `UserRepository::prune` takes the time, `reserve` applies `Lockout::forget`, `unlock` lifts device locks too, and `Subject` gains `Device` (`Subject::key`).
 - Security: one IPv6 network can no longer shut out every new visitor ([#165](https://github.com/atb00ker/rsauth/issues/165), [ADR-002](./docs/adr/002-lockout-and-upgrades.md)). The limits per client IP also count an IPv6 client under its /56 (4 times the limit) and /48 (16 times), and a full table drops the counters of the network that holds most instead of putting new addresses under one shared counter. Upgrade:
   - Recreate the database (`auth.opaque_states.ip_window` is now `ip_counted_at` in the baseline migration).
   - Many people behind one IPv6 /48 share its limits: raise `AUTH_IP_FAILURE_LIMIT` or `AUTH_RATE_LIMIT_PER_MINUTE` if they are too small.

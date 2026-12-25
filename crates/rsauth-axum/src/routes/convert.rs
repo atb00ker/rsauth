@@ -71,6 +71,7 @@ pub(crate) fn to_sign_in(signed: &SignedIn) -> SignInResponse {
         expires_at: signed.session.expires_at,
         user: to_user(&signed.user),
         rekey: None,
+        device: None,
     }
 }
 

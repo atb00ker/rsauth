@@ -152,6 +152,9 @@ pub struct OpaqueState {
     /// with the time it was counted, so a proven password gives back exactly that
     /// slot. `None` when the client's IP was unknown.
     pub ip: Option<(IpAddr, Timestamp)>,
+    /// The device token the start counts against ([`crate::Subject::Device`]), by its hash,
+    /// when it belongs to the account.
+    pub device: Option<TokenHash>,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
 }
@@ -199,3 +202,6 @@ pub struct Ended {
     pub sessions: u64,
     pub passkeys: u64,
 }
+
+/// Most device tokens an account keeps; remembering another drops the one used longest ago.
+pub const MAX_DEVICES: u32 = 20;

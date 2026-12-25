@@ -4,9 +4,9 @@
 use jiff::SignedDuration;
 use rsauth_core::Signups;
 use rsauth_core::{
-    AuthError, AuthResult, Caller, DisplayName, Email, Lockout, OpaqueRepository, Page,
-    RegisterPolicy, Reservation, Role, SessionRepository, Subject, User, UserId, UserPatch,
-    UserRepository, Username,
+    AuthError, AuthResult, Caller, DisplayName, Email, Lockout, MAX_DEVICES, OpaqueRepository,
+    Page, RegisterPolicy, Reservation, Role, SessionRepository, Subject, TokenHash, User, UserId,
+    UserPatch, UserRepository, Username,
 };
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::PgPool;
@@ -590,14 +590,73 @@ async fn prunes_only_stale_usernames(pool: PgPool) {
         .expect("locked");
     // At minute 20 the window starts at minute 5: only `stale` no longer counts. `locked` keeps
     // doubling its next lock, and accounts are never pruned.
-    assert_eq!(users.prune(at(5)).await.expect("pruned"), 1);
-    let left: Vec<String> =
-        sqlx::query_scalar("SELECT username FROM auth.login_failures ORDER BY username")
-            .fetch_all(&pool)
-            .await
-            .expect("listed");
-    assert_eq!(left, ["locked", "recent"]);
+    assert_eq!(users.prune(at(5), at(20)).await.expect("pruned"), 1);
+    assert_eq!(names(&pool).await, ["locked", "recent"]);
+    // Once the lock is forgotten, its row goes too.
+    let later = at(15) + Lockout::MEMORY;
+    assert_eq!(users.prune(later, later).await.expect("pruned"), 2);
+    assert!(names(&pool).await.is_empty());
     assert_eq!(stored(&users, alice.id).await.lockout.failed_count, 1);
+}
+
+async fn names(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT username FROM auth.login_failures ORDER BY username")
+        .fetch_all(pool)
+        .await
+        .expect("listed")
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn forgets_lockouts_a_while_after_the_last_lock(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "alice", Role::User).await;
+    for subject in [Subject::User(alice.id), name("ghost")] {
+        let seen = granted(&users, &subject, 0).await;
+        assert!(users.lock(&subject, seen, at(15)).await.expect("locked"));
+        assert_eq!(granted(&users, &subject, 16).await.lockouts, 1);
+        let memory = Lockout::MEMORY.as_secs() / 60;
+        assert_eq!(granted(&users, &subject, memory + 15).await.lockouts, 0);
+    }
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn unlocking_an_account_unlocks_its_devices(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "alice", Role::User).await;
+    let hash = |seed: u32| {
+        let mut bytes = [0; TokenHash::LEN];
+        bytes[..4].copy_from_slice(&seed.to_be_bytes());
+        TokenHash::new(bytes)
+    };
+    for seed in 0..=MAX_DEVICES {
+        records
+            .remember(alice.id, &hash(seed), b"record", at(i64::from(seed)))
+            .await
+            .expect("remembered");
+    }
+    assert_eq!(records.device(&hash(0)).await.expect("read"), None);
+    assert_eq!(
+        records.device(&hash(1)).await.expect("read"),
+        Some((alice.id, b"record".to_vec()))
+    );
+    let device = Subject::Device(alice.id, hash(1));
+    for subject in [Subject::User(alice.id), device.clone()] {
+        let seen = granted(&users, &subject, 0).await;
+        assert!(users.lock(&subject, seen, at(15)).await.expect("locked"));
+    }
+    // What the operator runs.
+    let found: bool = sqlx::query_scalar(
+        "SELECT auth.unlock_account(id) FROM auth.users WHERE lower(username) = lower('ALICE')",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("unlocked");
+    assert!(found);
+    assert!(stored(&users, alice.id).await.lockout.is_clear());
+    assert_eq!(granted(&users, &device, 1).await.failed_count, 1);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

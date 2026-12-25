@@ -276,7 +276,7 @@ impl Default for AuthConfig {
             trusted_proxies: Vec::new(),
             lockout_threshold: 5,
             lockout_duration: SignedDuration::from_mins(15),
-            lockout_max: SignedDuration::from_mins(1440),
+            lockout_max: SignedDuration::from_mins(60),
             failure_window: SignedDuration::from_mins(15),
             ip_failure_limit: 30,
             rate_limit_per_minute: 60,
@@ -350,7 +350,7 @@ impl AuthConfig {
         let trusted_proxies = reader.list::<IpRange>(TRUSTED_PROXIES);
         let lockout_threshold = reader.number(LOCKOUT_THRESHOLD, 5, u32::MAX);
         let lockout_minutes = reader.number(LOCKOUT_MINUTES, 15, MAX_LOCKOUT_MINUTES);
-        let lockout_max_minutes = reader.number(LOCKOUT_MAX_MINUTES, 1440, MAX_LOCKOUT_MINUTES);
+        let lockout_max_minutes = reader.number(LOCKOUT_MAX_MINUTES, 60, MAX_LOCKOUT_MINUTES);
         let ip_failure_limit = reader.number(IP_FAILURE_LIMIT, 30, u32::MAX);
         let rate_limit_per_minute = reader.number(RATE_LIMIT_PER_MINUTE, 60, u32::MAX);
         let recent_minutes = reader.number(RECENT_SIGNIN_MINUTES, 10, MAX_RECENT_SIGNIN_MINUTES);
@@ -629,7 +629,7 @@ impl AuthConfig {
         self.lockout_duration
     }
 
-    /// Longest lockout. Default 24 hours.
+    /// Longest lockout. Default 1 hour.
     pub fn lockout_max(&self) -> SignedDuration {
         self.lockout_max
     }
@@ -1288,7 +1288,7 @@ mod tests {
         assert!(config.trusted_proxies().is_empty());
         assert_eq!(config.lockout_threshold(), 5);
         assert_eq!(config.lockout_duration(), SignedDuration::from_mins(15));
-        assert_eq!(config.lockout_max(), SignedDuration::from_hours(24));
+        assert_eq!(config.lockout_max(), SignedDuration::from_hours(1));
         assert_eq!(config.failure_window(), SignedDuration::from_mins(15));
         assert_eq!(config.ip_failure_limit(), 30);
         assert_eq!(config.rate_limit_per_minute(), 60);

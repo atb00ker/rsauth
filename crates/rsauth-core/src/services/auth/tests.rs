@@ -77,6 +77,13 @@ impl OpaqueServer for Sealed {
 
 #[async_trait]
 impl OpaqueRepository for Sealed {
+    async fn device(&self, _: &TokenHash) -> AuthResult<Option<(UserId, Vec<u8>)>> {
+        self.touched()
+    }
+    async fn remember(&self, _: UserId, _: &TokenHash, _: &[u8], _: Timestamp) -> AuthResult<()> {
+        self.touched()
+    }
+
     async fn find(&self, _username: &Username) -> AuthResult<Option<(User, Option<OpaqueRecord>)>> {
         self.touched()
     }
@@ -118,6 +125,7 @@ impl OpaqueRepository for Sealed {
         _caller: &Caller,
         _proved: &[u8],
         _record: NewRecord,
+        _device: Option<&TokenHash>,
     ) -> AuthResult<Option<Ended>> {
         self.touched()
     }

@@ -647,13 +647,16 @@ export const emailSetupRequestSchema = z.object({
  * A new session. `rekey` comes only from `POST /auth/opaque/login/finish` while the account's
  * password record was made under the server's previous OPAQUE setup: register the same password
  * again with `authRoutes.opaqueRekeyStart` and `opaqueRekeyFinish`, then wrap a vault password
- * slot again with the new export key.
+ * slot again with the new export key. `device` comes from the same route when the start sent no
+ * device token of the account: keep it for this account (also after signing out) and send it with
+ * the next login and password change starts, which then count on their own.
  */
 export const signInResponseSchema = z.object({
   token: z.string(),
   expiresAt: timestamp,
   user: userResponseSchema,
   rekey: z.string().optional(),
+  device: z.string().optional(),
 }) satisfies z.ZodType<SignInResponse>;
 
 /** Which second step a sign-in needs. */
@@ -673,6 +676,7 @@ export const mfaChallengeResponseSchema = z.object({
   factors: z.array(mfaFactorSchema),
   expiresAt: timestamp,
   rekey: z.string().optional(),
+  device: z.string().optional(),
 }) satisfies z.ZodType<MfaChallengeResponse>;
 
 /**
@@ -711,6 +715,7 @@ const opaqueToken = z.string().min(1).max(128);
 export const opaqueLoginStartRequestSchema = z.object({
   username: z.string().min(1),
   credentialRequest: opaqueMessage,
+  device: opaqueToken.optional(),
 }) satisfies z.ZodType<OpaqueLoginStartRequest>;
 
 /** The answer to a sign-in start: pass `credentialResponse` to `client.finishLogin`. */
@@ -766,6 +771,7 @@ export const opaqueRegisterFinishRequestSchema = z.object({
 export const opaquePasswordStartRequestSchema = z.object({
   credentialRequest: opaqueMessage,
   registrationRequest: opaqueMessage,
+  device: opaqueToken.optional(),
 }) satisfies z.ZodType<OpaquePasswordStartRequest>;
 
 /** The answer to a password change start. */

@@ -8,4 +8,8 @@ export type OpaqueLoginStartRequest = { username: string,
 /**
  * base64url.
  */
-credentialRequest: string, };
+credentialRequest: string, 
+/**
+ * The device token an earlier sign-in of this account answered (`SignInResponse::device`).
+ */
+device?: string, };

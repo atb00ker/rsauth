@@ -134,6 +134,10 @@ impl SignIn {
 pub struct OpaqueSignIn {
     pub outcome: SignIn,
     pub rekey: Option<SessionToken>,
+    /// A new device token, unless the sign-in sent the one it has. The client keeps it for
+    /// this account and sends it with its next password checks ([`crate::ClientInfo::with_device`]),
+    /// which then count on their own.
+    pub device: Option<SessionToken>,
 }
 
 impl OpaqueSignIn {

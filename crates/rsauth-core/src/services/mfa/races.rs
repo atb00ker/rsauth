@@ -68,9 +68,15 @@ impl Racing {
                     role: Role::User,
                 };
                 let held = self.store.record(user).expect("a record");
-                OpaqueRepository::save(self.store.as_ref(), &caller, &held.identifier, record)
-                    .await
-                    .expect("replaced");
+                OpaqueRepository::save(
+                    self.store.as_ref(),
+                    &caller,
+                    &held.identifier,
+                    record,
+                    None,
+                )
+                .await
+                .expect("replaced");
             }
             Change::Disable => {
                 let patch = UserPatch {

@@ -106,13 +106,15 @@ pub trait OpaqueRepository: Send + Sync {
     /// account's access but for the caller's session: its other sessions, open second-step
     /// challenges and ceremonies, and access tokens, and sets [`User::access_ended_at`] to
     /// `record.at`. Deletes the account's sign-in passkeys (ADR-015), and its recovery codes
-    /// when no primary factor remains then. Returns what ended, or `None`, with nothing
+    /// when no primary factor remains then. The account's devices stay with the old record, except
+    /// `device`, the one that made the change. Returns what ended, or `None`, with nothing
     /// stored, when the record changed meanwhile.
     async fn save(
         &self,
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
+        device: Option<&TokenHash>,
     ) -> AuthResult<Option<Ended>>;
 
     /// Moves the account's record to the current setup after a sign-in under the previous one
@@ -120,7 +122,7 @@ pub trait OpaqueRepository: Send + Sync {
     /// `created_at`) only while it is still the record the sign-in proved (of `record.suite`,
     /// with the server key `from` and the credential identifier `proved`), under the account's
     /// row lock; `false` (nothing changed) when the record changed meanwhile or is gone. Pending
-    /// enrollments stay.
+    /// enrollments stay, and so do the devices that proved the record.
     async fn rekey(
         &self,
         caller: &Caller,
@@ -172,6 +174,21 @@ pub trait OpaqueRepository: Send + Sync {
         hash: &TokenHash,
         record: NewRecord,
     ) -> AuthResult<Option<Ended>>;
+
+    /// The account that remembers the device token with this hash, and the credential
+    /// identifier of the password record it signed in with.
+    async fn device(&self, hash: &TokenHash) -> AuthResult<Option<(UserId, Vec<u8>)>>;
+
+    /// Remembers that the device token signed in to `user` with the record `identifier` at
+    /// `at`, and keeps at most [`crate::MAX_DEVICES`] tokens of the account, the ones used last.
+    /// A token it knows keeps its identifier. `NotFound` when the account is gone.
+    async fn remember(
+        &self,
+        user: UserId,
+        hash: &TokenHash,
+        identifier: &[u8],
+        at: Timestamp,
+    ) -> AuthResult<()>;
 
     /// Stores a state under its token hash.
     async fn start(&self, state: &OpaqueState) -> AuthResult<()>;

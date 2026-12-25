@@ -109,7 +109,7 @@ Versions match the RustInit template so applications get one copy of each crate:
 | `Role` | `administrator`, `manager`, `user`; ordered so `administrator > manager > user` |
 | `SessionToken` | 32 random bytes, base64url without padding; shown once; `Debug` redacted |
 | `TokenHash` | SHA-256 of the token string |
-| `ClientInfo` | client IP (after trusted-proxy resolution) and the first 256 characters of the user agent |
+| `ClientInfo` | client IP (after trusted-proxy resolution), the first 256 characters of the user agent, and the device token the client sent with a password check |
 | `Email` | ASCII email address, stored lowercase, at most 254 characters; `Debug` and `Display` mask it (`j***@example.com`) |
 | `AuthMethod` | Sign-in methods `password`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`, `email`, `passkey`, `forward` (the enabled ones come from `AUTH_METHODS`), and the second factors `totp` and `recovery_code`, which appear only in a session's `methods` after the sign-in method (`AuthMethod::is_factor`; never accepted in `AUTH_METHODS`) |
 | `Provider` | Identity provider of a linked identity: `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`, `forward` |
@@ -205,12 +205,13 @@ trait UserRepository {
     async fn count(&self) -> Result<u64>;
     async fn administrators(&self) -> Result<u64>; // active: approved, enabled; first-run setup while 0
     // Lockout state (see Brute-Force Protection). `Subject` is an account (`User(UserId)`) or a
-    // username without one (`Name(Username)`, stored by its lowercase form).
+    // username without one (`Name(Username)`, stored by its lowercase form), or a known device
+    // (`Device(UserId, TokenHash)`); `reserve` applies `Lockout::forget` first.
     async fn reserve(&self, subject: &Subject, at, since, threshold: u32) -> Result<Reservation>; // one atomic statement
     async fn lock(&self, subject: &Subject, seen: Lockout, until) -> Result<bool>; // only while the state still holds `seen`
     async fn clear(&self, subject: &Subject, at) -> Result<Option<Lockout>>; // unless locked at `at`
-    async fn unlock(&self, user: UserId) -> Result<()>;
-    async fn prune(&self, since) -> Result<u64>; // stale states of usernames without an account
+    async fn unlock(&self, user: UserId) -> Result<()>;   // the account and its devices
+    async fn prune(&self, since, at) -> Result<u64>; // stale states kept apart from accounts
 }
 trait SessionRepository {
     async fn insert(&self, session: &Session) -> Result<()>;
@@ -402,15 +403,19 @@ Rules:
 
 Three layers, all on by default:
 
-1. **Account lockout (persisted).** Every password check is reserved before it runs, in one atomic statement (`UPDATE ... WHERE <not locked and the window is not full> RETURNING`): the reservation counts the attempt as a failure and is refused while the account is locked or while `lockout_threshold` (default 5) failures, finished or still running, already fall inside the failure window (15 minutes). Concurrent attempts queue on the row, so a burst gets no more password checks than the threshold allows, and no OPAQUE work is spent on a refused one. A wrong password whose reservation reached the threshold locks the account until `now + lockout_duration`, but only while the stored state still holds the failures it saw (so concurrent failures lock once, and a correct password that finished first is not undone). The duration doubles with each consecutive lockout (`lockouts` counter): 15 minutes, 30, 60, and so on, capped at `lockout_max` (default 24 hours). While locked, login is refused **before** the password is checked, so even the correct password fails. A correct password clears `failed_count` and `lockouts` with a statement that leaves a locked account alone, so a lock that a concurrent failure set during the check still wins. Failures older than the window start a new count. An administrator can unlock an account, and an administrator password reset also unlocks it. Existing sessions stay valid during a lockout (the lock is about guessing, not compromise).
-2. **Unknown usernames behave the same.** A username without an account goes through the same steps, with the same columns, in `auth.login_failures` (keyed by the lowercase username), so it locks after the same number of attempts on every instance and across restarts, with the same storage work per attempt, and lockout cannot be used to discover which usernames exist. Input that is not a valid username is never tracked by name (no account can have it, and it could only collide with a valid one); it still costs the dummy check. `AuthService::purge` deletes rows that no longer count: never locked and no failure inside the window. Rows of locked names stay, because their `lockouts` keep doubling the next lock exactly as an account's do.
+1. **Account lockout (persisted).** Every password check is reserved before it runs, in one atomic statement (`UPDATE ... WHERE <not locked and the window is not full> RETURNING`): the reservation counts the attempt as a failure and is refused while the account is locked or while `lockout_threshold` (default 5) failures, finished or still running, already fall inside the failure window (15 minutes). Concurrent attempts queue on the row, so a burst gets no more password checks than the threshold allows, and no OPAQUE work is spent on a refused one. A wrong password whose reservation reached the threshold locks the account until `now + lockout_duration`, but only while the stored state still holds the failures it saw (so concurrent failures lock once, and a correct password that finished first is not undone). The duration doubles with each consecutive lockout (`lockouts` counter): 15 minutes, 30, 60, and so on, capped at `lockout_max` (default 1 hour). The `lockouts` counter starts over once the last lock ended 72 hours ago (`Lockout::MEMORY`). While locked, login is refused **before** the password is checked, so even the correct password fails. A correct password clears `failed_count` and `lockouts` with a statement that leaves a locked account alone, so a lock that a concurrent failure set during the check still wins. Failures older than the window start a new count. An administrator can unlock an account, and an administrator password reset also unlocks it; an operator does the same in the database with `auth.unlock_account`.
+
+   A sign-in that proves the password gets a random **device token** (stored hashed in `auth.devices` with the record's credential identifier, the 20 used last per account). A login or password change start that carries a token of its account counts in that device's own state (`Subject::Device`, kept in `auth.login_failures`) instead of the account's, so strangers cannot lock a known device out. A new password voids the tokens, except the one of the device that made a change; a rekey keeps them. A token is looked up for unknown usernames too, so timing reveals nothing.
+
+   Existing sessions stay valid during a lockout (the lock is about guessing, not compromise).
+2. **Unknown usernames behave the same.** A username without an account goes through the same steps, with the same columns, in `auth.login_failures` (keyed by the lowercase username), so it locks after the same number of attempts on every instance and across restarts, with the same storage work per attempt, and lockout cannot be used to discover which usernames exist. Input that is not a valid username is never tracked by name (no account can have it, and it could only collide with a valid one); it still costs the dummy check. `AuthService::purge` deletes rows that no longer count: no failure inside the window and no lock within the last 72 hours.
 3. **Per-IP limits (in memory, per instance).** Failed logins per client IP: 30 per 15 minutes, counted from the moment an attempt is admitted (running attempts count) and given back when its password proves right or it is refused before a check. Requests to the public routes (the OPAQUE sign-in, registration, and enrollment steps, `/auth/setup`, and the other methods' public routes) per client IP: 60 per minute (token bucket). Over either limit: `429` with `Retry-After`. These stop one client from locking out many accounts quickly.
 
 A sign-in therefore costs, for a known and an unknown username alike: one lookup, one reservation statement, one password check, and on the threshold failure one lock statement.
 
 The locked response is `429` with `Retry-After` and the code `ACCOUNT_LOCKED`, message "Too many failed sign-in attempts. Try again in N minutes." Logs: `rsauth.login.failed` (user id or `unknown`, client IP, count), `rsauth.login.locked` (user id, until), `rsauth.login.unlocked` (by administrator). Passwords and tokens are never logged.
 
-Tradeoff: lockout lets an attacker who knows a username lock that person out temporarily. The capped, doubling duration, the per-IP limits, and the administrator unlock keep this bounded; the alternative (no lockout) allows unlimited slow guessing.
+Tradeoff: lockout lets an attacker who knows a username lock that person out temporarily. Device tokens keep the owner's own devices out of it; for any other device the capped duration, the per-IP limits, and the administrator unlock keep this bounded; the alternative (no lockout) allows unlimited slow guessing.
 
 While `AUTH_MFA` is on, the second step has a lockout of its own (`auth.mfa_failures`, `AUTH_MFA_MAX_FAILURES` within the failure window lock it for `AUTH_MFA_LOCK_MINUTES`, doubled per consecutive lock up to a day, `429 MFA_LOCKED`), with the same atomic reservation. The password lockout does not slow the second step, since a correct password clears it; see [Two-Factor Authentication](#two-factor-authentication).
 
@@ -496,7 +501,7 @@ The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-che
 
 ### `auth.login_failures`
 
-The lockout state of usernames without an account (see [Brute-Force Protection](#brute-force-protection)), with the same columns as on `auth.users`.
+The lockout state of usernames without an account and of known devices (keyed `device:<hex of the token hash>`, see [Brute-Force Protection](#brute-force-protection)), with the same columns as on `auth.users`.
 
 | Column | Type | Notes |
 | --- | --- | --- |
@@ -702,6 +707,18 @@ The server's side of an OPAQUE exchange between its round trips, under the SHA-2
 | `state` | `bytea` | the OPAQUE server state of a sign-in or change |
 | `enrollment` | `bytea` | 32 bytes; the enrollment hash an enrollment's finish spends |
 | `ip` | `inet` | the client address whose failure the start counted; `CHECK ((ip IS NULL) = (ip_counted_at IS NULL))` |
+| `device` | `bytea` | 32 bytes; the hash of the device token the start counts against, when it belongs to the account |
+
+### `auth.devices`
+
+The devices that signed in to an account with its password (see [Brute-Force Protection](#brute-force-protection)); an account keeps the 20 used last.
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `used_at` | `timestamptz` | not null; the last sign-in of the device |
+| `user_id` | `uuid` | references `auth.users` on delete cascade; index |
+| `token_hash` | `bytea` | primary key, 32 bytes; the SHA-256 hash of the device token |
+| `identifier` | `bytea` | not null; the credential identifier of the record the sign-in proved |
 
 ### `auth.opaque_enrollments`
 
@@ -985,7 +1002,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
 | `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
-| `AUTH_LOCKOUT_MAX_MINUTES` | `1440` | Longest lockout |
+| `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout |
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications ([ADR-014](../adr/014-self-signup.md)): the application's decision page the Approve and Reject links open (`#token=...` appended); needs a mailer |

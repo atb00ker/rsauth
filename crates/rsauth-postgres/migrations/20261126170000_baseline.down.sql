@@ -1,5 +1,7 @@
 -- baseline: revert everything the .up.sql file does. The `auth` schema and its
 -- `_sqlx_migrations` table belong to the migrator and stay.
+DROP FUNCTION auth.unlock_account(uuid);
+DROP TABLE auth.devices;
 DROP TABLE auth.signup_requests;
 DROP TABLE auth.opaque_enrollments;
 DROP TABLE auth.opaque_states;

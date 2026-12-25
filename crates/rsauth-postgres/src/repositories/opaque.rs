@@ -7,9 +7,9 @@ use std::net::IpAddr;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Caller, Email, Ended, Names, NewRecord, NewUser, OpaqueEnrollment,
-    OpaquePurpose, OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy, TokenHash, User,
-    UserId, Username,
+    AuthError, AuthResult, Caller, Email, Ended, MAX_DEVICES, Names, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy,
+    TokenHash, User, UserId, Username,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -154,6 +154,7 @@ struct StateRow {
     state: Option<Vec<u8>>,
     enrollment: Option<Vec<u8>>,
     ip_counted_at: Option<jiff_sqlx::Timestamp>,
+    device: Option<Vec<u8>>,
     ip: Option<String>,
 }
 
@@ -161,7 +162,7 @@ struct StateRow {
 macro_rules! state_columns {
     () => {
         "created_at, expires_at, locked_until, failures, user_id, token_hash, purpose, \
-         username, identifier, proved, state, enrollment, ip_counted_at, host(ip) AS ip"
+         username, identifier, proved, state, enrollment, ip_counted_at, host(ip) AS ip, device"
     };
 }
 
@@ -186,11 +187,16 @@ impl TryFrom<StateRow> for OpaqueState {
                 .map(|hash| TokenHash::try_from(hash.as_slice()))
                 .transpose()
                 .map_err(|error| decode(error.to_string()))?,
+            device: row
+                .device
+                .map(|hash| TokenHash::try_from(hash.as_slice()))
+                .transpose()
+                .map_err(|error| decode(error.to_string()))?,
             ip: match (row.ip, row.ip_counted_at) {
-                (Some(ip), Some(window)) => Some((
+                (Some(ip), Some(at)) => Some((
                     ip.parse::<IpAddr>()
                         .map_err(|error| decode(error.to_string()))?,
-                    window.jiff(),
+                    at.jiff(),
                 )),
                 _ => None,
             },
@@ -311,6 +317,16 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         if moved.rows_affected() == 0 {
             return Ok(false);
         }
+        sqlx::query(concat!(
+            "UPDATE auth.devices SET identifier = $1 ",
+            "WHERE user_id = $2 AND identifier = $3"
+        ))
+        .bind(record.identifier.as_slice())
+        .bind(user.as_uuid())
+        .bind(proved)
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(true)
     }
@@ -344,6 +360,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
+        device: Option<&TokenHash>,
     ) -> AuthResult<Option<Ended>> {
         const KEY: &str = "rsauth.opaque-credentials.save.failed";
         let user = caller.user_id;
@@ -360,6 +377,17 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             return Ok(None);
         }
         Self::upsert(&mut tx, user, &record, KEY).await?;
+        sqlx::query(concat!(
+            "UPDATE auth.devices SET identifier = $1 ",
+            "WHERE user_id = $2 AND identifier = $3 AND token_hash = $4"
+        ))
+        .bind(record.identifier.as_slice())
+        .bind(user.as_uuid())
+        .bind(proved)
+        .bind(device.map(|hash| hash.as_bytes().as_slice()))
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
         sqlx::query("DELETE FROM auth.opaque_enrollments WHERE user_id = $1")
             .bind(user.as_uuid())
             .execute(&mut *tx)
@@ -476,12 +504,60 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         Ok(Some(ended))
     }
 
+    async fn device(&self, hash: &TokenHash) -> AuthResult<Option<(UserId, Vec<u8>)>> {
+        let row: Option<(Uuid, Vec<u8>)> =
+            sqlx::query_as("SELECT user_id, identifier FROM auth.devices WHERE token_hash = $1")
+                .bind(hash.as_bytes().as_slice())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(internal("rsauth.devices.find.failed"))?;
+        Ok(row.map(|(user, identifier)| (UserId::from(user), identifier)))
+    }
+
+    async fn remember(
+        &self,
+        user: UserId,
+        hash: &TokenHash,
+        identifier: &[u8],
+        at: Timestamp,
+    ) -> AuthResult<()> {
+        const KEY: &str = "rsauth.devices.remember.failed";
+        sqlx::query(concat!(
+            "INSERT INTO auth.devices (used_at, user_id, token_hash, identifier) ",
+            "VALUES ($1, $2, $3, $4) ON CONFLICT (token_hash) ",
+            "DO UPDATE SET used_at = $1"
+        ))
+        .bind(at.sql())
+        .bind(user.as_uuid())
+        .bind(hash.as_bytes().as_slice())
+        .bind(identifier)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| {
+            if orphaned(&error) {
+                AuthError::not_found("User")
+            } else {
+                AuthError::internal(KEY, error)
+            }
+        })?;
+        sqlx::query(concat!(
+            "DELETE FROM auth.devices WHERE token_hash IN (SELECT token_hash FROM auth.devices ",
+            "WHERE user_id = $1 ORDER BY used_at DESC OFFSET $2)"
+        ))
+        .bind(user.as_uuid())
+        .bind(i64::from(MAX_DEVICES))
+        .execute(&self.pool)
+        .await
+        .map_err(internal(KEY))?;
+        Ok(())
+    }
+
     async fn start(&self, state: &OpaqueState) -> AuthResult<()> {
         sqlx::query(concat!(
             "INSERT INTO auth.opaque_states (created_at, expires_at, locked_until, failures, ",
             "user_id, token_hash, purpose, username, identifier, proved, state, enrollment, ",
-            "ip_counted_at, ip) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ",
-            "$14::inet)"
+            "ip_counted_at, ip, device) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ",
+            "$14::inet, $15)"
         ))
         .bind(state.created_at.sql())
         .bind(state.expires_at.sql())
@@ -502,6 +578,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         )
         .bind((state.ip.map(|(_, at)| at)).sql())
         .bind(state.ip.map(|(ip, _)| ip.to_string()))
+        .bind(state.device.as_ref().map(|hash| hash.as_bytes().to_vec()))
         .execute(&self.pool)
         .await
         .map_err(|error| {

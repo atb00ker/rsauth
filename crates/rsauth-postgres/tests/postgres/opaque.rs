@@ -36,6 +36,7 @@ fn state(seed: u8, purpose: OpaquePurpose, user: Option<UserId>) -> OpaqueState 
         locked_until: Some(at(10)),
         enrollment: None,
         ip: Some((address("203.0.113.7"), at(0))),
+        device: Some(TokenHash::new([seed; TokenHash::LEN])),
         created_at: at(0),
         expires_at: at(1),
     }
@@ -148,14 +149,31 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
             .expect("reads"),
         Some(vec![1; 43])
     );
+    let (device, other) = (
+        TokenHash::new([1; TokenHash::LEN]),
+        TokenHash::new([2; TokenHash::LEN]),
+    );
+    for hash in [device, other] {
+        records
+            .remember(alice.id, &hash, &[1; 43], at(5))
+            .await
+            .expect("remembered");
+    }
     records
-        .save(&owner(alice.id), &[1; 43], record(2, 9))
+        .save(&owner(alice.id), &[1; 43], record(2, 9), Some(&device))
         .await
         .expect("replaced")
         .expect("the proved record");
+    for (hash, identifier) in [(device, [2; 43]), (other, [1; 43])] {
+        assert_eq!(
+            records.device(&hash).await.expect("reads"),
+            Some((alice.id, identifier.to_vec())),
+            "only the device that made the change moves"
+        );
+    }
     // Proved another password than the stored one: nothing.
     let stale = records
-        .save(&owner(alice.id), &[1; 43], record(3, 9))
+        .save(&owner(alice.id), &[1; 43], record(3, 9), None)
         .await
         .expect("reads");
     assert_eq!(stale, None);
@@ -186,7 +204,7 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
     assert_eq!((stored.created_at, stored.changed_at), (at(5), at(9)));
 
     let missing = records
-        .save(&owner(UserId::generate()), &[2; 43], record(3, 0))
+        .save(&owner(UserId::generate()), &[2; 43], record(3, 0), None)
         .await
         .expect_err("no account");
     assert!(matches!(missing, AuthError::NotFound { .. }), "{missing:?}");
@@ -198,6 +216,7 @@ async fn a_saved_record_replaces_the_previous_one(pool: PgPool) {
                 suite: "unknown".to_owned(),
                 ..record(4, 0)
             },
+            None,
         )
         .await
         .expect_err("an unknown suite");
@@ -238,6 +257,15 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
         "a record under either key counts"
     );
 
+    let device = TokenHash::new([1; TokenHash::LEN]);
+    let older = TokenHash::new([2; TokenHash::LEN]);
+    for (hash, identifier) in [(device, [1; 43]), (older, [9; 43])] {
+        records
+            .remember(alice.id, &hash, &identifier, at(5))
+            .await
+            .expect("remembered");
+    }
+
     // Another record than the sign-in proved: nothing.
     assert!(
         !records
@@ -259,6 +287,23 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
     assert_eq!(stored.server_key, KEY);
     assert_eq!(stored.identifier, vec![3; 43]);
     assert_eq!((stored.created_at, stored.changed_at), (at(5), at(9)));
+    // The device that proved the record moves with it; one of an earlier password does not.
+    for (hash, identifier) in [(device, [3; 43]), (older, [9; 43])] {
+        assert_eq!(
+            records.device(&hash).await.expect("reads"),
+            Some((alice.id, identifier.to_vec()))
+        );
+    }
+    let gone = records
+        .remember(
+            UserId::generate(),
+            &TokenHash::new([4; TokenHash::LEN]),
+            &[3; 43],
+            at(9),
+        )
+        .await
+        .expect_err("no account");
+    assert!(matches!(gone, AuthError::NotFound { .. }), "{gone:?}");
     assert_eq!(records.count(SUITE, PREVIOUS).await.expect("counts"), 1);
     assert_eq!(records.count(SUITE, KEY).await.expect("counts"), 1);
 
@@ -270,7 +315,7 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
             .expect("reads")
     );
     records
-        .save(&owner(bob.id), &[2; 43], record(5, 10))
+        .save(&owner(bob.id), &[2; 43], record(5, 10), None)
         .await
         .expect("changed")
         .expect("the proved record");
@@ -544,7 +589,7 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
     );
     records.offer(&offer, &mailbox).await.expect("offered");
     records
-        .save(&owner(bob.id), &[5; 43], record(6, 9))
+        .save(&owner(bob.id), &[5; 43], record(6, 9), None)
         .await
         .expect("saved")
         .expect("the proved record");
@@ -591,7 +636,7 @@ async fn credential_changes_of_one_account_queue_on_its_row(pool: PgPool) {
             let records = records.clone();
             tokio::spawn(async move {
                 records
-                    .save(&owner(alice.id), &[20 + round; 43], record(round, 1))
+                    .save(&owner(alice.id), &[20 + round; 43], record(round, 1), None)
                     .await
             })
         };

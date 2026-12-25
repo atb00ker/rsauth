@@ -265,6 +265,13 @@ pub struct SignInResponse {
     /// valid for the recent sign-in window (`AUTH_RECENT_SIGNIN_MINUTES`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rekey: Option<String>,
+    /// Only from `POST /auth/opaque/login/finish`, when the start sent no device token of this
+    /// account: keep it on this device for this account, also after signing out, and send it
+    /// with `POST /auth/opaque/login/start` and `/password/start`. Those attempts then count on
+    /// their own, so strangers cannot lock this device out. A new password makes it void, unless
+    /// this device sent it with the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 impl fmt::Debug for SignInResponse {
@@ -275,6 +282,7 @@ impl fmt::Debug for SignInResponse {
             .field("expires_at", &self.expires_at)
             .field("user", &self.user)
             .field("rekey", &self.rekey.as_ref().map(|_| REDACTED))
+            .field("device", &self.device.as_ref().map(|_| REDACTED))
             .finish()
     }
 }
@@ -338,6 +346,7 @@ mod tests {
                 mfa: None,
             },
             rekey: Some("secret-rekey".to_owned()),
+            device: Some("secret-device".to_owned()),
         };
         let setup = MicrosoftSetupRequest {
             setup_token: "secret-setup-token".to_owned(),
