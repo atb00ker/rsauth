@@ -17,8 +17,9 @@ classify() (
   rust=false web=false markdown=false
   while IFS= read -r -d '' path; do
     case "$path" in
-      # The facade runs the reference's Rust examples as doctests.
-      docs/reference.md) rust=true markdown=true ;;
+      # The facade runs the reference's Rust examples as doctests; the core checks that the
+      # integration guide names every sign-in method and setting.
+      docs/reference.md|docs/integration.md) rust=true markdown=true ;;
       *.md) markdown=true ;;
       Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|.cargo/*|crates/*|examples/*) rust=true ;;
       packages/contracts/*) rust=true web=true ;;

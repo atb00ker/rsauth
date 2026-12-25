@@ -1,6 +1,6 @@
 ---
 name: version-bump
-description: Changes the version of rsauth (the crates, the `@rsauth/contracts` package, the changelog). Use ONLY when the owner explicitly asks for a new version, for example "bump rsauth to 0.2.0" or "release 0.1.1". Never on your own initiative, never because a change looks breaking, and never as part of other work.
+description: Changes the version of rsauth (the crates, the npm packages, the changelog). Use ONLY when the owner explicitly asks for a new version, for example "bump rsauth to 0.2.0" or "release 0.1.1". Never on your own initiative, never because a change looks breaking, and never as part of other work.
 ---
 
 # Version Bump
@@ -18,6 +18,7 @@ One version covers the whole repository. Change all of these together, in one co
 | `Cargo.toml` | `[workspace.package] version` (every crate inherits it) |
 | `Cargo.lock` | Refreshed by `cargo check --workspace` after the change above; commit it |
 | `packages/contracts/package.json` | `"version"` of `@rsauth/contracts` (same version as the crates) |
+| `packages/vault/package.json` | `"version"` of `@rsauth/vault` (same version) |
 | `package.json` | `"version"` of the root workspace package |
 | `CHANGELOG.md` | Rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, add a fresh empty `## [Unreleased]` above it (`Nothing yet.`), and update the compare links at the bottom (`[Unreleased]: .../compare/vX.Y.Z...HEAD`, `[X.Y.Z]: .../releases/tag/vX.Y.Z`) |
 | `README.md` | The "Status" paragraph, if it names the version |
@@ -34,4 +35,4 @@ When the target is `1.0.0`, turn the migration hook back on in the same commit: 
 3. Run `cargo check --workspace` (refreshes `Cargo.lock`), then `make check`. `rsauth::VERSION` comes from `Cargo.toml`, so nothing else needs editing.
 4. Commit as `chore(release): vX.Y.Z` and follow [DotMCP shipping](https://github.com/atb00ker/dotmcp/blob/main/development/skills/ship-change/SKILL.md).
 5. When the owner explicitly authorizes a tag, tag the verified merged commit `vX.Y.Z`.
-6. Tell the owner which applications pin rsauth (Copilot pins it in its root `Cargo.toml` and `packages/contracts/package.json`); moving their pins is a separate step the owner asks for.
+6. Tell the owner that applications still pin the earlier commit or tag; moving their pins is a separate step the owner asks for.

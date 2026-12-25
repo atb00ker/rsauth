@@ -1,5 +1,5 @@
 //! `Mailer`: how email sign-in, password recovery, and self-signup get their mail out. The application implements it (SMTP, a mail
-//! provider's API, a queue); RSAuth never sends mail itself.
+//! provider's API, a queue), or uses `rsauth-smtp`.
 
 use std::fmt;
 

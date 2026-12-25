@@ -20,7 +20,7 @@ pub struct Principal {
     pub user_id: UserId,
     pub username: Username,
     pub role: Role,
-    /// The session the request used (password or OpenID Connect sign-in); `None` for a caller
+    /// The session the request used (every sign-in method but `microsoft`); `None` for a caller
     /// verified by an identity provider's token on every request (Microsoft sign-in), which has
     /// no session to list or revoke.
     pub session_id: Option<SessionId>,

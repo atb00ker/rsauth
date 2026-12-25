@@ -29,7 +29,7 @@ utoipa-axum = "0.3.0"
 
 Each member enables only the features it needs. The defaults are `postgres`, `password`, and `email`: the services, the request helpers, Postgres storage, and password and email sign-in, with no HTTP crate.
 
-Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `oidc`, and `passkey`. A build has only the methods it names. The others have no service, routes, storage wiring, verifier, or dependencies in it, so their code is not in the binary at all, and `AUTH_METHODS` cannot enable them: startup fails with `rsauth.config.invalid AUTH_METHODS`. An application that signs in with OpenID Connect only, for example, builds with `default-features = false, features = ["axum", "oidc", "postgres"]`, and `AUTH_METHODS=oidc`.
+Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`, `passkey`, and `forward`. A build has only the methods it names. The others have no service, routes, storage wiring, verifier, or dependencies in it, so their code is not in the binary at all, and `AUTH_METHODS` cannot enable them: startup fails with `rsauth.config.invalid AUTH_METHODS`. An application that signs in with OpenID Connect only, for example, builds with `default-features = false, features = ["axum", "oidc", "postgres"]`, and `AUTH_METHODS=oidc`.
 
 | Feature | Gives | Typical member |
 | --- | --- | --- |
@@ -44,6 +44,11 @@ Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `
 | `crypto` | `rsauth::ports::{HmacHasher, MfaCipher, RandomTokens, ShaDigest}`, to combine with custom storage | crate with custom storage |
 | `microsoft` (opt-in) | Microsoft sign-in: `MicrosoftService`, its setup route, and `rsauth::microsoft`, the token verifier and the HTTPS fetch of the tenant's keys; rustls on aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)) | the crate that serves requests, with Microsoft sign-in |
 | `oidc` (opt-in) | OpenID Connect sign-in: `OidcService`, its routes, and `rsauth::oidc`, the ID token verifier and the HTTPS fetch of the provider's documents; rustls on aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)) | the crate that serves requests, with OpenID Connect sign-in |
+| `google` (opt-in) | Google sign-in: its setup and session routes, on the ID token verifier of `oidc` ([Sign In With Google](#sign-in-with-google)) | the crate that serves requests, with Google sign-in |
+| `apple` (opt-in) | Sign in with Apple, the same way ([Sign In With Apple](#sign-in-with-apple)) | the crate that serves requests, with Apple sign-in |
+| `okta` (opt-in) | Okta sign-in, the same way ([Sign In With Okta](#sign-in-with-okta)) | the crate that serves requests, with Okta sign-in |
+| `auth0` (opt-in) | Auth0 sign-in, the same way ([Sign In With Auth0](#sign-in-with-auth0)) | the crate that serves requests, with Auth0 sign-in |
+| `forward` (opt-in) | Forward-auth sign-in behind a trusted reverse proxy ([Forward Auth Behind a Reverse Proxy](#forward-auth-behind-a-reverse-proxy)) | the crate that serves requests, behind a sign-on portal |
 | `smtp` (opt-in) | `rsauth::smtp::{SmtpConfig, SmtpBuilder, SmtpMailer}`, the built-in `Mailer` over SMTP with lettre and rustls on aws-lc-rs ([Send Mail With the Built-In Mailer](#send-mail-with-the-built-in-mailer)); off by default, so applications with their own mailer build no mail crate | the crate that serves requests, when it does not bring its own mailer |
 | `webauthn` (opt-in) | `rsauth::webauthn::WebAuthnVerifier`, which the builder uses while `AUTH_MFA_WEBAUTHN` is on; ring, no OpenSSL, no IO | the crate that serves requests, when security keys are on |
 | `vault` (opt-in) | `rsauth::vault`, the client side of the end-to-end encryption vault; pure Rust, builds for `wasm32-unknown-unknown` with `default-features = false` | a client crate (native, Tauri, WebAssembly) |
@@ -67,10 +72,10 @@ The library turns on no sqlx TLS backend: the application builds the `PgPool` an
 
 ### TLS and Build Requirements
 
-The `microsoft` and `oidc` features make the library's HTTPS requests (the provider's signing keys), and the `smtp` feature opens SMTP connections to the mail server. Their TLS runs on rustls's aws-lc-rs provider with `prefer-post-quantum`: the client offers the hybrid post-quantum key exchange `X25519MLKEM768` first and falls back to `X25519` for servers without it, so a recorded fetch cannot be decrypted later by a quantum computer ([ADR-010](./adr/010-post-quantum-tls.md)).
+The `microsoft`, `oidc`, `google`, `apple`, `okta`, and `auth0` features make the library's HTTPS requests (the provider's signing keys), and the `smtp` feature opens SMTP connections to the mail server. Their TLS runs on rustls's aws-lc-rs provider with `prefer-post-quantum`: the client offers the hybrid post-quantum key exchange `X25519MLKEM768` first and falls back to `X25519` for servers without it, so a recorded fetch cannot be decrypted later by a quantum computer ([ADR-010](./adr/010-post-quantum-tls.md)).
 
-- **Build.** aws-lc-rs compiles the AWS-LC C library (`aws-lc-sys`): every machine and image that builds the application needs a C compiler (`build-essential` on Debian and Ubuntu, `build-base` on Alpine, the MSVC build tools on Windows), and `cmake` on targets where the build script asks for it and for FIPS builds. Applications without these three features build no C.
-- **Hybrid only.** `AUTH_TLS_HYBRID_ONLY=true` turns the fallback off for the `microsoft` and `oidc` fetches: TLS 1.3 with `X25519MLKEM768` only, and a provider without it fails sign-in at the key fetch. Turn it on when every provider the application uses offers the group (a self-hosted provider behind Caddy 2.10 or later, or nginx on OpenSSL 3.5 or later; check with the `openssl s_client` command below). Microsoft Entra ID does not offer it yet. `false` or unset keeps the fallback; any other value stops startup. It does not change the SMTP mailer (see the SMTP bullet below).
+- **Build.** aws-lc-rs compiles the AWS-LC C library (`aws-lc-sys`): every machine and image that builds the application needs a C compiler (`build-essential` on Debian and Ubuntu, `build-base` on Alpine, the MSVC build tools on Windows), and `cmake` on targets where the build script asks for it and for FIPS builds. Applications without any of these features build no C.
+- **Hybrid only.** `AUTH_TLS_HYBRID_ONLY=true` turns the fallback off for those key fetches: TLS 1.3 with `X25519MLKEM768` only, and a provider without it fails sign-in at the key fetch. Turn it on when every provider the application uses offers the group (a self-hosted provider behind Caddy 2.10 or later, or nginx on OpenSSL 3.5 or later; check with the `openssl s_client` command below). Microsoft Entra ID does not offer it yet. `false` or unset keeps the fallback; any other value stops startup. It does not change the SMTP mailer (see the SMTP bullet below).
 - **One provider in your own TLS code.** The library hands its provider to each client configuration and never installs a process-wide default. When the application's rustls has both ring and aws-lc-rs compiled in (for example sqlx with `tls-rustls-ring-webpki` plus one of these features) and the application calls `rustls::ClientConfig::builder()` or `ServerConfig::builder()` itself, rustls cannot choose and panics: install one provider at startup (`rustls::crypto::aws_lc_rs::default_provider().install_default()`) or use `builder_with_provider`. sqlx and the library are not affected.
 - **SMTP and a process default.** The `smtp` feature's mailer (lettre) is the one exception to the rule above: lettre takes rustls's process-wide default provider when the application installed one, and builds aws-lc-rs with `prefer-post-quantum` only when none is installed. An application that installs ring's provider (`rustls::crypto::ring::default_provider().install_default()`) therefore sends mail with classical key exchange only, and one that installs aws-lc-rs without `prefer-post-quantum` still offers `X25519MLKEM768`, but not first. To keep hybrid post-quantum key exchange to the mail server, install nothing, or install aws-lc-rs with rustls's `prefer-post-quantum` feature on (`rustls::crypto::aws_lc_rs::default_provider().install_default()`). Check what the mail server negotiates with `openssl s_client -starttls smtp -groups X25519MLKEM768 -connect <host>:587` (or `-connect <host>:465` without `-starttls`) from OpenSSL 3.5 or later.
 - **Database.** The Postgres TLS backend stays the application's choice. `tls-rustls-aws-lc-rs` is recommended: one TLS provider in the build, and hybrid post-quantum key exchange once the Postgres server offers it (OpenSSL 3.5 or later, with `X25519MLKEM768` in Postgres 18's `ssl_groups`).
@@ -138,7 +143,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `AUTH_METHODS` | `password` (required in a build without the `password` feature) | Enabled sign-in methods, comma-separated: `password`, `microsoft`, `oidc`, `email`, `passkey` (for example `password,oidc`), each only if the build has its feature. A method that is off has no routes and its tokens are refused unread |
+| `AUTH_METHODS` | `password` (required in a build without the `password` feature) | Enabled sign-in methods, comma-separated: `password`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`, `email`, `passkey`, `forward` (for example `password,oidc`), each only if the build has its feature. A method that is off has no routes and its tokens are refused unread |
 | `AUTH_PUBLIC_URL` | required unless the only methods are `microsoft` and `forward`, without security keys and self-signup | The address clients reach this server at, as an origin such as `https://auth.example.com` (lowercase; `http://` only to the loopback host). A sign-in is made for it ([The Server's Address](#the-servers-address)) |
 | `AUTH_OPAQUE_SETUP` | required while `password` is enabled | The OPAQUE server setup, `opaque-v1:` and base64url (step 16); password sign-in is OPAQUE only |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while records still move off it ([Rotate the Setup](#rotate-the-setup)); refused at startup when unreadable, of another suite, equal to the current setup, or set while password sign-in is off |
@@ -876,6 +881,7 @@ The `cors` block lets the browser call the token endpoint from the web app's ori
 | --- | --- | --- |
 | `AUTH_OIDC_ISSUER` | required | The provider's issuer URL, exactly as its discovery document and tokens state it (`https`; `http` only to `localhost`, `127.0.0.1`, or `[::1]`) |
 | `AUTH_OIDC_CLIENT_ID` | required | The client id registered at the provider; every ID token must name it in `aud` |
+| `AUTH_OIDC_CLIENTS` | empty | Other client ids, such as those of mobile apps (at most 16): an ID token must name one of the client ids in `aud` |
 | `AUTH_OIDC_NAME` | `OpenID Connect` | The provider's name for sign-in buttons, returned by `GET /auth/setup` |
 | `AUTH_OIDC_ALGORITHMS` | `RS256,ES256` | Accepted signature algorithms: `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `EdDSA`. `none` and `HS*` are always refused |
 | `AUTH_OIDC_CLOCK_SKEW_SECS` | `60` | Allowed clock difference for `exp`, `nbf`, and `iat` (0 to 600) |
@@ -1033,6 +1039,11 @@ export async function callback(): Promise<string> {
   const flow = JSON.parse(sessionStorage.getItem("oidc-flow") ?? "null");
   sessionStorage.removeItem("oidc-flow");
   if (!flow || params.get("state") !== flow.state) throw new Error("Unexpected sign-in response.");
+  // RFC 9207: a provider that names itself in the response must be the one the person was sent to.
+  const iss = params.get("iss");
+  if (iss === null ? discovery.authorization_response_iss_parameter_supported : iss !== discovery.issuer) {
+    throw new Error("Unexpected sign-in response.");
+  }
   const tokens = await (
     await fetch(discovery.token_endpoint, {
       method: "POST",
@@ -1139,7 +1150,7 @@ The exchange refuses (`401`, nothing created) a request from any other peer, wit
 
 ## 13. Email Sign-In
 
-With `email` in `AUTH_METHODS`, people sign in without a password: they enter their email address, and RSAuth mails them one challenge that they redeem in either of two ways, by typing the **code** (`ABCD-EFGH`, on any device) or by opening the **link** (one click, on the device that opens it). Either one ends in a normal RSAuth session, the same as a password sign-in. RSAuth never sends mail itself: the application implements the `Mailer` port with whatever it already uses. The reasons are in [ADR-006](./adr/006-email-sign-in.md).
+With `email` in `AUTH_METHODS`, people sign in without a password: they enter their email address, and RSAuth mails them one challenge that they redeem in either of two ways, by typing the **code** (`ABCD-EFGH`, on any device) or by opening the **link** (one click, on the device that opens it). Either one ends in a normal RSAuth session, the same as a password sign-in. The mail goes out through the `Mailer` port: the application implements it with whatever it already uses, or turns on the `smtp` feature ([Send Mail With the Built-In Mailer](#send-mail-with-the-built-in-mailer)). The reasons are in [ADR-006](./adr/006-email-sign-in.md).
 
 ### Implement the Mailer
 
@@ -1245,54 +1256,6 @@ The mails name the product from `AUTH_PRODUCT_NAME`. The mailer installs no rust
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent the sign-in must be to start an address change (1 to 1440) |
 
 Configuration in code: `EmailConfig::builder(link_url, secret)` (and `previous_secret` during a rotation) and `AuthConfig::builder().email(...)`; the builder also sets `max_attempts`, the wrong codes that end a challenge (default 5). Failed redemptions also count toward `AUTH_IP_FAILURE_LIMIT`, as wrong passwords do.
-
-### Sign In With Okta
-
-Okta has its own method, `okta`, next to `oidc`. It is off unless the build has the facade feature `okta` and `AUTH_METHODS` lists `okta`; until then RSAuth never contacts Okta, and even with it on nothing is fetched before the first ID token arrives. RS256 and the key set on the issuer's origin are fixed.
-
-In the Okta admin console, create an app integration of type OIDC, "Single-Page Application" for the web app (with its redirect URI and trusted origin) and "Native Application" for mobile apps, and assign it to the people who may sign in. Then:
-
-```sh
-AUTH_METHODS=password,okta
-AUTH_OKTA_ISSUER=https://example.okta.com
-AUTH_OKTA_CLIENT_ID=<web client id>
-# The client ids of the mobile apps, whose ID tokens name them in `aud`.
-AUTH_OKTA_CLIENTS=<native client id>
-```
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `AUTH_OKTA_ISSUER` | required | The issuer URL the client signs in with, exactly as its ID tokens write `iss`: the organization (`https://example.okta.com`, or its custom domain) or a custom authorization server (`https://example.okta.com/oauth2/default`); returned by `GET /auth/setup` |
-| `AUTH_OKTA_CLIENT_ID` | required | The client id of the app integration; returned by `GET /auth/setup` |
-| `AUTH_OKTA_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
-| `AUTH_OKTA_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Okta sign-in creates |
-
-The client signs the person in with Okta itself (the authorization code flow with PKCE, scopes `openid profile email`, and `bindToServer(server, random)` as `nonce`, which Okta's SDKs accept) and exchanges the ID token with `random` as `nonce` at `POST /auth/okta/session`; then it uses the session token like any other. The first administrator uses `POST /auth/okta/setup` with the setup token. Accounts are linked by provider `okta`, the issuer, and `sub`; `preferred_username` and the email only seed the username. A custom authorization server puts those claims in the ID token only when they are set to be always included; without them a new account's username comes from the subject. Configuration in code: `OidcConfig::okta(issuer, client_id)` and `AuthConfig::builder().okta(...)`.
-
-### Sign In With Auth0
-
-Auth0 has its own method, `auth0`, next to `oidc`. It is off unless the build has the facade feature `auth0` and `AUTH_METHODS` lists `auth0`; until then RSAuth never contacts Auth0, and even with it on nothing is fetched before the first ID token arrives. The issuer (`https://<domain>/`), the key set on the same origin, and RS256 are fixed.
-
-In the Auth0 dashboard, create an application of type "Single Page Application" for the web app (with its callback URL and web origin) and "Native" for mobile apps. Keep the application's JSON Web Token signature algorithm at RS256, the default; tokens signed with HS256 are refused. Then:
-
-```sh
-AUTH_METHODS=password,auth0
-AUTH_AUTH0_DOMAIN=example.eu.auth0.com
-AUTH_AUTH0_CLIENT_ID=<web client id>
-# The client ids of the mobile apps, whose ID tokens name them in `aud`.
-AUTH_AUTH0_CLIENTS=<native client id>
-```
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `AUTH_AUTH0_DOMAIN` | required | The domain the client signs in with, as the application's settings show it, or the tenant's custom domain; without a scheme or path |
-| `AUTH_AUTH0_CLIENT_ID` | required | The client id of the application; returned by `GET /auth/setup` |
-| `AUTH_AUTH0_CLIENTS` | empty | Other client ids (at most 16): an ID token must name one of the client ids in `aud` |
-| `AUTH_AUTH0_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Auth0 sign-in creates |
-
-The client signs the person in with Auth0 itself (the authorization code flow with PKCE, scopes `openid profile email`, and `bindToServer(server, random)` as `nonce`) and exchanges the ID token with `random` as `nonce` at `POST /auth/auth0/session`; then it uses the session token like any other. `Auth0.swift` (`.nonce(_:)`) and `Auth0.Android` (`withNonce`) take that nonce. `@auth0/auth0-spa-js` makes its own and ignores yours, so it cannot be used: run the flow as in [Sign In From the Web App](#sign-in-from-the-web-app), or with a library that takes a nonce. The first administrator uses `POST /auth/auth0/setup` with the setup token. Accounts are linked by provider `auth0`, the issuer, and `sub`; the email only seeds the username. Configuration in code: `OidcConfig::auth0(domain, client_id)` and `AuthConfig::builder().auth0(...)`.
-
-An Auth0 tenant may let anyone sign up (a database connection with sign-ups on, or a social connection). Keep `AUTH_AUTH0_NEW_ACCOUNTS=pending` for such a tenant, or everyone who signs up there gets an active account here.
 
 ### Sign In From the Web App
 
@@ -1745,7 +1708,7 @@ if (slot && !slot.stale) {
 
 ## 15. Two-Factor Authentication
 
-With `AUTH_MFA=true`, password and email sign-in take a second step: a six-digit code from an authenticator app (TOTP), a security key or passkey (with `AUTH_MFA_WEBAUTHN=true`, see [Security Keys and Passkeys](#security-keys-and-passkeys)), or a single-use recovery code. Microsoft and OpenID Connect sign-in are not affected; their providers enforce their own factors. The design is in [ADR-008](./adr/008-two-factor-authentication.md) and [ADR-009](./adr/009-security-keys.md).
+With `AUTH_MFA=true`, password and email sign-in take a second step: a six-digit code from an authenticator app (TOTP), a security key or passkey (with `AUTH_MFA_WEBAUTHN=true`, see [Security Keys and Passkeys](#security-keys-and-passkeys)), or a single-use recovery code. Sign-in through a provider (Microsoft, OpenID Connect, Google, Apple, Okta, Auth0) and forward auth are not affected; the provider or portal enforces its own factors. The design is in [ADR-008](./adr/008-two-factor-authentication.md) and [ADR-009](./adr/009-security-keys.md).
 
 ### Turn It On
 
@@ -1799,7 +1762,7 @@ A password change, an enrollment, a recovery, and an administrator's reset delet
 
 A password change, an administrator's change to the account (a reset, disabling it, a role change), and signing out the other sessions also delete the account's open challenges, so a first step that passed before cannot finish after.
 
-Right after enrollment, generate recovery codes and ask the person to store them, and make sure the account has a confirmed email address: losing the authenticator and every recovery code locks the person out, since there is no administrator reset yet.
+Right after enrollment, generate recovery codes and ask the person to store them, and make sure the account has a confirmed email address: losing the authenticator and every recovery code locks the person out, unless `AUTH_MFA_ADMIN_RESET` lets an administrator clear their factors ([Know the Trade-Offs](#know-the-trade-offs)).
 
 ### Security Keys and Passkeys
 
@@ -2158,14 +2121,14 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] Migrate step runs `rsauth::migrate` before the application's migrations, in deployments and in database tests.
 - [ ] Application tables use only the database contract (step 3) and never read or write other `auth` tables.
 - [ ] Each use of an application's own lasting credential checks `User::admits`.
-- [ ] `AUTH_ENCRYPTION_KEY` from the secret store, the same on every instance and backed up with the database; nothing reads `auth.users.display_name` in SQL.
+- [ ] `AUTH_ENCRYPTION_KEY` from the secret store, the same on every instance and backed up apart from the database; nothing reads `auth.users.display_name` in SQL.
 - [ ] `AUTH_*` variables documented; `AUTH_METHODS` lists only the sign-in methods the deployment uses; `AUTH_SETUP_TOKEN` set when several instances run; proxies listed in `AUTH_TRUSTED_PROXIES`.
-- [ ] With Microsoft or OpenID Connect sign-in: a C compiler in the build image (aws-lc-rs); one rustls provider installed at startup if the application builds rustls configurations without `builder_with_provider`.
+- [ ] With Microsoft or ID token sign-in (OpenID Connect, Google, Apple, Okta, Auth0): a C compiler in the build image (aws-lc-rs); one rustls provider installed at startup if the application builds rustls configurations without `builder_with_provider`.
 - [ ] The reverse proxy offers `X25519MLKEM768` (Caddy 2.10 or later, nginx with OpenSSL 3.5 or later); the Postgres connection uses `tls-rustls-aws-lc-rs` where TLS is on.
 - [ ] With Microsoft sign-in: a single-tenant registration with v2 access tokens and the API scope; "Assignment required" or `AUTH_MICROSOFT_NEW_ACCOUNTS=pending` decides who gets in; outbound HTTPS to the sign-in host; the web app handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With email sign-in: a `Mailer` that sends real mail (never the example's `LogMailer`, never `AUTH_SMTP_LOG` outside development), either the `smtp` feature with `AUTH_SMTP_URL` over TLS or STARTTLS, `AUTH_SMTP_FROM`, and `AUTH_SMTP_CHECK=true`, or your own; a random `AUTH_EMAIL_SECRET` from the secret store, the same on every instance; the web app handles `REAUTH_REQUIRED` on address changes; `AUTH_EMAIL_LINK_URL` pointing at a page that redeems the token only when a button is pressed, with `Referrer-Policy: no-referrer`; the sign-in screen says the same thing for every address.
 - [ ] With password recovery (`AUTH_PASSWORD_RECOVERY_URL`): OPAQUE on, a recovery page that reads the token from the fragment, removes it from the address bar, and registers the new password with the enrollment; a way back for vault users (a recovery key or another slot).
-- [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state`, sends the random value of the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
+- [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state` and `iss`, sends the random value of the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
 - [ ] With the key vault (`AUTH_VAULT=true`): clients use `rsauth::vault` (feature `vault`), remember the highest epoch seen per account and call `Keys::current`, and urge two slots of different kinds; the application's server refuses plaintext and other key ids while `auth.vault().status` is `Some`; `VAULT_CONFLICT`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.

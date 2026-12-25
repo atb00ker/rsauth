@@ -1,10 +1,10 @@
-//! `SessionService`: the opaque session tokens that password sign-in and OpenID Connect sign-in
-//! issue (verification, listing, revocation, purging).
+//! `SessionService`: the opaque session tokens that every sign-in method but `microsoft`
+//! issues (verification, listing, revocation, purging).
 //!
-//! Built by `AuthService::new` only while a method that issues sessions (`password` or `oidc`)
-//! is enabled. A session verifies only while every method it was established with is enabled,
-//! so turning a method off ends its sessions (they verify again if it is turned back on within
-//! their lifetime) without touching the other method's.
+//! Built by `AuthService::new` only while a method that issues sessions is enabled. A session verifies
+//! only while every method it was established with is enabled, so turning a method off ends its
+//! sessions (they verify again if it is turned back on within their lifetime) without touching
+//! those of other methods.
 
 use std::sync::Arc;
 

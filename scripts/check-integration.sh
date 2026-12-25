@@ -42,7 +42,7 @@ else
   echo "NOTE    pinned rsauth $rev is $(git -C "$here" rev-list --count "$rev..HEAD") commits behind; read the changelog for security entries"
 fi
 
-inner=$(search '^ *rsauth-(core|crypto|postgres|https|microsoft|oidc|opaque|smtp|axum|vault|webauthn) *[.=]' -- '*Cargo.toml')
+inner=$(search '^ *rsauth-(core|contracts|crypto|postgres|https|microsoft|oidc|opaque|smtp|axum|vault|webauthn) *[.=]' -- '*Cargo.toml')
 [ -z "$inner" ] || fail "depends on an inner crate, not only on the rsauth facade" "$inner"
 
 # The in-memory fakes accept every password, so no build that serves people may have them.
@@ -71,14 +71,19 @@ if [ -n "$(search 'RsAuth::builder' -- "${source[@]}")" ]; then
   [ -n "$(search 'ConnectInfo|into_make_service_with_connect_info|client_ip' -- "${source[@]}")" ] \
     || fail "nothing passes the peer address on, so the limits per address do not work"
 
-  # A secret in a tracked sample is public. The server has to know it to refuse it.
+  # A secret in a tracked file outside the source is public: env samples, compose files, scripts,
+  # documentation. The server has to know it to refuse it. References and placeholders are no
+  # secret.
+  assignment='(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP|EMAIL_SECRET|MFA_KEY))(=|: +)["'"'"']?([^"'"'"'`[:space:]]+)'
   while IFS=: read -r file _ line; do
-    name=${line%%=*}
-    value=${line#*=}
+    [[ $line =~ $assignment ]] || continue
+    name=${BASH_REMATCH[1]}
+    value=${BASH_REMATCH[4]}
+    case $value in '$'* | '<'* | *...*) continue ;; esac
     value=${value%%=*}
     [ -z "$value" ] || [ -n "$(git -C "$app" grep -lF -e "$value" -- "${source[@]}" || true)" ] \
       || fail "$file publishes a value for $name that the server does not refuse in production"
-  done < <(search '^AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP|EMAIL_SECRET|MFA_KEY)=.' -- '*env*sample*' '*.env.example')
+  done < <(search "^[[:space:]]*(- +|export +|ENV +)?[\"']?AUTH_[A-Z_]+(=|: +)" -- . ':!*.rs')
 fi
 
 review() {
