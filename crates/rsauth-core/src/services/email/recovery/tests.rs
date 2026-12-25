@@ -611,6 +611,11 @@ async fn an_enrollment_of_a_recovery_ends_with_the_address() {
             .session()
             .expect("no second step");
         let jane = auth.verify(signed.token.expose()).await.expect("session");
+        auth.session_service()
+            .expect("sessions")
+            .vouch(&jane)
+            .await
+            .expect("confirmed");
         match way {
             0 => {
                 let changes = UserChanges::new().remove_email();

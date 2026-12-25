@@ -168,6 +168,35 @@ impl SessionService {
         Ok(principal)
     }
 
+    /// Whether the person confirmed their password, or a mailed code, in the caller's session
+    /// within `AUTH_RECENT_SIGNIN_MINUTES`.
+    #[cfg(feature = "email")]
+    pub(crate) async fn proven(&self, principal: &Principal) -> AuthResult<bool> {
+        let since = self.clock.now() - self.config.recent_sign_in();
+        match principal.session_id {
+            Some(session) => self.sessions.proven(session, since).await,
+            None => Ok(false),
+        }
+    }
+
+    /// Records that the person just confirmed their password, or a mailed code, in the caller's
+    /// session. Nothing for a caller without a session (Microsoft sign-in).
+    #[cfg(any(feature = "email", feature = "password"))]
+    pub(crate) async fn vouch(&self, principal: &Principal) -> AuthResult<()> {
+        let Some(session) = principal.session_id else {
+            return Ok(());
+        };
+        if !self
+            .sessions
+            .prove(principal.user_id, session, self.clock.now())
+            .await?
+        {
+            return Err(AuthError::Unauthorized);
+        }
+        tracing::info!(user_id = %principal.user_id, "rsauth.sessions.confirmed");
+        Ok(())
+    }
+
     /// Revokes the caller's current session. A caller verified by an identity provider's token
     /// on every request has none: `Forbidden`.
     pub async fn logout(&self, principal: &Principal) -> AuthResult<()> {

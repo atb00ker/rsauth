@@ -245,6 +245,14 @@ impl SessionRepository for Sealed {
     async fn purge_expired(&self, _before: Timestamp) -> AuthResult<u64> {
         self.touched()
     }
+
+    async fn prove(&self, _user: UserId, _session: SessionId, _at: Timestamp) -> AuthResult<bool> {
+        self.touched()
+    }
+
+    async fn proven(&self, _session: SessionId, _since: Timestamp) -> AuthResult<bool> {
+        self.touched()
+    }
 }
 
 #[async_trait]

@@ -607,7 +607,10 @@ async fn what_the_verifier_refuses_does_not_sign_in() {
             .expect("registers");
         let root = auth.verify(signed.token.expose()).await.expect("verifies");
         if let Some(mfa) = auth.mfa() {
-            mfa.vouch(&root).await.expect("confirmed");
+            mfa.sessions_service()
+                .vouch(&root)
+                .await
+                .expect("confirmed");
         }
         let mfa = auth.mfa().expect("on").clone();
         let mut blue = SoftKey::new("blue");
@@ -737,7 +740,10 @@ async fn while_passkey_is_off_there_is_no_service_and_no_port_is_touched() {
         .expect("second step");
     let principal = auth.verify(signed.token.expose()).await.expect("verifies");
     if let Some(mfa) = auth.mfa() {
-        mfa.vouch(&principal).await.expect("confirmed");
+        mfa.sessions_service()
+            .vouch(&principal)
+            .await
+            .expect("confirmed");
     }
     let error = mfa
         .register_options(&principal, true)
@@ -917,6 +923,14 @@ impl SessionRepository for Resetting {
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         self.store.purge_expired(before).await
     }
+
+    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool> {
+        SessionRepository::prove(self.store.as_ref(), user, session, at).await
+    }
+
+    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool> {
+        SessionRepository::proven(self.store.as_ref(), session, since).await
+    }
 }
 
 #[tokio::test]
@@ -942,7 +956,10 @@ async fn a_reset_that_lands_during_a_sign_in_withdraws_its_session() {
         .expect("registers");
     let root = auth.verify(signed.token.expose()).await.expect("verifies");
     if let Some(mfa) = auth.mfa() {
-        mfa.vouch(&root).await.expect("confirmed");
+        mfa.sessions_service()
+            .vouch(&root)
+            .await
+            .expect("confirmed");
     }
     let mfa = auth.mfa().expect("on").clone();
     let passkey = auth.passkey().expect("on").clone();

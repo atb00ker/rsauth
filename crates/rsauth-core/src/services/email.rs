@@ -299,10 +299,12 @@ impl EmailService {
     /// Starts confirming `email` as the caller's address: as [`EmailService::start`], but the
     /// mail holds a code only, which [`EmailService::confirm`] redeems for this account.
     ///
-    /// Since anyone who confirms an address can then sign in with it, this needs a caller who
-    /// signed in recently: their session was created within `AUTH_RECENT_SIGNIN_MINUTES`
-    /// (`ReauthRequired` otherwise, also for a caller without a session, as with Microsoft
-    /// sign-in). A pending account fails with `AccountPending`. The mail is bounded as for
+    /// Since anyone who confirms an address can then sign in with it, an account with a
+    /// password needs that password confirmed in this session within
+    /// `AUTH_RECENT_SIGNIN_MINUTES` ([`crate::OpaqueService::confirm_finish`]), and an account
+    /// without one a session created within that time. `ReauthRequired` otherwise, also for a
+    /// caller without a session, as with Microsoft sign-in. A pending account fails with
+    /// `AccountPending`. The mail is bounded as for
     /// sign-in (per client IP and per mailbox), and also per account: at most
     /// `AUTH_EMAIL_PER_HOUR` change challenges per hour, so a signed-in caller cannot mail
     /// arbitrary addresses, also while new accounts are `off`. While the account has a second
@@ -367,13 +369,11 @@ impl EmailService {
             }
             // A mailed code at the account's address confirms the person, where there is no
             // password to ask for (ADR-015).
-            Some(_) => {
-                if let Some(mfa) = &self.mfa
-                    && !self.has_password(&user).await?
-                {
-                    mfa.vouch(principal).await?;
-                }
+            // Where there is a password it is what confirms the person, not this code.
+            Some(_) if !self.has_password(&user).await? => {
+                self.sessions.vouch(principal).await?;
             }
+            Some(_) => {}
             None => {}
         }
         Ok(user)
@@ -385,12 +385,7 @@ impl EmailService {
     /// needs. `Forbidden` for a caller who signed in by email and has no password, whom it
     /// would lock out. Without an address it changes nothing.
     pub async fn remove(&self, principal: &Principal) -> AuthResult<User> {
-        self.may_change(principal).await?;
-        let user = self
-            .users
-            .get(principal.user_id)
-            .await?
-            .ok_or(AuthError::Unauthorized)?;
+        let user = self.may_change(principal).await?;
         if principal.method == AuthMethod::Email && !self.has_password(&user).await? {
             return Err(AuthError::forbidden(
                 "This address is how you sign in. Change it instead.",
@@ -411,18 +406,30 @@ impl EmailService {
         Ok(user)
     }
 
-    /// The checks of a change of the caller's address: an approved account, a recent sign-in,
-    /// and the step-up check.
-    async fn may_change(&self, principal: &Principal) -> AuthResult<()> {
+    /// The checks of a change of the caller's address: an approved account, the password
+    /// confirmed in this session (or, without a password, a recent sign-in), and the step-up
+    /// check. Returns the account.
+    async fn may_change(&self, principal: &Principal) -> AuthResult<User> {
         principal.require_sign_in()?;
         if principal.pending {
             return Err(AuthError::AccountPending);
         }
-        if !principal.signed_in_within(self.recent, self.clock.now()) {
+        let user = self
+            .users
+            .get(principal.user_id)
+            .await?
+            .ok_or(AuthError::Unauthorized)?;
+        let recent = if self.has_password(&user).await? {
+            self.sessions.proven(principal).await?
+        } else {
+            principal.signed_in_within(self.recent, self.clock.now())
+        };
+        if !recent {
             tracing::info!(user_id = %principal.user_id, "rsauth.email.reauth-required");
             return Err(AuthError::ReauthRequired);
         }
-        self.step.check(principal).await
+        self.step.check(principal).await?;
+        Ok(user)
     }
 
     /// First-run setup with email sign-in: when `setup_token` matches and no active

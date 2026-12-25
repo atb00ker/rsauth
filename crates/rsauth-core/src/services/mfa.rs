@@ -140,7 +140,7 @@ pub struct MfaService {
     step: StepUp,
     /// The mails that tell the account's address about a changed factor.
     notices: Notices,
-    /// How long a confirmation of the password or a mailed code counts ([`MfaService::vouch`]).
+    /// How long a confirmation of the password or a mailed code counts ([`SessionRepository::prove`]).
     recent: SignedDuration,
     /// The failure window the second-step lockout counts in.
     window: SignedDuration,
@@ -668,29 +668,17 @@ impl MfaService {
         Ok((user, session))
     }
 
-    /// Records that the person just confirmed their password, or a mailed code, in the caller's
-    /// session. Nothing for a session MFA does not cover.
-    #[cfg(any(feature = "email", feature = "password"))]
-    pub(crate) async fn vouch(&self, principal: &Principal) -> AuthResult<()> {
-        let Ok(session) = self.own(principal) else {
-            return Ok(());
-        };
-        if !self
-            .repo
-            .prove(principal.user_id, session, self.clock.now())
-            .await?
-        {
-            return Err(AuthError::Unauthorized);
-        }
-        tracing::info!(user_id = %principal.user_id, "rsauth.mfa.confirmed");
-        Ok(())
+    /// The session service, for tests to confirm a person in their session.
+    #[cfg(test)]
+    pub(crate) fn sessions_service(&self) -> &SessionService {
+        &self.sessions
     }
 
     /// The check before a new factor (an authenticator or a security key) of a signed-in
     /// caller: `AccountPending` for a pending account; while the account has a primary factor a
     /// step-up (`StepUpRequired`). The first factor, and every sign-in passkey (`passkey`), also
     /// need the person's password or mailed code confirmed in this session within
-    /// `AUTH_RECENT_SIGNIN_MINUTES` (`ReauthRequired`, [`MfaService::vouch`]), so a session
+    /// `AUTH_RECENT_SIGNIN_MINUTES` (`ReauthRequired`, [`SessionRepository::prove`]), so a session
     /// someone took over cannot add its own way in. Returns the account.
     async fn admit(&self, principal: &Principal, passkey: bool) -> AuthResult<User> {
         if principal.pending {
@@ -703,7 +691,7 @@ impl MfaService {
         }
         if (passkey || !enrolled)
             && !self
-                .repo
+                .session_store
                 .proven(session, self.clock.now() - self.recent)
                 .await?
         {

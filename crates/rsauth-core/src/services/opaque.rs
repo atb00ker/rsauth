@@ -340,13 +340,14 @@ impl OpaqueService {
         Ok((user, state))
     }
 
-    /// Confirms the password of a signed-in person, before what a session alone may not do: the
-    /// first second factor of the account and every sign-in passkey (ADR-015). The client runs
+    /// Confirms the password of a signed-in person, before what a session alone may not do: a
+    /// change or removal of the email address (ADR-006), the first second factor of the account,
+    /// and every sign-in passkey (ADR-015). The client runs
     /// [`OpaqueService::login_start`] with the caller's username and finishes here instead of
     /// signing in; the confirmation counts in the caller's session for
     /// `AUTH_RECENT_SIGNIN_MINUTES`. A wrong password counts toward the lockout as at sign-in
     /// and fails as a validation error on `password`, so clients do not take it for an expired
-    /// session. Without two-factor authentication there is nothing to record.
+    /// session.
     pub async fn confirm_finish(
         &self,
         principal: &Principal,
@@ -369,10 +370,7 @@ impl OpaqueService {
         {
             return Err(wrong_password());
         }
-        match &self.mfa {
-            Some(mfa) => mfa.vouch(principal).await,
-            None => Ok(()),
-        }
+        self.sessions.vouch(principal).await
     }
 
     /// Starts the move of the caller's record to the current setup (ADR-017), with the rekey

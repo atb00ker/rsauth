@@ -106,9 +106,12 @@ impl Harness {
             .verify(signed.token.expose())
             .await
             .expect("token verifies");
-        if let Some(mfa) = self.auth.mfa() {
-            mfa.vouch(&principal).await.expect("confirmed");
-        }
+        self.auth
+            .session_service()
+            .expect("sessions")
+            .vouch(&principal)
+            .await
+            .expect("confirmed");
         principal
     }
 
