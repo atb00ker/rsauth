@@ -60,8 +60,9 @@ import { openFile, openRetired, openValue, sealFile, sealValue, standing } from 
 
 // On every read of the vault, before sending anything. `held` and `header` may be null, and
 // `retired` is the `items` of GET /auth/vault/retired. Throws Unproven when the server cannot
-// prove that the key ended: send nothing.
-const state = standing(held, seenEpoch, header, retired); // "off", "locked" or "unlocked"
+// prove that the key ended: send nothing. `turningOff` is true only while the person is turning
+// encryption off on this device. "ended": send nothing and ask the person to confirm.
+const state = standing(held, seenEpoch, header, retired, turningOff); // "off", "ended", "locked" or "unlocked"
 
 const envelope = sealValue(keys, "my-app/record/v1", "widgets", widget.id, widget); // { kid, sealed }
 const value = openValue(keys, "my-app/record/v1", "widgets", widget.id, envelope); // check its shape

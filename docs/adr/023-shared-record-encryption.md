@@ -38,21 +38,23 @@ An account is encrypted or it is not. Its owner turns encryption on in the appli
 - After a rotation the record also holds the old key wrapped under the new one. Records that are still under the old key open through it, over any number of rotations, so an interrupted rotation loses nothing. Rotation protects what is written from then on: someone who already had the old key keeps what it opens.
 - The server stores the record in the transaction that changes the vault, lists the records at `GET /auth/vault/retired`, and refuses a key id that the account used before.
 - A device that holds a key accepts its end only with that MAC. Without it the device stops and says so.
+- A signed end cannot be taken back. The server gets it with the request and keeps it also when it refuses the request (`SharingActive`, `VaultInUse`, `VaultConflict`), and the epoch does not tell a refused end from an accepted one: it is the vault's own until the vault changes, and a device stores a higher one only after a new vault. So the MAC proves that a key holder once asked for the end, not that it happened. A client signs an end only because the person asked, after `GET /auth/vault/disable` said that the server would accept it, and a device believes an end without asking only while it is turning encryption off itself.
 
 ### What a device does
 
-On every read of the vault, a client asks one function (`standing`) what to do with the account's records, from the key it holds, the highest epoch it stored, the vault, and the retired keys:
+On every read of the vault, a client asks one function (`standing`) what to do with the account's records, from the key it holds, the highest epoch it stored, the vault, the retired keys, and whether the person is turning encryption off on this device right now:
 
 | Answer | Meaning |
 | --- | --- |
 | Off | Records are plaintext |
+| Ended | There is a signed end of the key. Send nothing. Ask the person, and forget the key and the epoch only when they confirm it |
 | Locked | Send nothing. Ask the person to unlock |
 | Unlocked | Send envelopes under the current key only |
 | An error | The server went back in time, changed the vault, or cannot prove that the key ended. Send nothing |
 
 A device that finds a record under a retired key, or plaintext in an encrypted account, encrypts it under the current key and sends it back. This also repairs a record that another device sent in the moment the key changed.
 
-Turning encryption off runs in the other direction: the client first writes every record back in plaintext, through a route that is only for this, and disables the vault last. The slots are deleted only when no record needs them, so an interruption loses nothing.
+Turning encryption off runs in the other direction: the client first writes every record back in plaintext, through a route that is only for this, then asks the server whether it would accept the end (`GET /auth/vault/disable`, which signs nothing), and disables the vault last. It asks before the first step too, to learn about sharing groups; `VAULT_IN_USE` may then only mean the encrypted records themselves. The slots are deleted only when no record needs them, so an interruption loses nothing.
 
 A device that is locked cannot check a proof. When encryption was turned off elsewhere in the meantime, it asks the person to confirm this and then forgets its key and epoch.
 
@@ -92,11 +94,12 @@ One data key belongs to one account. Records that several accounts share are enc
 
 - Applications write no cryptography: records, files, key changes, and the server's check come from one library with one set of test vectors.
 - Rotation can stop at any point and continue on any device.
-- A server cannot turn an account back to plaintext, or replace its vault, for a device that holds the key.
+- A server cannot replace the vault of a device that holds the key, or turn its account back to plaintext without the person asking for it on this device or confirming it.
 
 ### Negative
 
 - Features that need plaintext on the server move to the device or are lost for encrypted accounts.
+- After encryption is turned off, each other device that holds the key asks the person once.
 - A device that was away while the key was replaced and encryption then turned off cannot check the second step, and has to ask the person.
 - Retired keys stay for the life of the account.
 

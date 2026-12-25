@@ -372,9 +372,12 @@ async fn encryption_stays_on_while_sharing() {
             .disable(&who, 1, &encode(&[1; 32]), &encode(&[5; 32]))
             .await
     };
+    let error = vaults.check_disable(&setup.bob).await;
+    assert!(matches!(error, Err(AuthError::SharingActive)));
     let error = disable(setup.bob.clone()).await;
     assert!(matches!(error, Err(AuthError::SharingActive)));
     setup.sharing.leave(&setup.bob, id()).await.expect("left");
+    vaults.check_disable(&setup.bob).await.expect("free");
     disable(setup.bob.clone()).await.expect("off");
     let error = setup.sharing.get(&setup.bob).await;
     assert!(matches!(error, Err(AuthError::SharingMissing)));

@@ -167,7 +167,8 @@ describe("the test vectors", () => {
     const opened = await openFile(keys(), file.label, file.id, source, sealed.length);
     assert.deepEqual(opened, bytes(file.plaintext));
     const { epoch } = vectors.header;
-    assert.equal(standing(keys(), epoch, null, [turnedOff]), "off");
+    assert.equal(standing(keys(), epoch, null, [turnedOff]), "ended");
+    assert.equal(standing(keys(), epoch, null, [turnedOff], true), "off");
     assert.equal(standing(keys(), epoch, replaced.header, [replaced.retired]), "locked");
     assert.equal(openRetired(replaced.keys, replaced.retired), keys());
   });
@@ -369,7 +370,8 @@ describe("records and files", () => {
     assert.throws(() => standing(keys, 1, null), unproven);
     const off = disable(keys, header, 1);
     const ended: RetiredKey = { kid: keyId(keys), epoch: off.epoch, seal: off.retiredSeal };
-    assert.equal(standing(keys, 1, null, [ended]), "off");
+    assert.equal(standing(keys, 1, null, [ended]), "ended");
+    assert.equal(standing(keys, 1, null, [ended], true), "off");
 
     const next = generateKeys();
     const { rotation, header: later } = rotate(next, keys, header, slots(next), 1);

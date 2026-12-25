@@ -44,6 +44,10 @@ pub trait VaultRepository: Send + Sync {
     /// reference the vault.
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool>;
 
+    /// Whether [`VaultRepository::delete`] would find the user's vault free: `VaultInUse` when
+    /// other records still reference it. Changes nothing.
+    async fn check_delete(&self, user: UserId) -> AuthResult<()>;
+
     /// The keys the user's vaults no longer use, by epoch, oldest first. A new vault starts
     /// above the last one's epoch.
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>>;

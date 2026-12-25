@@ -641,6 +641,20 @@ impl VaultService {
         self.mark(vault).await
     }
 
+    /// Whether [`VaultService::disable`] would be accepted, asked before the client signs an end
+    /// of its key, which cannot be taken back: the same refusals but those of the request itself
+    /// (`SharingActive`, `VaultInUse`, a missing step-up), and `VaultMissing`. Changes nothing.
+    pub async fn check_disable(&self, principal: &Principal) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.step.check(principal).await?;
+        if self.vaults.status(principal.user_id).await?.is_none() {
+            return Err(AuthError::VaultMissing);
+        }
+        self.unshared(principal.user_id).await?;
+        self.vaults.check_delete(principal.user_id).await
+    }
+
     /// Deletes the caller's vault, proven with the data key; `retired_seal` joins
     /// [`VaultService::retired`] as the proof for the caller's other devices. The caller's
     /// sharing key goes with it, so this is `SharingActive` while the caller is in a group, and
@@ -657,20 +671,22 @@ impl VaultService {
         self.step.check(principal).await?;
         let current = self.unlocked(principal, proof, epoch).await?;
         let seal = Seal::parse(retired_seal, "retiredSeal")?;
-        if !self
-            .sharing
-            .memberships(principal.user_id)
-            .await?
-            .is_empty()
-        {
-            return Err(AuthError::SharingActive);
-        }
+        self.unshared(principal.user_id).await?;
         let retired = RetiredKey::new(&current, seal, self.clock.now());
         if !self.vaults.delete(&retired, current.created_at).await? {
             return Err(AuthError::VaultConflict);
         }
         tracing::info!(user_id = %principal.user_id, "rsauth.vault.disabled");
         Ok(())
+    }
+
+    /// `SharingActive` while the user is in a group.
+    async fn unshared(&self, user: UserId) -> AuthResult<()> {
+        if self.sharing.memberships(user).await?.is_empty() {
+            Ok(())
+        } else {
+            Err(AuthError::SharingActive)
+        }
     }
 
     /// Records that the caller unlocked with slot `id` (its `last_used_at`). `NotFound`

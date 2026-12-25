@@ -233,6 +233,17 @@ async fn insert_slots(conn: &mut PgConnection, vault: &Vault, key: &'static str)
     Ok(())
 }
 
+/// An application reference refuses the delete of a vault, at once or (deferred) at commit.
+fn in_use(key: &'static str) -> impl Fn(sqlx::Error) -> AuthError {
+    move |error| {
+        if orphaned(&error) {
+            AuthError::VaultInUse
+        } else {
+            AuthError::internal(key, error)
+        }
+    }
+}
+
 #[async_trait]
 impl VaultRepository for SqlxVaultRepository {
     async fn find(&self, user: UserId) -> AuthResult<Option<Vault>> {
@@ -356,14 +367,6 @@ impl VaultRepository for SqlxVaultRepository {
 
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
         const KEY: &str = "rsauth.vaults.delete.failed";
-        // An application reference refuses the delete, at once or (deferred) at commit.
-        let in_use = |error: sqlx::Error| {
-            if orphaned(&error) {
-                AuthError::VaultInUse
-            } else {
-                AuthError::internal(KEY, error)
-            }
-        };
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         let deleted = sqlx::query(
             "DELETE FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3",
@@ -373,14 +376,30 @@ impl VaultRepository for SqlxVaultRepository {
         .bind(created_at.sql())
         .execute(&mut *tx)
         .await
-        .map_err(in_use)?
+        .map_err(in_use(KEY))?
         .rows_affected();
         if deleted == 0 {
             return Ok(false);
         }
         insert_retired(&mut tx, retired).await?;
-        tx.commit().await.map_err(in_use)?;
+        tx.commit().await.map_err(in_use(KEY))?;
         Ok(true)
+    }
+
+    async fn check_delete(&self, user: UserId) -> AuthResult<()> {
+        const KEY: &str = "rsauth.vaults.check-delete.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        // Deferred references refuse here too, since this transaction never commits.
+        sqlx::query("SET CONSTRAINTS ALL IMMEDIATE")
+            .execute(&mut *tx)
+            .await
+            .map_err(internal(KEY))?;
+        sqlx::query("DELETE FROM auth.vaults WHERE user_id = $1")
+            .bind(user.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(in_use(KEY))?;
+        tx.rollback().await.map_err(internal(KEY))
     }
 
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {

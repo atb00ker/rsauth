@@ -286,6 +286,29 @@ pub(crate) async fn rotate(
     Ok(Json(to_vault(&vault)?))
 }
 
+/// Whether `POST /auth/vault/disable` would be accepted. Ask before signing an end of the key,
+/// which cannot be taken back.
+#[utoipa::path(
+    get,
+    path = "/auth/vault/disable",
+    operation_id = "rsauth_vault_check_disable",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 204, description = "The vault can be deleted"),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
+        (status = 409, description = "The caller is in a sharing group (`SHARING_ACTIVE`), or the application's records still need the vault (`VAULT_IN_USE`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn check_disable(
+    State(state): State<AuthState>,
+    user: AuthUser,
+) -> Result<StatusCode, HttpError> {
+    state.vault()?.check_disable(&user).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Deletes the caller's vault, proven with the data key.
 #[utoipa::path(
     post,

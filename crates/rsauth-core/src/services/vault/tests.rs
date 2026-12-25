@@ -1441,6 +1441,9 @@ impl VaultRepository for Sealed {
     async fn delete(&self, _: &RetiredKey, _: Timestamp) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
+    async fn check_delete(&self, _: UserId) -> AuthResult<()> {
+        panic!("the vault storage was called while the vault is off")
+    }
     async fn retired(&self, _: UserId) -> AuthResult<Vec<RetiredKey>> {
         panic!("the vault storage was called while the vault is off")
     }

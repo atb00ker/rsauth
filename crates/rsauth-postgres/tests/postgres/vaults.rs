@@ -324,6 +324,8 @@ async fn a_vault_that_records_reference_stays(pool: PgPool) {
         .execute(&pool)
         .await
         .expect("inserted");
+        let error = vaults.check_delete(user.id).await.expect_err("referenced");
+        assert!(matches!(error, AuthError::VaultInUse), "{error:?}");
         let error = vaults
             .delete(&retired(&kept), kept.created_at)
             .await
@@ -331,6 +333,18 @@ async fn a_vault_that_records_reference_stays(pool: PgPool) {
         assert!(matches!(error, AuthError::VaultInUse), "{error:?}");
         assert_eq!(vaults.find(user.id).await.expect("read"), Some(kept));
     }
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn checking_a_delete_changes_nothing(pool: PgPool) {
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let user = create(&pool, "alice", Role::User).await;
+    let kept = vault(user.id, 1);
+    vaults.insert(&kept).await.expect("inserted");
+    vaults.check_delete(user.id).await.expect("free");
+    assert_eq!(vaults.find(user.id).await.expect("read"), Some(kept));
+    assert_eq!(vaults.retired(user.id).await.expect("read"), Vec::new());
 }
 
 /// A change that read a vault which was then disabled and created again (back at epoch 1) must
