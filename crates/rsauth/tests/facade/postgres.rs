@@ -1075,6 +1075,13 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let (status, answer) = send(&router, "POST", groups, Some(&ann.token), body(change)).await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
 
+    // Bob is invited until he accepts.
+    let (_, answer) = send(&router, "GET", groups, Some(&bob.token), None).await;
+    assert_eq!(answer["items"][0]["accepted"], false, "{answer}");
+    let accept = format!("{groups}/{id}/accept");
+    let (status, answer) = send(&router, "POST", &accept, Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+
     // Bob accepts Ann's key, opens the group, and reads her record. His devices share the trust.
     let uri = format!("/api/auth/sharing/people/{ann_id}");
     let (_, answer) = send(&router, "GET", &uri, Some(&bob.token), None).await;

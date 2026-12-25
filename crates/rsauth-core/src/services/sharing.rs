@@ -258,11 +258,12 @@ impl SharingService {
         })
     }
 
-    /// The account's place in a group, `None` when it is not in it. For application servers: ask
-    /// on every request that touches what the group shares, and check each record with
-    /// [`crate::admit`] and [`Membership::status`].
+    /// The account's place in a group, `None` when it is not in it or has not accepted. For
+    /// application servers: ask on every request that touches what the group shares, and check
+    /// each record with [`crate::admit`] and [`Membership::status`].
     pub async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>> {
-        self.sharing.membership(group, user).await
+        let place = self.sharing.membership(group, user).await?;
+        Ok(place.filter(|place| place.accepted))
     }
 
     /// Deletes a group for the application, for example with the collection it belongs to.
@@ -325,7 +326,7 @@ impl SharingService {
             .ok_or(AuthError::not_found("Sharing key"))
     }
 
-    /// The caller's groups.
+    /// The caller's groups and invitations.
     pub async fn groups(&self, principal: &Principal) -> AuthResult<Vec<Membership>> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -333,7 +334,8 @@ impl SharingService {
     }
 
     /// What the caller's device needs to open a group, with the headers from epoch `from` on, by
-    /// default from the one that added the caller. `NotFound` for anybody who is not in it.
+    /// default from the one that added the caller. `NotFound` for anybody who is neither in it
+    /// nor invited.
     pub async fn group(
         &self,
         principal: &Principal,
@@ -348,8 +350,8 @@ impl SharingService {
             .ok_or(AuthError::not_found("Group"))
     }
 
-    /// Creates a group with the caller as a manager, proven with their vault's data key
-    /// (`ProofInvalid`). `SharingConflict` when the id is taken;
+    /// Creates a group with the caller as a manager and invites the others, proven with the
+    /// caller's vault data key (`ProofInvalid`). `SharingConflict` when the id is taken;
     /// `Validation` when a member has no sharing key or the parts do not fit together.
     pub async fn create(&self, principal: &Principal, input: GroupInput) -> AuthResult<GroupView> {
         principal.require_sign_in()?;
@@ -360,7 +362,10 @@ impl SharingService {
             return Err(AuthError::validation("header", "A new group has epoch 1."));
         }
         let groups = self.sharing.memberships(principal.user_id).await?;
-        if groups.iter().filter(|group| group.manager).count() >= MAX_GROUPS {
+        let managed = groups
+            .iter()
+            .filter(|group| group.manager && group.accepted);
+        if managed.count() >= MAX_GROUPS {
             return Err(AuthError::validation(
                 "header",
                 format!("You manage {MAX_GROUPS} groups already."),
@@ -426,9 +431,35 @@ impl SharingService {
         self.group(principal, id, Some(update.epoch)).await
     }
 
-    /// Takes the caller out of a group, which is deleted with its last member. The others' key
-    /// is replaced by the next manager's device that sees it. `LastManager` when the others would
-    /// have no manager.
+    /// Accepts the invitation to a group: from then on the caller is a member, and cannot turn
+    /// encryption off without leaving. `NotFound` when there is no invitation or membership.
+    pub async fn accept(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        if !self.sharing.accept(id, principal.user_id).await? {
+            return Err(AuthError::not_found("Group"));
+        }
+        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-joined");
+        Ok(())
+    }
+
+    /// Allows a manager to invite the caller again to a group they left. `NotFound` when they did
+    /// not leave it.
+    pub async fn rejoin(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        if !self.sharing.rejoin(id, principal.user_id).await? {
+            return Err(AuthError::not_found("Group"));
+        }
+        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.rejoin-asked");
+        Ok(())
+    }
+
+    /// Takes the caller out of a group, or declines its invitation. The group is deleted with its
+    /// last member, and otherwise nobody can invite the caller again until
+    /// [`SharingService::rejoin`]. The others' key is replaced by the next manager's device that
+    /// sees it. `LastManager` when the caller is the only manager and others would stay; anybody
+    /// else can always leave.
     pub async fn leave(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -460,7 +491,9 @@ impl SharingService {
             .ok_or(AuthError::not_found("Group"))?;
         match group.member(principal.user_id) {
             None => Err(AuthError::not_found("Group")),
-            Some(member) if !member.manager => Err(AuthError::forbidden(AuthError::FORBIDDEN)),
+            Some(member) if !(member.manager && member.accepted) => {
+                Err(AuthError::forbidden(AuthError::FORBIDDEN))
+            }
             Some(_) => Ok(group),
         }
     }
@@ -491,7 +524,10 @@ impl SharingService {
         let mut added = Vec::new();
         let mut members = Vec::with_capacity(header.members.len());
         for (&user_id, &manager) in &header.members {
-            let inside = current.is_some_and(|group| group.member(user_id).is_some());
+            let stored = current.and_then(|group| group.member(user_id));
+            let inside = stored.is_some();
+            // The signer consents by signing; everybody else is invited.
+            let accepted = stored.map_or(user_id == principal.user_id, |member| member.accepted);
             let grant = grants.remove(&user_id);
             let update = match (inside, fresh, grant) {
                 (false, _, Some(grant)) => {
@@ -510,7 +546,12 @@ impl SharingService {
                     return Err(AuthError::validation("grants", "A member has no grant."));
                 }
             };
-            members.push((GroupMember { user_id, manager }, update));
+            let member = GroupMember {
+                user_id,
+                manager,
+                accepted,
+            };
+            members.push((member, update));
         }
         if !grants.is_empty() {
             return Err(AuthError::validation(

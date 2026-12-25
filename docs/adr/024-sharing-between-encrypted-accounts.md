@@ -20,7 +20,7 @@ Password managers solve this with a second key: each shared collection has a key
 - An account that shares has one random 32-byte seed. HKDF-SHA256 derives two key pairs from it: X-Wing (X25519 with ML-KEM-768) for encryption and Ed25519 for signatures.
 - The seed is sealed under the account's data key and stored on the server, so every device that unlocks the vault has it. A rotation of the data key carries the seed and the trust, sealed under the new key, and the server stores both with the new vault in one transaction. It refuses a rotation without them while the account has a sharing key. So a state under a replaced key is never needed again: a client opens it only with the vault's current key.
 - The public half is `{ scheme, encryption, signing }`. Every signed-in account can read it by account id.
-- Turning encryption off deletes the sharing key. The server refuses it while the account is in a group.
+- Turning encryption off deletes the sharing key. The server refuses it while the account is in a group it accepted.
 
 ### Checking another person's key
 
@@ -38,15 +38,21 @@ A group is a set of accounts with one random key of the same kind as an account'
 - **First contact.** A device that never saw the group opens it only when its person accepted the key of the manager who signed. For a header the account signed itself, only its current sharing key counts. Earlier keys continue the groups the account already knows, and open their grants.
 - **Adding** a member keeps the key and needs one grant. New members can read what the group wrote before.
 - **Removing** a member makes a new key for everybody who stays. The old key is wrapped under the new one, so earlier records stay readable, and records move to the new key as they are next written. The server refuses a change that removes somebody and keeps the key.
-- **Leaving.** The server drops the member at once. The next device of a manager sees that somebody is gone and replaces the key.
+- **Leaving** also declines an invitation. The server drops the member at once. The next device of a manager sees that somebody is gone and replaces the key.
 - A member whose sharing key changed counts as removed and added: managers accept the new key, and the group gets a new one.
-- A group has at most 100 members, one account manages at most 1000 groups, and the last manager cannot leave others behind.
+- A group has at most 100 members, one account manages at most 1000 groups, and the last manager cannot leave others behind. Everybody else can always leave, also when the managers' accounts are gone.
+
+### Invitations
+
+Anybody can name anybody in a header, and membership keeps encryption on. So the server stores everybody but the signer as **invited** until they accept (`accept`). An invited account can read the group, to decide, but `membership` does not report it, it cannot manage, and it does not keep encryption on. Its memberships end with its encryption.
+
+`leave` also declines. The server remembers who left and refuses to invite them again until they ask (`rejoin`), so nobody can be added back over and over. Accepting and leaving need no vault proof: either can be undone by the account itself.
 
 ### What the server does
 
 The server stores public keys, headers, grants, and wrapped keys. Creating, changing, and deleting a group need the proof of the caller's data key, so a session alone does none of these. It checks everything that is not cryptography: who may change the group, that the epoch grows by one, that a removal replaces the key, that everybody has the grant they need, and that every new member is an active account with encryption on. It does not check signatures. Clients do, since a server that cheats would not.
 
-An application links each shared collection to a group id. Its server asks who is in the group (`SharingService::membership`) and accepts only records under the group's current key (`admit`), as it does for an account's own records. Invitations, their acceptance, and roles such as viewer and editor stay with the application.
+An application links each shared collection to a group id. Its server asks who is in the group (`SharingService::membership`) and accepts only records under the group's current key (`admit`), as it does for an account's own records. Roles such as viewer and editor stay with the application.
 
 Everybody in a group has encryption on. An encrypted account does not join a plaintext collection, and a collection with one encrypted member is encrypted for all.
 
@@ -89,7 +95,7 @@ From the rotation on, the old data key writes no state that a device with the ne
 - A device that does not have the new data key yet cannot tell the replaced vault from the current one. A dishonest server can show it with a higher epoch, and it opens with the old passphrase or recovery key. After a theft the person chooses new ones with the rotation.
 - Until a group is renewed, its last header still lists the replaced sharing key, so whoever has it can, with a dishonest server, continue that group.
 - A device that introduces itself to a group whose last header the account signed with an earlier key, refuses it when the trust does not know the group. The account opens all its groups before it replaces the key.
-- Leaving a group needs no proof, so a stolen session can take its account out of one.
+- Accepting and leaving need no proof, so a stolen session can join its account to a group it was invited to, or take it out of one.
 - Every member can write with the group key. That a viewer does not write, and who wrote a record, is enforced by the application's server only.
 - A device that stored nothing yet cannot notice that the server serves an older trust or an older header.
 - The server says which group belongs to a collection. Applications seal the collection's name and id under the group key, so that a swapped group is noticed.

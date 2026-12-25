@@ -275,18 +275,30 @@ CREATE TABLE auth.sharing_headers (
   PRIMARY KEY (group_id, epoch)
 );
 
--- Who is in a group now, since which epoch, and the current group key wrapped for them.
+-- Who is in a group now or invited to it, since which epoch, and the current group key wrapped
+-- for them. accepted is false until they accept the invitation.
 CREATE TABLE auth.sharing_members (
   joined_at    timestamptz NOT NULL,
   joined_epoch bigint      NOT NULL CHECK (joined_epoch >= 1),
   group_id     uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
   user_id      uuid        NOT NULL REFERENCES auth.sharing_keys (user_id) ON DELETE CASCADE,
   manager      boolean     NOT NULL,
+  accepted     boolean     NOT NULL,
   sealed       text        NOT NULL,
   PRIMARY KEY (group_id, user_id)
 );
 
 CREATE INDEX sharing_members_user_id_idx ON auth.sharing_members (user_id);
+
+-- Who left a group, or declined it: they are not invited again until they ask.
+CREATE TABLE auth.sharing_departures (
+  left_at  timestamptz NOT NULL,
+  group_id uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
+  user_id  uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  PRIMARY KEY (group_id, user_id)
+);
+
+CREATE INDEX sharing_departures_user_id_idx ON auth.sharing_departures (user_id);
 
 -- The earlier keys of a group, each wrapped under the one that replaced it.
 CREATE TABLE auth.sharing_past_keys (

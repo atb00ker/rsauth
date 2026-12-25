@@ -57,11 +57,14 @@ pub struct PastKey {
     pub wrap: RetiredWrap,
 }
 
-/// Somebody who is in a group now.
+/// Somebody who is in a group now, or invited to it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GroupMember {
     pub user_id: UserId,
     pub manager: bool,
+    /// Whether they accepted: until then this is an invitation, which gives no access and does
+    /// not keep the account's encryption on.
+    pub accepted: bool,
 }
 
 /// A group as the server decides about it. The members of its last header can be more: some may
@@ -97,13 +100,15 @@ pub struct GroupView {
     pub past: Vec<PastKey>,
 }
 
-/// One account's place in a group.
+/// One account's place in a group, or its invitation to one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Membership {
     pub group: GroupId,
     pub kid: Kid,
     pub epoch: i64,
     pub manager: bool,
+    /// `false` for an invitation the account has not accepted.
+    pub accepted: bool,
 }
 
 impl Membership {

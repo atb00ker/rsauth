@@ -143,7 +143,12 @@ impl Setup {
         self.sharing
             .create(&self.ann, input(header, &[&self.ann, &self.bob]))
             .await
-            .expect("created")
+            .expect("created");
+        self.sharing.accept(&self.bob, id()).await.expect("joined");
+        self.sharing
+            .group(&self.ann, id(), Some(1))
+            .await
+            .expect("read")
     }
 
     async fn change(&self, who: &Principal, input: GroupInput) -> AuthResult<GroupView> {
@@ -445,4 +450,69 @@ async fn a_rotation_carries_the_sharing_key() {
     assert_eq!(rotated.expect("rotated").kid.as_str(), kid(2));
     let stored = setup.sharing.get(ann).await.expect("moved");
     assert_eq!((stored.revision, stored.kid.as_str()), (2, kid(2).as_str()));
+}
+
+#[tokio::test]
+async fn an_invitation_gives_nothing_until_it_is_accepted() {
+    let setup = setup().await;
+    let (ann, bob) = (&setup.ann, &setup.bob);
+    let vaults = setup.harness.auth.vault().expect("vault on");
+    let header = header(1, 10, ann, &[(ann, true), (bob, true)]);
+    let new = input(header, &[ann, bob]);
+    setup.sharing.create(ann, new).await.expect("created");
+
+    let listed = setup.sharing.groups(bob).await.expect("listed");
+    assert!(!listed[0].accepted);
+    let place = setup.sharing.membership(id(), bob.user_id).await;
+    assert_eq!(place.expect("read"), None);
+    let error = setup.sharing.delete(bob, id(), &proof()).await;
+    assert!(matches!(error, Err(AuthError::Forbidden { .. })));
+    // The invited manager is not one yet.
+    let error = setup.sharing.leave(ann, id()).await;
+    assert!(matches!(error, Err(AuthError::LastManager)));
+
+    // Without Bob's consent their encryption can still be turned off.
+    vaults.check_disable(bob).await.expect("free");
+    vaults
+        .disable(bob, 1, &proof(), &encode(&[5; 32]))
+        .await
+        .expect("off");
+    let error = setup.sharing.accept(bob, id()).await;
+    assert!(matches!(error, Err(AuthError::NotFound { .. })));
+}
+
+#[tokio::test]
+async fn nobody_is_invited_again_after_leaving_until_they_ask() {
+    let setup = setup().await;
+    let (ann, bob) = (&setup.ann, &setup.bob);
+    setup.group().await;
+    let error = setup.sharing.rejoin(bob, id()).await;
+    assert!(matches!(error, Err(AuthError::NotFound { .. })));
+    setup.sharing.leave(bob, id()).await.expect("left");
+
+    let both = [(ann, true), (bob, false)];
+    let again = || input(header(2, 11, ann, &both), &[ann, bob]).wrap(past());
+    let error = setup.change(ann, again()).await.expect_err("left");
+    assert_eq!(field(&error), "header");
+
+    setup.sharing.rejoin(bob, id()).await.expect("asked");
+    setup.change(ann, again()).await.expect("invited");
+    let listed = setup.sharing.groups(bob).await.expect("listed");
+    assert!(!listed[0].accepted);
+}
+
+#[tokio::test]
+async fn a_member_can_leave_after_the_last_manager_is_gone() {
+    let setup = setup().await;
+    let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);
+    let all = [(bob, true), (ann, false), (cy, false)];
+    let new = input(header(1, 10, bob, &all), &[ann, bob, cy]);
+    setup.sharing.create(bob, new).await.expect("created");
+    setup.sharing.accept(cy, id()).await.expect("joined");
+    let admin = &setup.harness.admin;
+    admin.delete(ann, bob.user_id).await.expect("deleted");
+
+    setup.sharing.leave(cy, id()).await.expect("left");
+    let vaults = setup.harness.auth.vault().expect("vault on");
+    vaults.check_disable(cy).await.expect("free");
 }

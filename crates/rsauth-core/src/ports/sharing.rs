@@ -21,10 +21,10 @@ pub trait SharingRepository: Send + Sync {
     /// The public keys of those of `users` who have one and whose account is active.
     async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>>;
 
-    /// The account's groups, by id.
+    /// The account's groups and invitations, by id.
     async fn memberships(&self, user: UserId) -> AuthResult<Vec<Membership>>;
 
-    /// The account's place in one group.
+    /// The account's place in one group, also while it is only invited.
     async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>>;
 
     async fn group(&self, id: GroupId) -> AuthResult<Option<Group>>;
@@ -44,12 +44,24 @@ pub trait SharingRepository: Send + Sync {
 
     /// Applies `update` in one step while the group is at the epoch before it and everybody it
     /// adds or keeps is outside or inside the group as it says; `false` (and nothing changed)
-    /// otherwise.
+    /// otherwise. `Add` stores the member as `accepted` says, and is refused with a validation
+    /// error on `header` ([`AuthError::LEFT_GROUP`](crate::AuthError::LEFT_GROUP)) for somebody
+    /// who left the group and has not asked to rejoin. `Renew` and `Keep` leave `accepted` as
+    /// stored.
     async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool>;
 
-    /// Takes `user` out of the group, and deletes the group with its last member. `LastManager`
-    /// when others would stay without a manager, `false` when `user` is not in it.
+    /// Accepts the invitation of `user`; `false` when they are neither invited nor a member.
+    async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool>;
+
+    /// Takes `user` out of the group, declining an invitation too, remembers that they left, and
+    /// deletes the group with its last member. `LastManager` when `user` is the only manager who
+    /// accepted and others would stay, `false` when `user` is not in it. Anybody else can always
+    /// leave, also a group whose managers' accounts are gone.
     async fn leave(&self, group: GroupId, user: UserId) -> AuthResult<bool>;
+
+    /// Forgets that `user` left the group, so that a manager may invite them again; `false` when
+    /// they did not leave it.
+    async fn rejoin(&self, group: GroupId, user: UserId) -> AuthResult<bool>;
 
     /// Deletes a group with everything in it; `false` when it does not exist.
     async fn delete_group(&self, id: GroupId) -> AuthResult<bool>;

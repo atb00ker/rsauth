@@ -15,6 +15,7 @@ DROP TABLE auth.recovery_codes;
 DROP TABLE auth.totp_factors;
 DROP TABLE auth.sharing_past_keys;
 DROP TABLE auth.sharing_members;
+DROP TABLE auth.sharing_departures;
 DROP TABLE auth.sharing_headers;
 DROP TABLE auth.sharing_groups;
 DROP TABLE auth.sharing_keys;

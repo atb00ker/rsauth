@@ -61,7 +61,14 @@ fn update(epoch: i64, key: u8, members: Vec<(UserId, bool, Update)>) -> GroupUpd
         },
         members: members
             .into_iter()
-            .map(|(user_id, manager, update)| (GroupMember { user_id, manager }, update))
+            .map(|(user_id, manager, update)| {
+                let member = GroupMember {
+                    user_id,
+                    manager,
+                    accepted: true,
+                };
+                (member, update)
+            })
             .collect(),
         past: None,
         at: at(epoch),
@@ -351,4 +358,64 @@ async fn a_first_sharing_key_waits_for_a_rotation(pool: PgPool) {
     );
     assert!(!saved, "stored under the replaced key");
     assert_eq!(sharing.find(ann).await.expect("read"), None);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn invitations_are_accepted_and_leaving_is_remembered(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let mut first = update(
+        1,
+        10,
+        vec![
+            (ann, true, Update::Add(grant(1))),
+            (bob, true, Update::Add(grant(2))),
+        ],
+    );
+    first.members[1].0.accepted = false;
+    assert!(sharing.create_group(&first).await.expect("created"));
+    let invited = sharing.membership(id(), bob).await.expect("read");
+    assert!(!invited.expect("invited").accepted);
+    // An invited manager does not count as one.
+    let error = sharing.leave(id(), ann).await;
+    assert!(matches!(error, Err(AuthError::LastManager)));
+
+    assert!(sharing.accept(id(), bob).await.expect("accepted"));
+    let member = sharing.membership(id(), bob).await.expect("read");
+    assert!(member.expect("member").accepted);
+    assert!(!sharing.rejoin(id(), bob).await.expect("did not leave"));
+    assert!(sharing.leave(id(), bob).await.expect("left"));
+    assert!(!sharing.accept(id(), bob).await.expect("gone"));
+
+    let mut again = update(
+        2,
+        10,
+        vec![
+            (ann, true, Update::Keep),
+            (bob, false, Update::Add(grant(3))),
+        ],
+    );
+    again.members[1].0.accepted = false;
+    let error = sharing.change_group(&again).await;
+    assert!(matches!(error, Err(AuthError::Validation { .. })));
+    let kept = sharing.group(id()).await.expect("read").expect("kept");
+    assert_eq!(kept.epoch, 1);
+    assert!(sharing.rejoin(id(), bob).await.expect("asked"));
+    assert!(sharing.change_group(&again).await.expect("invited"));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_member_leaves_a_group_without_a_manager(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    // What stays when the account of the only manager is deleted.
+    let members = vec![
+        (ann, false, Update::Add(grant(1))),
+        (bob, false, Update::Add(grant(2))),
+    ];
+    let first = update(1, 10, members);
+    assert!(sharing.create_group(&first).await.expect("created"));
+    assert!(sharing.leave(id(), bob).await.expect("left"));
 }
