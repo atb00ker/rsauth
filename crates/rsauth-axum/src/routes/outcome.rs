@@ -24,6 +24,7 @@ pub(crate) fn to_enrollment(enrollment: &Enrollment) -> EnrollmentResponse {
         enrollment: enrollment.token.expose().to_owned(),
         expires_at: enrollment.expires_at,
         passkeys_ended: enrollment.access.passkeys_ended,
+        sign_in_email: address(&enrollment.access),
     }
 }
 
@@ -32,7 +33,16 @@ pub(crate) fn to_enrollment(enrollment: &Enrollment) -> EnrollmentResponse {
 pub(crate) fn to_password_set(access: &AccessLeft) -> PasswordSetResponse {
     PasswordSetResponse {
         passkeys_ended: access.passkeys_ended,
+        sign_in_email: address(access),
     }
+}
+
+#[cfg(feature = "password")]
+fn address(access: &AccessLeft) -> Option<String> {
+    access
+        .sign_in_email
+        .as_ref()
+        .map(|email| email.as_str().to_owned())
 }
 
 fn to_challenge(status: MfaStatus, step: &MfaStep) -> MfaChallengeResponse {

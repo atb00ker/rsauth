@@ -890,3 +890,55 @@ async fn a_rotated_secret_still_verifies_as_the_previous_one() {
         .expect_err("another secret");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
 }
+
+#[tokio::test]
+async fn a_person_removes_their_own_address() {
+    let fakes = Fakes::new();
+    let auth = with_password(&fakes, settings()).await;
+    let email = auth.email().expect("enabled").clone();
+    let principal = signed_in(&auth, "root").await;
+    email
+        .change(&principal, JANE, &client())
+        .await
+        .expect("started")
+        .send()
+        .await
+        .expect("delivered");
+    email
+        .confirm(&principal, &code(&last(&fakes, JANE)), &client())
+        .await
+        .expect("confirmed");
+    let other = crate::services::fixture::login(
+        auth.opaque().expect("enabled"),
+        "root",
+        PASSWORD,
+        &client(),
+    )
+    .await
+    .expect("signed in");
+
+    let user = email.remove(&principal).await.expect("removed");
+    assert_eq!(user.email, None);
+    assert!(user.access_ended_at.is_some());
+    assert_eq!(last(&fakes, JANE).purpose(), Purpose::Changed);
+    let ended = auth.verify(other.token.expose()).await;
+    assert!(matches!(ended, Err(AuthError::Unauthorized)), "{ended:?}");
+}
+
+#[tokio::test]
+async fn an_account_without_a_password_keeps_the_address_it_signs_in_with() {
+    let fakes = Fakes::new();
+    let auth = start(&fakes, Signups::Open).await;
+    let email = auth.email().expect("enabled").clone();
+    send(&email, JANE).await;
+    let signed = email
+        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+        .await
+        .expect("signed in");
+    let principal = auth.verify(signed.token.expose()).await.expect("session");
+    let refused = email.remove(&principal).await;
+    assert!(
+        matches!(refused, Err(AuthError::Forbidden { .. })),
+        "{refused:?}"
+    );
+}

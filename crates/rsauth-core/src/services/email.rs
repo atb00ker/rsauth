@@ -42,8 +42,10 @@ use crate::services::guard::LoginGuard;
 use crate::services::inputs::{SignIn, SignedIn};
 use crate::services::limiter::RateLimiter;
 use crate::services::mfa::MfaService;
+use crate::services::notices::Notices;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
+use crate::services::shared::stamp_access_end;
 use crate::services::stepup::StepUp;
 use crate::values::{
     AuthMethod, ChallengeId, ClientInfo, DisplayName, Email, Role, TokenHash, UserId,
@@ -90,6 +92,8 @@ pub struct EmailService {
     mfa: Option<Arc<MfaService>>,
     /// The step-up check of address changes.
     step: StepUp,
+    /// The notice to a removed address.
+    notices: Notices,
     /// OPAQUE records, while password sign-in is enabled: an account with one has a password
     /// that recovery may replace.
     #[cfg(feature = "password")]
@@ -150,6 +154,7 @@ impl EmailService {
             deliveries: Arc::new(AtomicUsize::new(0)),
             mfa,
             step: StepUp::new(ports, config),
+            notices: Notices::new(ports, config),
             #[cfg(feature = "password")]
             records: config
                 .enabled(AuthMethod::Password)
@@ -305,15 +310,7 @@ impl EmailService {
         email: &str,
         client: &ClientInfo,
     ) -> AuthResult<Delivery> {
-        principal.require_sign_in()?;
-        if principal.pending {
-            return Err(AuthError::AccountPending);
-        }
-        if !principal.signed_in_within(self.recent, self.clock.now()) {
-            tracing::info!(user_id = %principal.user_id, "rsauth.email.reauth-required");
-            return Err(AuthError::ReauthRequired);
-        }
-        self.step.check(principal).await?;
+        self.may_change(principal).await?;
         self.delivery(email, Kind::Change(principal.user_id), client)
     }
 
@@ -376,6 +373,52 @@ impl EmailService {
             None => {}
         }
         Ok(user)
+    }
+
+    /// Removes the caller's own email address: it no longer signs in or recovers the account,
+    /// its open codes and links are spent, the caller's other sessions, access tokens, and open
+    /// second-step challenges end, and it gets a notice. Needs what [`EmailService::change`]
+    /// needs. `Forbidden` for a caller who signed in by email and has no password, whom it
+    /// would lock out. Without an address it changes nothing.
+    pub async fn remove(&self, principal: &Principal) -> AuthResult<User> {
+        self.may_change(principal).await?;
+        let user = self
+            .users
+            .get(principal.user_id)
+            .await?
+            .ok_or(AuthError::Unauthorized)?;
+        if principal.method == AuthMethod::Email && !self.has_password(&user).await? {
+            return Err(AuthError::forbidden(
+                "This address is how you sign in. Change it instead.",
+            ));
+        }
+        if user.email.is_none() {
+            return Ok(user);
+        }
+        let (mut user, removed) = self
+            .emails
+            .remove(&principal.caller(Role::User), self.clock.now())
+            .await?;
+        user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, user.id).await);
+        tracing::info!(user_id = %user.id, "rsauth.email.removed");
+        if let Some(removed) = removed {
+            self.notices.removed(user.id, removed).await;
+        }
+        Ok(user)
+    }
+
+    /// The checks of a change of the caller's address: an approved account, a recent sign-in,
+    /// and the step-up check.
+    async fn may_change(&self, principal: &Principal) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        if principal.pending {
+            return Err(AuthError::AccountPending);
+        }
+        if !principal.signed_in_within(self.recent, self.clock.now()) {
+            tracing::info!(user_id = %principal.user_id, "rsauth.email.reauth-required");
+            return Err(AuthError::ReauthRequired);
+        }
+        self.step.check(principal).await
     }
 
     /// Tells the account's `previous` address that its address is now `new`, so a change the

@@ -11,7 +11,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{ChallengeRow, UserRow, challenge_columns, user_columns};
 use crate::repositories::shared::ToSql;
-use crate::repositories::shared::{admit, count, internal, violates};
+use crate::repositories::shared::{admit, count, end_access, internal, spend_challenges, violates};
 use crate::repositories::users::SqlxUserRepository;
 
 /// First key of the two-integer advisory lock taken per address (the second is a hash of the
@@ -44,6 +44,27 @@ impl SqlxEmailRepository {
             .await
             .map_err(internal(key))?;
         Ok(())
+    }
+
+    /// The account `user`, on `conn`.
+    async fn account(
+        conn: &mut PgConnection,
+        names: &Names,
+        user: UserId,
+        key: &'static str,
+    ) -> AuthResult<User> {
+        let row: Option<UserRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            user_columns!(),
+            " FROM auth.users u WHERE u.id = $1"
+        ))
+        .bind(user.as_uuid())
+        .fetch_optional(conn)
+        .await
+        .map_err(internal(key))?;
+        row.map(|row| row.decode(names))
+            .transpose()?
+            .ok_or(AuthError::not_found("User"))
     }
 
     /// The account whose verified email is `email`, on `conn`.
@@ -293,6 +314,31 @@ impl EmailRepository for SqlxEmailRepository {
         row.map(|row| row.decode(&self.names))
             .transpose()?
             .ok_or(AuthError::not_found("User"))
+    }
+
+    async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)> {
+        const KEY: &str = "rsauth.users.remove-email.failed";
+        let user = caller.user_id;
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        SqlxUserRepository::hold(&mut tx, user, KEY).await?;
+        admit(&mut tx, caller, KEY).await?;
+        let before = Self::account(&mut tx, &self.names, user, KEY).await?;
+        if let Some(address) = &before.email {
+            spend_challenges(&mut tx, user, address.as_str(), at, KEY).await?;
+        }
+        end_access(&mut tx, user, caller.session_id, at, KEY).await?;
+        let row: UserRow = sqlx::query_as(concat!(
+            "UPDATE auth.users AS u SET email = NULL, email_verified_at = NULL, ",
+            "updated_at = $2 WHERE u.id = $1 RETURNING ",
+            user_columns!()
+        ))
+        .bind(user.as_uuid())
+        .bind(at.sql())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        tx.commit().await.map_err(internal(KEY))?;
+        Ok((row.decode(&self.names)?, before.verified_email().cloned()))
     }
 
     async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User> {

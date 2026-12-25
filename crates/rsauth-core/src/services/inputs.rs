@@ -7,7 +7,7 @@ use jiff::Timestamp;
 use crate::config::{OidcConfig, Signups};
 use crate::entities::{Assertion, RequestOptions, Session, User, UserPatch};
 use crate::error::AuthResult;
-use crate::values::{AuthMethod, DisplayName, FactorKind, Role, SessionToken, Username};
+use crate::values::{AuthMethod, DisplayName, Email, FactorKind, Role, SessionToken, Username};
 
 /// A fresh second factor: a current authenticator code or an unused recovery code, or an
 /// assertion of a security key (ADR-009) answering the ceremony that
@@ -189,6 +189,9 @@ pub struct Enrollment {
 pub struct AccessLeft {
     /// The sign-in passkeys it removed (ADR-015): the person registers them again.
     pub passkeys_ended: u64,
+    /// The verified address that can still sign in by mail, while email sign-in is on. When it
+    /// is not the person's own, remove it.
+    pub sign_in_email: Option<Email>,
 }
 
 /// The server's answer to the start of an OPAQUE password change: the state's token, the
@@ -304,6 +307,14 @@ impl UserChanges {
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.patch.disabled = Some(disabled);
+        self
+    }
+
+    /// Removes the account's email address, so no code, link, or recovery mail for it works.
+    /// An account without another way in can then only be reset with an enrollment.
+    #[must_use]
+    pub fn remove_email(mut self) -> Self {
+        self.patch.remove_email = true;
         self
     }
 

@@ -92,7 +92,8 @@ impl AdminService {
         self.fetch(id).await
     }
 
-    /// Changes display name, role, or disabled state. Any change also ends that user's access, in
+    /// Changes display name, role, or disabled state, or removes the email address (which gets
+    /// a notice, and whose open codes and links are spent). Any change also ends that user's access, in
     /// one transaction ([`UserPatch::end_access`]; the actor's own sessions included, when they
     /// change themselves). Refuses to demote or disable the last enabled
     /// administrator (`LastAdministrator`). Without changes, returns the user untouched. A
@@ -112,11 +113,18 @@ impl AdminService {
         let UserChanges { mut patch } = changes;
         patch.end_access = true;
         let caller = actor.caller(Role::Administrator);
+        let removed = match patch.remove_email {
+            true => self.fetch(id).await?.verified_email().cloned(),
+            false => None,
+        };
         let mut user = self
             .users
             .update(Some(&caller), id, &patch, self.clock.now())
             .await?;
         user.access_ended_at = Some(stamp_access_end(&self.users, &self.clock, id).await);
+        if let Some(address) = removed {
+            self.notices.removed(id, address).await;
+        }
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-updated");
         Ok(user)
     }
@@ -184,6 +192,7 @@ impl AdminService {
             tracing::info!(user_id = %id, by = %actor.user_id, "rsauth.login.unlocked");
         }
         user.lockout = Lockout::default();
+        let sign_in_email = self.notices.sign_in_email(&user);
         tracing::info!(
             user_id = %id,
             by = %actor.user_id,
@@ -200,6 +209,7 @@ impl AdminService {
             expires_at: offer.expires_at,
             access: AccessLeft {
                 passkeys_ended: ended.passkeys,
+                sign_in_email,
             },
         })
     }

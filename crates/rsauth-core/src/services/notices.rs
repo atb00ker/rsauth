@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::config::{AuthConfig, EmailConfig};
 use crate::entities::Purpose;
+use crate::entities::User;
 use crate::ports::{Mail, Mailer, Ports, UserRepository};
 use crate::services::shared::escape;
 use crate::values::{AuthMethod, Email, UserId};
@@ -45,6 +46,8 @@ impl FactorChange {
 pub(crate) struct Notices {
     users: Arc<dyn UserRepository>,
     mail: Option<(Arc<dyn Mailer>, EmailConfig)>,
+    /// Whether email sign-in is enabled.
+    email: bool,
 }
 
 impl Notices {
@@ -57,7 +60,32 @@ impl Notices {
         Self {
             users: ports.users.clone(),
             mail: mailer.zip(email),
+            email: config.enabled(AuthMethod::Email),
         }
+    }
+
+    /// The address of `user` that signs in by mail: the verified one, while email sign-in is
+    /// enabled.
+    pub(crate) fn sign_in_email(&self, user: &User) -> Option<Email> {
+        user.verified_email().filter(|_| self.email).cloned()
+    }
+
+    /// Tells the address `to` that the account of `user` no longer has it.
+    pub(crate) async fn removed(&self, user: UserId, to: Email) {
+        let Some((mailer, config)) = &self.mail else {
+            return;
+        };
+        let account = account(config);
+        let body = format!(
+            "This email address was removed from {account}. Sign-in codes and links no longer \
+             come here."
+        );
+        let subject = match config.product() {
+            Some(product) => format!("Your email address for {product} was removed"),
+            None => "Your email address was removed".to_owned(),
+        };
+        let mail = notice_mail(to, subject, &body, Purpose::Changed);
+        send(mailer.as_ref(), user, mail).await;
     }
 
     /// Tells the verified address of `user` about `change`.
@@ -78,6 +106,14 @@ impl Notices {
     }
 }
 
+/// "your account", with the product's name when one is configured.
+fn account(config: &EmailConfig) -> String {
+    match config.product() {
+        Some(product) => format!("your {product} account"),
+        None => "your account".to_owned(),
+    }
+}
+
 async fn send(mailer: &dyn Mailer, user: UserId, mail: Mail) {
     match mailer.send(&mail).await {
         Ok(()) => {
@@ -93,17 +129,11 @@ async fn send(mailer: &dyn Mailer, user: UserId, mail: Mail) {
 }
 
 fn factor_mail(config: &EmailConfig, to: Email, change: FactorChange) -> Mail {
-    let (subject, account) = match config.product() {
-        Some(product) => (
-            format!("The sign-in security of your {product} account changed"),
-            format!("your {product} account"),
-        ),
-        None => (
-            "The sign-in security of your account changed".to_owned(),
-            "your account".to_owned(),
-        ),
+    let subject = match config.product() {
+        Some(product) => format!("The sign-in security of your {product} account changed"),
+        None => "The sign-in security of your account changed".to_owned(),
     };
-    let body = format!("{} {account}.", change.sentence());
+    let body = format!("{} {}.", change.sentence(), account(config));
     notice_mail(to, subject, &body, Purpose::Security)
 }
 

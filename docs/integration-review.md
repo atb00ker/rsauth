@@ -57,6 +57,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] A ticket or grant made in a session ends with that session. Keep or seal the token it was made with, and call `verify` again on each use. A signed account id with an end date outlives signing out, a revoked session, and a new password.
 - [ ] One that is meant to last is random, stored hashed or sealed, limited to one purpose, shown in a list, and can be removed. Its use checks `User::admits(created_at)`, which refuses disabled and pending accounts and what was made before a password change or recovery.
 - [ ] What belongs to one session, such as a push registration, references `auth.sessions (id)` with `ON DELETE CASCADE`.
+- [ ] After a password change and a reset, the screens show `signInEmail` (the address that can still sign in by mail) and `passkeysEnded`, and offer to remove an address that is not the person's: `DELETE /auth/email` for their own account, `removeEmail` in `PATCH /admin/users/{id}` for an administrator.
 - [ ] The documentation names any that still works after a password recovery, such as a public link, and where a person removes it after a break-in.
 
 ### What Goes On Without a Request

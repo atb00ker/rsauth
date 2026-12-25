@@ -150,6 +150,28 @@ pub(crate) async fn end_password(
     Ok(Ended { sessions, passkeys })
 }
 
+/// Spends the open email challenges of the account and of `address`, which the account no
+/// longer has, so no code or link mailed there works.
+pub(crate) async fn spend_challenges(
+    conn: &mut PgConnection,
+    user: UserId,
+    address: &str,
+    at: Timestamp,
+    key: &'static str,
+) -> AuthResult<()> {
+    sqlx::query(concat!(
+        "UPDATE auth.email_challenges SET consumed_at = $1 ",
+        "WHERE consumed_at IS NULL AND (user_id = $2 OR lower(email) = lower($3))"
+    ))
+    .bind(at.sql())
+    .bind(user.as_uuid())
+    .bind(address)
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(())
+}
+
 /// A row count from Postgres (`bigint`) as the ports return it.
 pub(crate) fn count(value: i64) -> u64 {
     u64::try_from(value).unwrap_or_default()

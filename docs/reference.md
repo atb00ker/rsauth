@@ -187,11 +187,12 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/me` | any | user, pending too | The caller's account (`pending` says whether it waits for approval) |
 | `PATCH /auth/me` | any | user | Change the display name |
 | `GET /admin/users` | any | administrator | List (paged) |
-| `GET`, `PATCH`, `DELETE /admin/users/{id}` | any | administrator | Read, change (role, disabled, display name), delete |
+| `GET`, `PATCH`, `DELETE /admin/users/{id}` | any | administrator | Read, change (role, disabled, display name, `removeEmail`), delete |
 | `POST /admin/users/{id}/approve` | any | administrator | Approve a pending account |
 | `POST /admin/users/{id}/reject` | any | administrator | Reject (delete) a pending account |
 | `POST /auth/signup` | signup | pending | A pending account's request for approval (`email?`, `note?`); mails the administrators |
 | `POST /auth/signup/review` / `decide` | signup | public with a link token with a signed-in administrator | The decision page: show the request, then approve or reject |
+| `DELETE /auth/email` | email | user | Remove the own address, which then no longer signs in |
 | `POST /auth/logout` | a method with sessions | user, pending too | Revokes the current session |
 | `GET /auth/sessions` | a method with sessions | user | Own sessions, the current one flagged |
 | `DELETE /auth/sessions/{id}` | a method with sessions | user | Revoke one |

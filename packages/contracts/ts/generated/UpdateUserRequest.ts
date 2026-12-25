@@ -10,4 +10,9 @@ export type UpdateUserRequest = {
 /**
  * 1 to 80 characters.
  */
-displayName?: string, role?: UserRole, disabled?: boolean, };
+displayName?: string, role?: UserRole, disabled?: boolean, 
+/**
+ * `true` removes the account's email address: it no longer signs in or recovers the
+ * account, and gets a notice.
+ */
+removeEmail?: boolean, };

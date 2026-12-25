@@ -10,6 +10,9 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: an email address planted in an account can be removed, and no longer goes unnoticed through a reset ([#170](https://github.com/atb00ker/rsauth/issues/170), [ADR-006](./docs/adr/006-email-sign-in.md)). Administrators remove an address with `removeEmail` in `PATCH /admin/users/{id}`, people their own with `DELETE /auth/email`; both spend its open codes and links and mail it a notice. The answers to a password change, an enrollment, and an administrator's reset name the address that can still sign in by mail (`signInEmail`). Upgrade:
+  - Show `signInEmail` after a password change or reset, and offer the removal. Take the matching `@rsauth/contracts`.
+  - Custom ports: `EmailRepository` gains `remove`, and `UserRepository::update` applies `UserPatch::remove_email`. Code that builds a `UserPatch` as a struct literal sets the new field.
 - Security: a session alone no longer adds a way in, and a password reset ends sign-in passkeys ([#163](https://github.com/atb00ker/rsauth/issues/163), [ADR-015](./docs/adr/015-passkey-sign-in.md#adding-factors-and-passkeys)). The first second factor and every sign-in passkey need the password, or for an account without one a mailed code, confirmed in the session; `confirm` of an authenticator checks what `begin` does; a password change, an enrollment, a recovery, and an administrator's reset delete the account's sign-in passkeys; and with email sign-in the account's address gets a notice when a factor or passkey is added or removed. Upgrade:
   - Recreate the database (`auth.sessions.proven_at` in the baseline migration).
   - Before enrolling a first factor or a passkey, handle `REAUTH_REQUIRED` by confirming the password (`POST /auth/opaque/confirm`, `OpaqueService::confirm_finish`), or for an account without one by confirming its own address again.

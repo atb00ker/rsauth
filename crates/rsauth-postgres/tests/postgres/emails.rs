@@ -8,7 +8,8 @@ use jiff::SignedDuration;
 use rsauth_core::testing::{FakeMailer, Fakes};
 use rsauth_core::{
     AuthConfig, AuthError, AuthMethod, AuthService, Challenge, ChallengeId, ChallengeKey, Email,
-    EmailConfig, EmailRepository, Ports, Purpose, Role, Signups, TokenHash, UserId, UserRepository,
+    EmailConfig, EmailRepository, Ports, Purpose, Role, Signups, TokenHash, UserId, UserPatch,
+    UserRepository,
 };
 use rsauth_postgres::{SqlxEmailRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::PgPool;
@@ -730,4 +731,49 @@ async fn recoveries_and_address_changes_have_their_own_budgets(pool: PgPool) {
         ..challenge("alice.new@example.com", 7, 7)
     };
     assert!(emails.issue(&change, at(-60), 5).await.expect("issued"));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn removing_an_address_spends_what_was_mailed_to_it(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "alice", Role::User).await;
+    let by_person = async || {
+        let removed = emails.remove(&owner(alice.id), at(1)).await;
+        removed.map(|(user, was)| {
+            assert_eq!(was, Some(email(JANE)));
+            user
+        })
+    };
+    let by_update = async || {
+        let patch = UserPatch {
+            remove_email: true,
+            ..UserPatch::default()
+        };
+        users.update(None, alice.id, &patch, at(1)).await
+    };
+    for seed in [1, 2] {
+        emails
+            .verify(&owner(alice.id), &email(JANE), at(0))
+            .await
+            .expect("verified");
+        emails
+            .issue(&challenge(JANE, seed, 0), at(-60), 5)
+            .await
+            .expect("issued");
+        let user = if seed == 1 {
+            by_person().await
+        } else {
+            by_update().await
+        }
+        .expect("removed");
+        assert_eq!(user.email, None);
+        assert_eq!(user.email_verified_at, None);
+        let spent = emails
+            .redeem(&key(JANE), &[code(seed)], at(2), 5)
+            .await
+            .expect("read");
+        assert!(spent.is_none(), "seed {seed}");
+    }
 }

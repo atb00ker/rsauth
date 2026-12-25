@@ -26,6 +26,7 @@ const DEMOTE: UserPatch = UserPatch {
     disabled: None,
     approve: false,
     end_access: false,
+    remove_email: false,
 };
 
 const DISABLE: UserPatch = UserPatch {
@@ -34,6 +35,7 @@ const DISABLE: UserPatch = UserPatch {
     disabled: Some(true),
     approve: false,
     end_access: false,
+    remove_email: false,
 };
 
 fn rename(name: &str) -> UserPatch {

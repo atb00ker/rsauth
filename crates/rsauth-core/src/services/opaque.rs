@@ -762,8 +762,14 @@ impl OpaqueService {
                 .factors(user, FactorChange::PasskeysEnded)
                 .await;
         }
+        // The change stands: a failed read leaves the address out rather than failing it.
+        let account = self.ports.users.get(user).await.unwrap_or_else(|error| {
+            tracing::warn!(user_id = %user, error = %error, "rsauth.access.address-read.failed");
+            None
+        });
         AccessLeft {
             passkeys_ended: ended.passkeys,
+            sign_in_email: account.and_then(|account| self.notices.sign_in_email(&account)),
         }
     }
 
