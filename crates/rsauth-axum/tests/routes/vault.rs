@@ -119,12 +119,16 @@ async fn creates_reads_changes_and_disables() {
         .await;
     reply.assert_error(StatusCode::FORBIDDEN, "PROOF_INVALID");
 
+    let reply = app.send(get("/auth/vault/disable").token(&token)).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
     let disable = json!({ "epoch": 2, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
     let reply = app
         .send(post("/auth/vault/disable").token(&token).json(disable))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
     let reply = app.send(get("/auth/vault").token(&token)).await;
+    reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
+    let reply = app.send(get("/auth/vault/disable").token(&token)).await;
     reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
 }
 

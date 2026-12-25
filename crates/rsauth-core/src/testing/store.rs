@@ -1405,6 +1405,10 @@ impl VaultRepository for MemoryStore {
         }
     }
 
+    async fn check_delete(&self, _: UserId) -> AuthResult<()> {
+        Ok(())
+    }
+
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {
         Ok(self.open()?.retired.get(&user).cloned().unwrap_or_default())
     }

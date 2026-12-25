@@ -119,10 +119,11 @@ export type RetiredKey = {
 };
 
 /**
- * What a device does with the account's records: `off` sends plaintext, `locked` sends nothing and
- * asks the person to unlock, `unlocked` sends envelopes only.
+ * What a device does with the account's records: `off` sends plaintext, `ended` sends nothing and
+ * asks the person whether they turned encryption off, `locked` sends nothing and asks the person to
+ * unlock, `unlocked` sends envelopes only.
  */
-export type Standing = "off" | "locked" | "unlocked";
+export type Standing = "off" | "ended" | "locked" | "unlocked";
 
 /** An encrypted record, stored in place of its JSON (ADR-023). */
 export type Envelope = { kid: string; sealed: string };
@@ -618,7 +619,11 @@ export function rotate(
   return wasm.rotate(next, current, header, slots, seen ?? undefined);
 }
 
-/** The request that removes the vault (`seen` as for `open`). */
+/**
+ * The request that removes the vault (`seen` as for `open`). It holds a signed end of the key, which
+ * cannot be taken back: the server can keep it, also when it refuses the request. Call this only
+ * because the person asked to turn encryption off, after `GET /auth/vault/disable` answered `204`.
+ */
 export function disable(keys: Keys, header: Header, seen: number | null): Disable {
   return wasm.disable(keys, header, seen ?? undefined);
 }
@@ -642,18 +647,23 @@ export function decrypt(keys: Keys, label: string, fields: string[], sealed: Sea
  * the account (0 for none), `header` the vault (`null` for `VAULT_MISSING`), and `retired` the
  * `items` of `GET /auth/vault/retired`, needed only when `held` is not the header's key.
  *
- * Throws `Unproven` when the server says that the key is gone and cannot prove it: send nothing,
- * say that encryption seems to be off, and forget the key and the epoch only when the person
- * confirms it. While encryption is off, keep a held key and the epoch: they prove it next time.
- * Store `header.epoch` only after `unlocked` or `open`.
+ * `turningOff` is `true` only while the person is turning encryption off on this device: from their
+ * wish until the key and the epoch are forgotten after a real end, or until the attempt ends in any
+ * other way (refused, not answered, cancelled). Never store it.
+ *
+ * Answers `ended` for a signed end at any other time, since the server can show one that it refused,
+ * and throws `Unproven` when the server says that the key is gone and cannot prove it. For both, send
+ * nothing, say that encryption seems to be off, and forget the key and the epoch only when the person
+ * confirms it. Store `header.epoch` only after `unlocked` or `open`.
  */
 export function standing(
   held: Keys | null,
   seen: number,
   header: Header | null,
-  retired: RetiredKey[] = []
+  retired: RetiredKey[] = [],
+  turningOff = false
 ): Standing {
-  return wasm.standing(held ?? undefined, seen, header, retired) as Standing;
+  return wasm.standing(held ?? undefined, seen, header, retired, turningOff) as Standing;
 }
 
 /**

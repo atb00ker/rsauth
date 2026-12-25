@@ -74,6 +74,8 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 
 - [ ] Every write calls `rsauth::admit` in the same step that stores the record, also imports, tools, and jobs.
 - [ ] Records that nobody can read without the vault reference `auth.vaults (user_id)`, so that encryption cannot be turned off under them.
+- [ ] Every read of the vault asks `standing`. `turning_off` is true only while the person is turning encryption off on this device. It is never stored, and ends when the server refuses or does not answer and when the person cancels. `Ended` and `Unproven` send nothing until the person confirms.
+- [ ] A signed end (`disable`) is made only because the person asked to turn encryption off, right after `GET /auth/vault/disable` answered `204`. It cannot be taken back.
 - [ ] No feature quietly stores or logs the plaintext of an encrypted account, such as search, previews, notifications, and exports.
 
 ### Web and Native Clients

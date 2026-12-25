@@ -1425,29 +1425,44 @@ fn a_device_follows_the_vault_it_can_check() {
     let vault = vault();
     let keys = Some(&vault.keys);
     let header = Some(&vault.header);
-    assert_eq!(standing(None, 0, None, &[]), Ok(Standing::Off));
-    assert_eq!(standing(None, 0, header, &[]), Ok(Standing::Locked));
-    assert_eq!(standing(keys, 1, header, &[]), Ok(Standing::Unlocked));
-    assert_eq!(standing(keys, 2, header, &[]), Err(VaultError::Rollback));
-    assert_eq!(standing(None, 2, header, &[]), Err(VaultError::Rollback));
+    assert_eq!(standing(None, 0, None, &[], false), Ok(Standing::Off));
+    assert_eq!(standing(None, 0, header, &[], false), Ok(Standing::Locked));
+    assert_eq!(
+        standing(keys, 1, header, &[], false),
+        Ok(Standing::Unlocked)
+    );
+    assert_eq!(
+        standing(keys, 2, header, &[], false),
+        Err(VaultError::Rollback)
+    );
+    assert_eq!(
+        standing(None, 2, header, &[], false),
+        Err(VaultError::Rollback)
+    );
     let mut forged = vault.header.clone();
     forged.epoch = 9;
-    assert_eq!(standing(keys, 1, Some(&forged), &[]), Err(VaultError::Seal));
+    assert_eq!(
+        standing(keys, 1, Some(&forged), &[], false),
+        Err(VaultError::Seal)
+    );
 }
 
 #[test]
 fn a_hidden_vault_never_reads_as_off() {
     let vault = vault();
     let keys = Some(&vault.keys);
-    assert_eq!(standing(keys, 1, None, &[]), Err(VaultError::Unproven));
     assert_eq!(
-        standing(None, 1, None, &[]),
+        standing(keys, 1, None, &[], false),
+        Err(VaultError::Unproven)
+    );
+    assert_eq!(
+        standing(None, 1, None, &[], false),
         Err(VaultError::Unproven),
         "a locked device cannot check any proof"
     );
     let proof = disabled(&vault);
     assert_eq!(
-        standing(keys, 1, None, std::slice::from_ref(&proof)),
+        standing(keys, 1, None, std::slice::from_ref(&proof), true),
         Ok(Standing::Off)
     );
     let mut later = proof.clone();
@@ -1458,7 +1473,52 @@ fn a_hidden_vault_never_reads_as_off() {
     unsealed.seal = encode(&[0; 32]);
     for changed in [later, replaced, unsealed] {
         assert_eq!(
-            standing(keys, 1, None, &[changed]),
+            standing(keys, 1, None, &[changed], false),
+            Err(VaultError::Unproven)
+        );
+    }
+}
+
+#[test]
+fn a_refused_end_never_reads_as_off() {
+    let vault = vault();
+    let keys = Some(&vault.keys);
+    // The person turns encryption off, and the server refuses the request but keeps the end.
+    let request = vault.keys.disable(&vault.header, Some(1)).expect("signed");
+    let kept = [RetiredKey {
+        kid: vault.header.kid.clone(),
+        epoch: request.epoch,
+        next_kid: None,
+        seal: request.retired_seal,
+        wrap: None,
+    }];
+    assert_eq!(
+        standing(keys, 1, Some(&vault.header), &kept, false),
+        Ok(Standing::Unlocked),
+        "the person keeps encryption on"
+    );
+    // Later the server hides the vault and lists the end.
+    assert_eq!(standing(keys, 1, None, &kept, false), Ok(Standing::Ended));
+    // The person confirms, and the device forgets the key and the epoch.
+    assert_eq!(standing(None, 0, None, &kept, false), Ok(Standing::Off));
+}
+
+#[test]
+fn turning_off_still_needs_the_proof() {
+    let Rotated { old, retired, .. } = rotated();
+    let keys = Some(&old.keys);
+    assert_eq!(
+        standing(keys, 1, Some(&old.header), &[], true),
+        Ok(Standing::Unlocked),
+        "encryption stays on until the vault is gone"
+    );
+    for (held, list) in [
+        (keys, Vec::new()),
+        (keys, vec![retired]),
+        (None, vec![disabled(&old)]),
+    ] {
+        assert_eq!(
+            standing(held, 1, None, &list, true),
             Err(VaultError::Unproven)
         );
     }
@@ -1475,27 +1535,27 @@ fn a_replaced_key_locks_the_device() {
     let list = [retired];
     let held = Some(&old.keys);
     assert_eq!(
-        standing(held, 1, Some(&header), &list),
+        standing(held, 1, Some(&header), &list, false),
         Ok(Standing::Locked)
     );
     assert_eq!(
-        standing(held, 1, Some(&header), &[]),
+        standing(held, 1, Some(&header), &[], false),
         Err(VaultError::Unproven),
         "a vault put in place of the real one"
     );
     assert_eq!(
-        standing(held, 1, None, &list),
+        standing(held, 1, None, &list, false),
         Err(VaultError::Unproven),
         "a rotation does not turn encryption off"
     );
     assert_eq!(
-        standing(Some(&fresh), 2, Some(&header), &list),
+        standing(Some(&fresh), 2, Some(&header), &list, false),
         Ok(Standing::Unlocked)
     );
     let mut early = header;
     early.epoch = 1;
     assert_eq!(
-        standing(held, 1, Some(&early), &list),
+        standing(held, 1, Some(&early), &list, false),
         Err(VaultError::Rollback),
         "a new vault starts above the key it replaced"
     );

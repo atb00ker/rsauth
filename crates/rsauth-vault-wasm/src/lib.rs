@@ -573,7 +573,7 @@ pub fn open_json(
     Ok(json.to_string())
 }
 
-/// `off`, `locked`, or `unlocked`: what this device does with the account's records
+/// `off`, `ended`, `locked`, or `unlocked`: what this device does with the account's records
 /// (`rsauth_vault::standing`). Throws `Unproven`, `Rollback`, `Seal`, or `UnknownVaultScheme`.
 #[wasm_bindgen]
 pub fn standing(
@@ -581,14 +581,17 @@ pub fn standing(
     seen: f64,
     header: JsValue,
     retired: JsValue,
+    turning_off: bool,
 ) -> Result<String, JsValue> {
     let seen = epoch(seen).ok_or_else(|| invalid("seen must be a whole number from 0."))?;
     let held = held.as_deref().map(keys).transpose()?;
     let header: Option<Header> = read(header)?;
     let retired: Vec<RetiredKey> = read(retired)?;
-    let standing = rsauth_vault::standing(held.as_ref(), seen, header.as_ref(), &retired);
+    let held = held.as_ref();
+    let standing = rsauth_vault::standing(held, seen, header.as_ref(), &retired, turning_off);
     Ok(match standing.map_err(thrown)? {
         Standing::Off => "off",
+        Standing::Ended => "ended",
         Standing::Locked => "locked",
         Standing::Unlocked => "unlocked",
     }

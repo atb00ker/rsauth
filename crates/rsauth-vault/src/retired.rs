@@ -43,9 +43,12 @@ pub struct RetiredKey {
 /// What a device does with the account's records.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Standing {
-    /// Encryption is off: records are plaintext. Keep a held key and the epoch, which prove it on
-    /// the next read too.
+    /// Encryption is off: records are plaintext.
     Off,
+    /// There is a signed end of the held key, and this device is not turning encryption off now:
+    /// send nothing and ask the person whether they turned it off. Only when they confirm it,
+    /// forget the key and the epoch, which makes the answer [`Standing::Off`].
+    Ended,
     /// Encryption is on and this device lacks the current key: send nothing and ask the person
     /// to unlock.
     Locked,
@@ -127,6 +130,12 @@ impl Keys {
 /// and `retired` the answer of `GET /auth/vault/retired`, needed only when `held` is not the
 /// header's key.
 ///
+/// `turning_off` is `true` only while the person is turning encryption off on this device: from
+/// their wish until the key and the epoch are forgotten after a real end, or until the attempt ends
+/// in any other way (refused, not answered, cancelled). Never store it. A signed end cannot be
+/// taken back, so the server can show one that it refused at any later time, and this device then
+/// answers [`Standing::Ended`].
+///
 /// A device that holds a key accepts its end only with proof: [`VaultError::Unproven`] means the
 /// server may hide the vault or have replaced it, so send nothing. It also stops a device that
 /// cannot check the proof: one that is locked while encryption is turned off elsewhere, or that
@@ -138,6 +147,7 @@ pub fn standing(
     seen: i64,
     header: Option<&Header>,
     retired: &[RetiredKey],
+    turning_off: bool,
 ) -> Result<Standing, VaultError> {
     if header.is_some_and(|header| header.epoch < seen) {
         return Err(VaultError::Rollback);
@@ -166,6 +176,7 @@ pub fn standing(
     match header {
         Some(header) if header.epoch <= end.epoch => Err(VaultError::Rollback),
         None if end.next_kid.is_some() => Err(VaultError::Unproven),
+        None if !turning_off => Ok(Standing::Ended),
         _ => Ok(missing),
     }
 }

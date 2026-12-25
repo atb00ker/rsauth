@@ -1351,7 +1351,7 @@ With `AUTH_VAULT=true`, RSAuth stores a per-account key vault so the application
 
 1. Set `AUTH_VAULT=true` on every instance (default `false`: no service, no routes, no table access). The `auth` migrations run with `rsauth::migrate`, whether or not the vault is on.
 2. With the default `postgres` feature nothing else is needed: `RsAuth::builder().pool(pool)` wires the vault storage and the SHA-256 digest. With custom ports, set `Ports::vaults` and `Ports::digest`, or `build()` fails with `BuildError::VaultUnavailable`.
-3. With the `axum` feature, `auth.router()` mounts the vault routes (relative to the mount point, behind the auth guard): `GET`, `POST`, and `PATCH /auth/vault`, `POST /auth/vault/rotate`, `POST /auth/vault/disable`, `GET /auth/vault/next` and `/auth/vault/retired`, and `POST /auth/vault/slots/{id}/used`. Without axum, call `auth.vault()` (an `Option<&Arc<VaultService>>`, `None` while the vault is off): `get`, `next`, `retired`, `create`, `change`, `rotate`, `disable`, `used`, and `status`.
+3. With the `axum` feature, `auth.router()` mounts the vault routes (relative to the mount point, behind the auth guard): `GET`, `POST`, and `PATCH /auth/vault`, `POST /auth/vault/rotate`, `GET` and `POST /auth/vault/disable`, `GET /auth/vault/next` and `/auth/vault/retired`, and `POST /auth/vault/slots/{id}/used`. Without axum, call `auth.vault()` (an `Option<&Arc<VaultService>>`, `None` while the vault is off): `get`, `next`, `retired`, `create`, `change`, `rotate`, `check_disable`, `disable`, `used`, and `status`.
 4. In clients, depend on the facade with the `vault` feature:
 
 ```toml
@@ -1454,7 +1454,9 @@ let (rotation, next) = fresh.rotate(&mut random, &keys, &header, vec![slot], see
 
 Then the application re-encrypts its records under `fresh`. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
 
-To turn encryption off, write every record back in plaintext first, through a route of the application that is only for this, since the usual ones refuse plaintext. Then send `keys.disable(&header, seen)?` to `POST /auth/vault/disable`, read the records once more, and write back those that another device encrypted in the meantime. In this order an interruption loses nothing: the vault and its slots are there until every record is readable without them. Disabling first would delete the slots while records still need the key.
+To turn encryption off, ask first whether the server will accept it: `GET /auth/vault/disable` (`VaultService::check_disable`) answers `204`, `409 SHARING_ACTIVE` (leave the groups first), or `409 VAULT_IN_USE`, which at this point may only mean the encrypted records that the next step writes back. It signs nothing. The end that `keys.disable` signs cannot be taken back: the server can keep it, also when it refuses the request, and show it later. So only the person's wish may lead to one, never a step the application takes on its own, such as cleaning up while encryption is being turned on.
+
+Then write every record back in plaintext, through a route of the application that is only for this, since the usual ones refuse plaintext. Ask `GET /auth/vault/disable` again, and only after a `204` send `keys.disable(&header, seen)?` to `POST /auth/vault/disable`. Then read the records once more, write back those that another device encrypted in the meantime, and forget the key and the epoch. In this order an interruption loses nothing: the vault and its slots are there until every record is readable without them. Disabling first would delete the slots while records still need the key.
 
 ### Follow the Vault
 
@@ -1464,9 +1466,11 @@ Ask `standing` on every read of the vault, before anything is sent. It is the on
 use rsauth::vault::{RetiredKey, Standing, VaultError, standing};
 
 // `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, needed only
-// when `held` is not the key of the header. `seen`: 0 when this device stored no epoch.
-match standing(held.as_ref(), seen, header.as_ref(), &retired) {
-    Ok(Standing::Off) => { /* records are plaintext; keep the key and the epoch if there are any */ }
+// when `held` is not the key of the header. `seen`: 0 when this device stored no epoch. `turning_off`:
+// the person is turning encryption off on this device right now.
+match standing(held.as_ref(), seen, header.as_ref(), &retired, turning_off) {
+    Ok(Standing::Off) => { /* records are plaintext */ }
+    Ok(Standing::Ended) => { /* send nothing; see below */ }
     Ok(Standing::Locked) => { /* send nothing, ask the person to unlock */ }
     Ok(Standing::Unlocked) => { /* send envelopes only, then store header.epoch */ }
     Err(VaultError::Unproven) => { /* send nothing; see below */ }
@@ -1474,7 +1478,9 @@ match standing(held.as_ref(), seen, header.as_ref(), &retired) {
 }
 ```
 
-`Unproven` means that the server says the key is gone and this device cannot check it. The server may be hiding the vault, or the device was locked or away while the owner turned encryption off. Say that encryption seems to be off and ask the person to confirm. Only then forget the key and the epoch.
+`turning_off` is `true` only from the person's wish to turn encryption off on this device until the key and the epoch are forgotten. Set it back to `false` when the attempt ends in any other way: the server refuses or does not answer, or the person cancels. Keep it in memory only, so that a restart ends it too.
+
+`Ended` means that there is a signed end of the key, but this device did not just ask for it: the owner turned encryption off elsewhere, or the server shows an end that it once refused. `Unproven` means that the server says the key is gone and this device cannot check it: the server may be hiding the vault, or the device was locked or away while the owner turned encryption off. For both, send nothing, say that encryption seems to be off, and ask the person to confirm. Only then write back in plaintext the records that the held key still opens, since the vault's slots are gone and nothing else may open them, and forget the key and the epoch; the next answer is `Off`. From then on the device knows as little about the account as a new one. After a real end, this costs one confirmation on each other device.
 
 Keep the key in the platform's secret store, never in a file or a database. [ADR-023](./adr/023-shared-record-encryption.md#where-a-device-keeps-the-key) names the store of each platform and what to do without one.
 

@@ -447,6 +447,10 @@ impl Keys {
     }
 
     /// The request that deletes the vault (after [`Keys::verify`] of `header` with `seen`).
+    ///
+    /// It holds a signed end of this key, which cannot be taken back: the server can keep it,
+    /// also when it refuses the request. Call this only because the person asked to turn
+    /// encryption off, after the server said that it would accept it (`GET /auth/vault/disable`).
     pub fn disable(&self, header: &Header, seen: Option<i64>) -> Result<Disable, VaultError> {
         self.verify(header, seen)?;
         Ok(Disable {

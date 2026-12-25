@@ -222,6 +222,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `PATCH /auth/vault` | vault | user, proof | Add, replace, and remove slots in one step |
 | `GET /auth/vault/retired` | vault | user | The keys the account no longer uses, with the proof of their end |
 | `POST /auth/vault/rotate` | vault | user, proof | Replace the data key and all slots |
+| `GET /auth/vault/disable` | vault | user | Whether the vault can be deleted, asked before the client signs the end of its key |
 | `POST /auth/vault/disable` | vault | user, proof | Delete the vault |
 | `POST /auth/vault/slots/{id}/used` | vault | user | Record that a slot was used |
 | `GET /auth/sharing` | vault | user | The caller's sharing key and trust, sealed |

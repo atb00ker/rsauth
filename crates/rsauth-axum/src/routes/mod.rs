@@ -109,7 +109,7 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   approval link's token, rate limited; a signed-in administrator too).
 /// - The vault, while `AUTH_VAULT` is on (signed in): `GET`, `POST`, and `PATCH /auth/vault`,
 ///   `GET /auth/vault/next` and `/auth/vault/retired`, `POST /auth/vault/rotate`,
-///   `POST /auth/vault/disable`, and
+///   `GET` and `POST /auth/vault/disable`, and
 ///   `POST /auth/vault/slots/{id}/used`.
 /// - Sharing between encrypted accounts, with the vault (signed in): `GET` and
 ///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `GET` and `POST /auth/sharing/groups`,
@@ -379,7 +379,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(vault::next))
         .routes(routes!(vault::retired))
         .routes(routes!(vault::rotate))
-        .routes(routes!(vault::disable))
+        .routes(routes!(vault::check_disable, vault::disable))
         .routes(routes!(vault::used))
         .routes(routes!(sharing::get, sharing::save))
         .routes(routes!(sharing::person))
