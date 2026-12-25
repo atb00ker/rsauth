@@ -19,9 +19,10 @@ scheme: string,
  */
 label?: string, 
 /**
- * The data key wrapped under the slot's key: `nonce.ciphertext`.
+ * The data key wrapped under the slot's key: `nonce.ciphertext`. Empty or absent for a server
+ * slot.
  */
-wrap: string, 
+wrap?: string, 
 /**
  * Passphrase slots only.
  */

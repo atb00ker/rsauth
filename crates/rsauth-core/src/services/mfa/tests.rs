@@ -1037,7 +1037,6 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(email_settings())
-        .vault(true)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .build()
@@ -1129,9 +1128,11 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .await
         .expect("sent");
     // The vault's writes run past the step-up check to their own validation.
-    let vault = auth.vault().expect("vault").clone();
-    let input =
-        || crate::services::NewVault::new("rsauth/v1", "kid", "verifier", "seal", Vec::new());
+    let vault = auth.vault().clone();
+    let input = || {
+        let key = crate::services::SharingInput::new(0, "", "", Default::default(), "", "");
+        crate::services::NewVault::new("rsauth/v1", "kid", "verifier", "seal", Vec::new(), key)
+    };
     let create = vault.create(&jane, input()).await;
     assert!(matches!(create, Err(AuthError::Validation { .. })));
     let change = crate::services::VaultChange::new(1, "proof", "seal");
@@ -1140,11 +1141,10 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
     let rotation = crate::services::Rotation::new(1, "proof", input(), "seal", "wrap");
     let rotate = vault.rotate(&jane, rotation).await.expect_err("no vault");
     assert!(!matches!(rotate, AuthError::StepUpRequired));
-    let disable = vault
-        .disable(&jane, 1, "proof", "seal")
-        .await
-        .expect_err("no vault");
-    assert!(!matches!(disable, AuthError::StepUpRequired));
+    let over = vault.start_over(&jane, "kid").await;
+    assert!(!matches!(over, Err(AuthError::StepUpRequired)));
+    let opened = vault.open(&jane, "device").await;
+    assert!(matches!(opened, Err(AuthError::VaultMissing)));
     auth.purge().await.expect("purges without MFA");
 }
 
@@ -1670,12 +1670,11 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
         .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(email_settings())
-        .vault(true)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"));
     let harness = Harness::with(config).await;
     let mfa = harness.auth.mfa().expect("on").clone();
     let email = harness.auth.email().expect("email").clone();
-    let vault = harness.auth.vault().expect("vault").clone();
+    let vault = harness.auth.vault().clone();
     let first = harness.register("root").await.expect("registers");
     let root = harness.principal(&first).await;
     enroll(&harness, &mfa, &root).await;
@@ -1712,8 +1711,10 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
             .map(drop),
         "address change",
     );
-    let input =
-        || crate::services::NewVault::new("rsauth/v1", "kid", "verifier", "seal", Vec::new());
+    let input = || {
+        let key = crate::services::SharingInput::new(0, "", "", Default::default(), "", "");
+        crate::services::NewVault::new("rsauth/v1", "kid", "verifier", "seal", Vec::new(), key)
+    };
     step_up(
         vault.create(&fresh, input()).await.map(drop),
         "vault create",
@@ -1725,10 +1726,8 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
         vault.rotate(&stale, rotation).await.map(drop),
         "vault rotate",
     );
-    step_up(
-        vault.disable(&stale, 1, "proof", "seal").await,
-        "vault disable",
-    );
+    step_up(vault.start_over(&fresh, "kid").await, "vault start over");
+    step_up(vault.open(&fresh, "device").await.map(drop), "vault open");
 }
 
 #[tokio::test]

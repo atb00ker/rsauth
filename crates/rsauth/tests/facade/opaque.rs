@@ -246,7 +246,10 @@ async fn a_password_vault_slot_follows_the_password() {
                 kind: serde_json::from_value(serde_json::json!(slot.kind.as_str())).expect("kind"),
                 scheme: slot.scheme.as_str().to_owned(),
                 label: slot.label.as_str().to_owned(),
-                wrap: slot.wrap.as_str().to_owned(),
+                wrap: slot
+                    .wrap
+                    .as_ref()
+                    .map_or_else(String::new, |wrap| wrap.as_str().to_owned()),
                 kdf: None,
                 prf_salt: None,
                 credential_id: None,
@@ -277,7 +280,6 @@ async fn a_password_vault_slot_follows_the_password() {
         .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
-        .vault(true)
         .build()
         .expect("valid config");
     let mut ports = Fakes::new()
@@ -292,7 +294,7 @@ async fn a_password_vault_slot_follows_the_password() {
         .await
         .expect("built");
     let opaque = auth.opaque().expect("OPAQUE on");
-    let service = auth.vault().expect("vault on");
+    let service = auth.vault();
 
     // Registration gives the export key; the sign-in gives the same one.
     let (registration, request) = Client::start(PASSWORD).expect("starts");
@@ -335,7 +337,24 @@ async fn a_password_vault_slot_follows_the_password() {
         keys.password(&mut random, &password_id, "Password", &logged.export_key)
             .expect("slot"),
     ];
-    let request = keys.create(slots, 1).expect("request");
+    let identity = rsauth::vault::Identity::generate(&mut random, &caller.user_id.to_string())
+        .expect("identity");
+    let request = keys
+        .create(&mut random, &identity, slots, None, 1)
+        .expect("request");
+    let save = &request.sharing;
+    let sharing = rsauth::SharingInput::new(
+        save.revision,
+        save.proof.clone(),
+        save.kid.clone(),
+        (
+            save.public_key.scheme.clone(),
+            save.public_key.encryption.clone(),
+            save.public_key.signing.clone(),
+        ),
+        save.sealed.clone(),
+        save.trust.clone(),
+    );
     let vault = service
         .create(
             &caller,
@@ -345,6 +364,7 @@ async fn a_password_vault_slot_follows_the_password() {
                 request.verifier.clone(),
                 request.seal.clone(),
                 request.slots.iter().map(input).collect(),
+                sharing,
             ),
         )
         .await

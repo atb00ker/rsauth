@@ -45,6 +45,9 @@ pub enum SlotKind {
     SecurityKey,
     /// The export key of the account's OPAQUE password (ADR-016).
     Password,
+    /// The server holds the data key, beside the header (ADR-029). A header with this slot belongs
+    /// to an account that the server can open ([`crate::Header::access`]).
+    Server,
 }
 
 impl SlotKind {
@@ -54,6 +57,7 @@ impl SlotKind {
             Self::RecoveryKey => "recovery_key",
             Self::SecurityKey => "security_key",
             Self::Password => "password",
+            Self::Server => "server",
         }
     }
 }
@@ -69,7 +73,8 @@ pub struct Slot {
     /// Trimmed, at most 64 characters (the server stores it trimmed).
     #[serde(default)]
     pub label: String,
-    /// `nonce.ciphertext`.
+    /// `nonce.ciphertext`; empty on a server slot, whose copy of the key is not in the header.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wrap: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kdf: Option<KdfParams>,
@@ -87,7 +92,8 @@ pub struct Slot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub salt: Option<String>,
     /// The server's hint that a password slot no longer opens with the account's password (it
-    /// changed or was reset since the wrap). Read from `GET /auth/vault`, never sent, and not
+    /// changed or was reset since the wrap), or that the server cannot open its own copy any more
+    /// ([`crate::Keys::repair`]). Read from `GET /auth/vault`, never sent, and not
     /// sealed: a server can lie about it, so the unwrap is what counts
     /// ([`VaultError::StalePassword`]).
     #[serde(default, skip_serializing)]
@@ -194,6 +200,23 @@ pub(crate) fn check_id(id: &str) -> Result<(), VaultError> {
 }
 
 impl Slot {
+    /// The server slot (ADR-029): an id and a kind, nothing else.
+    pub fn server(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            kind: SlotKind::Server,
+            scheme: SCHEME.to_owned(),
+            label: String::new(),
+            wrap: String::new(),
+            kdf: None,
+            prf_salt: None,
+            credential_id: None,
+            rp_id: None,
+            salt: None,
+            stale: false,
+        }
+    }
+
     /// Whether a client at relying party `rp_id` may offer this slot: a security key slot of the
     /// scheme `rsauth/v1` bound to `rp_id`.
     pub fn serves(&self, rp_id: &str) -> bool {
@@ -205,16 +228,22 @@ impl Slot {
     /// Checks that the slot has exactly the optional fields its kind has, as the server stores
     /// them: `kdf` on a passphrase slot; `prfSalt`, `credentialId`, and a well-formed `rpId` on
     /// a security key slot; a well-formed `salt` on a password slot; none on a recovery key slot.
+    /// A server slot has no wrap and no label either.
     pub(crate) fn check(&self) -> Result<(), VaultError> {
         let passphrase = self.kind == SlotKind::Passphrase;
         let key = self.kind == SlotKind::SecurityKey;
         let password = self.kind == SlotKind::Password;
+        let server = self.kind == SlotKind::Server;
+        if server && !(self.label.is_empty() && self.scheme == SCHEME) {
+            return Err(VaultError::invalid("a server slot has only an id"));
+        }
         for (present, wanted, field) in [
             (self.kdf.is_some(), passphrase, "kdf"),
             (self.prf_salt.is_some(), key, "prfSalt"),
             (self.credential_id.is_some(), key, "credentialId"),
             (self.rp_id.is_some(), key, "rpId"),
             (self.salt.is_some(), password, "salt"),
+            (!self.wrap.is_empty(), !server, "wrap"),
         ] {
             if present != wanted {
                 let verb = if wanted { "needs" } else { "has no" };
@@ -341,7 +370,7 @@ impl Slot {
                 fields.push(self.prf_salt_bytes()?);
             }
             SlotKind::Password => fields.push(self.salt_bytes()?),
-            SlotKind::RecoveryKey => {}
+            SlotKind::RecoveryKey | SlotKind::Server => {}
         }
         let parts: Vec<&[u8]> = fields.iter().map(Vec::as_slice).collect();
         Ok(frame(WRAP, &parts))

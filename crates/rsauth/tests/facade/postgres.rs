@@ -989,15 +989,16 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
-/// Two people share a record the server cannot read, with the client library over HTTP (ADR-024):
-/// a removed member keeps what they had and cannot read what is written after.
+/// Two people whose accounts only their devices open share a record the server cannot read, with
+/// the client library over HTTP (ADR-024, ADR-029): a removed member keeps what they had and
+/// cannot read what is written after.
 #[cfg(feature = "vault-os")]
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     use rsauth::vault::{
-        Familiarity, Group, GroupState, Header, Identity, Keys, OsRandom, PublicKey, RecoveryKey,
-        Seat, Sharing, Trust, VaultError, new_id,
+        Access, Caller, Current, Familiarity, Group, GroupState, Header, Identity, Keys, OsRandom,
+        PublicKey, RecoveryKey, Seat, Sharing, State, Trust, VaultError, new_id,
     };
 
     struct Person {
@@ -1015,7 +1016,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         serde_json::from_value(body["data"].clone()).expect("the client's type")
     }
 
-    /// Signs in and turns encryption and sharing on.
+    /// Signs in and makes a vault that only the person's devices open, with the sharing key.
     async fn person(router: &Router, account: &str, name: &str) -> Person {
         let token = token(router, name, PASSWORD).await;
         let source = &mut OsRandom;
@@ -1023,16 +1024,14 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         let id = new_id(source);
         let paper = RecoveryKey::generate(source);
         let slot = keys.recovery(source, &id, "Paper", &paper).expect("slot");
-        let vault = keys.create(vec![slot], 1).expect("vault");
+        let identity = Identity::generate(source, account).expect("identity");
+        let vault = keys
+            .create(source, &identity, vec![slot], None, 1)
+            .expect("vault");
         let (status, answer) =
             send(router, "POST", "/api/auth/vault", Some(&token), body(vault)).await;
         assert_eq!(status, StatusCode::CREATED, "{answer}");
-        let identity = Identity::generate(source, account).expect("identity");
         let trust = Trust::new();
-        let save = identity.save(source, &keys, &trust, 0).expect("saved");
-        let (status, answer) =
-            send(router, "PUT", "/api/auth/sharing", Some(&token), body(save)).await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
         Person {
             token,
             keys,
@@ -1047,7 +1046,6 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .encryption(encryption())
-        .vault(true)
         .build()
         .expect("valid config");
     let builder = RsAuth::builder().pool(pool.clone()).config(config);
@@ -1086,10 +1084,13 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         }
         seats
     };
-    let (group, change) = ann
-        .identity
-        .create_group(source, &ann.keys, &mut ann.trust, &id, &seats(true))
-        .expect("group");
+    let caller = Caller {
+        identity: &ann.identity,
+        keys: &ann.keys,
+        access: Access::OnlyMyDevices,
+    };
+    let (group, change) =
+        Group::create(source, caller, &mut ann.trust, &id, &seats(true)).expect("group");
     let groups = "/api/auth/sharing/groups";
     let (status, answer) = send(&router, "POST", groups, Some(&ann.token), body(change)).await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
@@ -1114,9 +1115,10 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let one = format!("{groups}/{id}");
     let (_, answer) = send(&router, "GET", &one, Some(&bob.token), None).await;
     let state: GroupState = read(&answer);
+    assert!(state.open_to_server.is_empty(), "{answer}");
     let shared: Group = bob
         .identity
-        .open_group(&mut bob.trust, &id, &state)
+        .open_group(&mut bob.trust, &id, &state, Access::OnlyMyDevices)
         .expect("opened");
     let note = shared
         .keys()
@@ -1132,22 +1134,22 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(answer["code"], "SHARING_CONFLICT");
     let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
     let stored: Sharing = read(&answer);
-    let (_, trust) = stored.open(&bob.keys, &bob_id, 2).expect("opened");
-    assert_eq!(trust.epoch(&id), Some(1));
+    let (_, trust) = stored
+        .open(&bob.keys, &bob_id, 2, Access::OnlyMyDevices)
+        .expect("opened");
+    assert_eq!(trust.epoch(&id, Access::OnlyMyDevices), Some(1));
 
     // Bob does not manage the group and cannot be left with its key after his removal.
     let proof = Some(serde_json::json!({ "proof": bob.keys.proof() }));
     let (status, _) = send(&router, "DELETE", &one, Some(&bob.token), proof).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    let caller = Caller {
+        identity: &ann.identity,
+        keys: &ann.keys,
+        access: Access::OnlyMyDevices,
+    };
     let (group, change) = group
-        .change(
-            source,
-            &ann.identity,
-            &ann.keys,
-            &mut ann.trust,
-            &seats(false),
-            false,
-        )
+        .change(source, caller, &mut ann.trust, &seats(false), false)
         .expect("removed");
     let (status, answer) = send(&router, "PUT", &one, Some(&ann.token), body(change)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1167,7 +1169,12 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let (_, answer) = send(&router, "GET", &uri, Some(&ann.token), None).await;
     let group = ann
         .identity
-        .open_group(&mut Trust::new(), &id, &read(&answer))
+        .open_group(
+            &mut Trust::new(),
+            &id,
+            &read(&answer),
+            Access::OnlyMyDevices,
+        )
         .expect("opened");
     let before = group.key(&shared.keys().kid().to_string()).expect("kept");
     let note = before.open_record("my-app/note/v1", "note", "1", &record);
@@ -1185,18 +1192,27 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let slot = fresh
         .recovery(source, &slot, "Paper", &paper)
         .expect("slot");
-    let state = bob.identity.save(source, &fresh, &bob.trust, 2);
-    let state = Some(state.expect("saved"));
+    let current = Current {
+        keys: &bob.keys,
+        header: &header,
+        seen: None,
+    };
+    let state = State {
+        identity: &bob.identity,
+        trust: &bob.trust,
+        revision: 2,
+    };
     let (rotation, _) = fresh
-        .rotate(source, &bob.keys, &header, vec![slot], None, state)
+        .rotate(source, current, vec![slot], state, None)
         .expect("rotation");
     let rotate = "/api/auth/vault/rotate";
     let (status, answer) = send(&router, "POST", rotate, Some(&bob.token), body(rotation)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
     let stored: Sharing = read(&answer);
-    stored.open(&fresh, &bob_id, 3).expect("under the new key");
-    let refused = stored.open(&bob.keys, &bob_id, 3);
+    let opened = stored.open(&fresh, &bob_id, 3, Access::OnlyMyDevices);
+    opened.expect("under the new key");
+    let refused = stored.open(&bob.keys, &bob_id, 3, Access::OnlyMyDevices);
     assert!(matches!(refused, Err(VaultError::OtherKey)));
 
     let uri = format!("{one}/leave");

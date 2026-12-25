@@ -6,15 +6,15 @@ use crate::encoding::{decode, encode};
 use crate::group::{GroupHeader, GroupState, PastKey, SignedHeader};
 use crate::tests::stream;
 use crate::{
-    Familiarity, Group, GroupChange, Identity, Keys, PublicKey, SaveSharing, Seat, Sharing, Trust,
-    VaultError,
+    Access, Caller, Familiarity, Group, GroupChange, Identity, Keys, PublicKey, SaveSharing, Seat,
+    Sharing, Trust, VaultError,
 };
 
-const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
-const BOB: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000b";
+pub(crate) const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
+pub(crate) const BOB: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000b";
 const CAROL: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000c";
-const GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f1";
-const OTHER: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f2";
+pub(crate) const GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f1";
+pub(crate) const OTHER: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f2";
 const LABEL: &str = "my-app/record/v1";
 
 /// The vault keys whose proof goes with a group change.
@@ -22,36 +22,68 @@ fn account() -> Keys {
     Keys::generate(&mut stream(200))
 }
 
-struct Person {
-    identity: Identity,
-    trust: Trust,
+pub(crate) struct Person {
+    pub(crate) identity: Identity,
+    pub(crate) trust: Trust,
+    pub(crate) access: Access,
 }
 
-fn person(account: &str, seed: u8) -> Person {
+pub(crate) fn person(account: &str, seed: u8) -> Person {
     Person {
         identity: Identity::generate(&mut stream(seed), account).expect("identity"),
         trust: Trust::new(),
+        access: Access::OnlyMyDevices,
     }
 }
 
 impl Person {
-    fn public(&self) -> PublicKey {
+    pub(crate) fn public(&self) -> PublicKey {
         self.identity.public()
     }
 
-    fn accept(&mut self, other: &Self) {
+    pub(crate) fn accept(&mut self, other: &Self) {
         let account = other.identity.account();
         self.trust
             .accept(account, &other.public(), true)
             .expect("accepted");
     }
 
-    fn open(&mut self, state: &GroupState) -> Result<Group, VaultError> {
-        self.identity.open_group(&mut self.trust, GROUP, state)
+    pub(crate) fn open(&mut self, state: &GroupState) -> Result<Group, VaultError> {
+        self.identity
+            .open_group(&mut self.trust, GROUP, state, self.access)
+    }
+
+    pub(crate) fn create(
+        &mut self,
+        seed: u8,
+        group: &str,
+        seats: &[Seat],
+    ) -> Result<(Group, GroupChange), VaultError> {
+        let caller = Caller {
+            identity: &self.identity,
+            keys: &account(),
+            access: self.access,
+        };
+        Group::create(&mut stream(seed), caller, &mut self.trust, group, seats)
+    }
+
+    pub(crate) fn change(
+        &mut self,
+        seed: u8,
+        group: &Group,
+        seats: &[Seat],
+        renew: bool,
+    ) -> Result<(Group, GroupChange), VaultError> {
+        let caller = Caller {
+            identity: &self.identity,
+            keys: &account(),
+            access: self.access,
+        };
+        group.change(&mut stream(seed), caller, &mut self.trust, seats, renew)
     }
 }
 
-fn seat(person: &Person, manager: bool) -> Seat {
+pub(crate) fn seat(person: &Person, manager: bool) -> Seat {
     Seat {
         account: person.identity.account().to_owned(),
         key: person.public(),
@@ -61,15 +93,15 @@ fn seat(person: &Person, manager: bool) -> Seat {
 
 /// What the server keeps, and what it answers to each member.
 #[derive(Clone, Default)]
-struct Server {
-    headers: Vec<SignedHeader>,
+pub(crate) struct Server {
+    pub(crate) headers: Vec<SignedHeader>,
     grants: Vec<(String, String)>,
     past: Vec<PastKey>,
     members: Vec<String>,
 }
 
 impl Server {
-    fn take(&mut self, change: &GroupChange) {
+    pub(crate) fn take(&mut self, change: &GroupChange) {
         let header: GroupHeader = serde_json::from_str(&change.header).expect("header");
         if let Some(wrap) = &change.wrap {
             let before: GroupHeader =
@@ -92,13 +124,14 @@ impl Server {
         });
     }
 
-    fn state(&self, account: &str, from: usize) -> GroupState {
+    pub(crate) fn state(&self, account: &str, from: usize) -> GroupState {
         let grant = self.grants.iter().rev().find(|(name, _)| name == account);
         GroupState {
             headers: self.headers[from - 1..].to_vec(),
             grant: grant.map(|(_, sealed)| sealed.clone()).unwrap_or_default(),
             past: self.past.clone(),
             members: self.members.clone(),
+            open_to_server: Vec::new(),
         }
     }
 }
@@ -117,10 +150,7 @@ fn shared() -> Shared {
     alice.accept(&bob);
     bob.accept(&alice);
     let seats = [seat(&bob, false), seat(&alice, true)];
-    let (group, change) = alice
-        .identity
-        .create_group(&mut stream(3), &account(), &mut alice.trust, GROUP, &seats)
-        .expect("created");
+    let (group, change) = alice.create(3, GROUP, &seats).expect("created");
     let mut server = Server::default();
     server.take(&change);
     Shared {
@@ -133,14 +163,7 @@ fn shared() -> Shared {
 
 fn changed(shared: &mut Shared, seats: &[Seat], renew: bool) -> Result<GroupChange, VaultError> {
     let alice = &mut shared.alice;
-    let (group, change) = shared.group.change(
-        &mut stream(50),
-        &alice.identity,
-        &account(),
-        &mut alice.trust,
-        seats,
-        renew,
-    )?;
+    let (group, change) = alice.change(50, &shared.group, seats, renew)?;
     shared.server.take(&change);
     shared.group = group;
     Ok(change)
@@ -164,14 +187,17 @@ fn two_accounts_share_a_record() {
         .expect("read");
     assert_eq!(read, json!({"text": "hi"}));
     assert!(bob.departed().is_empty());
-    assert_eq!(shared.bob.trust.epoch(GROUP), Some(1));
+    assert_eq!(
+        shared.bob.trust.epoch(GROUP, Access::OnlyMyDevices),
+        Some(1)
+    );
     // Alice opens it on another device, with or without the trust she saved.
     for mut trust in [shared.alice.trust.clone(), Trust::new()] {
         let state = shared.server.state(ALICE, 1);
         let opened = shared
             .alice
             .identity
-            .open_group(&mut trust, GROUP, &state)
+            .open_group(&mut trust, GROUP, &state, Access::OnlyMyDevices)
             .expect("opened");
         assert_eq!(opened.keys().kid(), shared.group.keys().kid());
     }
@@ -213,16 +239,7 @@ fn a_new_member_reads_what_was_there() {
         seat(&carol, true),
     ];
     // Carol knows Bob only from the header Alice signed.
-    let (_, change) = opened
-        .change(
-            &mut stream(60),
-            &carol.identity,
-            &account(),
-            &mut carol.trust,
-            &seats,
-            false,
-        )
-        .expect("changed");
+    let (_, change) = carol.change(60, &opened, &seats, false).expect("changed");
     assert!(change.grants.is_empty(), "only a role changed");
     shared.server.take(&change);
     let bob = shared
@@ -296,11 +313,7 @@ fn a_key_is_used_only_once_it_is_accepted() {
     let mut alice = person(ALICE, 1);
     let mut bob = person(BOB, 2);
     let seats = [seat(&alice, true), seat(&bob, false)];
-    let create = |alice: &mut Person, seats: &[Seat]| {
-        alice
-            .identity
-            .create_group(&mut stream(3), &account(), &mut alice.trust, GROUP, seats)
-    };
+    let create = |alice: &mut Person, seats: &[Seat]| alice.create(3, GROUP, seats);
     let refused = create(&mut alice, &seats).unwrap_err();
     assert_eq!(refused, VaultError::Untrusted(BOB.to_owned()));
     let known = |trust: &Trust, key: &PublicKey| trust.familiarity(BOB, key).expect("valid");
@@ -345,16 +358,7 @@ fn the_server_cannot_forge_a_group() {
     let mut mallory = person(ALICE, 66);
     mallory.accept(&shared.bob);
     let seats = [seat(&mallory, true), seat(&shared.bob, false)];
-    let (_, change) = mallory
-        .identity
-        .create_group(
-            &mut stream(3),
-            &account(),
-            &mut mallory.trust,
-            GROUP,
-            &seats,
-        )
-        .expect("created");
+    let (_, change) = mallory.create(3, GROUP, &seats).expect("created");
     let mut fake = Server::default();
     fake.take(&change);
     assert_eq!(
@@ -529,14 +533,7 @@ fn changes_have_to_make_sense() {
         .bob
         .open(&shared.server.state(BOB, 1))
         .expect("opened");
-    let refused = bob.change(
-        &mut stream(8),
-        &shared.bob.identity,
-        &account(),
-        &mut shared.bob.trust,
-        &same,
-        true,
-    );
+    let refused = shared.bob.change(8, &bob, &same, true);
     assert!(matches!(refused, Err(VaultError::Invalid(_))));
 }
 
@@ -544,7 +541,9 @@ fn changes_have_to_make_sense() {
 fn the_sharing_key_is_stored_sealed() {
     let shared = shared();
     let keys = Keys::generate(&mut stream(20));
-    let Person { identity, trust } = &shared.alice;
+    let Person {
+        identity, trust, ..
+    } = &shared.alice;
     let body = identity
         .save(&mut stream(30), &keys, trust, 4)
         .expect("saved");
@@ -556,25 +555,39 @@ fn the_sharing_key_is_stored_sealed() {
         sealed: body.sealed.clone(),
         trust: body.trust,
     };
-    let (opened, book) = stored.open(&keys, ALICE, 5).expect("opened");
+    let (opened, book) = stored
+        .open(&keys, ALICE, 5, Access::OnlyMyDevices)
+        .expect("opened");
     assert_eq!(opened.export(), identity.export());
     assert_eq!(&book, trust);
     assert_eq!(
-        stored.open(&keys, ALICE, 6).unwrap_err(),
+        stored
+            .open(&keys, ALICE, 6, Access::OnlyMyDevices)
+            .unwrap_err(),
         VaultError::Rollback
     );
-    assert!(stored.open(&keys, BOB, 5).is_err());
+    assert!(stored.open(&keys, BOB, 5, Access::OnlyMyDevices).is_err());
     let other = Keys::generate(&mut stream(21));
     assert_eq!(
-        stored.open(&other, ALICE, 5).unwrap_err(),
+        stored
+            .open(&other, ALICE, 5, Access::OnlyMyDevices)
+            .unwrap_err(),
         VaultError::OtherKey
     );
     let mut relabeled = stored.clone();
     relabeled.revision = 7;
-    assert!(relabeled.open(&keys, ALICE, 5).is_err());
+    assert!(
+        relabeled
+            .open(&keys, ALICE, 5, Access::OnlyMyDevices)
+            .is_err()
+    );
     let mut swapped = stored;
     swapped.public_key = shared.bob.public();
-    assert!(swapped.open(&keys, ALICE, 5).is_err());
+    assert!(
+        swapped
+            .open(&keys, ALICE, 5, Access::OnlyMyDevices)
+            .is_err()
+    );
     let import = Identity::import(&identity.export()).expect("imported");
     assert_eq!(import.public(), identity.public());
 }
@@ -704,10 +717,12 @@ fn matches_the_sharing_vectors() {
     assert_eq!(actual, expected);
     // The vectors open as documented.
     let stored: Sharing = serde_json::from_value(expected["sharing"].clone()).expect("sharing");
-    let (identity, mut trust) = stored.open(&keys, CAROL, 0).expect("opened");
+    let (identity, mut trust) = stored
+        .open(&keys, CAROL, 0, Access::OnlyMyDevices)
+        .expect("opened");
     let state: GroupState = serde_json::from_value(expected["state"].clone()).expect("state");
     let group = identity
-        .open_group(&mut trust, GROUP, &state)
+        .open_group(&mut trust, GROUP, &state, Access::OnlyMyDevices)
         .expect("opened");
     let old = group.key(first.kid().to_string().as_str()).expect("past");
     assert_eq!(old.export(), first.export());
@@ -741,7 +756,9 @@ fn a_replaced_data_key_writes_no_state() {
     };
     // The rotation stored the state under the new key, revision 6.
     let current = save(&fresh, &shared.alice.trust, 5);
-    current.open(&fresh, ALICE, 6).expect("opened");
+    current
+        .open(&fresh, ALICE, 6, Access::OnlyMyDevices)
+        .expect("opened");
 
     // The holder of the old key puts a key of their own in Bob's place, with a higher revision.
     let mut trust = shared.alice.trust.clone();
@@ -751,7 +768,7 @@ fn a_replaced_data_key_writes_no_state() {
         .expect("forged pin");
     let forged = save(&old, &trust, 6);
     assert_eq!(
-        forged.open(&fresh, ALICE, 6).err(),
+        forged.open(&fresh, ALICE, 6, Access::OnlyMyDevices).err(),
         Some(VaultError::OtherKey)
     );
     let relabelled = Sharing {
@@ -759,7 +776,9 @@ fn a_replaced_data_key_writes_no_state() {
         ..forged.clone()
     };
     assert_eq!(
-        relabelled.open(&fresh, ALICE, 6).err(),
+        relabelled
+            .open(&fresh, ALICE, 6, Access::OnlyMyDevices)
+            .err(),
         Some(VaultError::Damaged)
     );
     // They also know the sharing key, which the person did not replace: the genuine seal of it
@@ -770,7 +789,7 @@ fn a_replaced_data_key_writes_no_state() {
         ..current
     };
     assert_eq!(
-        mixed.open(&fresh, ALICE, 6).err(),
+        mixed.open(&fresh, ALICE, 6, Access::OnlyMyDevices).err(),
         Some(VaultError::Damaged)
     );
 }
@@ -790,10 +809,12 @@ fn a_replaced_sharing_key_introduces_no_group() {
         .open(&shared.server.state(ALICE, 1))
         .expect("known");
 
-    let mut thief = Trust::new();
-    thief
-        .accept(BOB, &shared.bob.public(), true)
-        .expect("accepted");
+    let mut thief = Person {
+        identity: old.clone(),
+        trust: Trust::new(),
+        access: Access::OnlyMyDevices,
+    };
+    thief.accept(&shared.bob);
     let seats = [
         Seat {
             account: ALICE.to_owned(),
@@ -802,14 +823,15 @@ fn a_replaced_sharing_key_introduces_no_group() {
         },
         seat(&shared.bob, true),
     ];
-    let (_, change) = old
-        .create_group(&mut stream(130), &account(), &mut thief, OTHER, &seats)
-        .expect("created");
+    let (_, change) = thief.create(130, OTHER, &seats).expect("created");
     let mut server = Server::default();
     server.take(&change);
     let alice = &mut shared.alice;
-    let opened = alice
-        .identity
-        .open_group(&mut alice.trust, OTHER, &server.state(ALICE, 1));
+    let opened = alice.identity.open_group(
+        &mut alice.trust,
+        OTHER,
+        &server.state(ALICE, 1),
+        Access::OnlyMyDevices,
+    );
     assert_eq!(opened.err(), Some(VaultError::Seal));
 }

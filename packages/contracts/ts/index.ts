@@ -21,7 +21,6 @@ import type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenReque
 import type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 import type { CreateVaultRequest } from "#generated/CreateVaultRequest";
 import type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
-import type { DisableVaultRequest } from "#generated/DisableVaultRequest";
 import type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
 import type { EmailSetupRequest } from "#generated/EmailSetupRequest";
 import type { EmailStartRequest } from "#generated/EmailStartRequest";
@@ -58,6 +57,8 @@ import type { OpaqueRegisterStartRequest } from "#generated/OpaqueRegisterStartR
 import type { OpaqueRegisterStartResponse } from "#generated/OpaqueRegisterStartResponse";
 import type { OpaqueRekeyFinishRequest } from "#generated/OpaqueRekeyFinishRequest";
 import type { OpaqueRekeyStartRequest } from "#generated/OpaqueRekeyStartRequest";
+import type { OpenVaultRequest } from "#generated/OpenVaultRequest";
+import type { OpenVaultResponse } from "#generated/OpenVaultResponse";
 import type { PasskeyBeginResponse } from "#generated/PasskeyBeginResponse";
 import type { PasskeyFinishRequest } from "#generated/PasskeyFinishRequest";
 import type { PasskeyRenameRequest } from "#generated/PasskeyRenameRequest";
@@ -65,6 +66,7 @@ import type { PasskeyResponse } from "#generated/PasskeyResponse";
 import type { PasswordResetRequest } from "#generated/PasswordResetRequest";
 import type { PasswordSetResponse } from "#generated/PasswordSetResponse";
 import type { RecoveryCodesResponse } from "#generated/RecoveryCodesResponse";
+import type { RestoreServerKeyRequest } from "#generated/RestoreServerKeyRequest";
 import type { RotateVaultRequest } from "#generated/RotateVaultRequest";
 import type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 import type { SessionResponse } from "#generated/SessionResponse";
@@ -86,6 +88,7 @@ import type { SignupSubmitRequest } from "#generated/SignupSubmitRequest";
 import type { Signups } from "#generated/Signups";
 import type { SignupTokenRequest } from "#generated/SignupTokenRequest";
 import type { SignupVerdict } from "#generated/SignupVerdict";
+import type { StartOverRequest } from "#generated/StartOverRequest";
 import type { TotpBeginRequest } from "#generated/TotpBeginRequest";
 import type { TotpConfirmRequest } from "#generated/TotpConfirmRequest";
 import type { TotpSetupResponse } from "#generated/TotpSetupResponse";
@@ -97,6 +100,7 @@ import type { VaultKdf } from "#generated/VaultKdf";
 import type { VaultNextResponse } from "#generated/VaultNextResponse";
 import type { VaultResponse } from "#generated/VaultResponse";
 import type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
+import type { VaultServerResponse } from "#generated/VaultServerResponse";
 import type { VaultSlotKind } from "#generated/VaultSlotKind";
 import type { VaultSlotRequest } from "#generated/VaultSlotRequest";
 import type { VaultSlotResponse } from "#generated/VaultSlotResponse";
@@ -118,7 +122,6 @@ export type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenRe
 export type { CreateVaultRequest } from "#generated/CreateVaultRequest";
 export type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
 export type { DetailsResponse } from "#generated/DetailsResponse";
-export type { DisableVaultRequest } from "#generated/DisableVaultRequest";
 export type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
 export type { EmailSetupRequest } from "#generated/EmailSetupRequest";
 export type { EmailStartRequest } from "#generated/EmailStartRequest";
@@ -156,6 +159,8 @@ export type { OpaqueRegisterStartRequest } from "#generated/OpaqueRegisterStartR
 export type { OpaqueRegisterStartResponse } from "#generated/OpaqueRegisterStartResponse";
 export type { OpaqueRekeyFinishRequest } from "#generated/OpaqueRekeyFinishRequest";
 export type { OpaqueRekeyStartRequest } from "#generated/OpaqueRekeyStartRequest";
+export type { OpenVaultRequest } from "#generated/OpenVaultRequest";
+export type { OpenVaultResponse } from "#generated/OpenVaultResponse";
 export type { PasskeyBeginResponse } from "#generated/PasskeyBeginResponse";
 export type { PasskeyFinishRequest } from "#generated/PasskeyFinishRequest";
 export type { PasskeyRenameRequest } from "#generated/PasskeyRenameRequest";
@@ -163,6 +168,7 @@ export type { PasskeyResponse } from "#generated/PasskeyResponse";
 export type { PasswordResetRequest } from "#generated/PasswordResetRequest";
 export type { PasswordSetResponse } from "#generated/PasswordSetResponse";
 export type { RecoveryCodesResponse } from "#generated/RecoveryCodesResponse";
+export type { RestoreServerKeyRequest } from "#generated/RestoreServerKeyRequest";
 export type { RotateVaultRequest } from "#generated/RotateVaultRequest";
 export type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 export type { SessionResponse } from "#generated/SessionResponse";
@@ -184,6 +190,7 @@ export type { SignupSubmitRequest } from "#generated/SignupSubmitRequest";
 export type { Signups } from "#generated/Signups";
 export type { SignupTokenRequest } from "#generated/SignupTokenRequest";
 export type { SignupVerdict } from "#generated/SignupVerdict";
+export type { StartOverRequest } from "#generated/StartOverRequest";
 export type { TotpBeginRequest } from "#generated/TotpBeginRequest";
 export type { TotpConfirmRequest } from "#generated/TotpConfirmRequest";
 export type { TotpSetupResponse } from "#generated/TotpSetupResponse";
@@ -195,6 +202,7 @@ export type { VaultKdf } from "#generated/VaultKdf";
 export type { VaultNextResponse } from "#generated/VaultNextResponse";
 export type { VaultResponse } from "#generated/VaultResponse";
 export type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
+export type { VaultServerResponse } from "#generated/VaultServerResponse";
 export type { VaultSlotKind } from "#generated/VaultSlotKind";
 export type { VaultSlotRequest } from "#generated/VaultSlotRequest";
 export type { VaultSlotResponse } from "#generated/VaultSlotResponse";
@@ -281,7 +289,9 @@ export const authRoutes = {
   rotateVault: "/auth/vault/rotate",
   vaultNext: "/auth/vault/next",
   vaultRetired: "/auth/vault/retired",
-  disableVault: "/auth/vault/disable",
+  vaultServer: "/auth/vault/server",
+  openVault: "/auth/vault/open",
+  startOver: "/auth/vault/start-over",
   vaultSlotUsed: (id: string) => `/auth/vault/slots/${encodeURIComponent(id)}/used`,
   sharing: "/auth/sharing",
   sharingPerson: (id: string) => `/auth/sharing/people/${encodeURIComponent(id)}`,
@@ -345,8 +355,9 @@ export const AUTH_ERROR_CODES = [
   "LAST_SLOT",
   "SHARING_MISSING",
   "SHARING_CONFLICT",
-  "SHARING_ACTIVE",
   "VAULT_IN_USE",
+  "VAULT_CLOSED",
+  "SERVER_KEY_LOST",
   "LAST_MANAGER",
   "MFA_REQUIRED",
   "MFA_ENROLLMENT_REQUIRED",
@@ -1206,12 +1217,18 @@ export const enrollmentResponseSchema = z.object({
   expiresAt: timestamp,
   passkeysEnded: z.number().int().nonnegative(),
   signInEmail: z.string().optional(),
+  contentNeedsKey: z.boolean(),
 }) satisfies z.ZodType<EnrollmentResponse>;
 
-/** The answer to a password change and to an enrollment's finish: what it ended. */
+/**
+ * The answer to a password change and to an enrollment's finish: what it ended. `contentNeedsKey`
+ * says that only the person's devices open the account: tell them plainly that its content needs
+ * one of their keys.
+ */
 export const passwordSetResponseSchema = z.object({
   passkeysEnded: z.number().int().nonnegative(),
   signInEmail: z.string().optional(),
+  contentNeedsKey: z.boolean(),
 }) satisfies z.ZodType<PasswordSetResponse>;
 
 /**
@@ -1230,12 +1247,13 @@ export const updateUserRequestSchema = z.object({
   removeEmail: z.boolean().optional(),
 }) satisfies z.ZodType<UpdateUserRequest>;
 
-/** Every kind of vault slot. */
+/** Every kind of vault slot. A `server` slot lets the server open the account (ADR-029). */
 export const VAULT_SLOT_KINDS = [
   "passphrase",
   "recovery_key",
   "security_key",
   "password",
+  "server",
 ] as const satisfies readonly VaultSlotKind[];
 
 export const vaultSlotKindSchema = z.enum(VAULT_SLOT_KINDS) satisfies z.ZodType<VaultSlotKind>;
@@ -1271,7 +1289,11 @@ export const vaultSlotRequestSchema = z
       .max(64)
       .refine((value) => value.trim() === value, "Must not start or end with whitespace.")
       .optional(),
-    wrap: z.string().regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
+    /** Absent (or empty) for a server slot, required for the others. */
+    wrap: z
+      .string()
+      .regex(/^([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?$/)
+      .optional(),
     kdf: vaultKdfSchema.optional(),
     prfSalt: base64url.optional(),
     credentialId: base64url.optional(),
@@ -1281,6 +1303,21 @@ export const vaultSlotRequestSchema = z
     salt: base64url.optional(),
   })
   .superRefine((slot, context) => {
+    const server = slot.kind === "server";
+    if (server && (slot.wrap || slot.label)) {
+      context.addIssue({
+        code: "custom",
+        path: ["wrap"],
+        message: "A server slot has no wrap and no label.",
+      });
+    }
+    if (!server && !slot.wrap) {
+      context.addIssue({
+        code: "custom",
+        path: ["wrap"],
+        message: "Required.",
+      });
+    }
     if (slot.salt !== undefined && slot.kind !== "password") {
       context.addIssue({
         code: "custom",
@@ -1316,7 +1353,7 @@ export const vaultSlotResponseSchema = z.object({
   kind: vaultSlotKindSchema,
   scheme: z.string(),
   label: z.string(),
-  wrap: z.string(),
+  wrap: z.string().optional(),
   kdf: z
     .object({ alg: z.string(), m: z.number(), t: z.number(), p: z.number(), salt: z.string() })
     .optional(),
@@ -1344,26 +1381,6 @@ export const vaultResponseSchema = z.object({
   updatedAt: timestamp,
 }) satisfies z.ZodType<VaultResponse>;
 
-/** `POST /auth/vault` */
-export const createVaultRequestSchema = z.strictObject({
-  scheme: vaultScheme,
-  kid: base64url,
-  verifier: base64url,
-  seal: base64url,
-  slots: z.array(vaultSlotRequestSchema).min(1).max(24),
-  epoch: z.number().int().min(1),
-}) satisfies z.ZodType<CreateVaultRequest>;
-
-/** `PATCH /auth/vault` */
-export const changeVaultRequestSchema = z.strictObject({
-  epoch: z.number().int().min(1),
-  proof: base64url,
-  seal: base64url,
-  add: z.array(vaultSlotRequestSchema).optional(),
-  replace: z.array(vaultSlotRequestSchema).optional(),
-  remove: z.array(z.uuid()).optional(),
-}) satisfies z.ZodType<ChangeVaultRequest>;
-
 /** An account's public sharing key (ADR-024). */
 export const sharingPublicKeySchema = z.strictObject({
   scheme: z.string().min(1),
@@ -1371,7 +1388,7 @@ export const sharingPublicKeySchema = z.strictObject({
   signing: binary,
 }) satisfies z.ZodType<SharingPublicKey>;
 
-/** `PUT /auth/sharing` */
+/** `PUT /auth/sharing`, and the first sharing key in `POST /auth/vault` (revision 0) */
 export const saveSharingRequestSchema = z.strictObject({
   revision: z.number().int().min(0),
   proof: base64url,
@@ -1381,32 +1398,104 @@ export const saveSharingRequestSchema = z.strictObject({
   trust: binary,
 }) satisfies z.ZodType<SaveSharingRequest>;
 
-/** `POST /auth/vault/rotate` */
-export const rotateVaultRequestSchema = z.strictObject({
-  epoch: z.number().int().min(1),
+/** Whether `slots` has a server slot exactly when `serverKey` is set. */
+function serverKeyMatches(
+  body: { slots?: { kind: VaultSlotKind }[]; add?: { kind: VaultSlotKind }[]; serverKey?: string },
+  context: z.core.$RefinementCtx
+) {
+  const slots = body.slots ?? body.add ?? [];
+  const server = slots.some((slot) => slot.kind === "server");
+  if (server !== (body.serverKey !== undefined)) {
+    context.addIssue({
+      code: "custom",
+      path: ["serverKey"],
+      message: server ? "A server slot needs the server's copy." : "Only with a server slot.",
+    });
+  }
+}
+
+/**
+ * `POST /auth/vault`: made at the first sign-in without asking anything. The default is a vault
+ * with only the server slot.
+ */
+export const createVaultRequestSchema = z
+  .strictObject({
+    scheme: vaultScheme,
+    kid: base64url,
+    verifier: base64url,
+    seal: base64url,
+    slots: z.array(vaultSlotRequestSchema).min(1).max(24),
+    epoch: z.number().int().min(1),
+    sharing: saveSharingRequestSchema,
+    serverKey: base64url.optional(),
+  })
+  .superRefine(serverKeyMatches) satisfies z.ZodType<CreateVaultRequest>;
+
+/** `PATCH /auth/vault`: `serverKey` comes with a server slot in `add`. */
+export const changeVaultRequestSchema = z
+  .strictObject({
+    epoch: z.number().int().min(1),
+    proof: base64url,
+    seal: base64url,
+    add: z.array(vaultSlotRequestSchema).optional(),
+    replace: z.array(vaultSlotRequestSchema).optional(),
+    remove: z.array(z.uuid()).optional(),
+    serverKey: base64url.optional(),
+  })
+  .superRefine(serverKeyMatches) satisfies z.ZodType<ChangeVaultRequest>;
+
+/**
+ * `POST /auth/vault/rotate`. Without the server slot that the vault had, it closes the account to
+ * the server: the sharing key must be new too.
+ */
+export const rotateVaultRequestSchema = z
+  .strictObject({
+    epoch: z.number().int().min(1),
+    proof: base64url,
+    scheme: vaultScheme,
+    kid: base64url,
+    verifier: base64url,
+    seal: base64url,
+    slots: z.array(vaultSlotRequestSchema).min(1).max(24),
+    retiredSeal: base64url,
+    retiredWrap: base64url,
+    sharing: saveSharingRequestSchema,
+    serverKey: base64url.optional(),
+  })
+  .superRefine(serverKeyMatches) satisfies z.ZodType<RotateVaultRequest>;
+
+/** `GET /auth/vault/server` */
+export const vaultServerResponseSchema = z.object({
+  publicKey: z.string(),
+}) satisfies z.ZodType<VaultServerResponse>;
+
+/** `PUT /auth/vault/server`: the server's copy again, for a `stale` server slot */
+export const restoreServerKeyRequestSchema = z.strictObject({
   proof: base64url,
-  scheme: vaultScheme,
+  serverKey: base64url,
+}) satisfies z.ZodType<RestoreServerKeyRequest>;
+
+/** `POST /auth/vault/open`: an X-Wing public key the device made for this request */
+export const openVaultRequestSchema = z.strictObject({
+  deviceKey: base64url,
+}) satisfies z.ZodType<OpenVaultRequest>;
+
+export const openVaultResponseSchema = z.object({
+  kid: z.string(),
+  sealed: z.string(),
+}) satisfies z.ZodType<OpenVaultResponse>;
+
+/** `POST /auth/vault/start-over`: the key id the person saw before they confirmed */
+export const startOverRequestSchema = z.strictObject({
   kid: base64url,
-  verifier: base64url,
-  seal: base64url,
-  slots: z.array(vaultSlotRequestSchema).min(1).max(24),
-  retiredSeal: base64url,
-  retiredWrap: base64url,
-  sharing: saveSharingRequestSchema.optional(),
-}) satisfies z.ZodType<RotateVaultRequest>;
+}) satisfies z.ZodType<StartOverRequest>;
 
-/** `POST /auth/vault/disable` */
-export const disableVaultRequestSchema = z.strictObject({
-  epoch: z.number().int().min(1),
-  proof: base64url,
-  retiredSeal: base64url,
-}) satisfies z.ZodType<DisableVaultRequest>;
-
+/** Without `nextKid`, the person started over: nothing under that key opens again. */
 export const vaultRetiredKeyResponseSchema = z.object({
   kid: z.string(),
   epoch: z.number().int(),
   nextKid: z.string().optional(),
-  seal: z.string(),
+  seal: z.string().optional(),
   wrap: z.string().optional(),
   retiredAt: timestamp,
 }) satisfies z.ZodType<VaultRetiredKeyResponse>;
@@ -1467,6 +1556,11 @@ export const sharingGroupResponseSchema = z.object({
   grant: z.string(),
   past: z.array(sharingPastKeySchema),
   members: z.array(z.string()),
+  /**
+   * The members whose account the server can open, from their vaults. Not signed: show it only to
+   * a member whose account only their devices open.
+   */
+  openToServer: z.array(z.string()),
 }) satisfies z.ZodType<SharingGroupResponse>;
 
 /** `GET /auth/setup` */
@@ -1521,6 +1615,10 @@ export const userListBodySchema = listResponseSchema(userResponseSchema);
 export const vaultBodySchema = detailsResponseSchema(vaultResponseSchema);
 /** `GET /auth/vault/retired` */
 export const vaultRetiredListBodySchema = listResponseSchema(vaultRetiredKeyResponseSchema);
+/** `GET /auth/vault/server` */
+export const vaultServerBodySchema = detailsResponseSchema(vaultServerResponseSchema);
+/** `POST /auth/vault/open` */
+export const openVaultBodySchema = detailsResponseSchema(openVaultResponseSchema);
 /** `GET` and `PUT /auth/sharing` */
 export const sharingBodySchema = detailsResponseSchema(sharingResponseSchema);
 /** `GET /auth/sharing/people/{id}` */

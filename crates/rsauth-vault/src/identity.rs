@@ -17,6 +17,7 @@ use crate::error::VaultError;
 use crate::frame::frame;
 use crate::key::{DataKey, KEY_BYTES, NONCE_BYTES, hkdf};
 use crate::keys::Keys;
+use crate::memory::Access;
 use crate::slot::check_id;
 use crate::trust::Trust;
 use crate::{Random, random};
@@ -89,18 +90,49 @@ impl PublicKey {
         message: &[u8],
     ) -> Result<Vec<u8>, VaultError> {
         let (key, _) = self.parts()?;
-        let entropy: Zeroizing<[u8; 64]> = Zeroizing::new(random(source));
-        let (ciphertext, shared) = key.encapsulate_deterministic(&(*entropy).into());
-        let shared = Zeroizing::new(shared.0);
         let aad = box_aad(&self.fingerprint(account)?, label, fields);
-        let (nonce, sealed) = box_key(&shared).seal(source, message, &aad)?;
-        let mut out = Vec::with_capacity(1 + CIPHERTEXT_SIZE + NONCE_BYTES + sealed.len());
-        out.push(BOX_ALGORITHM);
-        out.extend_from_slice(&ciphertext);
-        out.extend_from_slice(&nonce);
-        out.extend_from_slice(&sealed);
-        Ok(out)
+        seal_box(source, &key, &aad, message)
     }
+}
+
+/// Encrypts `message` to `key`: the algorithm id, the X-Wing ciphertext, the nonce, and the
+/// XChaCha20-Poly1305 ciphertext.
+pub(crate) fn seal_box(
+    source: &mut dyn Random,
+    key: &EncapsulationKey,
+    aad: &[u8],
+    message: &[u8],
+) -> Result<Vec<u8>, VaultError> {
+    let entropy: Zeroizing<[u8; 64]> = Zeroizing::new(random(source));
+    let (ciphertext, shared) = key.encapsulate_deterministic(&(*entropy).into());
+    let shared = Zeroizing::new(shared.0);
+    let (nonce, sealed) = box_key(&shared).seal(source, message, aad)?;
+    let mut out = Vec::with_capacity(1 + CIPHERTEXT_SIZE + NONCE_BYTES + sealed.len());
+    out.push(BOX_ALGORITHM);
+    out.extend_from_slice(&ciphertext);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&sealed);
+    Ok(out)
+}
+
+/// Opens what [`seal_box`] made for the public half of `key`.
+pub(crate) fn open_box(
+    key: &DecapsulationKey,
+    aad: &[u8],
+    sealed: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, VaultError> {
+    let (&algorithm, rest) = sealed.split_first().ok_or(VaultError::Damaged)?;
+    if algorithm != BOX_ALGORITHM {
+        return Err(VaultError::UnknownAlgorithm(algorithm));
+    }
+    let (ciphertext, rest) = rest
+        .split_first_chunk::<CIPHERTEXT_SIZE>()
+        .ok_or(VaultError::Damaged)?;
+    let (nonce, message) = rest
+        .split_first_chunk::<NONCE_BYTES>()
+        .ok_or(VaultError::Damaged)?;
+    let shared = Zeroizing::new(key.decapsulate(&Ciphertext::from(*ciphertext)).0);
+    box_key(&shared).open(nonce, message, aad)
 }
 
 fn box_key(shared: &[u8; KEY_BYTES]) -> DataKey {
@@ -205,22 +237,8 @@ impl Identity {
         fields: &[&[u8]],
         sealed: &[u8],
     ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
-        let (&algorithm, rest) = sealed.split_first().ok_or(VaultError::Damaged)?;
-        if algorithm != BOX_ALGORITHM {
-            return Err(VaultError::UnknownAlgorithm(algorithm));
-        }
-        let (ciphertext, rest) = rest
-            .split_first_chunk::<CIPHERTEXT_SIZE>()
-            .ok_or(VaultError::Damaged)?;
-        let (nonce, message) = rest
-            .split_first_chunk::<NONCE_BYTES>()
-            .ok_or(VaultError::Damaged)?;
-        let shared = self
-            .decapsulation()
-            .decapsulate(&Ciphertext::from(*ciphertext));
-        let shared = Zeroizing::new(shared.0);
         let aad = box_aad(&self.public().fingerprint(&self.account)?, label, fields);
-        box_key(&shared).open(nonce, message, &aad)
+        open_box(&self.decapsulation(), &aad, sealed)
     }
 
     /// The body of `PUT /auth/sharing`: this key and `trust`, both sealed under the account's data
@@ -295,16 +313,18 @@ pub struct Sharing {
 impl Sharing {
     /// The sharing key and trust of `account`. [`VaultError::OtherKey`] when they are sealed
     /// under another data key, [`VaultError::Rollback`] when `seen`, the highest revision this
-    /// device stored, is above theirs. Pass the vault's current keys only: whoever holds a
+    /// device stored, is above theirs and only the person's devices can open the account
+    /// (`access`, from [`crate::Standing::Ready`]). Pass the vault's current keys only: whoever holds a
     /// replaced key can seal a state of their own under it, so never open one with a retired key.
     pub fn open(
         &self,
         keys: &Keys,
         account: &str,
         seen: i64,
+        access: Access,
     ) -> Result<(Identity, Trust), VaultError> {
         check_id(account)?;
-        if self.revision < seen {
+        if access == Access::OnlyMyDevices && self.revision < seen {
             return Err(VaultError::Rollback);
         }
         if self.kid != keys.kid().to_string() {

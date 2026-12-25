@@ -961,7 +961,7 @@ async fn the_application_approves_pending_accounts() {
 async fn password_vault_slots_need_password_sign_in() {
     use crate::entities::KeySlot;
     use crate::ports::{Digest, VaultRepository};
-    use crate::services::{NewVault, SlotInput};
+    use crate::services::{NewVault, SharingInput, SlotInput};
     use crate::values::{Label, Salt, Scheme, SlotId, SlotKind, Wrap};
 
     let fakes = Fakes::new();
@@ -971,13 +971,12 @@ async fn password_vault_slots_need_password_sign_in() {
         .email(email())
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
-        .vault(true)
         .build()
         .expect("valid config");
     let auth = AuthService::new(email_only(&fakes), config)
         .await
         .expect("starts");
-    let vault = auth.vault().expect("vault on").clone();
+    let vault = auth.vault().clone();
     let signed = email_sign_in(&auth, &fakes, "alice@example.com").await;
     let principal = auth.identify(signed.token.expose()).await.expect("session");
     auth.email()
@@ -1012,6 +1011,18 @@ async fn password_vault_slots_need_password_sign_in() {
             encode(&digest),
             encode(&[1; 32]),
             slots,
+            SharingInput::new(
+                0,
+                encode(&[1; 32]),
+                encode(&[1; 16]),
+                (
+                    crate::entities::SHARING_SCHEME.into(),
+                    encode(&[1; 1216]),
+                    encode(&[1; 32]),
+                ),
+                encode(&[1; 73]),
+                encode(&[1; 80]),
+            ),
         )
     };
     let error = vault
@@ -1039,7 +1050,7 @@ async fn password_vault_slots_need_password_sign_in() {
             SlotKind::Password,
             Scheme::parse("rsauth/v1", "scheme").expect("scheme"),
             Label::default(),
-            Wrap::parse(&wrap(4), "wrap").expect("wrap"),
+            Some(Wrap::parse(&wrap(4), "wrap").expect("wrap")),
             now,
         )
         .password(
@@ -1049,7 +1060,7 @@ async fn password_vault_slots_need_password_sign_in() {
     );
     let epoch = stored.epoch;
     assert!(
-        VaultRepository::save(fakes.store.as_ref(), &stored, epoch, None)
+        VaultRepository::save(fakes.store.as_ref(), &stored, epoch, None, None)
             .await
             .expect("saved")
     );

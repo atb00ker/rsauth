@@ -97,6 +97,8 @@ review "callers by identify: is a pending account refused?" '\.identify\('
 review "account lookups: authorized first, and limited per caller?" '\.find_user\('
 review "accounts by id: is_active(), or admits() for a lasting credential, not only is_disabled()?" 'is_disabled\(\)|disabled_at'
 review "credentials of the application's own: do they end with the session or account?" 'Hmac|hmac::|[Tt]ickets?::|(device|api|share)_(key|token)'
+review "server jobs on encrypted accounts: a fixed reason without content, no copy of the key kept, closed accounts left out?" '\.open_for\('
+review "device memory: kept at Memory::place outside what a sign-out deletes, never taken from the server?" 'Memory::place|memoryPlace|Memory::new\(\)'
 
 if [ "$failed" -ne 0 ]; then exit 1; fi
 echo "check-integration: nothing found that a search can prove; review the files above by hand"

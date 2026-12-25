@@ -7,9 +7,10 @@ use crate::key::{NONCE_BYTES, TAG_BYTES};
 use crate::keys::record_aad;
 use crate::slot::SCHEME;
 use crate::{
-    DataKey, FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Header, Keys, Kid, RECORD_ALGORITHM,
-    RECORD_PADDING, RecoveryKey, RetiredKey, SEALED_CHUNK_BYTES, Secret, Slot, SlotKind, Standing,
-    VAULT_SCHEME, VaultError, new_id, sealed_size, standing, unlock,
+    Current, DataKey, DeviceKey, FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Header, Identity, Keys, Kid,
+    RECORD_ALGORITHM, RECORD_PADDING, RecoveryKey, RetiredKey, SEALED_CHUNK_BYTES, Secret,
+    ServerKey, Slot, SlotKind, State, Trust, VAULT_SCHEME, VaultError, hand_over, new_id,
+    sealed_size, unlock,
 };
 
 /// A deterministic byte stream: 0, 1, 2, ... from `start`.
@@ -81,11 +82,25 @@ fn vault() -> Vault {
             .expect("recovery slot"),
         passphrase_slot(&keys, &mut random),
     ];
-    let header = keys.create(slots, 1).expect("request").header();
+    let header = keys.header(slots, 1).expect("header");
     Vault {
         keys,
         recovery,
         header,
+    }
+}
+
+pub(crate) const ACCOUNT: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
+
+fn identity() -> Identity {
+    Identity::generate(&mut stream(120), ACCOUNT).expect("identity")
+}
+
+fn current(vault: &Vault, seen: Option<i64>) -> Current<'_> {
+    Current {
+        keys: &vault.keys,
+        header: &vault.header,
+        seen,
     }
 }
 
@@ -392,13 +407,18 @@ fn rotation_moves_to_a_new_key() {
     let slot = fresh
         .recovery(&mut random, RECOVERY_ID, "", &vault.recovery)
         .expect("slot");
+    let (identity, trust) = (identity(), Trust::new());
+    let state = State {
+        identity: &identity,
+        trust: &trust,
+        revision: 1,
+    };
     let (rotation, header) = fresh
         .rotate(
             &mut random,
-            &vault.keys,
-            &vault.header,
+            current(&vault, Some(1)),
             vec![slot.clone()],
-            Some(1),
+            state,
             None,
         )
         .expect("rotation");
@@ -446,14 +466,7 @@ fn rotation_moves_to_a_new_key() {
     assert!(
         vault
             .keys
-            .rotate(
-                &mut random,
-                &vault.keys,
-                &vault.header,
-                vec![slot],
-                None,
-                None
-            )
+            .rotate(&mut random, current(&vault, None), vec![slot], state, None)
             .is_err(),
         "same key id"
     );
@@ -484,7 +497,7 @@ fn other_schemes_do_not_open() {
         salt: None,
         stale: false,
     };
-    let header = keys.create(vec![slot], 1).expect("request").header();
+    let header = keys.header(vec![slot], 1).expect("header");
     let error = unlock(&header, RECOVERY_ID, &Secret::RecoveryKey(&recovery), None)
         .expect_err("other scheme");
     assert_eq!(
@@ -759,8 +772,14 @@ fn matches_the_test_vectors() {
         .seal_file(&mut random, FILE_LABEL, "42", b"a file")
         .expect("sealed");
     let after = rotated();
+    let server = ServerKey::new(&[4; 32]);
+    let device = DeviceKey::new(&[6; 32]);
+    let open_header = vault
+        .keys
+        .header(vec![Slot::server(KEY_ID)], 1)
+        .expect("header");
     let actual = json!({
-        "comment": "rsauth-vault test vectors (ADR-007, ADR-023). Random bytes come from a counter stream; the passphrase slot uses m=19456, t=1, p=1.",
+        "comment": "rsauth-vault test vectors (ADR-007, ADR-023, ADR-029). Random bytes come from a counter stream; the passphrase slot uses m=19456, t=1, p=1.",
         "dataKey": encode(vault.keys.key().bytes()),
         "kid": vault.keys.kid().to_string(),
         "passphrase": PASSPHRASE,
@@ -787,7 +806,19 @@ fn matches_the_test_vectors() {
             "plaintext": encode(b"a file"),
             "sealed": encode(&file),
         },
-        "turnedOff": disabled(&vault),
+        "server": {
+            "seed": encode(&[4; 32]),
+            "publicKey": server.public(),
+            "account": ACCOUNT,
+            "deposit": vault.keys.deposit(&mut random, server.public(), ACCOUNT).expect("sealed"),
+        },
+        "device": {
+            "seed": encode(&[6; 32]),
+            "publicKey": device.public(),
+            "account": ACCOUNT,
+            "header": open_header,
+            "sealed": hand_over(&mut random, device.public(), ACCOUNT, &vault.keys).expect("sealed"),
+        },
         "replaced": { "keys": *after.fresh.export(), "header": after.header, "retired": after.retired },
     });
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/vectors.json");
@@ -907,7 +938,7 @@ fn single_typos_never_read_as_another_key() {
 }
 
 /// Every operation that reads a header takes the highest epoch the caller stored: unlocking,
-/// changing, rotating, and disabling a header older than it fails with `Rollback`, and `None`
+/// changing, and rotating a header older than it fails with `Rollback`, and `None`
 /// is the written choice to skip the check.
 #[test]
 fn every_operation_refuses_a_rolled_back_header() {
@@ -925,11 +956,6 @@ fn every_operation_refuses_a_rolled_back_header() {
         .remove(RECOVERY_ID)
         .finish();
     assert_eq!(changed.err(), Some(VaultError::Rollback));
-    assert_eq!(
-        vault.keys.disable(&vault.header, Some(2)).err(),
-        Some(VaultError::Rollback)
-    );
-    vault.keys.disable(&vault.header, Some(1)).expect("current");
     let mut random = stream(70);
     let fresh = Keys::generate(&mut random);
     let slot = fresh
@@ -939,10 +965,13 @@ fn every_operation_refuses_a_rolled_back_header() {
         fresh
             .rotate(
                 &mut random,
-                &vault.keys,
-                &vault.header,
+                current(&vault, Some(5)),
                 vec![slot],
-                Some(5),
+                State {
+                    identity: &identity(),
+                    trust: &Trust::new(),
+                    revision: 1,
+                },
                 None
             )
             .err(),
@@ -1011,7 +1040,7 @@ fn with_password() -> Vault {
         keys.password(&mut random, PASSWORD_ID, "Password", &OLD_EXPORT)
             .expect("password slot"),
     ];
-    let header = keys.create(slots, 1).expect("request").header();
+    let header = keys.header(slots, 1).expect("header");
     Vault {
         keys,
         recovery,
@@ -1162,7 +1191,7 @@ fn password_slots_follow_the_server_rules() {
         .password(&mut random, PASSWORD_ID, "", &OLD_EXPORT)
         .expect("slot");
     assert!(matches!(
-        keys.create(vec![alone.clone()], 1),
+        keys.header(vec![alone.clone()], 1),
         Err(VaultError::Invalid(_))
     ));
     let id = new_id(&mut random);
@@ -1173,19 +1202,19 @@ fn password_slots_follow_the_server_rules() {
         .recovery(&mut random, RECOVERY_ID, "", &vault.recovery)
         .expect("slot");
     assert!(matches!(
-        keys.create(vec![recovery.clone(), alone.clone(), second], 1),
+        keys.header(vec![recovery.clone(), alone.clone(), second], 1),
         Err(VaultError::Invalid(_))
     ));
     let mut salted = recovery.clone();
     salted.salt = Some(encode(&[1; 32]));
     assert!(matches!(
-        keys.create(vec![salted, alone.clone()], 1),
+        keys.header(vec![salted, alone.clone()], 1),
         Err(VaultError::Invalid(_))
     ));
     let mut unsalted = alone;
     unsalted.salt = None;
     assert!(matches!(
-        keys.create(vec![recovery, unsalted], 1),
+        keys.header(vec![recovery, unsalted], 1),
         Err(VaultError::Invalid(_))
     ));
     // Removing the last other slot would leave the password slot alone.
@@ -1382,10 +1411,13 @@ fn rotated() -> Rotated {
     let (rotation, header) = fresh
         .rotate(
             &mut random,
-            &old.keys,
-            &old.header,
+            current(&old, Some(1)),
             vec![slot],
-            Some(1),
+            State {
+                identity: &identity(),
+                trust: &Trust::new(),
+                revision: 1,
+            },
             None,
         )
         .expect("rotation");
@@ -1393,7 +1425,7 @@ fn rotated() -> Rotated {
         kid: old.header.kid.clone(),
         epoch: rotation.epoch,
         next_kid: Some(rotation.kid),
-        seal: rotation.retired_seal,
+        seal: Some(rotation.retired_seal),
         wrap: Some(rotation.retired_wrap),
     };
     Rotated {
@@ -1401,17 +1433,6 @@ fn rotated() -> Rotated {
         fresh,
         header,
         retired,
-    }
-}
-
-fn disabled(vault: &Vault) -> RetiredKey {
-    let body = vault.keys.disable(&vault.header, None).expect("disable");
-    RetiredKey {
-        kid: vault.header.kid.clone(),
-        epoch: body.epoch,
-        next_kid: None,
-        seal: body.retired_seal,
-        wrap: None,
     }
 }
 
@@ -1440,145 +1461,4 @@ fn a_rotation_keeps_the_old_key_within_reach() {
     let mut lost = retired;
     lost.wrap = None;
     assert!(fresh.open_retired(&lost).is_err());
-}
-
-#[test]
-fn a_device_follows_the_vault_it_can_check() {
-    let vault = vault();
-    let keys = Some(&vault.keys);
-    let header = Some(&vault.header);
-    assert_eq!(standing(None, 0, None, &[], false), Ok(Standing::Off));
-    assert_eq!(standing(None, 0, header, &[], false), Ok(Standing::Locked));
-    assert_eq!(
-        standing(keys, 1, header, &[], false),
-        Ok(Standing::Unlocked)
-    );
-    assert_eq!(
-        standing(keys, 2, header, &[], false),
-        Err(VaultError::Rollback)
-    );
-    assert_eq!(
-        standing(None, 2, header, &[], false),
-        Err(VaultError::Rollback)
-    );
-    let mut forged = vault.header.clone();
-    forged.epoch = 9;
-    assert_eq!(
-        standing(keys, 1, Some(&forged), &[], false),
-        Err(VaultError::Seal)
-    );
-}
-
-#[test]
-fn a_hidden_vault_never_reads_as_off() {
-    let vault = vault();
-    let keys = Some(&vault.keys);
-    assert_eq!(
-        standing(keys, 1, None, &[], false),
-        Err(VaultError::Unproven)
-    );
-    assert_eq!(
-        standing(None, 1, None, &[], false),
-        Err(VaultError::Unproven),
-        "a locked device cannot check any proof"
-    );
-    let proof = disabled(&vault);
-    assert_eq!(
-        standing(keys, 1, None, std::slice::from_ref(&proof), true),
-        Ok(Standing::Off)
-    );
-    let mut later = proof.clone();
-    later.epoch = 5;
-    let mut replaced = proof.clone();
-    replaced.next_kid = Some(Kid::new([1; 16]).to_string());
-    let mut unsealed = proof;
-    unsealed.seal = encode(&[0; 32]);
-    for changed in [later, replaced, unsealed] {
-        assert_eq!(
-            standing(keys, 1, None, &[changed], false),
-            Err(VaultError::Unproven)
-        );
-    }
-}
-
-#[test]
-fn a_refused_end_never_reads_as_off() {
-    let vault = vault();
-    let keys = Some(&vault.keys);
-    // The person turns encryption off, and the server refuses the request but keeps the end.
-    let request = vault.keys.disable(&vault.header, Some(1)).expect("signed");
-    let kept = [RetiredKey {
-        kid: vault.header.kid.clone(),
-        epoch: request.epoch,
-        next_kid: None,
-        seal: request.retired_seal,
-        wrap: None,
-    }];
-    assert_eq!(
-        standing(keys, 1, Some(&vault.header), &kept, false),
-        Ok(Standing::Unlocked),
-        "the person keeps encryption on"
-    );
-    // Later the server hides the vault and lists the end.
-    assert_eq!(standing(keys, 1, None, &kept, false), Ok(Standing::Ended));
-    // The person confirms, and the device forgets the key and the epoch.
-    assert_eq!(standing(None, 0, None, &kept, false), Ok(Standing::Off));
-}
-
-#[test]
-fn turning_off_still_needs_the_proof() {
-    let Rotated { old, retired, .. } = rotated();
-    let keys = Some(&old.keys);
-    assert_eq!(
-        standing(keys, 1, Some(&old.header), &[], true),
-        Ok(Standing::Unlocked),
-        "encryption stays on until the vault is gone"
-    );
-    for (held, list) in [
-        (keys, Vec::new()),
-        (keys, vec![retired]),
-        (None, vec![disabled(&old)]),
-    ] {
-        assert_eq!(
-            standing(held, 1, None, &list, true),
-            Err(VaultError::Unproven)
-        );
-    }
-}
-
-#[test]
-fn a_replaced_key_locks_the_device() {
-    let Rotated {
-        old,
-        fresh,
-        header,
-        retired,
-    } = rotated();
-    let list = [retired];
-    let held = Some(&old.keys);
-    assert_eq!(
-        standing(held, 1, Some(&header), &list, false),
-        Ok(Standing::Locked)
-    );
-    assert_eq!(
-        standing(held, 1, Some(&header), &[], false),
-        Err(VaultError::Unproven),
-        "a vault put in place of the real one"
-    );
-    assert_eq!(
-        standing(held, 1, None, &list, false),
-        Err(VaultError::Unproven),
-        "a rotation does not turn encryption off"
-    );
-    assert_eq!(
-        standing(Some(&fresh), 2, Some(&header), &list, false),
-        Ok(Standing::Unlocked)
-    );
-    let mut early = header;
-    early.epoch = 1;
-    assert_eq!(
-        standing(held, 1, Some(&early), &list, false),
-        Err(VaultError::Rollback),
-        "a new vault starts above the key it replaced"
-    );
 }

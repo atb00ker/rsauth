@@ -18,4 +18,10 @@ grant: string, past: Array<SharingPastKey>,
  * The accounts in the group now. A member of the last header who is missing here left or was
  * deleted, and the group needs a new key.
  */
-members: Array<string>, };
+members: Array<string>, 
+/**
+ * The members whose account the server can open (ADR-029), from their vaults. What an honest
+ * server says, not signed: show it to a member who chose that only their devices can open
+ * their account, since the group is closed to the server only when nobody is listed here.
+ */
+openToServer: Array<string>, };

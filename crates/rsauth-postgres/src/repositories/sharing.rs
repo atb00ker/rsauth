@@ -311,41 +311,29 @@ impl SharingRepository for SqlxSharingRepository {
     }
 
     async fn save(&self, key: &SharingKey) -> AuthResult<bool> {
-        // Both statements read the vault, so a key is never stored under a data key that a
-        // rotation replaced before it. The first one locks it, since a rotation has no sharing
-        // key row to wait on yet.
-        let query = if key.revision == 1 {
-            "INSERT INTO auth.sharing_keys (created_at, updated_at, revision, user_id, kid, \
-             scheme, encryption, signing, sealed, trust) \
-             SELECT $1, $2, $3, user_id, kid, $6, $7, $8, $9, $10 \
-             FROM auth.vaults WHERE user_id = $4 AND kid = $5 FOR SHARE \
-             ON CONFLICT (user_id) DO NOTHING"
-        } else {
+        // The vault's key is read too, so a sharing key is never stored under a data key that a
+        // rotation replaced before it. The rotation writes this row, so one waits for the other.
+        let saved = sqlx::query(
             "UPDATE auth.sharing_keys AS stored SET updated_at = $2, revision = $3, kid = $5, \
              scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10 \
              FROM auth.vaults AS vault WHERE stored.user_id = $4 AND stored.revision = $3 - 1 \
-             AND stored.created_at = $1 AND vault.user_id = stored.user_id AND vault.kid = $5"
-        };
-        let saved = sqlx::query(query)
-            .bind(key.created_at.sql())
-            .bind(key.updated_at.sql())
-            .bind(key.revision)
-            .bind(key.user_id.as_uuid())
-            .bind(key.kid.as_str())
-            .bind(&key.public_key.scheme)
-            .bind(key.public_key.encryption.as_str())
-            .bind(key.public_key.signing.as_str())
-            .bind(key.sealed.as_str())
-            .bind(key.trust.as_str())
-            .execute(&self.pool)
-            .await;
-        match saved {
-            Err(error) if orphaned(&error) => Ok(false),
-            saved => Ok(saved
-                .map_err(internal("rsauth.sharing.save.failed"))?
-                .rows_affected()
-                > 0),
-        }
+             AND stored.created_at = $1 AND vault.user_id = stored.user_id AND vault.kid = $5",
+        )
+        .bind(key.created_at.sql())
+        .bind(key.updated_at.sql())
+        .bind(key.revision)
+        .bind(key.user_id.as_uuid())
+        .bind(key.kid.as_str())
+        .bind(&key.public_key.scheme)
+        .bind(key.public_key.encryption.as_str())
+        .bind(key.public_key.signing.as_str())
+        .bind(key.sealed.as_str())
+        .bind(key.trust.as_str())
+        .execute(&self.pool)
+        .await
+        .map_err(internal("rsauth.sharing.save.failed"))?
+        .rows_affected();
+        Ok(saved > 0)
     }
 
     async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
@@ -444,9 +432,19 @@ impl SharingRepository for SqlxSharingRepository {
         .fetch_all(&mut *tx)
         .await
         .map_err(internal(key))?;
+        let open_to_server: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT members.user_id FROM auth.sharing_members AS members \
+             JOIN auth.vault_slots AS slots ON slots.user_id = members.user_id \
+             WHERE members.group_id = $1 AND slots.kind = 'server' ORDER BY members.user_id",
+        )
+        .bind(id.as_uuid())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(internal(key))?;
         tx.commit().await.map_err(internal(key))?;
         Ok(Some(GroupView {
             group,
+            open_to_server: open_to_server.into_iter().map(UserId::from).collect(),
             headers,
             grant: SealedGrant::parse(&sealed, "sealed").map_err(decode)?,
             past: past

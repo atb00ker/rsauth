@@ -49,13 +49,14 @@ The [vault](adr/007-e2ee-vault.md) is the part that is end to end. It holds the 
 
 ## Vault and Sharing
 
-The server stores these for data that the application encrypts end to end. It cannot open any of it.
+The server stores these for data that the application encrypts end to end. It cannot open any of it, except the accounts whose person lets it ("The server can open my data", [ADR-029](adr/029-server-vault-slot.md)): for those it keeps a copy of the key, sealed under `AUTH_ENCRYPTION_KEY`.
 
 | Table | End to end | Readable |
 | --- | --- | --- |
 | `vaults` | The key itself, which is only there wrapped in the slots | Key id, version of the vault, scheme, and the value that checks the proof of a change |
-| `vault_slots` | The wrapped key | Kind of the slot (passphrase, recovery key, security key, password), its `label`, key derivation settings and salts, credential id and site of a security key, last use |
-| `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions |
+| `vault_slots` | The wrapped key | Kind of the slot (passphrase, recovery key, security key, password, server), its `label`, key derivation settings and salts, credential id and site of a security key, last use |
+| `vault_server_keys` | | The server's copy of the key of an account it can open, sealed at rest (not end to end) |
+| `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions, and when a person started over |
 | `sharing_keys` | Private sharing key, and the list of accepted people | Public keys and revision |
 | `sharing_groups`, `sharing_headers` | | Which groups exist, and the signed list of members |
 | `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in or invited to the group, who accepted, who manages it, and since when |
@@ -65,7 +66,7 @@ Records and files that an application seals with the [record format](adr/023-sha
 
 ## What Encryption Does Not Hide
 
-- That an account has a vault, which ways to unlock it has, how they are labeled and when each was last used.
+- That an account has a vault, whether the server can open it, which ways to unlock it has, how they are labeled and when each was last used.
 - Who shares a group with whom, and since when.
 - Which key sealed a record, and so when a key was replaced.
 - Sign-in times, IP addresses and devices.

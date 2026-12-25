@@ -46,7 +46,6 @@ pub use crate::config::webauthn::{WebAuthnBuilder, WebAuthnConfig};
 
 const METHODS: &str = "AUTH_METHODS";
 const REGISTRATION: &str = "AUTH_REGISTRATION";
-const VAULT: &str = "AUTH_VAULT";
 const ACCESS_TOKENS: &str = "AUTH_ACCESS_TOKENS";
 const ACCESS_TOKEN_MAX_DAYS: &str = "AUTH_ACCESS_TOKEN_MAX_DAYS";
 const SETUP_TOKEN: &str = "AUTH_SETUP_TOKEN";
@@ -71,7 +70,6 @@ const ORDER: &[&str] = &[
     opaque::SETUP_PREVIOUS,
     opaque::ENROLL_HOURS,
     REGISTRATION,
-    VAULT,
     ACCESS_TOKENS,
     ACCESS_TOKEN_MAX_DAYS,
     SETUP_TOKEN,
@@ -311,7 +309,6 @@ pub struct AuthConfig {
     mfa: Option<MfaConfig>,
     encryption: Option<EncryptionConfig>,
     registration: Signups,
-    vault: bool,
     access_tokens: bool,
     access_token_max: SignedDuration,
     setup_token: Option<String>,
@@ -355,7 +352,6 @@ impl Default for AuthConfig {
             mfa: None,
             encryption: None,
             registration: Signups::Off,
-            vault: false,
             access_tokens: false,
             access_token_max: SignedDuration::from_hours(24 * i64::from(DEFAULT_ACCESS_TOKEN_DAYS)),
             setup_token: None,
@@ -463,7 +459,6 @@ impl AuthConfig {
         } else {
             (30, 90)
         };
-        let vault = reader.flag(VAULT, defaults.vault);
         let access_tokens = reader.flag(ACCESS_TOKENS, defaults.access_tokens);
         // Read only while access tokens are on.
         let access_token_days = if access_tokens {
@@ -493,7 +488,6 @@ impl AuthConfig {
             .methods(methods)
             .opaque_enrollment(SignedDuration::from_hours(enroll_hours.into()))
             .registration(registration)
-            .vault(vault)
             .access_tokens(access_tokens)
             .access_token_max(SignedDuration::from_hours(
                 24 * i64::from(access_token_days),
@@ -725,12 +719,6 @@ impl AuthConfig {
         self.registration
     }
 
-    /// Whether the end-to-end encryption vault is on (`AUTH_VAULT`, ADR-007). Default `false`:
-    /// no vault service, routes, or storage access.
-    pub fn vault(&self) -> bool {
-        self.vault
-    }
-
     /// Whether personal access tokens for service clients are on (`AUTH_ACCESS_TOKENS`,
     /// ADR-022). Default `false`: no token service, routes, or storage access, and a presented
     /// token is refused without being read.
@@ -849,7 +837,6 @@ impl fmt::Debug for AuthConfig {
             .field("forward", &self.forward())
             .field("registration", &self.registration)
             .field("signup", &self.signup)
-            .field("vault", &self.vault)
             .field("access_tokens", &self.access_tokens)
             .field("access_token_max", &self.access_token_max)
             .field("mfa", &self.mfa)
@@ -999,12 +986,6 @@ impl AuthConfigBuilder {
     /// The server key that encrypts data at rest (ADR-028).
     pub fn encryption(mut self, encryption: EncryptionConfig) -> Self {
         self.config.encryption = Some(encryption);
-        self
-    }
-
-    /// Turns the end-to-end encryption vault on or off.
-    pub fn vault(mut self, enabled: bool) -> Self {
-        self.config.vault = enabled;
         self
     }
 
@@ -1540,7 +1521,6 @@ mod tests {
         assert!(!config.enabled(AuthMethod::Microsoft));
         assert!(config.microsoft().is_none());
         assert_eq!(config.registration(), Signups::Off);
-        assert!(!config.vault());
         assert!(!config.access_tokens());
         assert_eq!(
             config.access_token_max(),
@@ -1564,7 +1544,6 @@ mod tests {
     fn reads_every_variable() {
         let config = AuthConfig::parse(&env(&[
             ("AUTH_REGISTRATION", "PENDING"),
-            ("AUTH_VAULT", "true"),
             ("AUTH_ACCESS_TOKENS", "true"),
             ("AUTH_ACCESS_TOKEN_MAX_DAYS", "90"),
             ("AUTH_SETUP_TOKEN", "a-long-enough-setup-token"),
@@ -1580,7 +1559,6 @@ mod tests {
         ]))
         .expect("valid");
         assert_eq!(config.registration(), Signups::Pending);
-        assert!(config.vault());
         assert!(config.access_tokens());
         assert_eq!(
             config.access_token_max(),

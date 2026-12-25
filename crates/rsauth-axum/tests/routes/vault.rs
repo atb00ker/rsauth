@@ -1,18 +1,20 @@
-//! The vault routes: mounted only while `AUTH_VAULT` is on, signed in, with the proof, epoch,
-//! and plaintext-secret rules of ADR-007.
+//! The vault routes: signed in, with the proof, epoch, and plaintext-secret rules of ADR-007, and
+//! the server slot of ADR-029.
 
 use axum::http::StatusCode;
-use rsauth_core::AuthConfig;
 use rsauth_core::ports::Digest;
-use rsauth_core::testing::SERVER;
+use rsauth_core::testing::{FakeTokens, SERVER};
+use rsauth_core::values::Kid;
 use rsauth_core::values::base64::encode;
+use rsauth_core::{AccountKey, AuthConfig};
 use serde_json::{Value, json};
 
-use crate::support::{App, PASSWORD, get, patch, post};
+use crate::support::{App, PASSWORD, get, patch, post, put};
 
 const PASSPHRASE: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000001";
 const RECOVERY: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000002";
 const PASSWORD_SLOT: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000004";
+const SERVER_SLOT: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000005";
 
 fn wrap(byte: u8) -> String {
     format!("{}.{}", encode(&[byte; 24]), encode(&[byte; 48]))
@@ -20,6 +22,22 @@ fn wrap(byte: u8) -> String {
 
 fn proof(byte: u8) -> String {
     encode(&[byte; 32])
+}
+
+/// The sharing key sealed under the data key `byte` (key id `[byte; 16]`), at `revision`.
+fn sharing(byte: u8, revision: i64) -> Value {
+    json!({
+        "revision": revision,
+        "proof": proof(byte),
+        "kid": encode(&[byte; 16]),
+        "publicKey": {
+            "scheme": "rsauth/sharing/v1",
+            "encryption": encode(&[byte; 1216]),
+            "signing": encode(&[byte; 32]),
+        },
+        "sealed": encode(&[byte; 73]),
+        "trust": encode(&[byte; 80]),
+    })
 }
 
 fn body(app: &App) -> Value {
@@ -40,22 +58,42 @@ fn body(app: &App) -> Value {
             },
             { "id": RECOVERY, "kind": "recovery_key", "scheme": "rsauth/v1", "wrap": wrap(2) },
         ],
+        "sharing": sharing(1, 0),
     })
 }
 
 async fn vault_app() -> (App, String) {
-    let app = App::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
+    let app = App::with(AuthConfig::builder().public_url(SERVER)).await;
     let token = app.root().await;
     (app, token)
 }
 
-#[tokio::test]
-async fn an_off_vault_has_no_routes() {
-    let app = App::start().await;
-    let token = app.root().await;
-    let reply = app.send(get("/auth/vault").token(&token)).await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND);
-    assert_ne!(reply.code(), "VAULT_MISSING");
+/// The caller's account id.
+async fn account(app: &App, token: &str) -> rsauth_core::values::UserId {
+    let reply = app.send(get("/auth/me").token(token)).await;
+    let id = reply.body["data"]["id"].as_str().expect("id");
+    id.parse::<uuid::Uuid>().expect("uuid").into()
+}
+
+/// The data key `[byte; 32]` under key id `[byte; 16]`, sealed to the server's public key.
+async fn deposit(app: &App, token: &str, byte: u8) -> String {
+    let reply = app.send(get("/auth/vault/server").token(token)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let server = reply.body["data"]["publicKey"].as_str().expect("key");
+    let kid = Kid::parse(&encode(&[byte; 16]), "kid").expect("kid");
+    let user = account(app, token).await;
+    FakeTokens::seal_key(server, user, &AccountKey::new(kid, [byte; 32]))
+}
+
+/// [`body`] with a server slot and the server's copy.
+async fn open_body(app: &App, token: &str) -> Value {
+    let mut sent = body(app);
+    sent["slots"]
+        .as_array_mut()
+        .expect("slots")
+        .push(json!({ "id": SERVER_SLOT, "kind": "server", "scheme": "rsauth/v1" }));
+    sent["serverKey"] = json!(deposit(app, token, 1).await);
+    sent
 }
 
 #[tokio::test]
@@ -66,7 +104,7 @@ async fn vault_routes_need_a_sign_in() {
 }
 
 #[tokio::test]
-async fn creates_reads_changes_and_disables() {
+async fn creates_reads_and_changes() {
     let (app, token) = vault_app().await;
     let reply = app.send(get("/auth/vault").token(&token)).await;
     reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
@@ -113,23 +151,90 @@ async fn creates_reads_changes_and_disables() {
         .send(patch("/auth/vault").token(&token).json(last))
         .await;
     reply.assert_error(StatusCode::UNPROCESSABLE_ENTITY, "LAST_SLOT");
+}
 
-    let wrong = json!({ "epoch": 2, "proof": proof(9), "retiredSeal": encode(&[9; 32]) });
+#[tokio::test]
+async fn the_server_hands_its_copy_to_a_new_device() {
+    let (app, token) = vault_app().await;
+    let sent = open_body(&app, &token).await;
+    let reply = app.send(post("/auth/vault").token(&token).json(sent)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    let server = &reply.body["data"]["slots"][2];
+    assert_eq!(server["kind"], "server", "{}", reply.body);
+    assert!(server.get("wrap").is_none());
+
+    let device = encode(&[7; 1216]);
     let reply = app
-        .send(post("/auth/vault/disable").token(&token).json(wrong))
+        .send(
+            post("/auth/vault/open")
+                .token(&token)
+                .json(json!({ "deviceKey": device })),
+        )
         .await;
-    reply.assert_error(StatusCode::FORBIDDEN, "PROOF_INVALID");
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["data"]["kid"], encode(&[1; 16]));
+    let kid = Kid::parse(&encode(&[1; 16]), "kid").expect("kid");
+    let user = account(&app, &token).await;
+    let expected = FakeTokens::seal_key(&device, user, &AccountKey::new(kid, [1; 32]));
+    assert_eq!(reply.body["data"]["sealed"], expected);
 
-    let reply = app.send(get("/auth/vault/disable").token(&token)).await;
-    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
-    let disable = json!({ "epoch": 2, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
+    // The key never travels in clear, and a copy sealed to anything but the server is refused.
+    let mut wrong = open_body(&app, &token).await;
+    wrong["serverKey"] = json!(encode(&[1; 64]));
+    app.create(&token, "bob", "user").await;
+    let other = app.login("bob").await;
     let reply = app
-        .send(post("/auth/vault/disable").token(&token).json(disable))
+        .send(post("/auth/vault").token(&other).json(wrong))
+        .await;
+    reply.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
+}
+
+#[tokio::test]
+async fn an_account_only_its_devices_open_gives_nothing() {
+    let (app, token) = vault_app().await;
+    app.send(post("/auth/vault").token(&token).json(body(&app)))
+        .await;
+    let reply = app
+        .send(
+            post("/auth/vault/open")
+                .token(&token)
+                .json(json!({ "deviceKey": encode(&[7; 1216]) })),
+        )
+        .await;
+    reply.assert_error(StatusCode::CONFLICT, "VAULT_CLOSED");
+    let restore = json!({ "proof": proof(1), "serverKey": deposit(&app, &token, 1).await });
+    let reply = app
+        .send(put("/auth/vault/server").token(&token).json(restore))
+        .await;
+    reply.assert_error(StatusCode::CONFLICT, "VAULT_CLOSED");
+}
+
+#[tokio::test]
+async fn starting_over_needs_the_confirmed_key() {
+    let (app, token) = vault_app().await;
+    app.send(post("/auth/vault").token(&token).json(body(&app)))
+        .await;
+    let wrong = json!({ "kid": encode(&[2; 16]) });
+    let reply = app
+        .send(post("/auth/vault/start-over").token(&token).json(wrong))
+        .await;
+    reply.assert_error(StatusCode::CONFLICT, "VAULT_CONFLICT");
+    app.fakes.clock.advance(jiff::SignedDuration::from_hours(1));
+    let start = json!({ "kid": encode(&[1; 16]) });
+    let reply = app
+        .send(
+            post("/auth/vault/start-over")
+                .token(&token)
+                .json(start.clone()),
+        )
+        .await;
+    reply.assert_error(StatusCode::UNAUTHORIZED, "REAUTH_REQUIRED");
+    let token = app.login("root").await;
+    let reply = app
+        .send(post("/auth/vault/start-over").token(&token).json(start))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
     let reply = app.send(get("/auth/vault").token(&token)).await;
-    reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
-    let reply = app.send(get("/auth/vault/disable").token(&token)).await;
     reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
 }
 
@@ -143,9 +248,9 @@ async fn a_vault_created_again_starts_above_the_old_epoch() {
         .send(post("/auth/vault").token(&token).json(body(&app)))
         .await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
-    let disable = json!({ "epoch": 1, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
+    let start = json!({ "kid": encode(&[1; 16]) });
     let reply = app
-        .send(post("/auth/vault/disable").token(&token).json(disable))
+        .send(post("/auth/vault/start-over").token(&token).json(start))
         .await;
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
     let reply = app.send(get("/auth/vault/next").token(&token)).await;
@@ -155,10 +260,12 @@ async fn a_vault_created_again_starts_above_the_old_epoch() {
     assert_eq!(reply.body["total"], 1);
     let item = &reply.body["items"][0];
     assert_eq!(item["epoch"], 1);
-    assert_eq!(item["seal"], encode(&[9; 32]));
+    assert!(item.get("seal").is_none(), "{}", reply.body);
     assert!(item.get("nextKid").is_none() && item.get("wrap").is_none());
     let mut again = body(&app);
     again["kid"] = json!(encode(&[2; 16]));
+    again["verifier"] = json!(encode(&app.fakes.tokens.sha256(&[2; 32])));
+    again["sharing"] = sharing(2, 0);
     again["epoch"] = json!(1);
     let reply = app
         .send(post("/auth/vault").token(&token).json(again.clone()))
@@ -187,6 +294,7 @@ async fn rotation_swaps_the_key() {
         "slots": [{ "id": RECOVERY, "kind": "recovery_key", "scheme": "rsauth/v1", "wrap": wrap(3) }],
         "retiredSeal": encode(&[9; 32]),
         "retiredWrap": encode(&[4; 73]),
+        "sharing": sharing(2, 1),
     });
     let reply = app
         .send(post("/auth/vault/rotate").token(&token).json(rotate))
@@ -303,9 +411,9 @@ async fn each_account_reaches_only_its_own_vault() {
         .send(patch("/auth/vault").token(&bob).json(change))
         .await;
     reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
-    let disable = json!({ "epoch": 1, "proof": proof(1), "retiredSeal": encode(&[9; 32]) });
+    let start = json!({ "kid": encode(&[1; 16]) });
     let reply = app
-        .send(post("/auth/vault/disable").token(&bob).json(disable))
+        .send(post("/auth/vault/start-over").token(&bob).json(start))
         .await;
     reply.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
 

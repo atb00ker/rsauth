@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications. Amended by [ADR-024](./024-sharing-between-encrypted-accounts.md): encrypted accounts share through groups with a key of their own.
+Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications. Amended by [ADR-024](./024-sharing-between-encrypted-accounts.md): encrypted accounts share through groups with a key of their own. Amended by [ADR-029](./029-server-vault-slot.md): every account is encrypted, encryption cannot be turned off, and a key ends only when the person starts over.
 
 ## Context
 
@@ -17,7 +17,7 @@ Two problems could not be solved outside the vault:
 
 ### Encryption belongs to the account
 
-An account is encrypted or it is not. Its owner turns encryption on in the application, and it is off by default. While it is on, every record that holds content is encrypted, on every device. An application may refuse to open an encrypted account in a client that cannot serve it, for example in a browser when the data is too large or a feature needs the operating system.
+Every account is encrypted ([ADR-029](./029-server-vault-slot.md); this ADR first made it a choice of the owner, off by default). Every record that holds content is encrypted, on every device. An application may refuse to open an encrypted account in a client that cannot serve it, for example in a browser when the data is too large or a feature needs the operating system.
 
 ### Records
 
@@ -32,37 +32,32 @@ An account is encrypted or it is not. Its owner turns encryption on in the appli
 - The nonce of a chunk is its index and whether it is the last one. Chunks cannot be moved, repeated, or cut off, and a client can read from the middle of a file without the rest.
 - Reading a part proves that part. Only the last chunk proves that the file is complete.
 
-### The end of a key
+### The End of a Key
 
-- A client that replaces the key or turns encryption off leaves a **retired key** record: the old key id, the epoch of its last header, the key id that replaced it (if any), and a MAC over them made with the old key.
+- A client that replaces the key leaves a **retired key** record: the old key id, the epoch of its last header, the key id that replaced it, and a MAC over them made with the old key. A person who starts over ([ADR-029](./029-server-vault-slot.md)) leaves one without a successor and without a MAC: nobody can prove it, so it only makes devices stop.
 - After a rotation the record also holds the old key wrapped under the new one. Records that are still under the old key open through it, over any number of rotations, so an interrupted rotation loses nothing. Rotation protects what is written from then on: someone who already had the old key keeps what it opens.
 - The server stores the record in the transaction that changes the vault, lists the records at `GET /auth/vault/retired`, and refuses a key id that the account used before.
-- A device that holds a key accepts its end only with that MAC. Without it the device stops and says so.
-- A signed end cannot be taken back. The server gets it with the request and keeps it also when it refuses the request (`SharingActive`, `VaultInUse`, `VaultConflict`), and the epoch does not tell a refused end from an accepted one: it is the vault's own until the vault changes, and a device stores a higher one only after a new vault. So the MAC proves that a key holder once asked for the end, not that it happened. A client signs an end only because the person asked, after `GET /auth/vault/disable` said that the server would accept it, and a device believes an end without asking only while it is turning encryption off itself.
+- A device that saw the account closed to the server accepts a new key only through that chain of MACs back to the key it remembers. Without it the device stops and says so. A device whose key ended in a start over stops and says that the person started over (`StartedOver`).
 
-### What a device does
+### What a Device Does
 
-On every read of the vault, a client asks one function (`standing`) what to do with the account's records, from the key it holds, the highest epoch it stored, the vault, the retired keys, and whether the person is turning encryption off on this device right now:
+On every read of the vault, a client asks one function (`standing`) what to do with the account's records, from the key it holds, what it remembers of the account ([ADR-029](./029-server-vault-slot.md)), the vault, and the retired keys:
 
 | Answer | Meaning |
 | --- | --- |
-| Off | Records are plaintext |
-| Ended | There is a signed end of the key. Send nothing. Ask the person, and forget the key and the epoch only when they confirm it |
+| Create | No vault, and the device never saw one: make it, without a question |
+| Ask server | The server can open the account: get the key with `POST /auth/vault/open` |
 | Locked | Send nothing. Ask the person to unlock |
-| Unlocked | Send envelopes under the current key only |
-| An error | The server went back in time, changed the vault, or cannot prove that the key ended. Send nothing |
+| Ready | Store the memory it returns, then send envelopes under the current key only |
+| An error | The server went back in time, changed the vault, or cannot prove a new key, for an account the device saw closed; or the person started over. Send nothing |
 
-A device that finds a record under a retired key, or plaintext in an encrypted account, encrypts it under the current key and sends it back. This also repairs a record that another device sent in the moment the key changed.
+A device that finds a record under a retired key encrypts it under the current key and sends it back. This also repairs a record that another device sent in the moment the key changed.
 
-Turning encryption off runs in the other direction: the client first writes every record back in plaintext, through a route that is only for this, then asks the server whether it would accept the end (`GET /auth/vault/disable`, which signs nothing), and disables the vault last. It asks before the first step too, to learn about sharing groups; `VAULT_IN_USE` may then only mean the encrypted records themselves. The slots are deleted only when no record needs them, so an interruption loses nothing.
+### What a Server Does
 
-A device that is locked cannot check a proof. When encryption was turned off elsewhere in the meantime, it asks the person to confirm this and then forgets its key and epoch.
+For every record a client sends, the application's server compares its key id with the account's vault (`admit`): it takes only envelopes under the current key, and never a readable record. The refusals have stable codes, after which the client reads the vault again.
 
-### What a server does
-
-For every record a client sends, the application's server compares its key id with the account's vault (`admit`): an encrypted account takes only envelopes under its current key, any other account only plaintext. The refusals have stable codes, after which the client reads the vault again.
-
-Work that needs plaintext (search, totals, rules, imports, scheduled jobs, an assistant, integrations) runs on the owner's devices for an encrypted account, or is off. The server never receives the key for it.
+Work that needs plaintext (search, totals, rules, imports, scheduled jobs, an assistant, integrations) runs on the server only while the account is open to it, through `VaultService::open_for` ([ADR-029](./029-server-vault-slot.md)); for an account that only its devices open, it runs on those devices, or is off.
 
 ### Search
 
@@ -99,8 +94,6 @@ One data key belongs to one account. Records that several accounts share are enc
 ### Negative
 
 - Features that need plaintext on the server move to the device or are lost for encrypted accounts.
-- After encryption is turned off, each other device that holds the key asks the person once.
-- A device that was away while the key was replaced and encryption then turned off cannot check the second step, and has to ask the person.
 - Retired keys stay for the life of the account.
 
 ### Limits

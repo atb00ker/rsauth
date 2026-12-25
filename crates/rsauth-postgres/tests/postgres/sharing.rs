@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rsauth_core::{
     AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, Kid, PastKey, PublicKey, Replaced,
     RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust,
-    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Update, UserId,
+    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Successor, Update, UserId,
     UserRepository, Vault, VaultRepository, VaultScheme, Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
@@ -101,8 +101,8 @@ async fn people(pool: &PgPool) -> (UserId, UserId) {
             Vec::new(),
             at(0),
         );
-        assert!(vaults.insert(&vault).await.expect("vault"));
-        assert!(sharing.save(&key(user.id, 1, byte)).await.expect("saved"));
+        let stored = vaults.insert(&vault, &key(user.id, 1, byte), None).await;
+        assert!(stored.expect("vault"));
         ids.push(user.id);
     }
     (ids[0], ids[1])
@@ -281,7 +281,7 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     assert!(sharing.create_group(&first).await.expect("created"));
     let vault = VaultRepository::find(&vaults, bob).await.expect("read");
     let vault = vault.expect("vault");
-    let retired = RetiredKey::new(&vault, vault.seal.clone(), at(5));
+    let retired = RetiredKey::new(&vault, None, at(5));
     let deleted = vaults.delete(&retired, vault.created_at).await;
     assert!(deleted.expect("deleted"));
     assert_eq!(
@@ -308,38 +308,36 @@ async fn a_rotation_stores_the_sharing_key_in_the_same_step(pool: PgPool) {
     let vault = vault.expect("vault");
     let mut next = vault.clone();
     (next.kid, next.epoch) = (kid(2), vault.epoch + 1);
-    let retired = RetiredKey::new(&vault, vault.seal.clone(), at(5));
+    let after = Successor {
+        kid: next.kid.clone(),
+        seal: vault.seal.clone(),
+        wrap: past(1, 2).wrap,
+    };
+    let retired = RetiredKey::new(&vault, Some(after), at(5));
     let mut skipping = key(ann, 3, 3);
     skipping.kid = kid(2);
-    for refused in [None, Some(&skipping)] {
-        let replaced = Replaced {
-            retired: &retired,
-            sharing: refused,
-        };
-        let saved = vaults.save(&next, vault.epoch, Some(replaced)).await;
-        assert!(!saved.expect("refused"));
-    }
+    let replaced = Replaced {
+        retired: &retired,
+        sharing: &skipping,
+    };
+    let saved = vaults.save(&next, vault.epoch, Some(replaced), None).await;
+    assert!(!saved.expect("refused"));
     assert_eq!(vaults.retired(ann).await.expect("read"), Vec::new());
     let mut moved = key(ann, 2, 3);
     moved.kid = kid(2);
     let replaced = Replaced {
         retired: &retired,
-        sharing: Some(&moved),
+        sharing: &moved,
     };
-    let saved = vaults.save(&next, vault.epoch, Some(replaced)).await;
+    let saved = vaults.save(&next, vault.epoch, Some(replaced), None).await;
     assert!(saved.expect("saved"));
     assert_eq!(sharing.find(ann).await.expect("read"), Some(moved));
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
-async fn a_first_sharing_key_waits_for_a_rotation(pool: PgPool) {
+async fn a_sharing_key_waits_for_a_rotation(pool: PgPool) {
     let (ann, _) = people(&pool).await;
-    sqlx::query("DELETE FROM auth.sharing_keys WHERE user_id = $1")
-        .bind(ann.as_uuid())
-        .execute(&pool)
-        .await
-        .expect("no sharing key");
     // A rotation that has not committed yet.
     let mut rotation = pool.begin().await.expect("begin");
     sqlx::query("UPDATE auth.vaults SET kid = $2, epoch = epoch + 1 WHERE user_id = $1")
@@ -348,16 +346,23 @@ async fn a_first_sharing_key_waits_for_a_rotation(pool: PgPool) {
         .execute(&mut *rotation)
         .await
         .expect("rotated");
+    sqlx::query("UPDATE auth.sharing_keys SET kid = $2, revision = 2 WHERE user_id = $1")
+        .bind(ann.as_uuid())
+        .bind(kid(2).as_str())
+        .execute(&mut *rotation)
+        .await
+        .expect("sealed again");
     let sharing = SqlxSharingRepository::new(pool.clone());
     let (saved, ()) = tokio::join!(
-        async { sharing.save(&key(ann, 1, 1)).await.expect("answered") },
+        async { sharing.save(&key(ann, 2, 1)).await.expect("answered") },
         async {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             rotation.commit().await.expect("committed");
         }
     );
     assert!(!saved, "stored under the replaced key");
-    assert_eq!(sharing.find(ann).await.expect("read"), None);
+    let stored = sharing.find(ann).await.expect("read").expect("stored");
+    assert_eq!((stored.kid, stored.revision), (kid(2), 2));
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -418,4 +423,59 @@ async fn a_member_leaves_a_group_without_a_manager(pool: PgPool) {
     let first = update(1, 10, members);
     assert!(sharing.create_group(&first).await.expect("created"));
     assert!(sharing.leave(id(), bob).await.expect("left"));
+}
+
+/// Starting over deletes the groups that nobody else is in, also when the last two members do it
+/// at once, and a group tells which of its members the server can open.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn starting_over_leaves_no_empty_group(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let vaults = Arc::new(SqlxVaultRepository::new(pool.clone()));
+    let members = vec![
+        (ann, true, Update::Add(grant(1))),
+        (bob, true, Update::Add(grant(2))),
+    ];
+    assert!(
+        sharing
+            .create_group(&update(1, 10, members))
+            .await
+            .expect("created")
+    );
+    let view = sharing.view(id(), ann, None).await.expect("read");
+    assert_eq!(view.expect("member").open_to_server, []);
+    sqlx::query(
+        "INSERT INTO auth.vault_slots (created_at, updated_at, id, user_id, kind, scheme) \
+         VALUES (now(), now(), $1, $1, 'server', 'rsauth/v1')",
+    )
+    .bind(bob.as_uuid())
+    .execute(&pool)
+    .await
+    .expect("a server slot");
+    let view = sharing.view(id(), ann, None).await.expect("read");
+    assert_eq!(view.expect("member").open_to_server, [bob]);
+
+    // A refused deletion keeps the group.
+    let vault = VaultRepository::find(vaults.as_ref(), ann).await;
+    let vault = vault.expect("read").expect("vault");
+    let retired = RetiredKey::new(&vault, None, at(5));
+    let late = vaults.delete(&retired, at(9)).await;
+    assert!(!late.expect("refused"));
+    assert!(sharing.group(id()).await.expect("read").is_some());
+
+    let mut tasks = JoinSet::new();
+    for who in [ann, bob] {
+        let vaults = vaults.clone();
+        tasks.spawn(async move {
+            let vault = VaultRepository::find(vaults.as_ref(), who).await;
+            let vault = vault.expect("read").expect("vault");
+            let retired = RetiredKey::new(&vault, None, at(5));
+            vaults.delete(&retired, vault.created_at).await
+        });
+    }
+    for deleted in tasks.join_all().await {
+        assert!(deleted.expect("deleted"));
+    }
+    assert_eq!(sharing.group(id()).await.expect("read"), None);
 }

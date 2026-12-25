@@ -40,7 +40,7 @@ use crate::services::notices::{FactorChange, Notices};
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
 use crate::services::setups::Setups;
-use crate::services::shared::{seconds_until, server_bound, stamp_access_end};
+use crate::services::shared::{content_needs_key, seconds_until, server_bound, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{
     AuthMethod, ClientInfo, DisplayName, Role, SessionToken, TokenHash, UserId, Username, base64,
@@ -820,6 +820,7 @@ impl OpaqueService {
         AccessLeft {
             passkeys_ended: ended.passkeys,
             sign_in_email: account.and_then(|account| self.notices.sign_in_email(&account)),
+            content_needs_key: content_needs_key(self.ports.vaults.as_ref(), user).await,
         }
     }
 

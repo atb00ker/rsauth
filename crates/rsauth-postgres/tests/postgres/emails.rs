@@ -588,17 +588,20 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         pool.clone(),
         crate::support::names(),
     ));
-    let ports = Ports::new(
-        Arc::new(SqlxUserRepository::new(
-            pool.clone(),
-            crate::support::names(),
-        )),
-        Arc::new(SqlxSessionRepository::new(
-            pool.clone(),
-            crate::support::names(),
-        )),
-        fakes.tokens.clone(),
-        fakes.clock.clone(),
+    let ports = crate::support::with_vaults(
+        Ports::new(
+            Arc::new(SqlxUserRepository::new(
+                pool.clone(),
+                crate::support::names(),
+            )),
+            Arc::new(SqlxSessionRepository::new(
+                pool.clone(),
+                crate::support::names(),
+            )),
+            fakes.tokens.clone(),
+            fakes.clock.clone(),
+        ),
+        &pool,
     )
     .emails(emails)
     .mailer(fakes.mailer.clone())

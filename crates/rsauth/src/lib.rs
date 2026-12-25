@@ -21,8 +21,8 @@
 //! | [`RecoveryService`] | `auth.recovery()` | `AUTH_PASSWORD_RECOVERY_URL` is set |
 //! | [`SignupService`] | `auth.signup()` | `AUTH_SIGNUP_LINK_URL` is set |
 //! | [`MfaService`] | `auth.mfa()` | `AUTH_MFA` is on |
-//! | [`VaultService`] | `auth.vault()` | `AUTH_VAULT` is on |
-//! | [`SharingService`] | `auth.sharing()` | `AUTH_VAULT` is on |
+//! | [`VaultService`] | `auth.vault()` | always |
+//! | [`SharingService`] | `auth.sharing()` | always |
 //! | [`AccessTokenService`] | `auth.access_tokens()` | `AUTH_ACCESS_TOKENS` is on |
 //!
 //! [`bearer`] and [`client_ip`] read a request, and [`AuthError::status`],
@@ -216,6 +216,13 @@ pub use rsauth_core::OpaqueService;
 pub use rsauth_core::{
     AccessLeft, Enrollment, Invitee, OpaqueChange, OpaqueSignIn, OpaqueStep, RecordCounts,
 };
+/// The encryption vault that every account has (ADR-007, ADR-029): [`VaultService`] at
+/// `auth.vault()`, its inputs, and what it returns. [`VaultService::open_for`] opens an account
+/// that the server can open for one job, with an [`AccountKey`].
+pub use rsauth_core::{
+    AccountKey, KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput, SlotKind,
+    StartedOver, Successor, Vault, VaultChange, VaultScheme, VaultService, VaultStatus, admit,
+};
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
 /// application's own values and display names under it. [`sealer`] makes one.
@@ -225,19 +232,13 @@ pub use rsauth_core::{EncryptionConfig, Place, SealedField, Sealer};
 pub use rsauth_core::{
     FactorKind, MfaBuilder, MfaConfig, MfaProof, MfaService, MfaStep, MfaSummary, SignIn, TotpSetup,
 };
-/// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()` while
-/// `AUTH_VAULT` is on, its inputs, and what it returns. An application's server asks
+/// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()`, its
+/// inputs, and what it returns. An application's server asks
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
     Group, GroupId, GroupInput, GroupMember, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership,
     PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader,
-};
-/// The end-to-end encryption vault (ADR-007): [`VaultService`] at `auth.vault()` while
-/// `AUTH_VAULT` is on, its inputs, and what it returns.
-pub use rsauth_core::{
-    KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput, SlotKind, Vault,
-    VaultChange, VaultScheme, VaultService, VaultStatus, admit,
 };
 
 #[cfg(feature = "axum")]
@@ -306,7 +307,7 @@ pub mod ports {
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,
-        Salt, Scheme, Seal, SlotId, VaultRepository, Verifier, Wrap,
+        Salt, Scheme, Seal, ServerCopy, SlotId, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
         EncryptionKey, GroupUpdate, SealedGrant, SealedIdentity, SealedTrust, SharingRepository,
@@ -319,8 +320,10 @@ pub mod ports {
     pub use rsauth_core::{
         Factors, MfaChallenge, MfaCrypto, MfaPurpose, MfaRepository, TotpFactor,
     };
+    /// The server's copies of data keys (ADR-029), for custom ports.
+    pub use rsauth_core::{KeyBoxes, VaultKeys};
     #[cfg(feature = "crypto")]
-    pub use rsauth_crypto::{HmacHasher, MfaCipher, RandomTokens, ShaDigest};
+    pub use rsauth_crypto::{HmacHasher, MfaCipher, RandomTokens, ShaDigest, VaultBoxes};
 }
 
 /// In-memory fakes of every port, for tests without Postgres:
@@ -383,27 +386,35 @@ pub mod opaque {
     };
 }
 
-/// The client side of the end-to-end encryption vault (ADR-007), for applications' clients
+/// The client side of the encryption vault (ADR-007, ADR-029), for applications' clients
 /// (native, Tauri, WebAssembly): see `docs/integration.md`, "Encrypting Application Data" and
 /// "Sharing Encrypted Data".
 #[cfg(feature = "vault")]
 pub mod vault {
     pub use rsauth_vault::{
-        Change, Changes, DataKey, Disable, Envelope, FILE_CHUNK_BYTES, FILE_HEADER_BYTES,
-        FileOpener, FileSealer, Header, KdfParams, Keys, Kid, NewVault, RECORD_ALGORITHM,
-        RECORD_PADDING, Random, RecoveryKey, RetiredKey, Rotation, SCHEME, SEALED_CHUNK_BYTES,
-        Secret, Slot, SlotKind, Standing, VAULT_SCHEME, VaultError, check_rp_id, encoding, frame,
-        new_id, new_prf_salt, password, prf, sealed_size, standing, unlock,
+        Access, Change, Changes, Closing, Current, DataKey, DeviceKey, Envelope, FILE_CHUNK_BYTES,
+        FILE_HEADER_BYTES, FileOpener, FileSealer, Header, KdfParams, Keys, Kid, Memory, NewVault,
+        RECORD_ALGORITHM, RECORD_PADDING, Random, RecoveryKey, Repair, RetiredKey, Rotation,
+        SCHEME, SEALED_CHUNK_BYTES, Secret, Slot, SlotKind, Standing, State, VAULT_SCHEME,
+        VaultError, check_rp_id, encoding, frame, new_id, new_prf_salt, password, prf, sealed_size,
+        standing, unlock,
     };
 
     pub use rsauth_vault::{
-        BOX_ALGORITHM, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport,
+        BOX_ALGORITHM, Caller, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport,
         GroupHeader, GroupState, Identity, MAX_MEMBERS, Member, PastKey, PublicKey, SHARING_SCHEME,
         SaveSharing, Seat, Sharing, SignedHeader, Trust,
     };
 
     #[cfg(feature = "vault-os")]
     pub use rsauth_vault::OsRandom;
+
+    /// The key that [`crate::VaultService::open_for`] gives a job, as this library holds it, to
+    /// open the account's records on the server.
+    pub fn keys_of(key: &crate::AccountKey) -> Result<Keys, VaultError> {
+        let kid = Kid::parse(key.kid().as_str())?;
+        Ok(Keys::new(DataKey::new(*key.bytes()), kid))
+    }
 }
 
 /// The Rust examples of `docs/reference.md`, compiled as doctests so they cannot drift from the facade. One of

@@ -25,6 +25,7 @@ pub(crate) fn to_enrollment(enrollment: &Enrollment) -> EnrollmentResponse {
         expires_at: enrollment.expires_at,
         passkeys_ended: enrollment.access.passkeys_ended,
         sign_in_email: address(&enrollment.access),
+        content_needs_key: enrollment.access.content_needs_key,
     }
 }
 
@@ -34,6 +35,7 @@ pub(crate) fn to_password_set(access: &AccessLeft) -> PasswordSetResponse {
     PasswordSetResponse {
         passkeys_ended: access.passkeys_ended,
         sign_in_email: address(access),
+        content_needs_key: access.content_needs_key,
     }
 }
 

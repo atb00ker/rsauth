@@ -324,6 +324,10 @@ pub(crate) fn patch(uri: &str) -> Call {
     call(Method::PATCH, uri)
 }
 
+pub(crate) fn put(uri: &str) -> Call {
+    call(Method::PUT, uri)
+}
+
 pub(crate) fn delete(uri: &str) -> Call {
     call(Method::DELETE, uri)
 }

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md).
+Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md). Amended by [ADR-029](./029-server-vault-slot.md): the first sharing key comes with the vault, keys are taken without a question while the server can open the account, and closing the account replaces the sharing key and renews the groups it manages.
 
 ## Context
 
@@ -20,7 +20,7 @@ Password managers solve this with a second key: each shared collection has a key
 - An account that shares has one random 32-byte seed. HKDF-SHA256 derives two key pairs from it: X-Wing (X25519 with ML-KEM-768) for encryption and Ed25519 for signatures.
 - The seed is sealed under the account's data key and stored on the server, so every device that unlocks the vault has it. A rotation of the data key carries the seed and the trust, sealed under the new key, and the server stores both with the new vault in one transaction. It refuses a rotation without them while the account has a sharing key. So a state under a replaced key is never needed again: a client opens it only with the vault's current key.
 - The public half is `{ scheme, encryption, signing }`. Every signed-in account can read it by account id.
-- Turning encryption off deletes the sharing key. The server refuses it while the account is in a group it accepted.
+- Every account gets its sharing key with its first vault ([ADR-029](./029-server-vault-slot.md)). Starting over deletes it with the account's groups.
 
 ### Checking another person's key
 
@@ -54,7 +54,7 @@ The server stores public keys, headers, grants, and wrapped keys. Creating, chan
 
 An application links each shared collection to a group id. Its server asks who is in the group (`SharingService::membership`) and accepts only records under the group's current key (`admit`), as it does for an account's own records. Roles such as viewer and editor stay with the application.
 
-Everybody in a group has encryption on. An encrypted account does not join a plaintext collection, and a collection with one encrypted member is encrypted for all.
+Every account is encrypted ([ADR-029](./029-server-vault-slot.md)), so every group is. A group is closed to the server only while every member's account is.
 
 ### A value for one account
 
@@ -82,7 +82,7 @@ From the rotation on, the old data key writes no state that a device with the ne
 
 ### Negative
 
-- People have to accept each other's keys. Without a comparison of the code, the first contact trusts the server.
+- People whose account only their devices open accept each other's keys. Without a comparison of the code, the first contact trusts the server. While the server can open an account, nothing asks, since the server could open its content anyway.
 - Removing a member needs an unlocked device of a manager. Somebody who leaves keeps a working key until such a device was online, although the server gives them nothing more.
 - The WebAssembly module grows from about 246 to 363 KB compressed.
 

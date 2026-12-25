@@ -4,9 +4,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::ports::{Digest, KeyedHasher, MfaCrypto, TokenIssuer};
+use crate::ports::{Digest, KeyBoxes, KeyedHasher, MfaCrypto, TokenIssuer};
 use crate::values::base64;
-use crate::values::{SessionToken, TokenHash};
+use crate::values::{Kid, SessionToken, TokenHash, UserId};
+use crate::vault_keys::AccountKey;
 
 /// A token issuer with predictable tokens (`token-1`, `token-2`, ...).
 #[derive(Debug, Default)]
@@ -43,6 +44,56 @@ impl TokenIssuer for FakeTokens {
             *chunk = hasher.finish().to_le_bytes();
         }
         TokenHash::new(bytes)
+    }
+}
+
+/// Not encryption: the key in the clear after a tag over whom and what it is for, so another
+/// account, key id, or receiver fails to open it. A data key's proof is the key itself, and its
+/// verifier the fake SHA-256 of that.
+impl KeyBoxes for FakeTokens {
+    fn public_key(&self, seed: &[u8; 32]) -> String {
+        base64::encode(&Self::mix(&[b"public", seed]))
+    }
+
+    fn receive(
+        &self,
+        seed: &[u8; 32],
+        account: UserId,
+        kid: &Kid,
+        sealed: &str,
+    ) -> Option<AccountKey> {
+        let sealed = base64::decode(sealed)?;
+        let (tag, bytes) = sealed.split_at_checked(32)?;
+        let key = AccountKey::new(kid.clone(), bytes.try_into().ok()?);
+        (tag == Self::box_tag(&self.public_key(seed), account, &key)).then_some(key)
+    }
+
+    fn hand_over(&self, device: &str, account: UserId, key: &AccountKey) -> Option<String> {
+        (!device.is_empty()).then(|| Self::seal_key(device, account, key))
+    }
+
+    fn verifier(&self, key: &AccountKey) -> String {
+        base64::encode(&Digest::sha256(self, key.bytes()))
+    }
+}
+
+impl FakeTokens {
+    fn box_tag(receiver: &str, account: UserId, key: &AccountKey) -> [u8; 32] {
+        let account = account.to_string();
+        Self::mix(&[
+            b"box",
+            receiver.as_bytes(),
+            account.as_bytes(),
+            key.kid().as_str().as_bytes(),
+            key.bytes(),
+        ])
+    }
+
+    /// What a device of `account` sends for `key` to the server's public key `receiver`, and the
+    /// server to a device's.
+    pub fn seal_key(receiver: &str, account: UserId, key: &AccountKey) -> String {
+        let tag = Self::box_tag(receiver, account, key);
+        base64::encode(&[tag.as_slice(), key.bytes()].concat())
     }
 }
 

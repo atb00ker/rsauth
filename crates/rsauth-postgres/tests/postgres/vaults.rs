@@ -4,9 +4,10 @@
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced, RetiredKey,
-    RetiredWrap, Role, RpId, Salt, Scheme, Seal, SlotId, SlotKind, UserId, UserRepository, Vault,
-    VaultRepository, VaultScheme, Verifier, Wrap,
+    AuthError, CredentialId, EncryptionKey, KdfParams, KeySlot, Kid, Label, PrfSalt, PublicKey,
+    Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt, Scheme, Seal,
+    SealedIdentity, SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver, Successor,
+    UserId, UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -41,7 +42,7 @@ fn slots() -> Vec<KeySlot> {
             SlotKind::Passphrase,
             scheme.clone(),
             Label::parse("Passphrase", "label").expect("label"),
-            wrap(1),
+            Some(wrap(1)),
             at(0),
         )
         .kdf(KdfParams::parse("argon2id", 65536, 10, 1, &encode(&[1; 16]), "kdf").expect("kdf")),
@@ -50,7 +51,7 @@ fn slots() -> Vec<KeySlot> {
             SlotKind::SecurityKey,
             scheme.clone(),
             Label::parse("Blue key", "label").expect("label"),
-            wrap(2),
+            Some(wrap(2)),
             at(0),
         )
         .security_key(
@@ -63,7 +64,7 @@ fn slots() -> Vec<KeySlot> {
             SlotKind::RecoveryKey,
             Scheme::parse("my-app/keyring/v1", "scheme").expect("scheme"),
             Label::default(),
-            wrap(3),
+            Some(wrap(3)),
             at(0),
         ),
         KeySlot::new(
@@ -71,7 +72,7 @@ fn slots() -> Vec<KeySlot> {
             SlotKind::SecurityKey,
             scheme.clone(),
             Label::parse("Phone passkey", "label").expect("label"),
-            wrap(4),
+            Some(wrap(4)),
             at(0),
         )
         .security_key(
@@ -84,7 +85,7 @@ fn slots() -> Vec<KeySlot> {
             SlotKind::Password,
             scheme,
             Label::parse("Password", "label").expect("label"),
-            wrap(5),
+            Some(wrap(5)),
             at(0),
         )
         .password(
@@ -106,20 +107,58 @@ fn vault(user: UserId, byte: u8) -> Vault {
     )
 }
 
-/// The header's scheme is stored, and the column refuses schemes the library does not know
-/// (ADR-018).
 /// The key of `vault`, retired with none after it.
 fn retired(vault: &Vault) -> RetiredKey {
-    let seal = Seal::parse(&encode(&[9; 32]), "seal").expect("seal");
-    RetiredKey::new(vault, seal, at(20))
+    RetiredKey::new(vault, None, at(20))
 }
+
+/// The sharing key of the account at `revision`, sealed under the key of `vault`.
+fn sharing(vault: &Vault, revision: i64) -> SharingKey {
+    SharingKey {
+        user_id: vault.user_id,
+        revision,
+        kid: vault.kid.clone(),
+        public_key: PublicKey {
+            scheme: SHARING_SCHEME.into(),
+            encryption: EncryptionKey::parse(&encode(&[1; 1216]), "key").expect("key"),
+            signing: SigningKey::parse(&encode(&[1; 32]), "key").expect("key"),
+        },
+        sealed: SealedIdentity::parse(&encode(&[1; 73]), "sealed").expect("sealed"),
+        trust: SealedTrust::parse(&encode(&[1; 90]), "trust").expect("trust"),
+        created_at: vault.created_at,
+        updated_at: vault.updated_at,
+    }
+}
+
+/// `vault` with a server slot.
+fn with_server(mut vault: Vault) -> Vault {
+    let scheme = Scheme::parse("rsauth/v1", "scheme").expect("scheme");
+    let kind = SlotKind::Server;
+    let slot = KeySlot::new(id(7), kind, scheme, Label::default(), None, at(0));
+    vault.slots.push(slot);
+    vault
+}
+
+/// Stores `vault` with its first sharing key, and `copy` as the server's.
+async fn insert(vaults: &SqlxVaultRepository, vault: &Vault, copy: Option<&[u8]>) -> bool {
+    let stored = vaults.insert(vault, &sharing(vault, 1), copy).await;
+    stored.expect("answered")
+}
+
+async fn copy(vaults: &SqlxVaultRepository, user: UserId) -> Option<Option<Vec<u8>>> {
+    let found = vaults.server_copy(user).await.expect("read");
+    found.map(|copy| copy.sealed)
+}
+
+/// The header's scheme is stored, and the column refuses schemes the library does not know
+/// (ADR-018).
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn vault_schemes_are_stored_and_checked(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "jane", Role::User).await;
-    assert!(vaults.insert(&vault(user.id, 1)).await.expect("insert"));
+    assert!(insert(&vaults, &vault(user.id, 1), None).await);
     let stored = vaults.find(user.id).await.expect("read").expect("a vault");
     assert_eq!(stored.scheme, VaultScheme::RsAuthV1);
     let scheme: String = sqlx::query_scalar("SELECT scheme FROM auth.vaults WHERE user_id = $1")
@@ -143,8 +182,8 @@ async fn vaults_round_trip(pool: PgPool) {
     assert_eq!(vaults.find(user.id).await.expect("read"), None);
     assert_eq!(vaults.status(user.id).await.expect("read"), None);
     let stored = vault(user.id, 1);
-    assert!(vaults.insert(&stored).await.expect("inserted"));
-    assert!(!vaults.insert(&vault(user.id, 2)).await.expect("exists"));
+    assert!(insert(&vaults, &stored, None).await);
+    assert!(!insert(&vaults, &vault(user.id, 2), None).await);
     assert_eq!(
         vaults.find(user.id).await.expect("read"),
         Some(stored.clone())
@@ -202,10 +241,8 @@ async fn a_vault_holds_one_password_slot(pool: PgPool) {
     let mut second = stored.slots[4].clone();
     second.id = id(6);
     stored.slots.push(second);
-    assert!(
-        vaults.insert(&stored).await.is_err(),
-        "the index refuses it"
-    );
+    let refused = vaults.insert(&stored, &sharing(&stored, 1), None).await;
+    assert!(refused.is_err(), "the index refuses it");
     assert_eq!(
         vaults.find(user.id).await.expect("read"),
         None,
@@ -219,16 +256,16 @@ async fn saves_are_guarded_by_the_epoch(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     let first = vault(user.id, 1);
-    vaults.insert(&first).await.expect("inserted");
+    assert!(insert(&vaults, &first, None).await);
     let mut next = vault(user.id, 2).stamped(2, at(0), at(10));
     next.slots.truncate(1);
-    assert!(!vaults.save(&next, 7, None).await.expect("stale"));
-    assert!(vaults.save(&next, 1, None).await.expect("saved"));
+    assert!(!vaults.save(&next, 7, None, None).await.expect("stale"));
+    assert!(vaults.save(&next, 1, None, None).await.expect("saved"));
     assert_eq!(
         vaults.find(user.id).await.expect("read"),
         Some(next.clone())
     );
-    assert!(!vaults.save(&next, 1, None).await.expect("stale now"));
+    assert!(!vaults.save(&next, 1, None, None).await.expect("stale now"));
     assert!(!vaults.delete(&retired(&first), at(0)).await.expect("stale"));
     assert!(
         !vaults
@@ -255,12 +292,12 @@ async fn saves_are_guarded_by_the_epoch(pool: PgPool) {
 async fn one_of_two_concurrent_saves_wins(pool: PgPool) {
     let vaults = Arc::new(SqlxVaultRepository::new(pool.clone()));
     let user = create(&pool, "alice", Role::User).await;
-    vaults.insert(&vault(user.id, 1)).await.expect("inserted");
+    assert!(insert(&vaults, &vault(user.id, 1), None).await);
     let mut tasks = JoinSet::new();
     for byte in 2..10u8 {
         let vaults = vaults.clone();
         let next = vault(user.id, byte).stamped(2, at(0), at(1));
-        tasks.spawn(async move { vaults.save(&next, 1, None).await });
+        tasks.spawn(async move { vaults.save(&next, 1, None, None).await });
     }
     let mut saved = 0;
     while let Some(result) = tasks.join_next().await {
@@ -280,13 +317,8 @@ async fn slot_ids_are_unique_per_vault_only(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let alice = create(&pool, "alice", Role::User).await;
     let bob = create(&pool, "bob", Role::User).await;
-    assert!(vaults.insert(&vault(alice.id, 1)).await.expect("alice"));
-    assert!(
-        vaults
-            .insert(&vault(bob.id, 2))
-            .await
-            .expect("bob, same slot ids")
-    );
+    assert!(insert(&vaults, &vault(alice.id, 1), None).await);
+    assert!(insert(&vaults, &vault(bob.id, 2), None).await);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -295,7 +327,7 @@ async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
-    vaults.insert(&vault(user.id, 1)).await.expect("inserted");
+    assert!(insert(&vaults, &vault(user.id, 1), None).await);
     assert!(users.delete(None, user.id).await.expect("deleted"));
     assert_eq!(vaults.find(user.id).await.expect("read"), None);
 }
@@ -316,7 +348,7 @@ async fn a_vault_that_records_reference_stays(pool: PgPool) {
     for (name, table) in [("alice", "notes"), ("bob", "drafts")] {
         let user = create(&pool, name, Role::User).await;
         let kept = vault(user.id, 1);
-        vaults.insert(&kept).await.expect("inserted");
+        assert!(insert(&vaults, &kept, None).await);
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "INSERT INTO {table} (user_id) VALUES ($1)"
         )))
@@ -324,8 +356,6 @@ async fn a_vault_that_records_reference_stays(pool: PgPool) {
         .execute(&pool)
         .await
         .expect("inserted");
-        let error = vaults.check_delete(user.id).await.expect_err("referenced");
-        assert!(matches!(error, AuthError::VaultInUse), "{error:?}");
         let error = vaults
             .delete(&retired(&kept), kept.created_at)
             .await
@@ -335,19 +365,7 @@ async fn a_vault_that_records_reference_stays(pool: PgPool) {
     }
 }
 
-#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn checking_a_delete_changes_nothing(pool: PgPool) {
-    let vaults = SqlxVaultRepository::new(pool.clone());
-    let user = create(&pool, "alice", Role::User).await;
-    let kept = vault(user.id, 1);
-    vaults.insert(&kept).await.expect("inserted");
-    vaults.check_delete(user.id).await.expect("free");
-    assert_eq!(vaults.find(user.id).await.expect("read"), Some(kept));
-    assert_eq!(vaults.retired(user.id).await.expect("read"), Vec::new());
-}
-
-/// A change that read a vault which was then disabled and created again (back at epoch 1) must
+/// A change that read a vault which was then deleted and created again (back at epoch 1) must
 /// not overwrite the new vault, nor delete it.
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
@@ -355,8 +373,8 @@ async fn a_recreated_vault_is_not_changed_by_a_late_save(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     let old = vault(user.id, 1);
-    vaults.insert(&old).await.expect("inserted");
-    // A change reads the old vault, then the vault is disabled and created again.
+    assert!(insert(&vaults, &old, None).await);
+    // A change reads the old vault, then the vault is deleted and created again.
     let late = vault(user.id, 2).stamped(2, old.created_at, at(10));
     assert!(
         vaults
@@ -365,8 +383,8 @@ async fn a_recreated_vault_is_not_changed_by_a_late_save(pool: PgPool) {
             .expect("deleted")
     );
     let new = vault(user.id, 3).stamped(1, at(5), at(5));
-    vaults.insert(&new).await.expect("inserted again");
-    assert!(!vaults.save(&late, 1, None).await.expect("refused"));
+    assert!(insert(&vaults, &new, None).await);
+    assert!(!vaults.save(&late, 1, None, None).await.expect("refused"));
     assert!(
         !vaults
             .delete(&retired(&old), old.created_at)
@@ -385,21 +403,27 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     let first = vault(user.id, 1).stamped(7, at(0), at(1));
-    vaults.insert(&first).await.expect("inserted");
+    assert!(insert(&vaults, &first, None).await);
     let second = vault(user.id, 2).stamped(8, at(0), at(2));
     let wrap = RetiredWrap::parse(&encode(&[4; 73]), "wrap").expect("wrap");
-    let replaced = retired(&first).replaced(second.kid.clone(), wrap);
+    let next = Successor {
+        kid: second.kid.clone(),
+        seal: first.seal.clone(),
+        wrap,
+    };
+    let replaced = RetiredKey::new(&first, Some(next), at(20));
+    let moved = sharing(&second, 2);
     // Refused writes record nothing.
     let rotation = Replaced {
         retired: &replaced,
-        sharing: None,
+        sharing: &moved,
     };
-    let stale = vaults.save(&second, 6, Some(rotation)).await;
+    let stale = vaults.save(&second, 6, Some(rotation), None).await;
     assert!(!stale.expect("refused"));
     let late = vaults.delete(&retired(&first), at(9)).await;
     assert!(!late.expect("refused"));
     assert_eq!(vaults.retired(user.id).await.expect("none"), Vec::new());
-    let rotated = vaults.save(&second, 7, Some(rotation)).await;
+    let rotated = vaults.save(&second, 7, Some(rotation), None).await;
     assert!(rotated.expect("saved"));
     let last = retired(&second);
     assert!(vaults.delete(&last, at(0)).await.expect("deleted"));
@@ -409,4 +433,102 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
     );
     assert!(users.delete(None, user.id).await.expect("account deleted"));
     assert_eq!(vaults.retired(user.id).await.expect("gone"), Vec::new());
+}
+
+/// The server's copy follows the server slot: it stays while the slot does, moves with a new key,
+/// and goes with the slot.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn the_servers_copy_goes_with_its_slot(pool: PgPool) {
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let user = create(&pool, "alice", Role::User).await.id;
+    assert_eq!(copy(&vaults, user).await, None, "no vault");
+    let first = with_server(vault(user, 1));
+    assert!(insert(&vaults, &first, Some(b"one")).await);
+    assert_eq!(copy(&vaults, user).await, Some(Some(b"one".to_vec())));
+    let read = vaults.find(user).await.expect("read").expect("vault");
+    assert_eq!(read, first);
+
+    let mut kept = first.clone().stamped(2, at(0), at(1));
+    kept.slots.remove(0);
+    assert!(vaults.save(&kept, 1, None, None).await.expect("saved"));
+    assert_eq!(copy(&vaults, user).await, Some(Some(b"one".to_vec())));
+
+    // Only for the vault's key, and only over what is there.
+    let other = vault(user, 2).kid;
+    let refused = vaults.restore_server_copy(user, &other, b"two").await;
+    assert!(!refused.expect("another key"));
+    sqlx::query("DELETE FROM auth.vault_server_keys")
+        .execute(&pool)
+        .await
+        .expect("lost");
+    assert_eq!(copy(&vaults, user).await, Some(None), "a slot without it");
+    for sealed in [b"two", b"six"] {
+        let stored = vaults.restore_server_copy(user, &first.kid, sealed).await;
+        assert!(stored.expect("restored"));
+        assert_eq!(copy(&vaults, user).await, Some(Some(sealed.to_vec())));
+    }
+
+    let closed = vault(user, 2).stamped(3, at(0), at(2));
+    assert!(vaults.save(&closed, 2, None, None).await.expect("saved"));
+    assert_eq!(copy(&vaults, user).await, None);
+    let refused = vaults.restore_server_copy(user, &closed.kid, b"two").await;
+    assert!(!refused.expect("no server slot"));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.vault_server_keys")
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+    assert_eq!(left, 0);
+
+    let wrapped = sqlx::query("UPDATE auth.vault_slots SET kind = 'server' WHERE id = $1")
+        .bind(id(3).as_uuid())
+        .execute(&pool)
+        .await;
+    assert!(wrapped.is_err(), "a server slot with a wrap");
+}
+
+/// A copy that waits for a rotation is not stored: it holds the key before it.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_restored_copy_waits_for_a_rotation(pool: PgPool) {
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let user = create(&pool, "alice", Role::User).await.id;
+    let first = with_server(vault(user, 1));
+    assert!(insert(&vaults, &first, Some(b"one")).await);
+    let mut rotation = pool.begin().await.expect("begin");
+    sqlx::query("UPDATE auth.vaults SET kid = $2, epoch = epoch + 1 WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .bind(vault(user, 2).kid.as_str())
+        .execute(&mut *rotation)
+        .await
+        .expect("rotated");
+    let (stored, ()) = tokio::join!(
+        vaults.restore_server_copy(user, &first.kid, b"old"),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            rotation.commit().await.expect("committed");
+        }
+    );
+    assert!(!stored.expect("answered"));
+    assert_eq!(copy(&vaults, user).await, Some(Some(b"one".to_vec())));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn accounts_that_started_over_are_listed(pool: PgPool) {
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let mut people = Vec::new();
+    for (name, seconds) in [("alice", 30), ("bob", 10)] {
+        let user = create(&pool, name, Role::User).await.id;
+        let stored = vault(user, 1);
+        assert!(insert(&vaults, &stored, None).await);
+        let end = RetiredKey::new(&stored, None, at(seconds));
+        assert!(vaults.delete(&end, at(0)).await.expect("deleted"));
+        people.push(StartedOver::new(user, at(seconds)));
+    }
+    people.reverse();
+    let all = vaults.started_over(at(0)).await.expect("read");
+    assert_eq!(all, people);
+    let late = vaults.started_over(at(11)).await.expect("read");
+    assert_eq!(late, people[1..]);
 }

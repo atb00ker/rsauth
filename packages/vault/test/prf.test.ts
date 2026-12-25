@@ -14,6 +14,7 @@ import {
   createVault,
   extendCreationOptions,
   extendRequestOptions,
+  generateIdentity,
   generateKeys,
   type Header,
   isVaultError,
@@ -140,7 +141,9 @@ describe("security key slots", () => {
     const recovery = newRecoveryKey();
     const created = createVault(
       keys,
+      generateIdentity(ACCOUNT),
       [recoverySlot(keys, newSlotId(), "Recovery key", recovery)],
+      null,
       1
     );
     let header: Header = { ...created, epoch: 1 };
@@ -247,7 +250,7 @@ describe("security key slots", () => {
     const id = new Uint8Array(20).fill(5);
     const salt = newPrfSalt();
     const slot = securityKeySlot(keys, newSlotId(), "Key", id, salt, prf(id, salt), RP);
-    const created = createVault(keys, [slot], 1);
+    const created = createVault(keys, generateIdentity(ACCOUNT), [slot], null, 1);
     const server = {
       challenge: "c2VydmVy",
       timeout: 300000,
@@ -289,7 +292,7 @@ describe("security key slots", () => {
     const id = new Uint8Array(20).fill(6);
     const salt = newPrfSalt();
     const slot = securityKeySlot(keys, newSlotId(), "Key", id, salt, prf(id, salt), RP);
-    const created = createVault(keys, [slot], 1);
+    const created = createVault(keys, generateIdentity(ACCOUNT), [slot], null, 1);
     const hostile = {
       eval: { first: encode(salt) },
       evalByCredential: { [encode(id)]: { first: encode(salt) } },

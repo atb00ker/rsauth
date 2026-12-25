@@ -1,9 +1,12 @@
-//! `VaultService`: the end-to-end encryption vault (ADR-007). Clients make the data key, wrap it
-//! under one key per slot, seal the header, and send only opaque values; this service checks
-//! their shape, the slot rules, the epoch, and the proof of key possession, and stores them.
+//! `VaultService`: the encryption vault that every account has (ADR-007, ADR-029). Clients make
+//! the data key, wrap it under one key per slot, seal the header, and send only opaque values; this
+//! service checks their shape, the slot rules, the epoch, and the proof of key possession, and
+//! stores them.
 //!
-//! Built by `AuthService::new` only while the vault is on (`AUTH_VAULT`). While it is off,
-//! nothing in this module runs: no route reaches it and its ports are never called.
+//! With a server slot, the server has the data key too: it stores a copy ([`VaultKeys`]), opens
+//! the account for a job ([`VaultService::open_for`]), and gives the key to a new device of the
+//! person ([`VaultService::open`]). Without one it can do neither, and nothing here changes that:
+//! only a client that proves the data key adds the slot.
 //!
 //! Password slots (ADR-016) wrap the data key under a key derived from OPAQUE's export key. They
 //! exist only while password sign-in is enabled too: only then does the service hold the OPAQUE
@@ -19,7 +22,10 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
-use crate::entities::{KeySlot, MAX_SLOTS, Principal, RetiredKey, Vault, VaultStatus};
+use crate::entities::{
+    KeySlot, MAX_SLOTS, Principal, RetiredKey, SharingKey, StartedOver, Successor, Vault,
+    VaultStatus,
+};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{
@@ -32,6 +38,9 @@ use crate::values::{
     AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
     Scheme, Seal, SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
 };
+use crate::vault_keys::{AccountKey, VaultKeys};
+
+const SERVER_SLOT_STAYS: &str = "Only a new key takes the server's access away.";
 
 /// Argon2id parameters of a passphrase slot, as the client sends them.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,11 +75,11 @@ impl KdfInput {
 pub struct SlotInput {
     /// A UUID the client picks, lowercase and hyphenated.
     pub id: String,
-    /// `passphrase`, `recovery_key`, `security_key`, or `password`.
+    /// `passphrase`, `recovery_key`, `security_key`, `password`, or `server`.
     pub kind: String,
     pub scheme: String,
     pub label: String,
-    /// `nonce.ciphertext`.
+    /// `nonce.ciphertext`; empty for a server slot.
     pub wrap: String,
     /// Required for passphrase slots, refused for the others.
     pub kdf: Option<KdfInput>,
@@ -106,6 +115,11 @@ impl SlotInput {
             rp_id: None,
             salt: None,
         }
+    }
+
+    /// A server slot (ADR-029): an id and nothing else.
+    pub fn server(id: impl Into<String>) -> Self {
+        Self::new(id, SlotKind::Server.as_str(), Scheme::RSAUTH_V1, "", "")
     }
 
     #[must_use]
@@ -144,12 +158,22 @@ impl SlotInput {
     fn parse(&self, field: &str, at: Timestamp, record: &Record) -> AuthResult<KeySlot> {
         let name = |part: &str| format!("{field}.{part}");
         let kind = SlotKind::parse(&self.kind, &name("kind"))?;
+        let server = kind == SlotKind::Server;
+        if server && !(self.wrap.is_empty() && self.label.is_empty()) {
+            return Err(AuthError::validation(
+                name("kind"),
+                "A server slot has only an id.",
+            ));
+        }
+        let wrap = (!server)
+            .then(|| Wrap::parse(&self.wrap, &name("wrap")))
+            .transpose()?;
         let mut slot = KeySlot::new(
             SlotId::parse(&self.id, &name("id"))?,
             kind,
             Scheme::parse(&self.scheme, &name("scheme"))?,
             Label::parse(&self.label, &name("label"))?,
-            Wrap::parse(&self.wrap, &name("wrap"))?,
+            wrap,
             at,
         );
         let needs_kdf = kind == SlotKind::Passphrase;
@@ -281,7 +305,8 @@ enum Record {
     Bound([u8; 32]),
 }
 
-/// A new vault: scheme, key id, verifier, the seal for its start epoch, and at least one slot.
+/// A new vault: scheme, key id, verifier, the seal for its start epoch, at least one slot, and the
+/// account's sharing key sealed under it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct NewVault {
@@ -294,6 +319,10 @@ pub struct NewVault {
     /// The epoch the vault starts at, above the account's retired epoch
     /// ([`VaultService::next`]); 1 unless [`NewVault::epoch`] sets it.
     pub epoch: i64,
+    pub sharing: SharingInput,
+    /// The data key sealed to [`VaultService::server_key`]; set exactly when `slots` has a server
+    /// slot.
+    pub server_key: Option<String>,
 }
 
 impl NewVault {
@@ -303,6 +332,7 @@ impl NewVault {
         verifier: impl Into<String>,
         seal: impl Into<String>,
         slots: Vec<SlotInput>,
+        sharing: SharingInput,
     ) -> Self {
         Self {
             scheme: scheme.into(),
@@ -311,7 +341,16 @@ impl NewVault {
             seal: seal.into(),
             slots,
             epoch: 1,
+            sharing,
+            server_key: None,
         }
+    }
+
+    /// The data key sealed to the server, for the server slot.
+    #[must_use]
+    pub fn server_key(mut self, sealed: impl Into<String>) -> Self {
+        self.server_key = Some(sealed.into());
+        self
     }
 
     /// Starts the vault at `epoch` instead of 1.
@@ -334,6 +373,9 @@ pub struct VaultChange {
     pub replace: Vec<SlotInput>,
     /// Ids of slots to remove.
     pub remove: Vec<String>,
+    /// The data key sealed to [`VaultService::server_key`]; set exactly when `add` has a server
+    /// slot.
+    pub server_key: Option<String>,
 }
 
 impl VaultChange {
@@ -345,7 +387,15 @@ impl VaultChange {
             add: Vec::new(),
             replace: Vec::new(),
             remove: Vec::new(),
+            server_key: None,
         }
+    }
+
+    /// The data key sealed to the server, for a new server slot.
+    #[must_use]
+    pub fn server_key(mut self, sealed: impl Into<String>) -> Self {
+        self.server_key = Some(sealed.into());
+        self
     }
 
     #[must_use]
@@ -367,8 +417,9 @@ impl VaultChange {
     }
 }
 
-/// A new data key: a new key id, verifier, and full slot set, with the old key's proof. The
-/// seal covers the new vault at `epoch + 1`. `Debug` hides the proof.
+/// A new data key: a new key id, verifier, full slot set, and the sharing key sealed under it, with
+/// the old key's proof. The seal covers the new vault at `epoch + 1` (`vault.epoch` is not read).
+/// `Debug` hides the proof.
 #[derive(Clone, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Rotation {
@@ -379,8 +430,6 @@ pub struct Rotation {
     pub retired_seal: String,
     /// The old key wrapped under the new one.
     pub retired_wrap: String,
-    /// The sharing key sealed under the new key: required while the account has one.
-    pub sharing: Option<SharingInput>,
 }
 
 impl Rotation {
@@ -397,15 +446,7 @@ impl Rotation {
             vault,
             retired_seal: retired_seal.into(),
             retired_wrap: retired_wrap.into(),
-            sharing: None,
         }
-    }
-
-    /// The sharing key and trust sealed under the new key, stored in the same step.
-    #[must_use]
-    pub fn sharing(mut self, sharing: SharingInput) -> Self {
-        self.sharing = Some(sharing);
-        self
     }
 }
 
@@ -432,7 +473,6 @@ impl std::fmt::Debug for Rotation {
             .field("vault", &self.vault)
             .field("retired_seal", &self.retired_seal)
             .field("retired_wrap", &self.retired_wrap)
-            .field("sharing", &self.sharing)
             .finish()
     }
 }
@@ -473,16 +513,16 @@ impl Passwords {
     }
 }
 
-/// The server side of the end-to-end encryption vault (ADR-007): checks and stores slots it cannot
-/// open.
+/// The server side of the accounts' encryption vaults (ADR-007, ADR-029).
 pub struct VaultService {
     vaults: Arc<dyn VaultRepository>,
+    keys: VaultKeys,
     digest: Arc<dyn Digest>,
     sharing: Arc<dyn SharingRepository>,
     /// The OPAQUE records, only while password sign-in is enabled (password slots, ADR-016).
     passwords: Option<Passwords>,
     clock: Arc<dyn Clock>,
-    /// How recent the sign-in of a caller who creates a vault must be.
+    /// How recent the sign-in of a caller who starts over must be.
     recent: SignedDuration,
     /// The step-up check of vault writes while `AUTH_MFA` is on.
     step: StepUp,
@@ -491,21 +531,23 @@ pub struct VaultService {
 name_only_debug!(VaultService);
 
 impl VaultService {
-    /// Needs [`Ports::vaults`], [`Ports::digest`], and [`Ports::sharing`]; takes [`Ports::opaque_records`] and
-    /// [`Ports::opaque`] only while password sign-in is enabled.
+    /// Needs [`Ports::vaults`], [`Ports::digest`], [`Ports::sharing`], and [`Ports::vault_keys`];
+    /// takes [`Ports::opaque_records`] and [`Ports::opaque`] only while password sign-in is enabled.
     pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> AuthResult<Self> {
-        let (Some(vaults), Some(digest), Some(sharing)) = (
+        let (Some(vaults), Some(digest), Some(sharing), Some(keys)) = (
             ports.vaults.clone(),
             ports.digest.clone(),
             ports.sharing.clone(),
+            ports.vault_keys.clone(),
         ) else {
             return Err(AuthError::internal(
                 "rsauth.vault.ports-missing",
-                "the vault needs Ports::vaults, Ports::digest, and Ports::sharing",
+                "accounts need Ports::vaults, Ports::digest, Ports::sharing, and Ports::vault_keys",
             ));
         };
         Ok(Self {
             vaults,
+            keys,
             digest,
             sharing,
             passwords: Passwords::new(ports, config)?,
@@ -535,7 +577,7 @@ impl VaultService {
     }
 
     /// The epoch a new vault of the caller starts at: one above the current vault's epoch, or
-    /// above the last disabled vault's, so the epoch never goes back for the life of the
+    /// above the last deleted vault's, so the epoch never goes back for the life of the
     /// account and clients keep their rollback check across a new vault.
     pub async fn next(&self, principal: &Principal) -> AuthResult<i64> {
         principal.require_sign_in()?;
@@ -546,47 +588,92 @@ impl VaultService {
     }
 
     /// The keys the caller's vaults no longer use, oldest first (ADR-023): the proof that a
-    /// holder of each key replaced it or turned encryption off, and the replaced keys wrapped
-    /// under the ones after them.
+    /// holder of each key replaced it, the replaced keys wrapped under the ones after them, and
+    /// where the person started over.
     pub async fn retired(&self, principal: &Principal) -> AuthResult<Vec<RetiredKey>> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.vaults.retired(principal.user_id).await
     }
 
-    /// Creates the caller's vault at `input.epoch`. Needs a sign-in within
-    /// `AUTH_RECENT_SIGNIN_MINUTES` (`ReauthRequired`), since no key proves the caller yet;
-    /// `VaultExists` when the caller has one; `VaultConflict` when the epoch is not above the
-    /// last disabled vault's ([`VaultService::next`]); `Validation` for a bad value or slot set.
+    /// Creates the caller's vault at `input.epoch` with their sharing key. A client does this at the
+    /// first sign-in without a question, so the first vault needs no more than the sign-in. A
+    /// later one replaces a vault the person deleted, and needs a recent sign-in (`ReauthRequired`).
+    /// `VaultExists` when the caller has a vault; `VaultConflict` when the epoch is not above the
+    /// last deleted vault's ([`VaultService::next`]); `Validation` for a bad value or slot set, or
+    /// when `input.server_key` does not hold this vault's key.
     pub async fn create(&self, principal: &Principal, input: NewVault) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
-        let now = self.clock.now();
-        if !principal.signed_in_within(self.recent, now) {
-            tracing::info!(user_id = %principal.user_id, "rsauth.vault.reauth-required");
-            return Err(AuthError::ReauthRequired);
+        let retired = self.vaults.retired(principal.user_id).await?;
+        if retired.is_empty() {
+            self.step.assure(principal).await?;
+        } else {
+            self.fresh(principal)?;
+            self.step.check(principal).await?;
         }
-        self.step.check(principal).await?;
+        let now = self.clock.now();
         let record = self.record(principal.user_id, &input.slots).await?;
         let mut vault = build(principal.user_id, &input, "", now, &record)?;
         if input.epoch < 1 {
             return Err(AuthError::validation("epoch", "Must be at least 1."));
         }
-        let retired = self.vaults.retired(principal.user_id).await?;
         unused(&vault.kid, &retired, "kid")?;
         if input.epoch <= last(&retired) {
             return Err(AuthError::VaultConflict);
         }
         vault.epoch = input.epoch;
-        if !self.vaults.insert(&vault).await? {
+        let proof = Proof::parse(&input.sharing.proof, "sharing.proof")?;
+        if !self.proves(&vault.verifier, &proof) {
+            return Err(AuthError::ProofInvalid);
+        }
+        let sharing = sealed_under(&input.sharing, &vault, 0, now, now)?;
+        let copy = self.copy(&vault, input.server_key.as_deref(), true)?;
+        if !self
+            .vaults
+            .insert(&vault, &sharing, copy.as_deref())
+            .await?
+        {
             return Err(AuthError::VaultExists);
         }
         tracing::info!(
             user_id = %principal.user_id,
             slots = vault.slots.len(),
+            server = vault.server_can_open(),
             "rsauth.vault.created"
         );
         self.mark(vault).await
+    }
+
+    /// Refuses a caller whose sign-in is known to be older than `AUTH_RECENT_SIGNIN_MINUTES`. A
+    /// caller without a session (Microsoft) has no sign-in time, and passes.
+    fn fresh(&self, principal: &Principal) -> AuthResult<()> {
+        let known = principal.signed_in_at.is_some() || principal.stepped_up_at.is_some();
+        if known && !principal.signed_in_within(self.recent, self.clock.now()) {
+            tracing::info!(user_id = %principal.user_id, "rsauth.vault.reauth-required");
+            return Err(AuthError::ReauthRequired);
+        }
+        Ok(())
+    }
+
+    /// The server's copy of `vault`'s key from what the client sent, `needed` exactly when `vault`
+    /// has a server slot that the server has no copy for.
+    fn copy(&self, vault: &Vault, sent: Option<&str>, needed: bool) -> AuthResult<Option<Vec<u8>>> {
+        match (needed && vault.server_can_open(), sent) {
+            (false, None) => Ok(None),
+            (true, Some(sent)) => self
+                .keys
+                .deposit(vault.user_id, &vault.kid, &vault.verifier, sent)
+                .map(Some),
+            (true, None) => Err(AuthError::validation(
+                "serverKey",
+                "A server slot needs the key sealed to the server.",
+            )),
+            (false, Some(_)) => Err(AuthError::validation(
+                "serverKey",
+                "Send the key only with a new server slot.",
+            )),
+        }
     }
 
     /// Applies one atomic change of the caller's slots. `VaultMissing`; `ProofInvalid` without
@@ -595,6 +682,10 @@ impl VaultService {
     /// would remain; `Validation` for bad values, a slot set over its limits, or a password slot
     /// that would be the only one. A password slot with a new wrap is bound to the account's
     /// current OPAQUE record; one that keeps its wrap keeps its binding.
+    ///
+    /// A new server slot comes with `change.server_key` and lets the server open the account again.
+    /// The slot is never replaced or removed here: the server had the key, so only
+    /// [`VaultService::rotate`] takes the access away.
     pub async fn change(&self, principal: &Principal, change: VaultChange) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -612,12 +703,16 @@ impl VaultService {
         vault.seal = seal;
         vault.slots = slots;
         vault.updated_at = now;
-        self.save(&vault, current.epoch, None).await?;
+        let opened = !current.server_can_open();
+        let copy = self.copy(&vault, change.server_key.as_deref(), opened)?;
+        self.save(&vault, current.epoch, None, copy.as_deref())
+            .await?;
         tracing::info!(
             user_id = %principal.user_id,
             added = change.add.len(),
             replaced = change.replace.len(),
             removed = change.remove.len(),
+            server = vault.server_can_open(),
             "rsauth.vault.changed"
         );
         self.mark(vault).await
@@ -627,9 +722,13 @@ impl VaultService {
     /// Errors as for [`VaultService::change`]; a key id the account used before is `Validation`.
     /// The old key joins [`VaultService::retired`].
     ///
-    /// While the account has a sharing key, `rotation.sharing` holds it sealed under the new key,
-    /// with the stored revision (`SharingConflict` otherwise), and both are stored in one step:
-    /// nothing under the replaced key stays.
+    /// `rotation.vault.sharing` is the sharing key sealed under the new key, with the stored revision
+    /// (`SharingConflict` otherwise), and both are stored in one step: nothing under the replaced
+    /// key stays.
+    ///
+    /// A slot set without the server slot closes the account to the server, which deletes its copy.
+    /// It had the sharing key too, so `rotation.vault.sharing` must then hold another one
+    /// (`Validation`). A closed account stays closed: [`VaultService::change`] opens it.
     pub async fn rotate(&self, principal: &Principal, rotation: Rotation) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -650,87 +749,175 @@ impl VaultService {
         }
         let earlier = self.vaults.retired(principal.user_id).await?;
         unused(&built.kid, &earlier, "vault.kid")?;
-        let seal = Seal::parse(&rotation.retired_seal, "retiredSeal")?;
-        let wrap = RetiredWrap::parse(&rotation.retired_wrap, "retiredWrap")?;
-        let retired = RetiredKey::new(&current, seal, now).replaced(built.kid.clone(), wrap);
-        let stored = self.sharing.find(principal.user_id).await?;
-        let sharing = match (stored, &rotation.sharing) {
-            (None, None) => None,
-            (None, Some(_)) => return Err(AuthError::SharingConflict),
-            (Some(_), None) => {
-                return Err(AuthError::validation(
-                    "sharing",
-                    "Send the sharing key sealed under the new key.",
-                ));
-            }
-            (Some(stored), Some(input)) => {
-                if Kid::parse(&input.kid, "sharing.kid")? != built.kid {
-                    return Err(AuthError::validation("sharing.kid", "Must be the new key."));
-                }
-                if input.revision != stored.revision {
-                    return Err(AuthError::SharingConflict);
-                }
-                let kid = built.kid.clone();
-                Some(input.stored(principal.user_id, kid, stored.created_at, now)?)
-            }
+        let next_key = Successor {
+            kid: built.kid.clone(),
+            seal: Seal::parse(&rotation.retired_seal, "retiredSeal")?,
+            wrap: RetiredWrap::parse(&rotation.retired_wrap, "retiredWrap")?,
         };
+        let retired = RetiredKey::new(&current, Some(next_key), now);
+        let stored = self.sharing.find(principal.user_id).await?;
+        let stored = stored.ok_or(AuthError::SharingConflict)?;
+        let sharing = sealed_under(
+            &rotation.vault.sharing,
+            &built,
+            stored.revision,
+            stored.created_at,
+            now,
+        )?;
+        let closed = current.server_can_open() && !built.server_can_open();
+        if built.server_can_open() && !current.server_can_open() {
+            return Err(AuthError::validation(
+                "vault.slots",
+                "A new key does not open the account to the server.",
+            ));
+        }
+        if closed
+            && (sharing.public_key.encryption == stored.public_key.encryption
+                || sharing.public_key.signing == stored.public_key.signing)
+        {
+            return Err(AuthError::validation(
+                "sharing.publicKey",
+                "The server had this sharing key. Make a new one.",
+            ));
+        }
+        let copy = self.copy(&built, rotation.vault.server_key.as_deref(), true)?;
         let vault = built.stamped(next(current.epoch)?, current.created_at, now);
         let replaced = Replaced {
             retired: &retired,
-            sharing: sharing.as_ref(),
+            sharing: &sharing,
         };
-        self.save(&vault, current.epoch, Some(replaced)).await?;
-        tracing::info!(user_id = %principal.user_id, "rsauth.vault.rotated");
+        self.save(&vault, current.epoch, Some(replaced), copy.as_deref())
+            .await?;
+        tracing::info!(user_id = %principal.user_id, closed, "rsauth.vault.rotated");
         self.mark(vault).await
     }
 
-    /// Whether [`VaultService::disable`] would be accepted, asked before the client signs an end
-    /// of its key, which cannot be taken back: the same refusals but those of the request itself
-    /// (`SharingActive`, `VaultInUse`, a missing step-up), and `VaultMissing`. Changes nothing.
-    pub async fn check_disable(&self, principal: &Principal) -> AuthResult<()> {
+    /// Deletes everything that the caller's lost key protected, for a person who has no way left to
+    /// unlock: the vault `kid`, the sharing key, the caller's place in every group, and the groups
+    /// nobody else is in. Records of the application go with the vault when their table references
+    /// it with `ON DELETE CASCADE`, or refuse with `VaultInUse`; for files, ask
+    /// [`VaultService::started_over`]. The next vault starts above this one's epoch, and devices
+    /// with the old key stop and say why.
+    ///
+    /// Needs a recent sign-in (`ReauthRequired`) and, while `AUTH_MFA` covers the caller, a step-up:
+    /// no key proves the caller. `kid` is the key id that the person confirmed (`VaultConflict` when
+    /// the vault has another one by now); `VaultMissing` without a vault.
+    pub async fn start_over(&self, principal: &Principal, kid: &str) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;
+        self.fresh(principal)?;
         self.step.check(principal).await?;
-        if self.vaults.status(principal.user_id).await?.is_none() {
-            return Err(AuthError::VaultMissing);
+        let kid = Kid::parse(kid, "kid")?;
+        let current = self.vaults.find(principal.user_id).await?;
+        let current = current.ok_or(AuthError::VaultMissing)?;
+        if current.kid != kid {
+            return Err(AuthError::VaultConflict);
         }
-        self.unshared(principal.user_id).await?;
-        self.vaults.check_delete(principal.user_id).await
-    }
-
-    /// Deletes the caller's vault, proven with the data key; `retired_seal` joins
-    /// [`VaultService::retired`] as the proof for the caller's other devices. The caller's
-    /// sharing key goes with it, so this is `SharingActive` while the caller is in a group, and
-    /// `VaultInUse` while the application's records reference the vault. Other errors as for [`VaultService::change`].
-    pub async fn disable(
-        &self,
-        principal: &Principal,
-        epoch: i64,
-        proof: &str,
-        retired_seal: &str,
-    ) -> AuthResult<()> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        self.step.check(principal).await?;
-        let current = self.unlocked(principal, proof, epoch).await?;
-        let seal = Seal::parse(retired_seal, "retiredSeal")?;
-        self.unshared(principal.user_id).await?;
-        let retired = RetiredKey::new(&current, seal, self.clock.now());
+        let retired = RetiredKey::new(&current, None, self.clock.now());
         if !self.vaults.delete(&retired, current.created_at).await? {
             return Err(AuthError::VaultConflict);
         }
-        tracing::info!(user_id = %principal.user_id, "rsauth.vault.disabled");
+        tracing::warn!(user_id = %principal.user_id, "rsauth.vault.started-over");
         Ok(())
     }
 
-    /// `SharingActive` while the user is in a group. Invitations they did not accept do not count.
-    async fn unshared(&self, user: UserId) -> AuthResult<()> {
-        let groups = self.sharing.memberships(user).await?;
-        if groups.iter().any(|group| group.accepted) {
-            Err(AuthError::SharingActive)
-        } else {
-            Ok(())
+    /// The accounts that started over at `since` or later, oldest first, for an application that
+    /// keeps content outside of tables that reference the vault, such as files. Delete what an
+    /// account stored before `at`, and remember the last `at` for the next call. Ask from a minute
+    /// before it: two people who start over at once are not stored in the order of their times.
+    pub async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>> {
+        self.vaults.started_over(since).await
+    }
+
+    /// What a device seals the data key to when it gives the server a copy: an X-Wing public key,
+    /// base64url. It changes with `AUTH_ENCRYPTION_KEY`, so read it for each use.
+    pub fn server_key(&self) -> &str {
+        self.keys.public()
+    }
+
+    /// Whether the server can open the account; `false` also when it has no vault.
+    pub async fn server_can_open(&self, user: UserId) -> AuthResult<bool> {
+        Ok(self.vaults.server_copy(user).await?.is_some())
+    }
+
+    /// Gives the caller's device the data key, sealed to `device_key`, which the device made for
+    /// this one request. Only a full sign-in gets it: no personal access token (`Unauthorized`), no
+    /// pending account (`AccountPending`), and nobody who still owes a second factor
+    /// (`StepUpRequired`, `MfaEnrollmentRequired`).
+    ///
+    /// `VaultMissing` without a vault, `VaultClosed` when only the person's devices can open it,
+    /// `ServerKeyLost` when the server lost its copy. Returns the key id and the sealed key.
+    pub async fn open(&self, principal: &Principal, device_key: &str) -> AuthResult<(Kid, String)> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.step.assure(principal).await?;
+        let key = self.unlock(principal.user_id).await?;
+        let sealed = self.keys.hand_over(principal.user_id, &key, device_key)?;
+        tracing::info!(user_id = %principal.user_id, "rsauth.vault.opened-for-device");
+        Ok((key.kid().clone(), sealed))
+    }
+
+    /// Opens the account of `user` for one `job` of the application's server, such as search, an
+    /// export, or a reminder, and logs `reason` (`rsauth.vault.opened-for-job`), a fixed text that
+    /// says what the job is and nothing about the content. The job owns the key and must not keep
+    /// it: the bytes are overwritten when it is dropped.
+    ///
+    /// Errors as for [`VaultService::open`]. An account that only its devices can open is a normal
+    /// case for a job: leave it out.
+    pub async fn open_for<T, E, F>(
+        &self,
+        user: UserId,
+        reason: &'static str,
+        job: impl FnOnce(AccountKey) -> F,
+    ) -> Result<T, E>
+    where
+        E: From<AuthError>,
+        F: Future<Output = Result<T, E>>,
+    {
+        let key = self.unlock(user).await?;
+        tracing::info!(user_id = %user, reason, "rsauth.vault.opened-for-job");
+        job(key).await
+    }
+
+    async fn unlock(&self, user: UserId) -> AuthResult<AccountKey> {
+        let Some(copy) = self.vaults.server_copy(user).await? else {
+            return Err(match self.vaults.status(user).await? {
+                Some(_) => AuthError::VaultClosed,
+                None => AuthError::VaultMissing,
+            });
+        };
+        self.keys.open(user, &copy)
+    }
+
+    /// Stores the server's copy of the data key again, sealed to [`VaultService::server_key`], when
+    /// the server slot is stale. The header stays as it is, so no other device notices. Needs the
+    /// proof of the data key; `VaultClosed` without a server slot, `Validation` when `sealed` does
+    /// not hold the vault's key.
+    pub async fn restore(
+        &self,
+        principal: &Principal,
+        proof: &str,
+        sealed: &str,
+    ) -> AuthResult<()> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        let vault = self.proven(principal, proof).await?;
+        if !vault.server_can_open() {
+            return Err(AuthError::VaultClosed);
         }
+        let user = principal.user_id;
+        let copy = self
+            .keys
+            .deposit(user, &vault.kid, &vault.verifier, sealed)?;
+        if !self
+            .vaults
+            .restore_server_copy(user, &vault.kid, &copy)
+            .await?
+        {
+            return Err(AuthError::VaultConflict);
+        }
+        tracing::info!(user_id = %user, "rsauth.vault.server-key-restored");
+        Ok(())
     }
 
     /// Records that the caller unlocked with slot `id` (its `last_used_at`). `NotFound`
@@ -765,28 +952,33 @@ impl VaultService {
         })
     }
 
-    /// `vault` with [`KeySlot::stale`] worked out for its password slots: stale unless the
-    /// slot's wrap was made against the account's current OPAQUE record. Reads the record only
-    /// when the vault has a password slot and password sign-in is enabled; while it is off,
-    /// every password slot is stale.
+    /// `vault` with [`KeySlot::stale`] worked out. A password slot is stale unless its wrap was made
+    /// against the account's current OPAQUE record, and always while password sign-in is off; the
+    /// server slot is stale when the server cannot open its copy. Reads the record and the copy
+    /// only for a vault with such a slot.
     async fn mark(&self, mut vault: Vault) -> AuthResult<Vault> {
-        if !vault
-            .slots
-            .iter()
-            .any(|slot| slot.kind == SlotKind::Password)
-        {
-            return Ok(vault);
-        }
+        let has = |kind| vault.slots.iter().any(|slot| slot.kind == kind);
+        let lost = if has(SlotKind::Server) {
+            let copy = self.vaults.server_copy(vault.user_id).await?;
+            // Another key than the one read: the vault changed in between.
+            let copy = copy.filter(|copy| copy.kid == vault.kid);
+            copy.is_some_and(|copy| self.keys.open(vault.user_id, &copy).is_err())
+        } else {
+            false
+        };
         let current = match &self.passwords {
-            Some(passwords) => passwords
+            Some(passwords) if has(SlotKind::Password) => passwords
                 .identifier(vault.user_id)
                 .await?
                 .map(|identifier| self.digest.sha256(&identifier).to_vec()),
-            None => None,
+            _ => None,
         };
         for slot in &mut vault.slots {
-            slot.stale = slot.kind == SlotKind::Password
-                && (current.is_none() || slot.password_record != current);
+            slot.stale = match slot.kind {
+                SlotKind::Password => current.is_none() || slot.password_record != current,
+                SlotKind::Server => lost,
+                _ => false,
+            };
         }
         Ok(vault)
     }
@@ -826,8 +1018,9 @@ impl VaultService {
         vault: &Vault,
         epoch: i64,
         replaced: Option<Replaced<'_>>,
+        copy: Option<&[u8]>,
     ) -> AuthResult<()> {
-        if self.vaults.save(vault, epoch, replaced).await? {
+        if self.vaults.save(vault, epoch, replaced, copy).await? {
             Ok(())
         } else {
             Err(AuthError::VaultConflict)
@@ -853,6 +1046,26 @@ fn next(epoch: i64) -> AuthResult<i64> {
 /// The highest epoch among `retired`, 0 for none.
 fn last(retired: &[RetiredKey]) -> i64 {
     retired.iter().map(|key| key.epoch).max().unwrap_or(0)
+}
+
+/// The stored form of `input`, which has to follow `revision` and be sealed under `vault`'s key.
+fn sealed_under(
+    input: &SharingInput,
+    vault: &Vault,
+    revision: i64,
+    created_at: Timestamp,
+    now: Timestamp,
+) -> AuthResult<SharingKey> {
+    if Kid::parse(&input.kid, "sharing.kid")? != vault.kid {
+        return Err(AuthError::validation(
+            "sharing.kid",
+            "Must be the vault's new key.",
+        ));
+    }
+    if input.revision != revision {
+        return Err(AuthError::SharingConflict);
+    }
+    input.stored(vault.user_id, vault.kid.clone(), created_at, now)
 }
 
 /// Refuses a key id the account used before: its retired entry would speak for the new key.
@@ -917,6 +1130,9 @@ fn apply(
             .iter()
             .position(|slot| slot.id == id)
             .ok_or(AuthError::not_found("Slot"))?;
+        if slots[position].kind == SlotKind::Server {
+            return Err(AuthError::validation(field, SERVER_SLOT_STAYS));
+        }
         slots.remove(position);
     }
     for (index, input) in change.replace.iter().enumerate() {
@@ -932,6 +1148,9 @@ fn apply(
                 format!("{field}.kind"),
                 "A slot keeps its kind.",
             ));
+        }
+        if stored.kind == SlotKind::Server {
+            return Err(AuthError::validation(field, SERVER_SLOT_STAYS));
         }
         // A relabel keeps the wrap, which was made against the password the slot is bound to.
         if slot.wrap == stored.wrap {

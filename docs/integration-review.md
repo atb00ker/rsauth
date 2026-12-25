@@ -34,7 +34,7 @@ Answer each question with a place in the code or a test. "The client does not do
 - [ ] `AUTH_SMTP_LOG`, `AUTH_SMTP_ALLOW_PLAIN`, and any switch that turns sign-in off work only in local development.
 - [ ] `AUTH_TRUSTED_PROXIES` names the proxy and nothing wider, and the server's own port is not reachable around it.
 - [ ] Secrets and content the server has to read are sealed with `rsauth::sealer` under the application's own name, bound to their row, and never with a cipher of the application's own. Lookups of typed codes use `Sealer::hashes`.
-- [ ] An application that depends on a setting, such as `AUTH_VAULT` for encrypted accounts, refuses to start without it.
+- [ ] An application that depends on a setting, such as `AUTH_MFA` for second factors, refuses to start without it.
 
 ### A Second, Dishonest Server
 
@@ -84,9 +84,12 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 ### Encrypted Accounts
 
 - [ ] Every write calls `rsauth::admit` in the same step that stores the record, also imports, tools, and jobs.
-- [ ] Records that nobody can read without the vault reference `auth.vaults (user_id)`, so that encryption cannot be turned off under them.
-- [ ] Every read of the vault asks `standing`. `turning_off` is true only while the person is turning encryption off on this device. It is never stored, and ends when the server refuses or does not answer and when the person cancels. `Ended` and `Unproven` send nothing until the person confirms.
-- [ ] A signed end (`disable`) is made only because the person asked to turn encryption off, right after `GET /auth/vault/disable` answered `204`. It cannot be taken back.
+- [ ] Records reference `auth.vaults (user_id)` with `ON DELETE CASCADE`, so that they go when the person starts over. Content kept elsewhere, such as files, is deleted from `VaultService::started_over`.
+- [ ] Clients make the vault and the sharing key at the first sign-in without a question. While the server can open the account, nothing asks or warns: no passphrase, recovery key, code comparison, or rollback dialog.
+- [ ] Every read of the vault asks `standing`, with the device's `Memory` from `Memory::place(server, typed username)`, never from anything the server answers. The memory survives a sign-out, and only the person can make the device forget it.
+- [ ] The server opens an account only through `VaultService::open_for`, with a fixed reason that holds no content, and keeps no copy of the key. An account that only its devices open is left out of server jobs.
+- [ ] The switch to "Only my devices" renews every group the account manages and encrypts every record again; the settings page says so until it is done, and says that the switch protects what is written from then on.
+- [ ] `AUTH_ENCRYPTION_KEY` is backed up apart from the database: losing it loses the accounts that only the server opens.
 - [ ] No feature quietly stores or logs the plaintext of an encrypted account, such as search, previews, notifications, and exports.
 
 ### Web and Native Clients
