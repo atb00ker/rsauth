@@ -78,6 +78,30 @@ async fn login_from(
         .map(|signed| signed.outcome)
 }
 
+/// Signs in as `client` and answers the new device token, `None` when the client has one.
+async fn device_login(opaque: &OpaqueService, client: &ClientInfo) -> AuthResult<Option<String>> {
+    let step = opaque
+        .login_start("root", &FakeOpaque::request(), client)
+        .await?;
+    let signed = opaque
+        .login_finish(
+            step.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            client,
+        )
+        .await?;
+    Ok(signed.device.map(|token| token.expose().to_owned()))
+}
+
+/// Starts sign-ins until the account or name locks, and leaves them unfinished.
+async fn lock_out(opaque: &OpaqueService, username: &str, client: &ClientInfo) {
+    while opaque
+        .login_start(username, &FakeOpaque::request(), client)
+        .await
+        .is_ok()
+    {}
+}
+
 async fn login(opaque: &OpaqueService, username: &str, password: &str) -> AuthResult<SignIn> {
     login_from(opaque, username, password, &client()).await
 }
@@ -93,6 +117,148 @@ async fn lockout(harness: &Harness, username: &str) -> Lockout {
         .expect("reads")
         .expect("exists");
     user.lockout
+}
+
+// Devices and bounded locks.
+
+#[tokio::test]
+async fn a_known_device_signs_in_while_strangers_keep_the_account_locked() {
+    let (harness, opaque) = harness().await;
+    register(&opaque, "root", PASSWORD).await;
+    let home = client_at("198.51.100.1");
+    let token = device_login(&opaque, &home)
+        .await
+        .expect("signs in")
+        .expect("a new device");
+    let home = home.with_device(Some(token));
+    let stranger = client_at("203.0.113.7");
+    for hour in 0..24 * 30 {
+        lock_out(&opaque, "root", &stranger).await;
+        device_login(&opaque, &stranger)
+            .await
+            .expect_err("strangers are locked out");
+        let kept = device_login(&opaque, &home)
+            .await
+            .unwrap_or_else(|error| panic!("hour {hour}: {error:?}"));
+        assert_eq!(kept, None, "the device keeps its token");
+        harness.fakes.clock.advance(SignedDuration::from_hours(1));
+    }
+    // The stranger's lock never grew past what an owner can wait for.
+    let locked = lockout(&harness, "root").await;
+    let now = harness.fakes.clock.now();
+    assert!(locked.locked(now + SignedDuration::from_hours(1)).is_none());
+}
+
+#[tokio::test]
+async fn a_device_token_counts_apart_only_for_its_account_and_password() {
+    let (harness, opaque) = harness().await;
+    let signed = register(&opaque, "root", PASSWORD).await;
+    let home = client();
+    let token = device_login(&opaque, &home)
+        .await
+        .expect("signs in")
+        .expect("a new device");
+    let known = home.clone().with_device(Some(token));
+    // Whoever holds the token gets the guesses of one device, not more.
+    lock_out(&opaque, "root", &known).await;
+    device_login(&opaque, &known)
+        .await
+        .expect_err("the device is locked");
+    assert!(lockout(&harness, "root").await.is_clear());
+    lock_out(&opaque, "root", &home).await;
+    let made_up = home.clone().with_device(Some("made-up".to_owned()));
+    let error = device_login(&opaque, &made_up).await.expect_err("stranger");
+    assert!(
+        matches!(error, AuthError::AccountLocked { .. }),
+        "{error:?}"
+    );
+    // The device's own lock ends; a new password then forgets the device.
+    harness.fakes.clock.advance(SignedDuration::from_hours(1));
+    device_login(&opaque, &known).await.expect("signs in");
+    let principal = harness.principal(&signed).await;
+    change(&opaque, &principal, PASSWORD, "another long password")
+        .await
+        .expect("changed");
+    lock_out(&opaque, "root", &home).await;
+    let error = device_login(&opaque, &known).await.expect_err("forgotten");
+    assert!(
+        matches!(error, AuthError::AccountLocked { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_password_change_keeps_the_device_that_made_it() {
+    const NEW: &str = "another long password";
+    let (harness, opaque) = harness().await;
+    let signed = register(&opaque, "root", PASSWORD).await;
+    let principal = harness.principal(&signed).await;
+    let mut devices = Vec::new();
+    for _ in 0..2 {
+        let token = device_login(&opaque, &client()).await.expect("signs in");
+        devices.push(client().with_device(token));
+    }
+    change_from(&opaque, &principal, PASSWORD, NEW, &devices[0])
+        .await
+        .expect("changed");
+    lock_out(&opaque, "root", &client()).await;
+    login_from(&opaque, "root", NEW, &devices[0])
+        .await
+        .expect("still a known device");
+    let error = login_from(&opaque, "root", NEW, &devices[1])
+        .await
+        .expect_err("forgotten");
+    assert!(
+        matches!(error, AuthError::AccountLocked { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_device_token_is_looked_up_for_every_username() {
+    let (harness, opaque) = harness().await;
+    register(&opaque, "root", PASSWORD).await;
+    let client = client().with_device(Some("made-up".to_owned()));
+    for (index, username) in ["root", "nobody"].into_iter().enumerate() {
+        login_from(&opaque, username, WRONG, &client)
+            .await
+            .expect_err("wrong password");
+        assert_eq!(harness.fakes.store.device_lookups(), index + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_without_the_token_leaves_the_lock_of_a_device() {
+    let (harness, opaque) = harness().await;
+    register(&opaque, "root", PASSWORD).await;
+    let token = device_login(&opaque, &client()).await.expect("signs in");
+    let known = client().with_device(token);
+    lock_out(&opaque, "root", &known).await;
+    for _ in 0..4 {
+        login(&opaque, "root", WRONG).await.expect_err("wrong");
+    }
+    // The fifth attempt locks the account and lifts only that lock.
+    login(&opaque, "root", PASSWORD).await.expect("signs in");
+    assert!(lockout(&harness, "root").await.is_clear());
+    let error = device_login(&opaque, &known).await.expect_err("locked");
+    assert!(
+        matches!(error, AuthError::AccountLocked { .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_purge_forgets_locked_usernames_that_do_not_exist() {
+    let (harness, opaque) = harness().await;
+    for index in 0..20 {
+        lock_out(&opaque, &format!("nobody{index}"), &ClientInfo::default()).await;
+    }
+    harness.fakes.clock.advance(SignedDuration::from_hours(1));
+    opaque.purge().await.expect("purges");
+    assert_eq!(harness.fakes.store.name_failures(), 20, "still counting");
+    harness.fakes.clock.advance(Lockout::MEMORY);
+    opaque.purge().await.expect("purges");
+    assert_eq!(harness.fakes.store.name_failures(), 0);
 }
 
 // Registration and sign-in.
@@ -581,12 +747,22 @@ async fn change(
     current: &str,
     new: &str,
 ) -> AuthResult<()> {
+    change_from(opaque, principal, current, new, &client()).await
+}
+
+async fn change_from(
+    opaque: &OpaqueService,
+    principal: &Principal,
+    current: &str,
+    new: &str,
+    client: &ClientInfo,
+) -> AuthResult<()> {
     let step = opaque
         .change_start(
             principal,
             &FakeOpaque::request(),
             &FakeOpaque::request(),
-            &client(),
+            client,
         )
         .await?;
     assert!(!step.registration_response.is_empty());
@@ -596,7 +772,7 @@ async fn change(
             step.token.expose(),
             &FakeOpaque::finalization(current),
             &FakeOpaque::upload(new),
-            &client(),
+            client,
         )
         .await
         .map(drop)
@@ -1051,6 +1227,13 @@ impl OpaqueServer for Sealed {
 
 #[async_trait]
 impl OpaqueRepository for Sealed {
+    async fn device(&self, _: &TokenHash) -> AuthResult<Option<(UserId, Vec<u8>)>> {
+        panic!("OPAQUE storage was called while password sign-in is off")
+    }
+    async fn remember(&self, _: UserId, _: &TokenHash, _: &[u8], _: Timestamp) -> AuthResult<()> {
+        panic!("OPAQUE storage was called while password sign-in is off")
+    }
+
     async fn find(&self, _: &Username) -> AuthResult<Option<(User, Option<OpaqueRecord>)>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
@@ -1066,7 +1249,13 @@ impl OpaqueRepository for Sealed {
     async fn sign_up(&self, _: NewUser, _: NewRecord, _: RegisterPolicy) -> AuthResult<User> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
-    async fn save(&self, _: &Caller, _: &[u8], _: NewRecord) -> AuthResult<Option<Ended>> {
+    async fn save(
+        &self,
+        _: &Caller,
+        _: &[u8],
+        _: NewRecord,
+        _: Option<&TokenHash>,
+    ) -> AuthResult<Option<Ended>> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn invite(&self, _: &Caller, _: NewUser, _: &OpaqueEnrollment) -> AuthResult<User> {

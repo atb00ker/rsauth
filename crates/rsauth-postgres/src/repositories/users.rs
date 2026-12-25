@@ -185,12 +185,12 @@ impl SqlxUserRepository {
                 " FROM auth.users WHERE id = $1"
             ))
             .bind(id.as_uuid()),
-            Subject::Name(name) => sqlx::query_as(concat!(
+            _ => sqlx::query_as(concat!(
                 "SELECT ",
                 lockout_columns!(),
                 " FROM auth.login_failures WHERE username = $1"
             ))
-            .bind(name.canonical()),
+            .bind(subject.key()),
         }
         .fetch_optional(&self.pool)
         .await
@@ -422,13 +422,16 @@ impl UserRepository for SqlxUserRepository {
     ) -> AuthResult<Reservation> {
         const KEY: &str = "rsauth.users.reserve.failed";
         let threshold = i32::try_from(threshold).unwrap_or(i32::MAX);
+        let forgotten = at - Lockout::MEMORY;
         let granted: Option<LockoutRow> =
             match subject {
                 Subject::User(id) => {
                     sqlx::query_as(concat!(
                         "UPDATE auth.users SET failed_login_count = CASE ",
                         "WHEN last_failed_login_at IS NULL OR last_failed_login_at < $3 THEN 1 ",
-                        "ELSE failed_login_count + 1 END, last_failed_login_at = $2 ",
+                        "ELSE failed_login_count + 1 END, last_failed_login_at = $2, ",
+                        "lockout_count = CASE WHEN locked_until <= $5 THEN 0 ",
+                        "ELSE lockout_count END ",
                         "WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2) ",
                         "AND (last_failed_login_at IS NULL OR last_failed_login_at < $3 ",
                         "OR failed_login_count < $4) RETURNING ",
@@ -438,24 +441,28 @@ impl UserRepository for SqlxUserRepository {
                     .bind(at.sql())
                     .bind(since.sql())
                     .bind(threshold)
+                    .bind(forgotten.sql())
                     .fetch_optional(&self.pool)
                     .await
                 }
-                Subject::Name(name) => sqlx::query_as(concat!(
+                _ => sqlx::query_as(concat!(
                     "INSERT INTO auth.login_failures AS f ",
                     "(last_failed_login_at, failed_login_count, username) VALUES ($2, 1, $1) ",
                     "ON CONFLICT (username) DO UPDATE SET failed_login_count = CASE ",
                     "WHEN f.last_failed_login_at IS NULL OR f.last_failed_login_at < $3 THEN 1 ",
-                    "ELSE f.failed_login_count + 1 END, last_failed_login_at = $2 ",
+                    "ELSE f.failed_login_count + 1 END, last_failed_login_at = $2, ",
+                    "lockout_count = CASE WHEN f.locked_until <= $5 THEN 0 ",
+                    "ELSE f.lockout_count END ",
                     "WHERE (f.locked_until IS NULL OR f.locked_until <= $2) ",
                     "AND (f.last_failed_login_at IS NULL OR f.last_failed_login_at < $3 ",
                     "OR f.failed_login_count < $4) RETURNING ",
                     lockout_columns!()
                 ))
-                .bind(name.canonical())
+                .bind(subject.key())
                 .bind(at.sql())
                 .bind(since.sql())
                 .bind(threshold)
+                .bind(forgotten.sql())
                 .fetch_optional(&self.pool)
                 .await,
             }
@@ -467,7 +474,7 @@ impl UserRepository for SqlxUserRepository {
             (Some(stored), _) => Ok(Reservation::Refused(stored)),
             (None, Subject::User(_)) => Err(AuthError::not_found("User")),
             // Only a refused upsert returns no row, and it leaves the row in place.
-            (None, Subject::Name(_)) => Ok(Reservation::Refused(Lockout::default())),
+            (None, _) => Ok(Reservation::Refused(Lockout::default())),
         }
     }
 
@@ -488,12 +495,12 @@ impl UserRepository for SqlxUserRepository {
                 "WHERE id = $1 AND lockout_count = $3 AND failed_login_count >= $4"
             ))
             .bind(id.as_uuid()),
-            Subject::Name(name) => sqlx::query(concat!(
+            _ => sqlx::query(concat!(
                 "UPDATE auth.login_failures SET failed_login_count = 0, ",
                 "lockout_count = lockout_count + 1, locked_until = $2 ",
                 "WHERE username = $1 AND lockout_count = $3 AND failed_login_count >= $4"
             ))
-            .bind(name.canonical()),
+            .bind(subject.key()),
         }
         .bind(until.sql())
         .bind(lockouts)
@@ -515,11 +522,11 @@ impl UserRepository for SqlxUserRepository {
                 "WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2)"
             ))
             .bind(id.as_uuid()),
-            Subject::Name(name) => sqlx::query(concat!(
+            _ => sqlx::query(concat!(
                 "DELETE FROM auth.login_failures ",
                 "WHERE username = $1 AND (locked_until IS NULL OR locked_until <= $2)"
             ))
-            .bind(name.canonical()),
+            .bind(subject.key()),
         }
         .bind(at.sql())
         .execute(&self.pool)
@@ -544,15 +551,12 @@ impl UserRepository for SqlxUserRepository {
             Self::hold(&mut tx, user, KEY).await?;
             admit(&mut tx, caller, KEY).await?;
         }
-        let done = sqlx::query(concat!(
-            "UPDATE auth.users SET failed_login_count = 0, lockout_count = 0, ",
-            "last_failed_login_at = NULL, locked_until = NULL WHERE id = $1"
-        ))
-        .bind(user.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .map_err(internal(KEY))?;
-        if done.rows_affected() == 0 {
+        let found: bool = sqlx::query_scalar("SELECT auth.unlock_account($1)")
+            .bind(user.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal(KEY))?;
+        if !found {
             return Err(AuthError::not_found("User"));
         }
         tx.commit().await.map_err(internal(KEY))?;
@@ -571,12 +575,14 @@ impl UserRepository for SqlxUserRepository {
         Ok(())
     }
 
-    async fn prune(&self, since: Timestamp) -> AuthResult<u64> {
+    async fn prune(&self, since: Timestamp, at: Timestamp) -> AuthResult<u64> {
         let done = sqlx::query(concat!(
-            "DELETE FROM auth.login_failures WHERE lockout_count = 0 AND locked_until IS NULL ",
-            "AND (last_failed_login_at IS NULL OR last_failed_login_at < $1)"
+            "DELETE FROM auth.login_failures ",
+            "WHERE (last_failed_login_at IS NULL OR last_failed_login_at < $1) ",
+            "AND (locked_until <= $2 OR (locked_until IS NULL AND lockout_count = 0))"
         ))
         .bind(since.sql())
+        .bind((at - Lockout::MEMORY).sql())
         .execute(&self.pool)
         .await
         .map_err(internal("rsauth.users.prune.failed"))?;

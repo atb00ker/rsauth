@@ -12,11 +12,11 @@ use jiff::Timestamp;
 
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Ended,
-    Factors, Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, Membership,
-    MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
-    Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation,
-    RetiredKey, Session, SharingKey, SignedHeader, SignupRequest, Subject, TotpFactor, Update,
-    User, UserPatch, Vault, VaultStatus, Verdict,
+    Factors, Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, MAX_DEVICES,
+    Membership, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord,
+    OpaqueState, Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal,
+    Reservation, RetiredKey, Session, SharingKey, SignedHeader, SignupRequest, Subject, TotpFactor,
+    Update, User, UserPatch, Vault, VaultStatus, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -67,6 +67,9 @@ struct State {
     records: HashMap<UserId, OpaqueRecord>,
     /// OPAQUE states between round trips, by token hash.
     opaque_states: HashMap<TokenHash, OpaqueState>,
+    /// Device tokens by hash: the account, the record's identifier, and the last use.
+    devices: HashMap<TokenHash, (UserId, Vec<u8>, Timestamp)>,
+    device_lookups: usize,
     /// Pending OPAQUE enrollments, by account.
     enrollments: HashMap<UserId, OpaqueEnrollment>,
     /// Requests of pending accounts for approval, by account.
@@ -229,7 +232,7 @@ impl State {
     fn lockout(&mut self, subject: &Subject) -> Option<&mut Lockout> {
         match subject {
             Subject::User(id) => self.users.get_mut(id).map(|user| &mut user.lockout),
-            Subject::Name(name) => self.names.get_mut(&name.canonical()),
+            _ => self.names.get_mut(&subject.key()?),
         }
     }
 
@@ -258,6 +261,7 @@ impl State {
         self.passkeys.retain(|key| key.user_id != id);
         self.ceremonies.retain(|(user, _), _| *user != id);
         self.records.remove(&id);
+        self.devices.retain(|_, device| device.0 != id);
         self.opaque_states
             .retain(|_, opaque| opaque.user_id != Some(id));
         self.enrollments.remove(&id);
@@ -369,6 +373,16 @@ impl MemoryStore {
     /// Every stored security key, for assertions.
     pub fn all_passkeys(&self) -> Vec<Passkey> {
         self.state().passkeys.clone()
+    }
+
+    /// How many device tokens were looked up, for assertions.
+    pub fn device_lookups(&self) -> usize {
+        self.state().device_lookups
+    }
+
+    /// How many failure states are kept apart from accounts (unknown usernames and devices).
+    pub fn name_failures(&self) -> usize {
+        self.state().names.len()
     }
 
     /// The account's second-step failures and lock (the default when none was counted), for
@@ -528,9 +542,12 @@ impl UserRepository for MemoryStore {
         let mut state = self.open()?;
         let lockout = match subject {
             Subject::User(id) => &mut state.user(*id)?.lockout,
-            Subject::Name(name) => state.names.entry(name.canonical()).or_default(),
+            _ => state
+                .names
+                .entry(subject.key().unwrap_or_default())
+                .or_default(),
         };
-        let reservation = lockout.reserve(at, since, threshold);
+        let reservation = lockout.forget(at).reserve(at, since, threshold);
         if let Reservation::Granted(next) = reservation {
             *lockout = next;
         }
@@ -558,8 +575,8 @@ impl UserRepository for MemoryStore {
             return Ok(Some(*lockout));
         }
         *lockout = Lockout::default();
-        if let Subject::Name(name) = subject {
-            state.names.remove(&name.canonical());
+        if let Some(key) = subject.key() {
+            state.names.remove(&key);
         }
         Ok(None)
     }
@@ -568,6 +585,15 @@ impl UserRepository for MemoryStore {
         let mut state = self.open()?;
         state.admit(caller)?;
         state.user(user)?.lockout = Lockout::default();
+        let devices: Vec<String> = state
+            .devices
+            .iter()
+            .filter(|(_, device)| device.0 == user)
+            .filter_map(|(hash, _)| Subject::Device(user, *hash).key())
+            .collect();
+        for key in devices {
+            state.names.remove(&key);
+        }
         Ok(())
     }
 
@@ -578,10 +604,12 @@ impl UserRepository for MemoryStore {
         Ok(())
     }
 
-    async fn prune(&self, since: Timestamp) -> AuthResult<u64> {
+    async fn prune(&self, since: Timestamp, at: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
         let before = state.names.len();
-        state.names.retain(|_, lockout| !lockout.is_stale(since));
+        state
+            .names
+            .retain(|_, lockout| !lockout.is_stale(since, at));
         Ok((before - state.names.len()) as u64)
     }
 }
@@ -659,6 +687,39 @@ impl SignupRepository for MemoryStore {
 
 #[async_trait]
 impl OpaqueRepository for MemoryStore {
+    async fn device(&self, hash: &TokenHash) -> AuthResult<Option<(UserId, Vec<u8>)>> {
+        let mut state = self.open()?;
+        state.device_lookups += 1;
+        Ok(state
+            .devices
+            .get(hash)
+            .map(|(user, identifier, _)| (*user, identifier.clone())))
+    }
+
+    async fn remember(
+        &self,
+        user: UserId,
+        hash: &TokenHash,
+        identifier: &[u8],
+        at: Timestamp,
+    ) -> AuthResult<()> {
+        let mut state = self.open()?;
+        state.user(user)?;
+        let device = state.devices.entry(*hash);
+        device.or_insert_with(|| (user, identifier.to_vec(), at)).2 = at;
+        let mut used: Vec<(Timestamp, TokenHash)> = state
+            .devices
+            .iter()
+            .filter(|(_, device)| device.0 == user)
+            .map(|(hash, device)| (device.2, *hash))
+            .collect();
+        used.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        for (_, old) in used.into_iter().skip(MAX_DEVICES as usize) {
+            state.devices.remove(&old);
+        }
+        Ok(())
+    }
+
     async fn find(&self, username: &Username) -> AuthResult<Option<(User, Option<OpaqueRecord>)>> {
         let state = self.open()?;
         let canonical = username.canonical();
@@ -711,6 +772,11 @@ impl OpaqueRepository for MemoryStore {
             return Ok(false);
         };
         let created_at = existing.created_at;
+        for (owner, identifier, _) in state.devices.values_mut() {
+            if *owner == user && identifier == proved {
+                identifier.clone_from(&record.identifier);
+            }
+        }
         state
             .records
             .insert(user, to_record(user, record, created_at));
@@ -738,6 +804,7 @@ impl OpaqueRepository for MemoryStore {
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
+        device: Option<&TokenHash>,
     ) -> AuthResult<Option<Ended>> {
         let mut state = self.open()?;
         state.admit(caller)?;
@@ -750,6 +817,12 @@ impl OpaqueRepository for MemoryStore {
             return Ok(None);
         };
         let (created_at, at) = (existing.created_at, record.at);
+        if let Some((owner, identifier, _)) = device.and_then(|hash| state.devices.get_mut(hash))
+            && *owner == user
+            && identifier == proved
+        {
+            identifier.clone_from(&record.identifier);
+        }
         state
             .records
             .insert(user, to_record(user, record, created_at));
@@ -1803,9 +1876,9 @@ impl crate::ports::MfaRepository for MemoryStore {
         state
             .totp
             .retain(|_, factor| factor.confirmed_at.is_some() || factor.created_at > stale);
-        state
-            .mfa_failures
-            .retain(|_, lockout| lockout.locked(expired).is_some() || !lockout.is_stale(stale));
+        state.mfa_failures.retain(|_, lockout| {
+            lockout.locked(expired).is_some() || lockout.lockouts > 0 || lockout.failures(stale) > 0
+        });
         let after = state.mfa_challenges.len() + state.totp.len() + state.mfa_failures.len();
         let ceremonies = state.ceremonies.len();
         state
@@ -2150,10 +2223,10 @@ mod tests {
             })
         ));
         // Still inside the window: kept. Afterwards: pruned.
-        assert_eq!(store.prune(since).await.expect("pruned"), 0);
+        assert_eq!(store.prune(since, at).await.expect("pruned"), 0);
         assert_eq!(
             store
-                .prune(at + jiff::SignedDuration::from_secs(1))
+                .prune(at + jiff::SignedDuration::from_secs(1), at)
                 .await
                 .expect("pruned"),
             1

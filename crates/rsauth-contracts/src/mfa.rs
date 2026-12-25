@@ -86,6 +86,9 @@ pub struct MfaChallengeResponse {
     /// step, then use it as `SignInResponse::rekey` with the session that step answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rekey: Option<String>,
+    /// Only from `POST /auth/opaque/login/finish`: as `SignInResponse::device`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 impl fmt::Debug for MfaChallengeResponse {
@@ -97,6 +100,7 @@ impl fmt::Debug for MfaChallengeResponse {
             .field("factors", &self.factors)
             .field("expires_at", &self.expires_at)
             .field("rekey", &self.rekey.as_ref().map(|_| REDACTED))
+            .field("device", &self.device.as_ref().map(|_| REDACTED))
             .finish()
     }
 }
@@ -263,6 +267,7 @@ mod tests {
             ],
             expires_at: Timestamp::UNIX_EPOCH,
             rekey: None,
+            device: None,
         };
         let json = serde_json::to_value(&response).expect("serializes");
         assert_eq!(

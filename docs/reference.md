@@ -21,7 +21,7 @@ What RSAuth covers in detail, a compiled first integration on any framework and 
 - Roles for authorization: `administrator`, `manager`, `user`.
 - Account administration: invite (the account sets its own password with a single-use enrollment token), disable, reset password (a fresh enrollment token), change role, unlock, delete, with a last-administrator guard.
 - Session management: list your own sessions, revoke one, revoke all others.
-- Brute-force protection: temporary account lockout, per-IP failure limits, and rate limits on the public routes, with trusted-proxy handling.
+- Brute-force protection: temporary account lockout with device tokens so that known devices stay in, per-IP failure limits, and rate limits on the public routes, with trusted-proxy handling.
 - Postgres storage in its own schema, `auth`, with its own migration history and a schema check at startup.
 - Two-factor authentication (`AUTH_MFA`): TOTP, recovery codes, security keys and passkeys as a second factor (`AUTH_MFA_WEBAUTHN`), and step-up for sensitive operations. See [ADR-008](./adr/008-two-factor-authentication.md) and [ADR-009](./adr/009-security-keys.md).
 - Usernameless passkey sign-in (the opt-in `passkey` feature and method). See [ADR-015](./adr/015-passkey-sign-in.md).

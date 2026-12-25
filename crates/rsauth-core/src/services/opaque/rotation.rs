@@ -174,6 +174,38 @@ async fn a_record_under_the_previous_setup_signs_in_and_moves_to_the_current_one
 }
 
 #[tokio::test]
+async fn a_moved_record_keeps_its_known_devices() {
+    let harness = rotated(AuthConfig::builder()).await;
+    let opaque = &harness.opaque;
+    let proven = sign_in(opaque, "root", PASSWORD).await.expect("signs in");
+    let device = proven.device.clone().expect("a new device");
+    let token = proven.rekey.clone().expect("asked to register again");
+    let signed = proven.session().expect("no second step");
+    let principal = harness.principal(&signed).await;
+    rekey(opaque, &principal, token.expose(), PASSWORD)
+        .await
+        .expect("moves");
+    while sign_in(opaque, "root", WRONG)
+        .await
+        .is_err_and(|error| !matches!(error, AuthError::AccountLocked { .. }))
+    {}
+    let known = client().with_device(Some(device.expose().to_owned()));
+    let step = opaque
+        .login_start("root", &FakeOpaque::request(), &known)
+        .await
+        .expect("counts apart from the locked account");
+    let signed = opaque
+        .login_finish(
+            step.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            &known,
+        )
+        .await
+        .expect("signs in");
+    assert!(signed.device.is_none(), "the device keeps its token");
+}
+
+#[tokio::test]
 async fn records_under_the_current_setup_get_no_rekey() {
     let harness = Harness::with(AuthConfig::builder().opaque_previous(old())).await;
     harness.register("root").await.expect("registers");
@@ -583,8 +615,9 @@ impl OpaqueRepository for NoGrants {
         caller: &Caller,
         proved: &[u8],
         record: NewRecord,
+        device: Option<&TokenHash>,
     ) -> AuthResult<Option<Ended>> {
-        self.0.save(caller, proved, record).await
+        self.0.save(caller, proved, record, device).await
     }
     async fn rekey(
         &self,
@@ -623,6 +656,18 @@ impl OpaqueRepository for NoGrants {
         record: NewRecord,
     ) -> AuthResult<Option<Ended>> {
         self.0.enroll(user, hash, record).await
+    }
+    async fn device(&self, hash: &TokenHash) -> AuthResult<Option<(UserId, Vec<u8>)>> {
+        self.0.device(hash).await
+    }
+    async fn remember(
+        &self,
+        user: UserId,
+        hash: &TokenHash,
+        identifier: &[u8],
+        at: Timestamp,
+    ) -> AuthResult<()> {
+        self.0.remember(user, hash, identifier, at).await
     }
     async fn start(&self, state: &OpaqueState) -> AuthResult<()> {
         if state.purpose == OpaquePurpose::RekeyGrant {

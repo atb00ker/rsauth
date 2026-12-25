@@ -10,6 +10,7 @@
 //!    a concurrent failure locked the account meanwhile (the lock wins), and a wrong one that
 //!    reached the threshold locks it ([`LoginGuard::fail`]). Each consecutive lockout doubles the
 //!    duration, up to the maximum.
+//!    A device that signed in before counts on its own ([`Subject::Device`]).
 //! 2. Usernames without an account take the same steps in the same storage
 //!    ([`Subject::Name`]), so lockout does not reveal which accounts exist, on any instance.
 //! 3. Failed sign-ins per client IP (IPv6 by /64, /56, and /48), counted in memory per failure window. An attempt counts from
@@ -192,8 +193,13 @@ impl LoginGuard {
     /// Clears the subject's failures after a correct password, or fails with `AccountLocked`
     /// when a concurrent failure locked it during the check.
     pub async fn succeed(&self, subject: &Subject) -> AuthResult<()> {
+        self.succeed_at(subject, self.clock.now()).await
+    }
+
+    /// [`LoginGuard::succeed`] as of `at`: a lock that ends by then is lifted too.
+    pub(crate) async fn succeed_at(&self, subject: &Subject, at: Timestamp) -> AuthResult<()> {
         let now = self.clock.now();
-        match self.users.clear(subject, now).await? {
+        match self.users.clear(subject, at).await? {
             None => Ok(()),
             Some(lockout) => Err(AuthError::AccountLocked {
                 retry_after_secs: seconds_until(now, lockout.locked(now).unwrap_or(now)),
@@ -293,7 +299,7 @@ impl LoginGuard {
 /// The subject as logs show it: the account id, or `unknown` for a username without one.
 fn name(subject: &Subject) -> String {
     match subject {
-        Subject::User(id) => id.to_string(),
+        Subject::User(id) | Subject::Device(id, _) => id.to_string(),
         Subject::Name(_) => "unknown".to_owned(),
     }
 }
@@ -343,9 +349,7 @@ mod tests {
         assert_eq!(guard.duration(0), SignedDuration::from_mins(15));
         assert_eq!(guard.duration(1), SignedDuration::from_mins(30));
         assert_eq!(guard.duration(2), SignedDuration::from_mins(60));
-        assert_eq!(guard.duration(6), SignedDuration::from_mins(960));
-        assert_eq!(guard.duration(7), SignedDuration::from_hours(24));
-        assert_eq!(guard.duration(u32::MAX), SignedDuration::from_hours(24));
+        assert_eq!(guard.duration(u32::MAX), SignedDuration::from_hours(1));
     }
 
     #[tokio::test]

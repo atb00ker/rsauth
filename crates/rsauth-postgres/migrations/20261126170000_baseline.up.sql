@@ -86,8 +86,10 @@ CREATE TABLE auth.access_tokens (
 CREATE INDEX access_tokens_user_id_idx ON auth.access_tokens (user_id);
 CREATE INDEX access_tokens_expires_at_idx ON auth.access_tokens (expires_at);
 
--- The failed sign-in state of usernames that have no account. Accounts keep this state on
--- auth.users. A username without one keeps the same columns here, keyed by its lowercase form, so
+-- The failed sign-in state of usernames that have no account, and of devices that signed in
+-- before (keyed by `device:` and the hex of the token hash, which no username can be, so they
+-- count apart from the account). Accounts keep this state on auth.users. A username without one
+-- keeps the same columns here, keyed by its lowercase form, so
 -- it locks exactly like a real account on every instance and across restarts, and lockout cannot
 -- reveal which usernames exist. `AuthService::purge` deletes rows that no longer count.
 CREATE TABLE auth.login_failures (
@@ -439,6 +441,7 @@ CREATE TABLE auth.opaque_states (
   enrollment   bytea       CHECK (octet_length(enrollment) = 32),
   proved       bytea,
   ip           inet,
+  device       bytea       CHECK (octet_length(device) = 32),
   CHECK ((ip IS NULL) = (ip_counted_at IS NULL))
 );
 
@@ -476,3 +479,35 @@ CREATE TABLE auth.signup_requests (
   approve_hash bytea       NOT NULL UNIQUE CHECK (octet_length(approve_hash) = 32),
   reject_hash  bytea       NOT NULL UNIQUE CHECK (octet_length(reject_hash) = 32)
 );
+
+-- Devices that signed in to an account with its password: the SHA-256 hash of the random device
+-- token each one keeps, and the credential identifier of the record it proved, so a new password
+-- forgets them. An account keeps the 20 used last. The token itself is never stored.
+CREATE TABLE auth.devices (
+  used_at    timestamptz NOT NULL,
+  user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  token_hash bytea       PRIMARY KEY CHECK (octet_length(token_hash) = 32),
+  identifier bytea       NOT NULL
+);
+
+CREATE INDEX devices_user_id_idx ON auth.devices (user_id);
+
+-- Lifts the lock of an account and of its devices and starts their counts again; false when
+-- there is no such account. The way in for an operator whose only administrator is locked out:
+--   SELECT auth.unlock_account(id) FROM auth.users WHERE lower(username) = lower('root');
+CREATE FUNCTION auth.unlock_account(account uuid)
+RETURNS boolean
+LANGUAGE sql
+AS $$
+  DELETE FROM auth.login_failures
+  WHERE username IN (
+    SELECT 'device:' || encode(d.token_hash, 'hex') FROM auth.devices d WHERE d.user_id = account
+  );
+  WITH done AS (
+    UPDATE auth.users SET failed_login_count = 0, lockout_count = 0,
+      last_failed_login_at = NULL, locked_until = NULL
+    WHERE id = account
+    RETURNING 1
+  )
+  SELECT EXISTS (SELECT 1 FROM done)
+$$;

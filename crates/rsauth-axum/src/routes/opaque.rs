@@ -52,7 +52,7 @@ pub(crate) async fn login_start(
     let request = decode("credentialRequest", &body.credential_request)?;
     let step = state
         .opaque()?
-        .login_start(&body.username, &request, &client)
+        .login_start(&body.username, &request, &client.with_device(body.device))
         .await?;
     Ok(details(OpaqueLoginStartResponse::from(&step)))
 }
@@ -241,7 +241,12 @@ pub(crate) async fn password_start(
     let registration = decode("registrationRequest", &body.registration_request)?;
     let change = state
         .opaque()?
-        .change_start(&user, &credential, &registration, &client)
+        .change_start(
+            &user,
+            &credential,
+            &registration,
+            &client.with_device(body.device),
+        )
         .await?;
     Ok(details(OpaquePasswordStartResponse::from(&change)))
 }

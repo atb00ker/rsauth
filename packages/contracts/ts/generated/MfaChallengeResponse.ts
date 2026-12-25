@@ -20,4 +20,8 @@ factors: Array<MfaFactor>, expiresAt: string,
  * under the previous server setup (ADR-017): keep it (and the password) through the second
  * step, then use it as `SignInResponse::rekey` with the session that step answers.
  */
-rekey?: string, };
+rekey?: string, 
+/**
+ * Only from `POST /auth/opaque/login/finish`: as `SignInResponse::device`.
+ */
+device?: string, };

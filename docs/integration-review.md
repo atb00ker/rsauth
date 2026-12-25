@@ -85,6 +85,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] OpenID Connect sign-in checks `state` and `iss`, sends the nonce, and uses each of them once.
 - [ ] Session tokens never appear in addresses or logs. Signing out calls the server, then clears the stored token and the account's data.
 - [ ] A browser session in a cookie has `HttpOnly`, `Secure`, and `SameSite`, and changes need a CSRF defense.
+- [ ] The client keeps the `device` token of a password sign-in for each account, also after signing out, and sends it with the next sign-in and password change. Without it, a stranger who knows the username can keep the person locked out.
 - [ ] The client acts on `rekey` after a sign-in, or the operator knows that the OPAQUE setup cannot be rotated without locking people out.
 - [ ] With sharing: the client opens `GET /auth/sharing` with the current keys only, never a retired one, and sends the sharing state with every rotation.
 

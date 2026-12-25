@@ -58,10 +58,12 @@ pub trait UserRepository: Send + Sync {
     /// accounts with the `administrator` role. While there is none, first-run setup is open.
     async fn administrators(&self) -> AuthResult<u64>;
 
-    /// Starts a password check for `subject` at `at`: applies [`Lockout::reserve`] in one
+    /// Starts a password check for `subject` at `at`: applies [`Lockout::forget`] and
+    /// [`Lockout::reserve`] in one
     /// atomic step (concurrent attempts queue on it, so they cannot all pass the threshold
     /// check before any of them is counted) and returns its outcome. `since` is the start of the
-    /// failure window. A [`Subject::Name`] without stored state starts from the default state.
+    /// failure window. A [`Subject::Name`] or [`Subject::Device`] without stored state starts from the
+    /// default state.
     /// `NotFound` for a missing [`Subject::User`].
     async fn reserve(
         &self,
@@ -92,5 +94,5 @@ pub trait UserRepository: Send + Sync {
 
     /// Deletes the stored state of usernames without an account that [`Lockout::is_stale`] at
     /// the window start `since`; returns how many.
-    async fn prune(&self, since: Timestamp) -> AuthResult<u64>;
+    async fn prune(&self, since: Timestamp, at: Timestamp) -> AuthResult<u64>;
 }

@@ -49,7 +49,7 @@ pub use crate::entities::{
 };
 pub use crate::entities::{
     Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity, IdentityKey,
-    KeySlot, Lockout, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser,
+    KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser,
     OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Provider, Purpose,
     Refusal, RegisterPolicy, Reservation, RetiredKey, Session, SignupRequest, Subject, TotpFactor,
     User, UserPatch, Vault, VaultStatus, Verdict, admit,

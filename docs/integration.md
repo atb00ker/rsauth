@@ -148,7 +148,7 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 | `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
 | `AUTH_LOCKOUT_THRESHOLD` | `5` | Wrong passwords in a row before the account locks |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
-| `AUTH_LOCKOUT_MAX_MINUTES` | `1440` | Longest lockout (at least the first) |
+| `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout (at least the first) |
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_VAULT` | `false` | Turns on the end-to-end encryption key vault: `auth.vault()`, the `/auth/vault` routes, and storage access ([Encrypting Application Data](#14-encrypting-application-data)) |
@@ -1965,6 +1965,22 @@ const response = await post(authRoutes.opaqueLoginFinish, {
   credentialFinalization: login.finishLoginRequest,
 });
 // 200: signInBodySchema; 202: a second step (mfaChallengeBodySchema, step 15).
+```
+
+**Device tokens.** The finish answers `data.device` when the start sent no device token of this account (`200` and `202` alike). Keep it in the browser's storage for this username, also after signing out, and send it as `device` with every later `opaqueLoginStart` and `opaquePasswordStart`:
+
+```ts
+const device = localStorage.getItem(`device:${username.toLowerCase()}`) ?? undefined;
+// body of opaqueLoginStart: { username, credentialRequest: startLoginRequest, device }
+if (data.device) localStorage.setItem(`device:${username.toLowerCase()}`, data.device);
+```
+
+Attempts with a known token have their own lockout, so a stranger who keeps guessing cannot lock this device out. A new password makes the tokens void, except the one sent with `opaquePasswordStart`; the next sign-in answers a new one. Without axum, pass it with `ClientInfo::with_device` and keep `OpaqueSignIn::device` on the client.
+
+**A locked-out administrator.** Whoever can reach the database unlocks an account and its devices with:
+
+```sql
+SELECT auth.unlock_account(id) FROM auth.users WHERE lower(username) = lower('root');
 ```
 
 `finishLogin` returns `undefined` for a wrong password, and for an unknown username (the server answers those with a fake record). The start already counted as a failed attempt, so a client that stops there loses nothing; the account locks after `AUTH_LOCKOUT_THRESHOLD` starts that are not proven, as with wrong passwords. A finish answers `401 INVALID_CREDENTIALS` for a wrong finalization or a `login` token that expired (after about a minute) or was used.

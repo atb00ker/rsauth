@@ -52,6 +52,7 @@ fn to_challenge(status: MfaStatus, step: &MfaStep) -> MfaChallengeResponse {
         factors: to_factors(&step.factors),
         expires_at: step.expires_at,
         rekey: None,
+        device: None,
     }
 }
 
@@ -59,21 +60,31 @@ fn to_challenge(status: MfaStatus, step: &MfaStep) -> MfaChallengeResponse {
 /// The answer to a correct first factor: `200` with the session, or `202` with the second step
 /// the account needs (ADR-008). Only accounts with two-factor authentication ever see `202`.
 pub(crate) fn to_outcome(outcome: SignIn) -> AuthResult<Response> {
-    respond(outcome, None)
+    respond(outcome, None, None)
 }
 
 #[cfg(feature = "password")]
 /// The answer to a proven OPAQUE password: as [`to_outcome`], with the rekey token of a record
-/// under the previous server setup (ADR-017) in either body.
+/// under the previous server setup (ADR-017) and a new device token in either body.
 pub(crate) fn to_password(signed: OpaqueSignIn) -> AuthResult<Response> {
-    respond(signed.outcome, signed.rekey.as_ref())
+    respond(
+        signed.outcome,
+        signed.rekey.as_ref(),
+        signed.device.as_ref(),
+    )
 }
 
-fn respond(outcome: SignIn, rekey: Option<&SessionToken>) -> AuthResult<Response> {
+fn respond(
+    outcome: SignIn,
+    rekey: Option<&SessionToken>,
+    device: Option<&SessionToken>,
+) -> AuthResult<Response> {
     let rekey = rekey.map(|token| token.expose().to_owned());
+    let device = device.map(|token| token.expose().to_owned());
     let challenge = |status, step: &MfaStep| {
         let data = MfaChallengeResponse {
             rekey: rekey.clone(),
+            device: device.clone(),
             ..to_challenge(status, step)
         };
         (StatusCode::ACCEPTED, Json(DetailsResponse { data })).into_response()
@@ -82,6 +93,7 @@ fn respond(outcome: SignIn, rekey: Option<&SessionToken>) -> AuthResult<Response
         SignIn::Session(signed) => {
             let data = SignInResponse {
                 rekey: rekey.clone(),
+                device: device.clone(),
                 ..to_sign_in(&signed)
             };
             Ok(Json(DetailsResponse { data }).into_response())

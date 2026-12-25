@@ -1,13 +1,16 @@
 //! `ClientInfo`: where a request came from.
 
+use std::fmt;
 use std::net::IpAddr;
 
 /// The client IP (after trusted-proxy resolution in the HTTP adapter) and the first 256
-/// characters of the user agent. Recorded on sessions and used for per-IP limits.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// characters of the user agent. Recorded on sessions and used for per-IP limits. A password
+/// check also takes the device token the client kept from an earlier sign-in. `Debug` hides it.
+#[derive(Clone, Default, Eq, PartialEq)]
 pub struct ClientInfo {
     ip: Option<IpAddr>,
     user_agent: String,
+    device: Option<String>,
 }
 
 impl ClientInfo {
@@ -22,7 +25,18 @@ impl ClientInfo {
                 .chars()
                 .take(Self::USER_AGENT_MAX_CHARS)
                 .collect(),
+            device: None,
         }
+    }
+
+    /// The same client with the device token it sent (`OpaqueSignIn::device`).
+    #[must_use]
+    pub fn with_device(self, device: Option<String>) -> Self {
+        Self { device, ..self }
+    }
+
+    pub fn device(&self) -> Option<&str> {
+        self.device.as_deref()
     }
 
     /// `None` when the adapter could not tell (no peer address); per-IP limits then do not apply.
@@ -32,6 +46,17 @@ impl ClientInfo {
 
     pub fn user_agent(&self) -> &str {
         &self.user_agent
+    }
+}
+
+impl fmt::Debug for ClientInfo {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ClientInfo")
+            .field("ip", &self.ip)
+            .field("user_agent", &self.user_agent)
+            .field("device", &self.device.as_ref().map(|_| "[redacted]"))
+            .finish()
     }
 }
 

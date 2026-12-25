@@ -49,7 +49,7 @@ async fn a_caller_without_its_session_writes_nothing(pool: PgPool) {
     };
 
     let error = records
-        .save(&gone, &[1; 43], record(2, 1))
+        .save(&gone, &[1; 43], record(2, 1), None)
         .await
         .expect_err("no session");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
@@ -78,7 +78,7 @@ async fn a_caller_without_its_session_writes_nothing(pool: PgPool) {
     );
     // With its session the same caller writes, but not over a password it did not prove.
     let stale = records
-        .save(&caller, &[9; 43], record(2, 1))
+        .save(&caller, &[9; 43], record(2, 1), None)
         .await
         .expect("checked");
     assert_eq!(stale, None);

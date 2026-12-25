@@ -21,4 +21,12 @@ expiresAt: string, user: UserResponse,
  * then wrap a vault password slot again with the new export key. Returned only here;
  * valid for the recent sign-in window (`AUTH_RECENT_SIGNIN_MINUTES`).
  */
-rekey?: string, };
+rekey?: string, 
+/**
+ * Only from `POST /auth/opaque/login/finish`, when the start sent no device token of this
+ * account: keep it on this device for this account, also after signing out, and send it
+ * with `POST /auth/opaque/login/start` and `/password/start`. Those attempts then count on
+ * their own, so strangers cannot lock this device out. A new password makes it void, unless
+ * this device sent it with the change.
+ */
+device?: string, };

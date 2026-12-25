@@ -13,4 +13,8 @@ credentialRequest: string,
 /**
  * base64url.
  */
-registrationRequest: string, };
+registrationRequest: string, 
+/**
+ * The device token an earlier sign-in of this account answered (`SignInResponse::device`).
+ */
+device?: string, };

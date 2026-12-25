@@ -495,7 +495,7 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
         keys.add(None, &plant, 10, None).await.expect("adds");
         let ended = match way {
             0 => records
-                .save(&caller, &record(1, 0).identifier, record(1, 1))
+                .save(&caller, &record(1, 0).identifier, record(1, 1), None)
                 .await
                 .expect("saves")
                 .expect("saved"),
