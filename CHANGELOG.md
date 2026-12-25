@@ -10,7 +10,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
-- The RSAuth name and logo are trademarks of this project, and the MIT license no longer covers the files in `docs/brand` ([TRADEMARKS.md](./TRADEMARKS.md)). The code stays under MIT.
+- See [BRANDING.md](BRANDING.md) for logo and icon permissions, including reuse in forks.
 - The integration guide lists every sign-in method and setting, and a test keeps it so. Its web sample checks `iss` beside `state`, and it says to back up `AUTH_ENCRYPTION_KEY` apart from the database. `scripts/check-integration.sh` also refuses a dependency on `rsauth-contracts` and looks for published secrets in every tracked file outside the Rust sources ([#169](https://github.com/atb00ker/rsauth/issues/169)).
   - Keep the backup of `AUTH_ENCRYPTION_KEY` apart from the database backup.
 - Security: a sign-in made for one server is worth nothing at another one ([#171](https://github.com/atb00ker/rsauth/issues/171), [ADR-027](./docs/adr/027-sign-in-bound-to-the-server.md)). A dishonest server that a client was connected to could pass a provider sign-in, a passkey, a security key answer, or a password sign-in on to the person's real server. Mails with a code or a link now name the server; a typed code still cannot be bound. Upgrade (every client that signs in must change):

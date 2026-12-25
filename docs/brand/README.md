@@ -107,6 +107,6 @@ Every text token passes WCAG AA (4.5:1) in both themes.
 - Don't set "RSAuth" in another font or split it into "RS Auth" or write it RsAuth. In running text write RSAuth; the crate and repo stay `rsauth`, and the Rust facade type stays `RsAuth`.
 - Next to the Host39 logo, give each its own space; don't merge the two tiles.
 
-## Trademark
+## Branding Permissions
 
-The RSAuth™ name and logo are trademarks of this project. The repository's license does not cover them or the image files in this folder, and nobody may use them for another project. See [TRADEMARKS.md](../../TRADEMARKS.md).
+See [BRANDING.md](../../BRANDING.md) for logo and icon reuse, including in forks.

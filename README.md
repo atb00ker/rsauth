@@ -64,4 +64,4 @@ Run `rsauth::migrate` before your own migrations, build `RsAuth` from your pool 
 
 [MIT](LICENSE).
 
-The RSAuth™ name and logo are trademarks of this project and are not covered by the license. See [TRADEMARKS.md](TRADEMARKS.md) before using them anywhere else.
+See [BRANDING.md](BRANDING.md) for logo and icon reuse, including in forks.
