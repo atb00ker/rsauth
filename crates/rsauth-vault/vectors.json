@@ -20,7 +20,7 @@
     "epoch": 1,
     "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
     "scheme": "rsauth/v1",
-    "seal": "O-PI48MX7BfQd2g7-k2EZHtAjWPM_Z_KW0rEOIKGOVE",
+    "seal": "IkWkFTOcpnEgmcV-1ncIiigzkGr7rEPZOL5JI1gm5oE",
     "slots": [
       {
         "id": "0195a2b4-7c1d-7e3f-8a9b-000000000001",
@@ -34,21 +34,21 @@
         "kind": "passphrase",
         "label": "Passphrase",
         "scheme": "rsauth/v1",
-        "wrap": "GRobHB0eHyAhIiMkJSYnKCkqKywtLi8w.anD6zXMQD_H1THUzZkxp0L5wfqRWfQywGsCydUu4rrn1DO_h8W4laJN2mIQaOhRi"
+        "wrap": "GRobHB0eHyAhIiMkJSYnKCkqKywtLi8w.anD6zXMQD_H1THUzZkxp0L5wfqRWfQywGsCydUu4rrne_JRJi1fEMnYMP2toTNoY"
       },
       {
         "id": "0195a2b4-7c1d-7e3f-8a9b-000000000002",
         "kind": "recovery_key",
         "label": "Recovery key",
         "scheme": "rsauth/v1",
-        "wrap": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.u7X2s8ZEZa1gBvasAKmKYhzF1IWvf7Klt6EwKZxymqc1lLnVWtYRWseJdGpYVxt3"
+        "wrap": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcY.u7X2s8ZEZa1gBvasAKmKYhzF1IWvf7Klt6EwKZxymqcwLQNPT56QuC-k6_LVBrgf"
       }
     ],
-    "verifier": "bycj3T73fnVGFKW38Ng5svbERjI5fp38SMYC7ofSai8"
+    "verifier": "6F_pAv9P4W8bv29c9GqDT2yhvVqVLxIakKt_9swTnes"
   },
   "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
   "passphrase": "correct horse battery staple",
-  "proof": "Xfo2Cl9AJFtPBBfZCVF5IraBE0MySduzP9LmOHFtKI4",
+  "proof": "yxMkqvSJTMPD_mHc695r8KiYsjui89h8c4176-RK2Us",
   "record": {
     "envelope": {
       "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
@@ -65,17 +65,17 @@
       "epoch": 2,
       "kid": "WltcXV5fYGFiY2RlZmdoaQ",
       "scheme": "rsauth/v1",
-      "seal": "NeEge77y8_dH2pklhSvSLjOROH0E_ejvq5Fy-DSdMNY",
+      "seal": "iyMbsRJXIq93IM1BzE-BMJWC1QQ31YNFj7BcdB8yzmU",
       "slots": [
         {
           "id": "0195a2b4-7c1d-7e3f-8a9b-000000000002",
           "kind": "recovery_key",
           "label": "",
           "scheme": "rsauth/v1",
-          "wrap": "iouMjY6PkJGSk5SVlpeYmZqbnJ2en6Ch.YaQnFavFAogUIEGJmKUZ2wu81sK8R-BqqNdRV4a7vRQGquBpbjXgFJaDukK3JTuI"
+          "wrap": "iouMjY6PkJGSk5SVlpeYmZqbnJ2en6Ch.YaQnFavFAogUIEGJmKUZ2wu81sK8R-BqqNdRV4a7vRTT_HM5gcUcQu-lxNVR8WmX"
         }
       ],
-      "verifier": "ZT1EP2f7ZE0S06nxaJAYr2DXwlQ3D1ruwbXWvnCjG6c"
+      "verifier": "s6r-D9S9ipnl8x7yZbVx_ltfzA4pxALlnUURmOKdluY"
     },
     "keys": "WltcXV5fYGFiY2RlZmdoaQ.amtsbW5vcHFyc3R1dnd4eXp7fH1-f4CBgoOEhYaHiIk",
     "retired": {
@@ -91,5 +91,5 @@
     "kid": "CQkJCQkJCQkJCQkJCQkJCQ",
     "seal": "MmFpHpJ2r3myJOynmIcit7Y9M3W7m76JiEM0k8NFpWs"
   },
-  "verifier": "bycj3T73fnVGFKW38Ng5svbERjI5fp38SMYC7ofSai8"
+  "verifier": "6F_pAv9P4W8bv29c9GqDT2yhvVqVLxIakKt_9swTnes"
 }

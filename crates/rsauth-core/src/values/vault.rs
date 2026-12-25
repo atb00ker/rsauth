@@ -339,7 +339,7 @@ impl fmt::Display for GroupId {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum VaultScheme {
-    /// `rsauth/v1`: the scheme of the RSAuth client library (`seal/v1`, `proof/v1`).
+    /// `rsauth/v1`: the scheme of the RSAuth client library (`seal/v1`, `proof/v2`, `wrap/v2`).
     RsAuthV1,
 }
 
