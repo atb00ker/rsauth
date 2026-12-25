@@ -256,6 +256,23 @@ test("a key that the person started over from is deleted", async () => {
   assert.deepEqual(answers, { name: "StartedOver", left: null });
 });
 
+test("a tab that still holds a replaced key cannot keep it again", async () => {
+  const first = await tab();
+  const old = await unlocked(first);
+  const second = await tab();
+  assert.equal(await signIn(second, "account-a"), old);
+  const fresh = await first.evaluate(async () => {
+    const keys = app.generateKeys();
+    await app.kept.save(keys);
+    return keys;
+  });
+  assert.equal(await second.evaluate((old) => app.kept.save(old), old), false);
+  assert.equal(await second.evaluate(() => app.kept.load()), fresh);
+  await first.evaluate(() => app.kept.drop());
+  assert.equal(await second.evaluate((old) => app.kept.save(old), old), false);
+  assert.equal(await second.evaluate(() => app.kept.load()), null);
+});
+
 test("each server has its own entry", async () => {
   const page = await tab();
   const keys = await unlocked(page);

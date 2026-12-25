@@ -1773,7 +1773,7 @@ if (state.standing === "ask_server") {
 await forgetKept(server);
 ```
 
-- `lock` runs in every tab when the sign-in ends, in this tab or another. That tab's `save` then answers `false`, so it cannot put the key back.
+- `lock` runs in every tab when the sign-in ends, in this tab or another. That tab's `save` then answers `false`, so it cannot put the key back. Nor can a tab that still holds a key that another one replaced.
 - Offline, take `me.id`, the header, and the retired keys from what the application cached, and ask `kept.standing` with them.
 - An application with a WebAssembly module of its own uses `load`, `save`, and `drop` around its own `standing`.
 - **The limit.** A script that runs in the page can use the key, and read it, while the person is signed in, as it can while the page is open. A copy of the disk may hold both keys. Keep a strict Content Security Policy. A person on a shared computer signs out.
