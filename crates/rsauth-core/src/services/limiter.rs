@@ -1,6 +1,5 @@
 //! `RateLimiter`: in-memory token buckets per client IP for the public auth routes.
 
-use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
@@ -10,9 +9,10 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::Clock;
 use crate::request::unknown_client;
-use crate::services::shared::{MAX_ENTRIES, OVERFLOW, ip_key, lock};
+use crate::services::networks::{NetworkMap, factor, networks};
+use crate::services::shared::lock;
 
-/// One client's bucket: `tokens` as of `updated`.
+/// One network's bucket: `tokens` as of `updated`.
 #[derive(Clone, Copy, Debug)]
 struct Bucket {
     tokens: f64,
@@ -29,13 +29,14 @@ impl Bucket {
 
 /// Allows `per_minute` requests per client IP per minute, with bursts up to `per_minute`. The
 /// HTTP adapter calls [`RateLimiter::check`] on the public routes (the OPAQUE sign-in,
-/// registration, and enrollment steps, and `/auth/setup`). IPv6 clients share a bucket per /64 prefix.
+/// registration, and enrollment steps, and `/auth/setup`). An IPv6 client takes from the buckets of
+/// its /64, /56, and /48, the larger ones with larger limits.
 pub struct RateLimiter {
     clock: Arc<dyn Clock>,
     capacity: f64,
     /// Seconds in which an empty bucket fills up again.
     period: f64,
-    buckets: Mutex<HashMap<IpAddr, Bucket>>,
+    buckets: Mutex<NetworkMap<Bucket>>,
 }
 
 name_only_debug!(RateLimiter);
@@ -52,7 +53,7 @@ impl RateLimiter {
             clock,
             capacity: f64::from(count.max(1)),
             period: period.as_secs().max(1) as f64,
-            buckets: Mutex::new(HashMap::new()),
+            buckets: Mutex::new(NetworkMap::default()),
         }
     }
 
@@ -64,39 +65,50 @@ impl RateLimiter {
             return Ok(());
         };
         let now = self.clock.now();
-        let capacity = self.capacity;
-        let rate = capacity / self.period;
-        let mut key = ip_key(ip);
+        // The rate and capacity of a network's bucket.
+        let scale = |prefix| {
+            let capacity = self.capacity * f64::from(factor(prefix));
+            (capacity / self.period, capacity)
+        };
+        let client = networks(ip);
         let mut buckets = lock(&self.buckets);
-        if !buckets.contains_key(&key) && buckets.len() >= MAX_ENTRIES {
-            // A full bucket behaves like a missing one, so idle clients can go.
-            buckets.retain(|_, bucket| bucket.level(now, rate, capacity) < capacity);
-            if buckets.len() >= MAX_ENTRIES {
-                key = OVERFLOW;
-            }
-        }
-        let bucket = buckets.entry(key).or_insert(Bucket {
-            tokens: capacity,
-            updated: now,
-        });
-        let tokens = bucket.level(now, rate, capacity);
-        bucket.updated = now;
-        if tokens >= 1.0 {
-            bucket.tokens = tokens - 1.0;
-            Ok(())
-        } else {
-            bucket.tokens = tokens;
-            let wait = ((1.0 - tokens) / rate).ceil().max(1.0);
-            Err(AuthError::RateLimited {
-                retry_after_secs: wait as u64,
+        let wait = client
+            .iter()
+            .filter_map(|network| {
+                let (rate, capacity) = scale(network.1);
+                let tokens = buckets.get(network)?.level(now, rate, capacity);
+                (tokens < 1.0).then(|| ((1.0 - tokens) / rate).ceil().max(1.0) as u64)
             })
+            .max();
+        // A full bucket behaves like a missing one, so idle networks can go. A /48 that holds
+        // its share of buckets waits until one of them has filled up.
+        let wait = wait.or_else(|| {
+            let room = buckets.make_room(&client, |network, bucket| {
+                let (rate, capacity) = scale(network.1);
+                bucket.level(now, rate, capacity) < capacity
+            });
+            (!room).then(|| self.period.ceil() as u64)
+        });
+        if let Some(retry_after_secs) = wait {
+            return Err(AuthError::RateLimited { retry_after_secs });
         }
+        for network in client {
+            let (rate, capacity) = scale(network.1);
+            let bucket = buckets.family(network.0).entry(network).or_insert(Bucket {
+                tokens: capacity,
+                updated: now,
+            });
+            bucket.tokens = bucket.level(now, rate, capacity) - 1.0;
+            bucket.updated = now;
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::networks::MAX_ENTRIES;
     use crate::testing::FakeClock;
 
     fn ip(value: &str) -> Option<IpAddr> {
@@ -185,7 +197,19 @@ mod tests {
     }
 
     #[test]
-    fn bounds_the_bucket_map() {
+    fn a_56_and_a_48_have_buckets_of_their_own() {
+        let (_, limiter) = limiter(1);
+        let check = |network: u16| {
+            let ip = std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, network, 0, 0, 0, 1);
+            limiter.check(Some(ip.into())).is_ok()
+        };
+        assert_eq!((0..=u16::MAX).filter(|&network| check(network)).count(), 16);
+        limiter.check(ip("2001:db8:2::1")).expect("another /48");
+        limiter.check(ip("192.0.2.1")).expect("IPv4");
+    }
+
+    #[test]
+    fn expired_buckets_leave_a_full_table_first() {
         let (clock, limiter) = limiter(60);
         for index in 0..MAX_ENTRIES {
             let index = u32::try_from(index).expect("small");
@@ -193,26 +217,9 @@ mod tests {
                 .check(Some(IpAddr::V4(index.into())))
                 .expect("fresh bucket");
         }
-        assert_eq!(lock(&limiter.buckets).len(), MAX_ENTRIES);
         clock.advance(SignedDuration::from_mins(1));
         limiter.check(ip("198.51.100.1")).expect("fresh bucket");
-        assert_eq!(lock(&limiter.buckets).len(), 1);
-    }
-
-    #[test]
-    fn a_full_map_never_drops_a_live_bucket() {
-        let (_, limiter) = limiter(1);
-        limiter.check(ip("192.0.2.1")).expect("first request");
-        for index in 1..MAX_ENTRIES {
-            let index = u32::try_from(index).expect("small") + (10 << 24);
-            limiter
-                .check(Some(IpAddr::V4(index.into())))
-                .expect("fresh bucket");
-        }
-        // New clients share one bucket while the map is full of live ones.
-        limiter.check(ip("198.51.100.1")).expect("overflow bucket");
-        assert!(limiter.check(ip("198.51.100.2")).is_err());
-        // The first client's bucket is still there, still empty.
-        assert!(limiter.check(ip("192.0.2.1")).is_err());
+        let mut buckets = lock(&limiter.buckets);
+        assert_eq!(buckets.family(IpAddr::from([0; 4])).len(), 1);
     }
 }

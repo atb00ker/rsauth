@@ -12,11 +12,10 @@
 //!    duration, up to the maximum.
 //! 2. Usernames without an account take the same steps in the same storage
 //!    ([`Subject::Name`]), so lockout does not reveal which accounts exist, on any instance.
-//! 3. Failed sign-ins per client IP, counted in memory per failure window. An attempt counts from
+//! 3. Failed sign-ins per client IP (IPv6 by /64, /56, and /48), counted in memory per failure window. An attempt counts from
 //!    the moment it is admitted ([`LoginGuard::admit`]), so concurrent attempts cannot get around
 //!    this limit either; it is given back unless its password check failed.
 
-use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
@@ -28,10 +27,11 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, UserRepository};
 use crate::request::unknown_client;
-use crate::services::shared::{MAX_ENTRIES, OVERFLOW, ip_key, lock, seconds_until};
+use crate::services::networks::{NetworkMap, factor, networks};
+use crate::services::shared::{lock, seconds_until};
 use crate::values::ClientInfo;
 
-/// Failed sign-ins of one client IP in the current window, running ones included.
+/// Failed sign-ins of one client network in the current window, running ones included.
 #[derive(Clone, Copy, Debug)]
 struct Failures {
     start: Timestamp,
@@ -47,7 +47,7 @@ pub struct LoginGuard {
     max: SignedDuration,
     window: SignedDuration,
     ip_limit: u32,
-    ips: Mutex<HashMap<IpAddr, Failures>>,
+    ips: Mutex<NetworkMap<Failures>>,
 }
 
 name_only_debug!(LoginGuard);
@@ -57,7 +57,7 @@ name_only_debug!(LoginGuard);
 #[must_use = "dropping the slot gives the attempt back at once"]
 pub struct Slot<'a> {
     guard: &'a LoginGuard,
-    /// The IP key and the start of the window the attempt counts in.
+    /// The client's address and the time the attempt was counted.
     counted: Option<(IpAddr, Timestamp)>,
 }
 
@@ -69,8 +69,8 @@ impl Slot<'_> {
         self.counted = None;
     }
 
-    /// Keeps the attempt as a failure of its client IP for now, and returns the IP key and the
-    /// start of the window it counts in (`None` for a client without a known IP), so a later
+    /// Keeps the attempt as a failure of its client IP for now, and returns the address and the
+    /// time it was counted (`None` for a client without a known IP), so a later
     /// request that proves the password gives back exactly this slot with
     /// [`LoginGuard::forgive`]. For OPAQUE, whose sign-in proves the password in a second
     /// request.
@@ -81,8 +81,8 @@ impl Slot<'_> {
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        if let Some((key, start)) = self.counted.take() {
-            self.guard.release(key, start);
+        if let Some((ip, at)) = self.counted.take() {
+            self.guard.release(ip, at);
         }
     }
 }
@@ -97,13 +97,14 @@ impl LoginGuard {
             max: config.lockout_max(),
             window: config.failure_window(),
             ip_limit: config.ip_failure_limit(),
-            ips: Mutex::new(HashMap::new()),
+            ips: Mutex::new(NetworkMap::default()),
         }
     }
 
     /// Counts an attempt against its client IP, or refuses it (`RateLimited`) when the window
-    /// already holds the per-IP limit of failures, finished or running. Clients without a known
-    /// IP are not limited here (logged once as `rsauth.client.peer-unknown`).
+    /// already holds the per-IP limit of failures, finished or running. An IPv6 client counts
+    /// against its /64, /56, and /48, the larger ones with larger limits. Clients without a
+    /// known IP are not limited here (logged once as `rsauth.client.peer-unknown`).
     pub fn admit(&self, client: &ClientInfo) -> AuthResult<Slot<'_>> {
         let Some(ip) = client.ip() else {
             unknown_client();
@@ -112,35 +113,46 @@ impl LoginGuard {
                 counted: None,
             });
         };
+        // Whole microseconds, as a store keeps them: the attempt that opened a window would
+        // otherwise come back from there dated before it, and never be given back.
         let now = self.clock.now();
-        let mut key = ip_key(ip);
+        let now = Timestamp::from_microsecond(now.as_microsecond()).unwrap_or(now);
         let window = self.window;
+        let live = |failures: &Failures| now < failures.start + window;
+        let client = networks(ip);
         let mut ips = lock(&self.ips);
-        if !ips.contains_key(&key) && ips.len() >= MAX_ENTRIES {
-            ips.retain(|_, failures| now < failures.start + window);
-            if ips.len() >= MAX_ENTRIES {
-                key = OVERFLOW;
-            }
-        }
-        let failures = ips.entry(key).or_insert(Failures {
-            start: now,
-            count: 0,
+        let refused = client
+            .iter()
+            .filter_map(|network| {
+                let limit = self.ip_limit.saturating_mul(factor(network.1));
+                ips.get(network)
+                    .filter(|failures| live(failures) && failures.count >= limit)
+                    .map(|failures| failures.start + window)
+            })
+            .max();
+        // A /48 that holds its share of counters waits like one over its limit.
+        let refused = refused.or_else(|| {
+            (!ips.make_room(&client, |_, failures| live(failures))).then(|| now + window)
         });
-        if now >= failures.start + window {
-            *failures = Failures {
+        if let Some(until) = refused {
+            return Err(AuthError::RateLimited {
+                retry_after_secs: seconds_until(now, until),
+            });
+        }
+        for network in client {
+            let new = Failures {
                 start: now,
                 count: 0,
             };
+            let failures = ips.family(network.0).entry(network).or_insert(new);
+            if !live(failures) {
+                *failures = new;
+            }
+            failures.count = failures.count.saturating_add(1);
         }
-        if failures.count >= self.ip_limit {
-            return Err(AuthError::RateLimited {
-                retry_after_secs: seconds_until(now, failures.start + window),
-            });
-        }
-        failures.count = failures.count.saturating_add(1);
         Ok(Slot {
             guard: self,
-            counted: Some((key, failures.start)),
+            counted: Some((ip, now)),
         })
     }
 
@@ -227,13 +239,13 @@ impl LoginGuard {
         );
     }
 
-    /// Gives back the failure a deferred slot ([`Slot::defer`]) kept: the same IP key, and only
+    /// Gives back the failure a deferred slot ([`Slot::defer`]) kept: the same address, and only
     /// while its window still runs (a later window starts from zero anyway). An OPAQUE sign-in
     /// counts against the IP when it starts and proves the password in a later request, which
     /// may come from another address.
     pub fn forgive(&self, counted: Option<(IpAddr, Timestamp)>) {
-        if let Some((key, start)) = counted {
-            self.release(key, start);
+        if let Some((ip, at)) = counted {
+            self.release(ip, at);
         }
     }
 
@@ -260,15 +272,19 @@ impl LoginGuard {
         })
     }
 
-    /// Gives back an attempt counted in the window that started at `start`.
-    fn release(&self, key: IpAddr, start: Timestamp) {
+    /// Gives back an attempt of `ip` counted at `at`, in the windows that ran then and still do.
+    fn release(&self, ip: IpAddr, at: Timestamp) {
         let mut ips = lock(&self.ips);
-        if let Some(failures) = ips.get_mut(&key)
-            && failures.start == start
-        {
-            failures.count = failures.count.saturating_sub(1);
-            if failures.count == 0 {
-                ips.remove(&key);
+        for network in networks(ip) {
+            let counters = ips.family(network.0);
+            if let Some(failures) = counters.get_mut(&network)
+                && failures.start <= at
+                && at < failures.start + self.window
+            {
+                failures.count = failures.count.saturating_sub(1);
+                if failures.count == 0 {
+                    counters.remove(&network);
+                }
             }
         }
     }
@@ -285,6 +301,7 @@ fn name(subject: &Subject) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::networks::MAX_ENTRIES;
     use crate::testing::Fakes;
     use crate::values::{UserId, Username};
 
@@ -303,9 +320,9 @@ mod tests {
     }
 
     fn counted(guard: &LoginGuard, ip: &str) -> u32 {
-        let key = ip_key(ip.parse().expect("valid address"));
+        let network = networks(ip.parse().expect("valid address"))[0];
         lock(&guard.ips)
-            .get(&key)
+            .get(&network)
             .map_or(0, |failures| failures.count)
     }
 
@@ -449,42 +466,85 @@ mod tests {
         guard.forgive(None);
     }
 
+    fn v6(site: u16, network: u16) -> ClientInfo {
+        let ip = std::net::Ipv6Addr::new(0x2001, 0xdb8, site, network, 0, 0, 0, 1);
+        ClientInfo::new(Some(ip.into()), "")
+    }
+
+    fn keep(guard: &LoginGuard, client: &ClientInfo) -> bool {
+        guard.admit(client).map(Slot::keep).is_ok()
+    }
+
     #[test]
-    fn bounds_the_ip_map() {
+    fn a_stored_attempt_that_opened_its_window_is_given_back() {
+        let (fakes, guard) = guard(&AuthConfig::default());
+        fakes.clock.advance(SignedDuration::from_nanos(1_999));
+        let (ip, at) = guard
+            .admit(&client("203.0.113.7"))
+            .expect("admitted")
+            .defer()
+            .expect("counted");
+        let stored = Timestamp::from_microsecond(at.as_microsecond()).expect("valid");
+        guard.forgive(Some((ip, stored)));
+        assert_eq!(counted(&guard, "203.0.113.7"), 0);
+    }
+
+    #[test]
+    fn a_whole_48_does_not_shut_out_other_networks() {
+        let (_, guard) = guard(&AuthConfig::default());
+        for network in 0..=u16::MAX {
+            keep(&guard, &v6(1, network));
+        }
+        assert!(!keep(&guard, &v6(1, 1)), "the /48 is at its limit");
+        assert!(keep(&guard, &v6(2, 0)));
+        assert!(keep(&guard, &client("198.51.100.1")));
+    }
+
+    #[test]
+    fn one_48_gets_480_wrong_passwords_a_window() {
+        let (_, guard) = guard(&AuthConfig::default());
+        let mut allowed = 0;
+        for network in 0..=u16::MAX {
+            for _ in 0..31 {
+                allowed += u32::from(keep(&guard, &v6(1, network)));
+            }
+        }
+        assert_eq!(allowed, 480);
+    }
+
+    #[test]
+    fn a_56_and_a_48_have_limits_of_their_own_and_get_slots_back() {
+        let config = AuthConfig::builder()
+            .opaque_setup(Fakes::SETUP)
+            .ip_failure_limit(1)
+            .build()
+            .expect("valid");
+        let (_, guard) = guard(&config);
+        for network in 0..4 {
+            assert!(keep(&guard, &v6(1, network)));
+        }
+        assert!(!keep(&guard, &v6(1, 4)), "the /56 is full");
+        for block in 1..4u16 {
+            for network in 0..4 {
+                assert!(keep(&guard, &v6(1, (block << 8) + network)));
+            }
+        }
+        assert!(!keep(&guard, &v6(1, 0x0400)), "the /48 is full");
+        // A successful attempt counts nowhere.
+        drop(guard.admit(&v6(2, 0)).expect("another /48"));
+        assert!(keep(&guard, &v6(2, 0)));
+    }
+
+    #[test]
+    fn expired_counters_leave_a_full_table_first() {
         let (fakes, guard) = guard(&AuthConfig::default());
         for index in 0..MAX_ENTRIES {
             let index = u32::try_from(index).expect("small");
             let client = ClientInfo::new(Some(IpAddr::V4(index.into())), "");
-            guard.admit(&client).expect("admitted").keep();
+            assert!(keep(&guard, &client));
         }
-        assert_eq!(lock(&guard.ips).len(), MAX_ENTRIES);
         fakes.clock.advance(SignedDuration::from_mins(16));
-        guard
-            .admit(&client("198.51.100.1"))
-            .expect("admitted")
-            .keep();
-        assert_eq!(lock(&guard.ips).len(), 1);
-    }
-
-    #[test]
-    fn a_full_map_never_drops_a_live_counter() {
-        let (_, guard) = guard(&AuthConfig::default());
-        guard
-            .admit(&client("203.0.113.7"))
-            .expect("admitted")
-            .keep();
-        for index in 1..MAX_ENTRIES {
-            let index = u32::try_from(index).expect("small") + (10 << 24);
-            let client = ClientInfo::new(Some(IpAddr::V4(index.into())), "");
-            guard.admit(&client).expect("admitted").keep();
-        }
-        // A new address counts under the shared overflow key instead of evicting a counter.
-        guard
-            .admit(&client("198.51.100.1"))
-            .expect("admitted")
-            .keep();
-        assert_eq!(counted(&guard, "203.0.113.7"), 1);
-        assert_eq!(counted(&guard, "0.0.0.0"), 1);
-        assert_eq!(lock(&guard.ips).len(), MAX_ENTRIES + 1);
+        assert!(keep(&guard, &client("198.51.100.1")));
+        assert_eq!(lock(&guard.ips).family(IpAddr::from([0; 4])).len(), 1);
     }
 }

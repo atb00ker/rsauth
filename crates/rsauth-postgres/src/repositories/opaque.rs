@@ -153,7 +153,7 @@ struct StateRow {
     proved: Option<Vec<u8>>,
     state: Option<Vec<u8>>,
     enrollment: Option<Vec<u8>>,
-    ip_window: Option<jiff_sqlx::Timestamp>,
+    ip_counted_at: Option<jiff_sqlx::Timestamp>,
     ip: Option<String>,
 }
 
@@ -161,7 +161,7 @@ struct StateRow {
 macro_rules! state_columns {
     () => {
         "created_at, expires_at, locked_until, failures, user_id, token_hash, purpose, \
-         username, identifier, proved, state, enrollment, ip_window, host(ip) AS ip"
+         username, identifier, proved, state, enrollment, ip_counted_at, host(ip) AS ip"
     };
 }
 
@@ -186,7 +186,7 @@ impl TryFrom<StateRow> for OpaqueState {
                 .map(|hash| TokenHash::try_from(hash.as_slice()))
                 .transpose()
                 .map_err(|error| decode(error.to_string()))?,
-            ip: match (row.ip, row.ip_window) {
+            ip: match (row.ip, row.ip_counted_at) {
                 (Some(ip), Some(window)) => Some((
                     ip.parse::<IpAddr>()
                         .map_err(|error| decode(error.to_string()))?,
@@ -480,7 +480,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         sqlx::query(concat!(
             "INSERT INTO auth.opaque_states (created_at, expires_at, locked_until, failures, ",
             "user_id, token_hash, purpose, username, identifier, proved, state, enrollment, ",
-            "ip_window, ip) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ",
+            "ip_counted_at, ip) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, ",
             "$14::inet)"
         ))
         .bind(state.created_at.sql())
@@ -500,7 +500,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
                 .as_ref()
                 .map(|hash| hash.as_bytes().to_vec()),
         )
-        .bind((state.ip.map(|(_, window)| window)).sql())
+        .bind((state.ip.map(|(_, at)| at)).sql())
         .bind(state.ip.map(|(ip, _)| ip.to_string()))
         .execute(&self.pool)
         .await

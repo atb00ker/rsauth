@@ -148,8 +148,8 @@ pub struct OpaqueState {
     pub locked_until: Option<Timestamp>,
     /// An enrollment's: the hash of the enrollment token it runs under, spent at the finish.
     pub enrollment: Option<TokenHash>,
-    /// The client IP key the start counted a failure against (a sign-in or a password change),
-    /// with the start of that failure window, so a proven password gives back exactly that
+    /// The client address the start counted a failure against (a sign-in or a password change),
+    /// with the time it was counted, so a proven password gives back exactly that
     /// slot. `None` when the client's IP was unknown.
     pub ip: Option<(IpAddr, Timestamp)>,
     pub created_at: Timestamp,

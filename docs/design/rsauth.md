@@ -694,14 +694,14 @@ The server's side of an OPAQUE exchange between its round trips, under the SHA-2
 | `failures` | `integer` | not null, `>= 0`; the failures the start's reservation saw |
 | `user_id` | `uuid` | references `auth.users` on delete cascade; null for an unknown username or a registration |
 | `token_hash` | `bytea` | primary key, 32 bytes |
-| `ip_window` | `timestamptz` | the start of the IP window the start reserved a failure in; set with `ip` |
+| `ip_counted_at` | `timestamptz` | when the start counted a failure of the client IP; set with `ip` |
 | `purpose` | `text` | not null, `CHECK (purpose IN ('login','register','change','enroll','rekey-grant','rekey'))`; a `rekey-grant` state is a sign-in's grant to move its record (`AUTH_RECENT_SIGNIN_MINUTES`), a `rekey` state the registration that the grant started (60 seconds); each step takes only its own purpose |
 | `username` | `text` | the username of a sign-in or registration |
 | `identifier` | `bytea` | the credential identifier the finish stores or checks |
 | `proved` | `bytea` | a rekey grant's or rekey's: the credential identifier of the record the sign-in proved, which the move replaces only while the account still has it |
 | `state` | `bytea` | the OPAQUE server state of a sign-in or change |
 | `enrollment` | `bytea` | 32 bytes; the enrollment hash an enrollment's finish spends |
-| `ip` | `inet` | the IP key whose failure the start reserved; `CHECK ((ip IS NULL) = (ip_window IS NULL))` |
+| `ip` | `inet` | the client address whose failure the start counted; `CHECK ((ip IS NULL) = (ip_counted_at IS NULL))` |
 
 ### `auth.opaque_enrollments`
 
@@ -995,7 +995,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_SIGNUP_IP_PER_HOUR` | `3` | Signup requests per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in (or, while `AUTH_MFA` is on, a step-up) must be for an address change (`POST /auth/email/change`), to create a vault (`POST /auth/vault`), and for the step-up window of sensitive operations, 1 to 1440 |
 
-Validation: numbers are whole and at least 1; session lifetimes are at most 3650 days and lockout lengths at most one year; `AUTH_SESSION_MAX_DAYS` must be at least `AUTH_SESSION_TTL_DAYS` and `AUTH_LOCKOUT_MAX_MINUTES` at least `AUTH_LOCKOUT_MINUTES`; `AUTH_SETUP_TOKEN` needs 16 or more characters without whitespace; `AUTH_REGISTRATION` is `off`, `pending`, or `open` (any letter case); `AUTH_METHODS` lists at least one known method; the Microsoft ids are GUIDs, and the scope and audiences hold no whitespace or commas; blank values count as unset. The `AUTH_MICROSOFT_*` variables are read only while `microsoft` is enabled, the `AUTH_OIDC_*` variables only while `oidc` is, and the `AUTH_EMAIL_*` variables only while `email` is (`max_attempts`, five wrong codes per challenge, exists only on `EmailConfig::builder`); `max_age` (ten minutes, how old an ID token may be at the exchange) exists only on `OidcConfig::builder`. One `ConfigError` (`rsauth.config.invalid AUTH_...`) names every invalid variable. Two settings exist only on the builder: `failure_window` (15 minutes, the account and per-IP failure window) and `touch_interval` (1 hour). Per-IP limits group IPv6 clients by /64 prefix.
+Validation: numbers are whole and at least 1; session lifetimes are at most 3650 days and lockout lengths at most one year; `AUTH_SESSION_MAX_DAYS` must be at least `AUTH_SESSION_TTL_DAYS` and `AUTH_LOCKOUT_MAX_MINUTES` at least `AUTH_LOCKOUT_MINUTES`; `AUTH_SETUP_TOKEN` needs 16 or more characters without whitespace; `AUTH_REGISTRATION` is `off`, `pending`, or `open` (any letter case); `AUTH_METHODS` lists at least one known method; the Microsoft ids are GUIDs, and the scope and audiences hold no whitespace or commas; blank values count as unset. The `AUTH_MICROSOFT_*` variables are read only while `microsoft` is enabled, the `AUTH_OIDC_*` variables only while `oidc` is, and the `AUTH_EMAIL_*` variables only while `email` is (`max_attempts`, five wrong codes per challenge, exists only on `EmailConfig::builder`); `max_age` (ten minutes, how old an ID token may be at the exchange) exists only on `OidcConfig::builder`. One `ConfigError` (`rsauth.config.invalid AUTH_...`) names every invalid variable. Two settings exist only on the builder: `failure_window` (15 minutes, the account and per-IP failure window) and `touch_interval` (1 hour). Per-IP limits count IPv6 clients under their /64, their /56 (4 times the limit), and their /48 (16 times); see [ADR-002](../adr/002-lockout-and-upgrades.md).
 
 ### SMTP Settings
 
