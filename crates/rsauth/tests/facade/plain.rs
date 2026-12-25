@@ -1248,6 +1248,7 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
         .verify(signed.token.expose())
         .await
         .expect("verified");
+    confirm(&auth, &caller, &client).await;
     let email = auth.email().expect("email on").clone();
     let change = async |address: &str| {
         email

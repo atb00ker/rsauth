@@ -141,6 +141,14 @@ impl SessionRepository for Racing {
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
         self.store.purge_expired(before).await
     }
+
+    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool> {
+        SessionRepository::prove(self.store.as_ref(), user, session, at).await
+    }
+
+    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool> {
+        SessionRepository::proven(self.store.as_ref(), session, since).await
+    }
 }
 
 /// The services over the fakes with the racing session store; managers must enroll.

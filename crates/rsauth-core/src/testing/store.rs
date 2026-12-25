@@ -1128,6 +1128,24 @@ impl SessionRepository for MemoryStore {
             .retain(|_, session| session.expires_at > before);
         Ok((count - state.sessions.len()) as u64)
     }
+
+    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        let found = state
+            .sessions
+            .get(&session)
+            .is_some_and(|stored| stored.user_id == user);
+        if found {
+            state.proofs.insert(session, at);
+        }
+        Ok(found)
+    }
+
+    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool> {
+        let state = self.open()?;
+        Ok(state.sessions.contains_key(&session)
+            && state.proofs.get(&session).is_some_and(|at| *at >= since))
+    }
 }
 
 #[async_trait]
@@ -1920,24 +1938,6 @@ impl crate::ports::MfaRepository for MemoryStore {
             .ceremonies
             .retain(|_, ceremony| ceremony.expires_at > expired);
         Ok((before - after + ceremonies - state.ceremonies.len()) as u64)
-    }
-
-    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool> {
-        let mut state = self.open()?;
-        let found = state
-            .sessions
-            .get(&session)
-            .is_some_and(|stored| stored.user_id == user);
-        if found {
-            state.proofs.insert(session, at);
-        }
-        Ok(found)
-    }
-
-    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool> {
-        let state = self.open()?;
-        Ok(state.sessions.contains_key(&session)
-            && state.proofs.get(&session).is_some_and(|at| *at >= since))
     }
 
     async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)> {

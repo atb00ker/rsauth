@@ -36,4 +36,12 @@ pub trait SessionRepository: Send + Sync {
 
     /// Deletes sessions whose `expires_at` is at or before `before`; returns how many.
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64>;
+
+    /// Records that the person confirmed their password, or a mailed code, in this session at
+    /// `at`; `false` when the session of this user does not exist.
+    async fn prove(&self, user: UserId, session: SessionId, at: Timestamp) -> AuthResult<bool>;
+
+    /// Whether the person confirmed themselves in this session at `since` or later
+    /// ([`SessionRepository::prove`]).
+    async fn proven(&self, session: SessionId, since: Timestamp) -> AuthResult<bool>;
 }

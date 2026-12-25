@@ -433,6 +433,7 @@ async fn changes_and_confirms_an_address_by_code() {
         .await
         .expect("registered");
     let principal = auth.verify(root.token.expose()).await.expect("session");
+    confirm_password(&auth, &principal).await;
     email
         .change(&principal, JANE, &client())
         .await
@@ -622,6 +623,7 @@ async fn a_first_address_sends_no_notice() {
         .await
         .expect("registered");
     let principal = auth.verify(root.token.expose()).await.expect("session");
+    confirm_password(&auth, &principal).await;
     email
         .change(&principal, JANE, &client())
         .await
@@ -681,7 +683,18 @@ async fn signed_in(auth: &AuthService, name: &str) -> Principal {
     let signed = crate::services::fixture::register(&password, name, PASSWORD)
         .await
         .expect("registered");
-    auth.verify(signed.token.expose()).await.expect("session")
+    let principal = auth.verify(signed.token.expose()).await.expect("session");
+    confirm_password(auth, &principal).await;
+    principal
+}
+
+/// Records that the person just confirmed their password in `principal`'s session.
+async fn confirm_password(auth: &AuthService, principal: &Principal) {
+    auth.session_service()
+        .expect("sessions")
+        .vouch(principal)
+        .await
+        .expect("confirmed");
 }
 
 /// Password and email sign-in, with open registration.
@@ -707,13 +720,27 @@ fn settings() -> EmailConfig {
 }
 
 #[tokio::test]
-async fn an_address_change_needs_a_recent_sign_in() {
+async fn an_address_change_needs_the_password_confirmed() {
     let fakes = Fakes::new();
     let auth = with_password(&fakes, settings()).await;
     let email = auth.email().expect("enabled").clone();
-    let principal = signed_in(&auth, "root").await;
-    assert!(principal.signed_in_at.is_some());
-    // Ten minutes after the sign-in, the session still counts as recent.
+    let signed =
+        crate::services::fixture::register(auth.opaque().expect("enabled"), "root", PASSWORD)
+            .await
+            .expect("registered");
+    let principal = auth.verify(signed.token.expose()).await.expect("session");
+    // A session alone, however new, changes nothing.
+    let error = email
+        .change(&principal, JANE, &client())
+        .await
+        .expect_err("not confirmed");
+    assert!(matches!(error, AuthError::ReauthRequired), "{error:?}");
+    assert_eq!(error.code(), "REAUTH_REQUIRED");
+    assert_eq!(error.status(), 401);
+    let error = email.remove(&principal).await.expect_err("not confirmed");
+    assert!(matches!(error, AuthError::ReauthRequired), "{error:?}");
+    // The confirmation counts for ten minutes.
+    confirm_password(&auth, &principal).await;
     fakes.clock.advance(SignedDuration::from_mins(10));
     let _ = email
         .change(&principal, JANE, &client())
@@ -725,23 +752,9 @@ async fn an_address_change_needs_a_recent_sign_in() {
         .await
         .expect_err("too old");
     assert!(matches!(error, AuthError::ReauthRequired), "{error:?}");
-    assert_eq!(error.code(), "REAUTH_REQUIRED");
-    assert_eq!(error.status(), 401);
-    // A fresh sign-in is recent again.
-    let fresh = crate::services::fixture::login(
-        auth.opaque().expect("enabled"),
-        "root",
-        PASSWORD,
-        &client(),
-    )
-    .await
-    .expect("signed in");
-    let fresh = auth.verify(fresh.token.expose()).await.expect("session");
-    let _ = email
-        .change(&fresh, "other@example.com", &client())
-        .await
-        .expect("recent");
-    // A caller whose sign-in time is unknown (a provider token checked on every request).
+    let fresh = principal;
+    confirm_password(&auth, &fresh).await;
+    // A caller without a session (a provider token checked on every request).
     let external = Principal::external(
         fresh.user_id,
         fresh.username.clone(),
@@ -751,7 +764,7 @@ async fn an_address_change_needs_a_recent_sign_in() {
     let error = email
         .change(&external, JANE, &client())
         .await
-        .expect_err("no known sign-in time");
+        .expect_err("no session to confirm in");
     assert!(matches!(error, AuthError::ReauthRequired), "{error:?}");
     // Pending accounts cannot mail addresses at all.
     let pending = fresh.clone().pending(true);

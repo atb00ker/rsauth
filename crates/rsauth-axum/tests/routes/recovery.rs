@@ -117,6 +117,7 @@ async fn settle() {
 /// The first account (`root`) with `JANE` confirmed as its address; returns its token.
 async fn root(app: &App) -> String {
     let token = register(app).await;
+    app.confirm(&token, "root").await;
     let reply = app
         .send(
             post("/auth/email/change")
