@@ -12,5 +12,5 @@
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["ts/**/*", "test/**/*"]
+  "include": ["ts/**/*", "test/**/*", "browser/**/*"]
 }

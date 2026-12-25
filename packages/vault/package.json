@@ -17,19 +17,23 @@
   ],
   "exports": {
     ".": "./ts/index.ts",
+    "./kept": "./ts/kept.ts",
     "./package.json": "./package.json"
   },
   "imports": {
-    "#pkg/*": "./pkg/*"
+    "#pkg/*": "./pkg/*",
+    "#vault": "./ts/index.ts"
   },
   "scripts": {
     "build": "bash scripts/build.sh",
     "type-check": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "test:browser": "node --test browser/*.test.ts"
   },
   "devDependencies": {
     "@tsconfig/node22": "catalog:",
     "@types/node": "catalog:",
+    "playwright-core": "catalog:",
     "typescript": "catalog:"
   }
 }

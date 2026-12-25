@@ -68,6 +68,20 @@ For an account that only the person's devices open, `open(header, slotId, secret
 
 A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes), about half a second in Node and longer on phones. It blocks the thread, so run `passphraseSlot` and `open` with a passphrase in a worker or after the input handler returns. Passphrases are NFC-normalized before use, so the same words typed on another platform still unlock.
 
+## Stay Unlocked
+
+`@rsauth/vault/kept` keeps the data key across reloads and restarts until the sign-in ends ([ADR-030](../../docs/adr/030-browser-stays-unlocked.md)), in IndexedDB under a WebCrypto key that cannot be exported. Browsers only, in a secure context; without usable storage nothing is kept.
+
+```ts
+import { forgetKept, keepUnlocked } from "@rsauth/vault/kept";
+
+const kept = await keepUnlocked(server, me.id, lock); // once signed in, at every start too
+const state = await kept.standing(memory, header, retired); // `standing` with the kept key
+await forgetKept(server); // at sign-out, when the server ends the session, at a start without one
+```
+
+The calls and the limits are in the [integration guide](../../docs/integration.md#keep-a-browser-unlocked).
+
 ## Records, Files, and Key Changes
 
 The formats and the rules behind them are in [ADR-023](../../docs/adr/023-shared-record-encryption.md).
@@ -237,6 +251,7 @@ The data key reaches JavaScript as the `kid.key` text of `generateKeys` and `ope
 
 ```sh
 pnpm --filter @rsauth/vault test
+CHROMIUM_PATH=/path/to/chromium pnpm --filter @rsauth/vault test:browser # without the variable: the installed Chrome
 ```
 
 The tests check the module against the Rust crate's vectors (`crates/rsauth-vault/vectors.json` and `sharing-vectors.json`), round-trip every operation, and run the security key ceremonies against a fake authenticator.

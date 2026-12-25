@@ -76,7 +76,7 @@ Phones and the first download were not measured. Searchable encryption on the se
 - **Native applications** store the text of `Keys::export` in the platform's secret store: the Secret Service on Linux, the Android Keystore, the Keychain on Apple platforms, and the Credential Manager on Windows. The `keyring` crate covers them. The entry is named by the application, the server's address, and the account.
 - Without a secret store (a headless machine, a locked keyring) the application keeps the key in memory only and asks to unlock at each start. It never falls back to a file without the person's explicit choice.
 - The entry is excluded from backups and removed at sign-out. A local database is encrypted with a key of its own that is stored the same way, or holds only envelopes.
-- **Browsers** keep the key in memory. Storing it is the person's choice for each device.
+- **Browsers** keep the key until the sign-in ends, in IndexedDB under a WebCrypto key that cannot be exported ([ADR-030](./030-browser-stays-unlocked.md)).
 - **Plugins and helper programs** on the device that need the key read the same entry or keep their own, never one that a server holds.
 
 ### Sharing

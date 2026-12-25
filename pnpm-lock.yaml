@@ -18,6 +18,9 @@ catalogs:
     markdownlint-cli:
       specifier: 0.50.1
       version: 0.50.1
+    playwright-core:
+      specifier: ^1.66.1
+      version: 1.66.1
     typescript:
       specifier: ~7.0.2
       version: 7.0.2
@@ -74,6 +77,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.12
+      playwright-core:
+        specifier: 'catalog:'
+        version: 1.66.1
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -520,6 +526,11 @@ packages:
   picomatch@4.0.7:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
+
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
 
   punycode.js@2.3.1:
     resolution: {integrity: sha512-uxFIHU0YlHYhDQtV4R9J6a52SLx28BCjT+4ieh7IGbgwVJWO+km431c4yRlREUAsAmt/uMjQUyQHNEPf0M39CA==}
@@ -1029,6 +1040,8 @@ snapshots:
       is-hexadecimal: 2.0.1
 
   picomatch@4.0.7: {}
+
+  playwright-core@1.66.1: {}
 
   punycode.js@2.3.1: {}
 

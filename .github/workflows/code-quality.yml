@@ -272,3 +272,4 @@ jobs:
         run: |
           pnpm --filter @rsauth/vault type-check
           pnpm --filter @rsauth/vault test
+          pnpm --filter @rsauth/vault test:browser
