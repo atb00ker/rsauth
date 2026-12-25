@@ -20,7 +20,7 @@ impl EncryptionConfig {
     pub fn new(key: impl AsRef<str>) -> Result<Self, ConfigError> {
         Key::parse(key.as_ref())
             .map(|key| Self { key })
-            .ok_or(ConfigError { fields: vec![KEY] })
+            .ok_or(ConfigError::new(vec![KEY]))
     }
 
     /// The root key; uses derive their own key from it and never use it directly.

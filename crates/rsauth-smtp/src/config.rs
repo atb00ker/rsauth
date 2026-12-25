@@ -86,7 +86,7 @@ impl SmtpConfig {
     pub fn log(from: impl Into<String>) -> Result<Self, ConfigError> {
         let from = from.into();
         if mailbox(&from).is_none() {
-            return Err(ConfigError { fields: vec![FROM] });
+            return Err(ConfigError::new(vec![FROM]));
         }
         Ok(Self {
             delivery: Delivery::Log,
@@ -98,7 +98,8 @@ impl SmtpConfig {
     /// Reads the `AUTH_SMTP_*` variables from a name to value map (for example
     /// `std::env::vars().collect()`). Blank values count as unset. `Ok(None)` while neither
     /// `AUTH_SMTP_URL` nor `AUTH_SMTP_LOG` is set: the application brings its own mailer, or
-    /// none. Every invalid variable is reported in one [`ConfigError`].
+    /// none; the other `AUTH_SMTP_*` variables are then refused, since they would have no effect.
+    /// Every invalid variable is reported in one [`ConfigError`].
     ///
     /// | Variable | Default | Meaning |
     /// | --- | --- | --- |
@@ -126,6 +127,13 @@ impl SmtpConfig {
         let allow_plain = flag(get(ALLOW_PLAIN), ALLOW_PLAIN, &mut invalid);
         let url = get(URL);
         if url.is_none() && !log {
+            // The other settings belong to a mailer that is off.
+            let others = [FROM, REPLY_TO, TIMEOUT_SECONDS, CHECK, ALLOW_PLAIN];
+            for name in others {
+                if get(name).is_some() && !invalid.contains(&name) {
+                    invalid.push(name);
+                }
+            }
             return if invalid.is_empty() {
                 Ok(None)
             } else {
@@ -159,9 +167,7 @@ impl SmtpConfig {
                     reply_to: Some(reply_to.to_owned()),
                     ..config
                 }),
-                Some(_) => Err(ConfigError {
-                    fields: vec![REPLY_TO],
-                }),
+                Some(_) => Err(ConfigError::new(vec![REPLY_TO])),
                 None => Ok(config),
             }),
         };
@@ -316,7 +322,7 @@ impl SmtpBuilder {
             .map(|(field, _)| field)
             .collect();
         if !fields.is_empty() {
-            return Err(ConfigError { fields });
+            return Err(ConfigError::new(fields));
         }
         Ok(SmtpConfig {
             delivery: Delivery::Smtp {
@@ -380,7 +386,7 @@ fn flag(value: Option<&str>, name: &'static str, invalid: &mut Vec<&'static str>
 fn sorted(mut fields: Vec<&'static str>) -> ConfigError {
     fields.sort_by_key(|field| ORDER.iter().position(|name| name == field));
     fields.dedup();
-    ConfigError { fields }
+    ConfigError::new(fields)
 }
 
 #[cfg(test)]
@@ -403,10 +409,7 @@ mod tests {
     #[test]
     fn nothing_without_a_url_or_the_log_flag() {
         assert_eq!(SmtpConfig::parse(&env(&[])).expect("valid"), None);
-        assert_eq!(
-            SmtpConfig::parse(&env(&[(FROM, FROM_VALUE)])).expect("valid"),
-            None
-        );
+        assert_eq!(fields(&[(FROM, FROM_VALUE)]), [FROM]);
         assert_eq!(fields(&[(CHECK, "maybe")]), [CHECK]);
     }
 

@@ -438,7 +438,7 @@ impl OidcBuilder {
                 aliases,
                 domains,
             }),
-            _ => Err(ConfigError { fields }),
+            _ => Err(ConfigError::new(fields)),
         }
     }
 }

@@ -70,9 +70,7 @@ impl FromStr for MicrosoftCloud {
             "global" => Ok(Self::Global),
             "us-government" => Ok(Self::UsGovernment),
             "china" => Ok(Self::China),
-            _ => Err(ConfigError {
-                fields: vec![CLOUD],
-            }),
+            _ => Err(ConfigError::new(vec![CLOUD])),
         }
     }
 }
@@ -112,9 +110,7 @@ impl FromStr for NewAccounts {
         match value.to_ascii_lowercase().as_str() {
             "pending" => Ok(Self::Pending),
             "active" => Ok(Self::Active),
-            _ => Err(ConfigError {
-                fields: vec![NEW_ACCOUNTS],
-            }),
+            _ => Err(ConfigError::new(vec![NEW_ACCOUNTS])),
         }
     }
 }
@@ -325,7 +321,7 @@ impl MicrosoftBuilder {
                     new_accounts: self.new_accounts,
                 })
             }
-            _ => Err(ConfigError { fields }),
+            _ => Err(ConfigError::new(fields)),
         }
     }
 }
