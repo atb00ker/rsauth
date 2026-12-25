@@ -2,6 +2,8 @@
 //! only the method that issues its kind, and the code of a method that is off never runs (its
 //! ports are sealed here: any call to them fails the test).
 
+use crate::testing::SERVER;
+use crate::testing::bind;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -70,7 +72,7 @@ impl OpaqueServer for Sealed {
         self.touched()
     }
 
-    fn finish(&self, _state: &[u8], _finalization: &[u8]) -> bool {
+    fn finish(&self, _state: &[u8], _finalization: &[u8]) -> Option<Vec<u8>> {
         self.touched()
     }
 }
@@ -362,6 +364,7 @@ fn email() -> EmailConfig {
 
 fn config(methods: &[AuthMethod]) -> AuthConfig {
     AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .microsoft(microsoft())
         .oidc(oidc())
@@ -579,7 +582,7 @@ async fn with_oidc_only_password_and_microsoft_code_never_runs() {
     let fakes = Fakes::new();
     fakes.oidc.accept(
         "id.alice",
-        FakeVerifier::openid("sub-alice", Some("alice"), None, NONCE),
+        FakeVerifier::openid("sub-alice", Some("alice"), None, &bind(SERVER, NONCE)),
     );
     let config = config(&[AuthMethod::Oidc]);
     let auth = AuthService::new(oidc_only(&fakes), config.clone())
@@ -711,7 +714,7 @@ async fn sessions_of_a_disabled_method_stop_verifying() {
     let fakes = Fakes::new();
     fakes.oidc.accept(
         "id.alice",
-        FakeVerifier::openid("sub-alice", Some("alice"), None, NONCE),
+        FakeVerifier::openid("sub-alice", Some("alice"), None, &bind(SERVER, NONCE)),
     );
     let both = AuthService::new(
         fakes.ports(),
@@ -883,6 +886,7 @@ async fn setup_status_reports_the_methods_and_active_administrators() {
     let auth = AuthService::new(
         fakes.ports(),
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Microsoft])
             .microsoft(microsoft())
             .registration(Signups::Open)
@@ -954,6 +958,7 @@ async fn password_vault_slots_need_password_sign_in() {
 
     let fakes = Fakes::new();
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(email())
         .setup_token(SETUP)

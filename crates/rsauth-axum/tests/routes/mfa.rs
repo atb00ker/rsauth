@@ -5,6 +5,7 @@
 
 use axum::http::StatusCode;
 use jiff::SignedDuration;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{
     AuthConfig, AuthConfigBuilder, Clock, MfaConfig, Role, SignupConfig, Signups, totp,
 };
@@ -15,7 +16,9 @@ use crate::support::{App, PASSWORD, delete, get, patch, post};
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 fn enabled() -> AuthConfigBuilder {
-    AuthConfig::builder().mfa(MfaConfig::builder(KEY).build().expect("valid"))
+    AuthConfig::builder()
+        .public_url(SERVER)
+        .mfa(MfaConfig::builder(KEY).build().expect("valid"))
 }
 
 /// RFC 4648 base32 without padding.
@@ -158,7 +161,7 @@ async fn an_enrolled_account_signs_in_in_two_steps() {
 #[tokio::test]
 async fn a_required_role_enrolls_through_the_challenge() {
     let app = App::with(
-        AuthConfig::builder().mfa(
+        AuthConfig::builder().public_url(SERVER).mfa(
             MfaConfig::builder(KEY)
                 .required_roles(vec![Role::Administrator])
                 .build()

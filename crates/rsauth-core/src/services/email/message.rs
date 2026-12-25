@@ -13,6 +13,7 @@ use crate::values::Email;
 /// The mail for a challenge with `code` (and `link`, for sign-in and recovery) to `to`.
 pub(crate) fn compose(
     config: &EmailConfig,
+    server: &str,
     to: Email,
     purpose: Purpose,
     code: &str,
@@ -70,12 +71,15 @@ pub(crate) fn compose(
             ),
         ),
     };
-    let mut text = format!("{intro}\n\n{code}\n\n");
+    // A code typed, or a link opened, for another server than this one gives it an account.
+    let origin = format!("Use it only for the server at {server}");
+    let mut text = format!("{intro}\n\n{code}\n\n{origin}\n\n");
     let mut html = format!(
         "<!DOCTYPE html>\n<html>\n<body>\n<p>{}</p>\n<p style=\"font-size: 24px; font-weight: \
-         bold; letter-spacing: 4px;\">{}</p>\n",
+         bold; letter-spacing: 4px;\">{}</p>\n<p>{}</p>\n",
         escape(&intro),
-        escape(&code)
+        escape(&code),
+        escape(&origin)
     );
     if let Some(link) = &link {
         let (action, anchor) = match purpose {
@@ -150,6 +154,7 @@ pub(crate) fn notice(config: &EmailConfig, to: Email, new: &Email) -> Mail {
 mod tests {
     use super::*;
 
+    const SERVER: &str = "https://auth.example";
     const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
     fn email() -> Email {
@@ -162,7 +167,14 @@ mod tests {
             .build()
             .expect("valid");
         let link = config.link("tok");
-        let mail = compose(&config, email(), Purpose::SignIn, "ABCDEFGH", Some(link));
+        let mail = compose(
+            &config,
+            SERVER,
+            email(),
+            Purpose::SignIn,
+            "ABCDEFGH",
+            Some(link),
+        );
         assert_eq!(mail.to(), "jane@example.com");
         assert_eq!(mail.subject(), "Your sign-in code");
         assert_eq!(mail.code(), "ABCD-EFGH");
@@ -171,6 +183,7 @@ mod tests {
             Some("https://app.example/auth/email#token=tok")
         );
         assert!(mail.text().contains("ABCD-EFGH"));
+        assert!(mail.text().contains(SERVER) && mail.html().contains(SERVER));
         assert!(
             mail.text()
                 .contains("https://app.example/auth/email#token=tok")
@@ -191,7 +204,14 @@ mod tests {
             .build()
             .expect("valid");
         let link = config.link("tok");
-        let mail = compose(&config, email(), Purpose::SignIn, "ABCDEFGH", Some(link));
+        let mail = compose(
+            &config,
+            SERVER,
+            email(),
+            Purpose::SignIn,
+            "ABCDEFGH",
+            Some(link),
+        );
         assert_eq!(mail.subject(), "Your sign-in code for A <b> & \"c\"");
         assert!(mail.html().contains("A &lt;b&gt; &amp; &quot;c&quot;"));
         assert!(mail.html().contains("?a=1#token=tok"));
@@ -206,7 +226,7 @@ mod tests {
             .build()
             .expect("valid");
         let link = config.recovery_link("tok");
-        let mail = compose(&config, email(), Purpose::Recover, "ABCDEFGH", link);
+        let mail = compose(&config, SERVER, email(), Purpose::Recover, "ABCDEFGH", link);
         assert_eq!(mail.purpose(), Purpose::Recover);
         assert_eq!(mail.subject(), "Reset your password for Example");
         assert_eq!(mail.code(), "ABCD-EFGH");
@@ -225,10 +245,10 @@ mod tests {
         let config = EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
             .build()
             .expect("valid");
-        let mail = compose(&config, email(), Purpose::Change, "ABCDEFGH", None);
+        let mail = compose(&config, SERVER, email(), Purpose::Change, "ABCDEFGH", None);
         assert_eq!(mail.subject(), "Confirm your email address");
         assert_eq!(mail.link(), None);
-        assert!(!mail.text().contains("http"));
+        assert!(!mail.text().contains("#token="));
     }
 
     #[test]

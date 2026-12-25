@@ -308,7 +308,7 @@ fn name(subject: &Subject) -> String {
 mod tests {
     use super::*;
     use crate::services::networks::MAX_ENTRIES;
-    use crate::testing::Fakes;
+    use crate::testing::{Fakes, SERVER};
     use crate::values::{UserId, Username};
 
     fn guard(config: &AuthConfig) -> (Fakes, LoginGuard) {
@@ -355,6 +355,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_usernames_share_a_state_regardless_of_case() {
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .opaque_setup(Fakes::SETUP)
             .lockout_threshold(2)
             .build()
@@ -374,6 +375,7 @@ mod tests {
     #[tokio::test]
     async fn running_checks_fill_the_window() {
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .opaque_setup(Fakes::SETUP)
             .lockout_threshold(2)
             .build()
@@ -390,6 +392,7 @@ mod tests {
     #[test]
     fn counts_running_attempts_per_ip_and_gives_back_the_successful_ones() {
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .opaque_setup(Fakes::SETUP)
             .ip_failure_limit(2)
             .build()
@@ -519,6 +522,7 @@ mod tests {
     #[test]
     fn a_56_and_a_48_have_limits_of_their_own_and_get_slots_back() {
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .opaque_setup(Fakes::SETUP)
             .ip_failure_limit(1)
             .build()

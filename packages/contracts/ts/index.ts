@@ -553,7 +553,7 @@ export const microsoftSetupRequestSchema = z.object({
   setupToken: z.string().min(1),
 }) satisfies z.ZodType<MicrosoftSetupRequest>;
 
-/** `POST /auth/oidc/session`: the ID token from the provider and the nonce the client sent. */
+/** `POST /auth/oidc/session`: the ID token and the value its nonce was made from. */
 export const oidcSessionRequestSchema = z.object({
   idToken: z
     .string()
@@ -692,6 +692,28 @@ export function isMfaChallenge(
   return "challenge" in data && "status" in data && !("token" in data);
 }
 
+/**
+ * What a client makes of `value` for the server it talks to (ADR-027): base64url SHA-256 of that
+ * server's origin, a line feed, and `value`. A server accepts only what was made with its own
+ * address (`AUTH_PUBLIC_URL`), so another server cannot pass a sign-in on to it. `server` is the
+ * address the client sends its requests to, from its own configuration, never from an answer of
+ * the server.
+ *
+ * - `oidc`, `google`, `apple`, `okta`, `auth0`: give the provider
+ *   `await bindToServer(server, random)` as `nonce`, and send `random` as `nonce` to RSAuth.
+ * - Passkeys and security keys: replace `options.challenge` with
+ *   `await bindToServer(server, options.challenge)` before the browser call.
+ * - OPAQUE: send `serverProof: await bindToServer(server, sessionKey)` with each finish.
+ */
+export async function bindToServer(server: string, value: string): Promise<string> {
+  const text = new TextEncoder().encode(`${new URL(server).origin}\n${value}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", text));
+  return btoa(String.fromCharCode(...digest))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
 /** The challenge of a second step, as the server accepts it. */
 const challenge = z.string().min(1).max(128);
 
@@ -709,6 +731,9 @@ const binary = base64url.min(1);
  * checks the bytes; this only checks the encoding.
  */
 const opaqueMessage = binary.max(4096);
+
+/** What `bindToServer` makes of the session key of `client.finishLogin`. */
+const serverProof = binary.max(128);
 
 /** The token of an OPAQUE start, sent back with its finish. */
 const opaqueToken = z.string().min(1).max(128);
@@ -731,6 +756,7 @@ export const opaqueLoginStartResponseSchema = z.object({
 export const opaqueLoginFinishRequestSchema = z.object({
   login: opaqueToken,
   credentialFinalization: opaqueMessage,
+  serverProof,
 }) satisfies z.ZodType<OpaqueLoginFinishRequest>;
 
 /**
@@ -740,6 +766,7 @@ export const opaqueLoginFinishRequestSchema = z.object({
 export const opaqueConfirmRequestSchema = z.object({
   login: opaqueToken,
   credentialFinalization: opaqueMessage,
+  serverProof,
 }) satisfies z.ZodType<OpaqueConfirmRequest>;
 
 /** `POST /auth/opaque/register/start`: `registrationRequest` of `client.startRegistration`. */
@@ -788,6 +815,7 @@ export const opaquePasswordStartResponseSchema = z.object({
 export const opaquePasswordFinishRequestSchema = z.object({
   change: opaqueToken,
   credentialFinalization: opaqueMessage,
+  serverProof,
   registrationRecord: opaqueMessage,
 }) satisfies z.ZodType<OpaquePasswordFinishRequest>;
 

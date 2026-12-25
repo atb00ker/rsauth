@@ -4,6 +4,8 @@
 
 use axum::http::StatusCode;
 use rsauth_core::testing::FakeVerifier;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind;
 use rsauth_core::{AuthConfig, AuthMethod, GOOGLE_ISSUER, NewAccounts, OidcConfig};
 use serde_json::json;
 
@@ -19,13 +21,14 @@ async fn app(methods: &[AuthMethod]) -> App {
         .expect("valid");
     let app = App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(methods.to_vec())
             .google(google),
     )
     .await;
     app.fakes.google.accept(
         "id.jane",
-        FakeVerifier::google("1045", Some("jane@example.com"), NONCE),
+        FakeVerifier::google("1045", Some("jane@example.com"), &bind(SERVER, NONCE)),
     );
     app
 }

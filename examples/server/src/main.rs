@@ -203,7 +203,9 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
-    use rsauth::testing::{FAKE_ISSUER, FAKE_TENANT, FakeOpaque, FakeVerifier, Fakes};
+    use rsauth::testing::{
+        FAKE_ISSUER, FAKE_TENANT, FakeOpaque, FakeVerifier, Fakes, SERVER, bind,
+    };
     use rsauth::{AuthMethod, MicrosoftConfig, OidcConfig, base64url};
     use serde_json::{Value, json};
 
@@ -214,6 +216,7 @@ mod tests {
 
     async fn example() -> Router {
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .setup_token(SETUP)
             .opaque_setup(Fakes::SETUP)
             .build()
@@ -316,6 +319,7 @@ mod tests {
                 .build()
                 .expect("valid");
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Microsoft])
             .microsoft(microsoft)
             .setup_token(SETUP)
@@ -349,13 +353,14 @@ mod tests {
         let fakes = Fakes::new();
         fakes.oidc.accept(
             "id.jane",
-            FakeVerifier::openid("sub-jane", Some("jane"), None, "nonce-1"),
+            FakeVerifier::openid("sub-jane", Some("jane"), None, &bind(SERVER, "nonce-1")),
         );
         let oidc = OidcConfig::builder(FAKE_ISSUER, "my-app")
             .name("Example SSO")
             .build()
             .expect("valid");
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Oidc])
             .oidc(oidc)
             .setup_token(SETUP)
@@ -392,6 +397,7 @@ mod tests {
 
         let fakes = Fakes::new();
         let config = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Email])
             .email(
                 EmailConfig::builder("http://localhost:4000/auth/email", TEST_SECRET)

@@ -2,16 +2,21 @@
 //! cryptography. It keeps the protocol's shape (fake records for unknown usernames, a proof
 //! only the right password gives, malformed messages refused) and none of its security: the
 //! "record" holds the password. Tests play the client with [`FakeOpaque::request`],
-//! [`FakeOpaque::upload`], and [`FakeOpaque::finalization`].
+//! [`FakeOpaque::upload`], [`FakeOpaque::finalization`], and [`FakeOpaque::proof`].
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{AuthError, AuthResult};
 use crate::ports::OpaqueServer;
+use crate::testing::bind;
+use crate::values::base64;
 
 const RECORD: &[u8] = b"record:";
 const FAKE: &[u8] = b"fake-record";
+
+/// The server address tests configure (`AuthConfigBuilder::public_url`).
+pub const SERVER: &str = "https://auth.example";
 
 /// Counts the sign-ins it started, fake records included, and remembers the public key of the
 /// setup each one answered with.
@@ -38,6 +43,13 @@ impl FakeOpaque {
     /// The credential finalization a client sends for `password`.
     pub fn finalization(password: &str) -> Vec<u8> {
         password.as_bytes().to_vec()
+    }
+
+    /// The server proof a client of the server at `server` sends with
+    /// [`FakeOpaque::finalization`] ([`bind`]).
+    pub fn proof(server: &str, password: &str) -> String {
+        let key = base64::encode(&Self::session_key(password.as_bytes()));
+        bind(server, &key)
     }
 
     /// A message no parser accepts.
@@ -102,12 +114,17 @@ impl OpaqueServer for FakeOpaque {
         Ok(Some((state, b"response".to_vec())))
     }
 
-    fn finish(&self, state: &[u8], finalization: &[u8]) -> bool {
-        state != FAKE && !finalization.is_empty() && state == Self::upload_bytes(finalization)
+    fn finish(&self, state: &[u8], finalization: &[u8]) -> Option<Vec<u8>> {
+        (state != FAKE && !finalization.is_empty() && state == Self::upload_bytes(finalization))
+            .then(|| Self::session_key(finalization))
     }
 }
 
 impl FakeOpaque {
+    fn session_key(finalization: &[u8]) -> Vec<u8> {
+        [b"session:", finalization].concat()
+    }
+
     fn upload_bytes(password: &[u8]) -> Vec<u8> {
         [RECORD, password].concat()
     }

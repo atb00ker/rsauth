@@ -19,7 +19,10 @@ use crate::error::{AuthError, AuthResult};
 use crate::services::inputs::{MfaProof, SignedIn};
 use crate::services::mfa::{Binding, Check, Keys, MfaService, reject};
 use crate::services::notices::FactorChange;
-use crate::values::{AuthMethod, ClientInfo, FactorKind, Label, PasskeyId, Role, UserId, same};
+use crate::services::shared::server_bound;
+use crate::values::{
+    AuthMethod, ClientInfo, FactorKind, Label, PasskeyId, Role, UserId, base64, same,
+};
 
 /// How long a ceremony stays open; also the `timeout` the browser gets.
 const CEREMONY: SignedDuration = SignedDuration::from_mins(5);
@@ -386,8 +389,13 @@ impl MfaService {
         let keys = self.keys()?;
         // User verification is read from the signed flags below, after the signature, so a
         // forged assertion that omits it still fails on its signature.
-        let expected =
-            Expectation::new(challenge, keys.config.rp_id(), keys.config.origins(), false);
+        let challenge = self.bound_challenge(challenge);
+        let expected = Expectation::new(
+            &challenge,
+            keys.config.rp_id(),
+            keys.config.origins(),
+            false,
+        );
         let verified = match keys
             .verifier
             .authenticate(&expected, assertion, &key.public_key)
@@ -422,8 +430,9 @@ impl MfaService {
         assertion: &Assertion,
     ) -> AuthResult<bool> {
         let keys = self.keys()?;
+        let challenge = self.bound_challenge(challenge);
         let expected = Expectation::new(
-            challenge,
+            &challenge,
             keys.config.rp_id(),
             keys.config.origins(),
             USER_VERIFICATION,
@@ -539,6 +548,15 @@ impl MfaService {
             .to_vec()
     }
 
+    /// What the browser signs for `challenge`: the client makes it from the challenge it got and
+    /// the address of the server it talks to (ADR-027).
+    fn bound_challenge(&self, challenge: &[u8]) -> Vec<u8> {
+        let challenge = base64::encode(challenge);
+        server_bound(self.tokens.as_ref(), &self.address, &challenge)
+            .as_bytes()
+            .to_vec()
+    }
+
     /// A new ceremony with a random 32-byte challenge.
     fn ceremony(&self, user: UserId, purpose: CeremonyPurpose, binding: Binding<'_>) -> Ceremony {
         let now = self.clock.now();
@@ -570,8 +588,9 @@ impl MfaService {
             tracing::warn!(user_id = %user.id, reason = "not-discoverable", "rsauth.mfa.webauthn.rejected");
             return Err(AuthError::InvalidCode);
         }
+        let challenge = self.bound_challenge(&ceremony.challenge);
         let expected = Expectation::new(
-            &ceremony.challenge,
+            &challenge,
             keys.config.rp_id(),
             keys.config.origins(),
             passkey || USER_VERIFICATION,

@@ -6,13 +6,14 @@ use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get as get_route;
 use rsauth_axum::AuthUser;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{AuthConfig, Scope};
 use serde_json::json;
 
 use crate::support::{App, delete, get, post, send};
 
 async fn tokens_app() -> (App, String) {
-    let app = App::with(AuthConfig::builder().access_tokens(true)).await;
+    let app = App::with(AuthConfig::builder().public_url(SERVER).access_tokens(true)).await;
     let session = app.root().await;
     (app, session)
 }

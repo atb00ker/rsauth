@@ -53,9 +53,10 @@ pub trait OpaqueServer: Send + Sync {
         identifier: &[u8],
     ) -> AuthResult<Option<(Vec<u8>, Vec<u8>)>>;
 
-    /// Whether the client's credential finalization proves the password the record was made
-    /// with: `false` for a wrong password, a fake record, or a message that does not parse.
-    fn finish(&self, state: &[u8], finalization: &[u8]) -> bool;
+    /// The session key both sides share, when the client's credential finalization proves the
+    /// password the record was made with: `None` for a wrong password, a fake record, or a
+    /// message that does not parse.
+    fn finish(&self, state: &[u8], finalization: &[u8]) -> Option<Vec<u8>>;
 }
 
 /// Storage for OPAQUE records (`auth.opaque_credentials`), the server's states between round

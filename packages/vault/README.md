@@ -134,10 +134,13 @@ const { keys: unlocked, slot: used } = openWithSecurityKey(header, assertion, se
 With security keys as a second factor (`AUTH_MFA_WEBAUTHN`) and a vault slot on the same credential and relying party id, one touch signs in and unlocks. At the second step there is no session yet, so the slots come from the header this device cached at its last unlock (`cached`). Nothing read from it is trusted: after sign-in, fetch the vault again and open the fresh header, which checks its seal and rollback epoch.
 
 ```ts
+import { bindToServer } from "@rsauth/contracts";
 import { extendRequestOptions, openWithSecurityKey, splitCredential } from "@rsauth/vault";
 
-// `server`: the `data` of POST /auth/mfa/webauthn/begin (or a step-up's begin).
-const { options, count } = extendRequestOptions(server, cached.slots);
+// `begin`: the `data` of POST /auth/mfa/webauthn/begin (or a step-up's begin). `server`: the
+// origin the requests go to.
+const bound = { ...begin, challenge: await bindToServer(server, begin.challenge) };
+const { options, count } = extendRequestOptions(bound, cached.slots);
 const answer = await navigator.credentials.get({
   publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
 });

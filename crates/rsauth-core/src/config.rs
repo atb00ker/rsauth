@@ -50,6 +50,7 @@ const VAULT: &str = "AUTH_VAULT";
 const ACCESS_TOKENS: &str = "AUTH_ACCESS_TOKENS";
 const ACCESS_TOKEN_MAX_DAYS: &str = "AUTH_ACCESS_TOKEN_MAX_DAYS";
 const SETUP_TOKEN: &str = "AUTH_SETUP_TOKEN";
+const PUBLIC_URL: &str = "AUTH_PUBLIC_URL";
 const SESSION_TTL_DAYS: &str = "AUTH_SESSION_TTL_DAYS";
 const SESSION_MAX_DAYS: &str = "AUTH_SESSION_MAX_DAYS";
 const TRUSTED_PROXIES: &str = "AUTH_TRUSTED_PROXIES";
@@ -65,6 +66,7 @@ const TOUCH_INTERVAL: &str = "touch_interval";
 /// The order errors list fields in: the variables as documented, then builder-only settings.
 const ORDER: &[&str] = &[
     METHODS,
+    PUBLIC_URL,
     opaque::SETUP,
     opaque::SETUP_PREVIOUS,
     opaque::ENROLL_HOURS,
@@ -312,6 +314,7 @@ pub struct AuthConfig {
     access_tokens: bool,
     access_token_max: SignedDuration,
     setup_token: Option<String>,
+    public_url: Option<String>,
     session_ttl: SignedDuration,
     session_max: SignedDuration,
     trusted_proxies: Vec<IpRange>,
@@ -355,6 +358,7 @@ impl Default for AuthConfig {
             access_tokens: false,
             access_token_max: SignedDuration::from_hours(24 * i64::from(DEFAULT_ACCESS_TOKEN_DAYS)),
             setup_token: None,
+            public_url: None,
             session_ttl: SignedDuration::from_hours(30 * 24),
             session_max: SignedDuration::from_hours(90 * 24),
             trusted_proxies: Vec::new(),
@@ -478,6 +482,7 @@ impl AuthConfig {
         };
         let encryption = EncryptionConfig::parse(&mut reader);
         let setup_token = reader.text(SETUP_TOKEN);
+        let public_url = reader.text(PUBLIC_URL);
         let trusted_proxies = reader.list::<IpRange>(TRUSTED_PROXIES);
         let ip_failure_limit = reader.number(IP_FAILURE_LIMIT, 30, u32::MAX);
         let rate_limit_per_minute = reader.number(RATE_LIMIT_PER_MINUTE, 60, u32::MAX);
@@ -503,6 +508,9 @@ impl AuthConfig {
             .recent_sign_in(SignedDuration::from_mins(recent_minutes.into()));
         if let Some(token) = setup_token {
             builder = builder.setup_token(token);
+        }
+        if let Some(url) = public_url {
+            builder = builder.public_url(url);
         }
         if let Some(setup) = opaque_setup {
             builder = builder.opaque_setup(setup);
@@ -749,6 +757,15 @@ impl AuthConfig {
         self.encryption.as_ref()
     }
 
+    /// The address clients reach this server at (`AUTH_PUBLIC_URL`), as an origin such as
+    /// `https://auth.example.com`. A sign-in is bound to it (ADR-027), so one made for another
+    /// server is refused, and mails with a code or a link name it. Empty when unset, which
+    /// [`AuthConfigBuilder::build`] allows only when nothing needs it: Microsoft and forward
+    /// sign-in without security keys and self-signup.
+    pub fn public_url(&self) -> &str {
+        self.public_url.as_deref().unwrap_or_default()
+    }
+
     /// The token the first registration must present. When `None`, the service generates one
     /// at startup and logs it once (`rsauth.setup.token-issued`).
     pub fn setup_token(&self) -> Option<&str> {
@@ -837,6 +854,7 @@ impl fmt::Debug for AuthConfig {
             .field("mfa", &self.mfa)
             .field("encryption", &self.encryption)
             .field("setup_token", &self.setup_token.as_ref().map(|_| "***"))
+            .field("public_url", &self.public_url)
             .field("session_ttl", &self.session_ttl)
             .field("session_max", &self.session_max)
             .field("trusted_proxies", &self.trusted_proxies)
@@ -1007,6 +1025,15 @@ impl AuthConfigBuilder {
         self
     }
 
+    /// The address clients reach this server at (`AUTH_PUBLIC_URL`): an origin in lowercase, as
+    /// `new URL(address).origin` writes it, `https://` (or `http://` to the loopback host). A
+    /// trailing slash is dropped. Never derived from a request's `Host` header.
+    pub fn public_url(mut self, url: impl Into<String>) -> Self {
+        let url = url.into();
+        self.config.public_url = Some(url.trim().trim_end_matches('/').to_owned());
+        self
+    }
+
     pub fn session_ttl(mut self, ttl: SignedDuration) -> Self {
         self.config.session_ttl = ttl;
         self
@@ -1102,7 +1129,22 @@ impl AuthConfigBuilder {
                 .mfa
                 .as_ref()
                 .is_some_and(|mfa| mfa.webauthn().is_some());
+        // A sign-in is bound to the server's address, and a mail with a link names it.
+        let addressed = config.signup.is_some()
+            || config
+                .mfa
+                .as_ref()
+                .is_some_and(|mfa| mfa.webauthn().is_some())
+            || config
+                .methods
+                .iter()
+                .any(|method| !matches!(method, AuthMethod::Microsoft | AuthMethod::Forward));
+        let public_url = config
+            .public_url
+            .as_deref()
+            .map_or(!addressed, oidc::origin);
         let checks = [
+            (PUBLIC_URL, public_url),
             (
                 METHODS,
                 !config.methods.is_empty()
@@ -1408,6 +1450,8 @@ mod tests {
         format!("opaque-v1:{}", crate::values::base64::encode(&[7; 128]))
     }
 
+    const SERVER: &str = "https://auth.example";
+
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         let mut env: HashMap<String, String> = HashMap::new();
         // Unless the pairs list methods without it: the setup is refused then.
@@ -1420,6 +1464,7 @@ mod tests {
         if password {
             env.insert("AUTH_OPAQUE_SETUP".to_owned(), setup());
         }
+        env.insert("AUTH_PUBLIC_URL".to_owned(), SERVER.to_owned());
         env.extend(
             pairs
                 .iter()
@@ -1430,7 +1475,9 @@ mod tests {
 
     /// The builder with a valid OPAQUE setup.
     fn builder() -> AuthConfigBuilder {
-        AuthConfig::builder().opaque_setup(setup())
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .opaque_setup(setup())
     }
 
     fn fields(pairs: &[(&str, &str)]) -> Vec<&'static str> {
@@ -1446,6 +1493,43 @@ mod tests {
 
     const TENANT: &str = "11111111-2222-3333-4444-555555555555";
     const CLIENT: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+    #[test]
+    fn needs_the_public_address_as_an_origin() {
+        assert_eq!(fields(&[("AUTH_PUBLIC_URL", " ")]), ["AUTH_PUBLIC_URL"]);
+        for wrong in [
+            "auth.example",
+            "http://auth.example",
+            "https://Auth.example",
+            "https://auth.example:443",
+            "https://auth.example/api",
+            "https://auth.example:",
+            "https://auth.example:08443",
+            "https://auth.example:65536",
+            "https://b\u{fc}cher.example",
+            "https://auth.example\\api",
+            "https://[0:0:0:0:0:0:0:1]:8443",
+            "https://[2001:db8::1]:443",
+        ] {
+            assert_eq!(
+                fields(&[("AUTH_PUBLIC_URL", wrong)]),
+                ["AUTH_PUBLIC_URL"],
+                "{wrong}"
+            );
+        }
+        for right in [
+            "https://auth.example/",
+            "https://auth.example:8443",
+            "https://xn--bcher-kva.example",
+            "https://192.0.2.1",
+            "https://[2001:db8::1]",
+            "https://[::1]:8443",
+            "http://localhost:3000",
+        ] {
+            let config = AuthConfig::parse(&env(&[("AUTH_PUBLIC_URL", right)])).expect("valid");
+            assert_eq!(config.public_url(), right.trim_end_matches('/'));
+        }
+    }
 
     #[test]
     fn applies_the_defaults() {
@@ -1552,6 +1636,7 @@ mod tests {
         }
         assert_eq!(
             AuthConfig::builder()
+                .public_url(SERVER)
                 .opaque_setup(&setup)
                 .opaque_enrollment(SignedDuration::from_mins(30))
                 .build()
@@ -1570,7 +1655,7 @@ mod tests {
             ]),
             ["AUTH_OPAQUE_ENROLL_HOURS", "AUTH_OPAQUE_SETUP"]
         );
-        let built = AuthConfig::builder().build();
+        let built = AuthConfig::builder().public_url(SERVER).build();
         assert_eq!(built.expect_err("no setup").fields, ["AUTH_OPAQUE_SETUP"]);
     }
 
@@ -2040,6 +2125,7 @@ mod tests {
             ]
         );
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Microsoft])
             .build()
             .expect_err("missing settings");
@@ -2048,6 +2134,7 @@ mod tests {
             ["AUTH_MICROSOFT_TENANT_ID", "AUTH_MICROSOFT_CLIENT_ID"]
         );
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(Vec::new())
             .build()
             .expect_err("no methods");
@@ -2188,6 +2275,7 @@ mod tests {
             );
         }
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Email])
             .build()
             .expect_err("no email settings");
@@ -2276,6 +2364,7 @@ mod tests {
             .build()
             .expect("valid");
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Google])
             .google(plain)
             .build()
@@ -2314,6 +2403,7 @@ mod tests {
         );
         let google = OidcConfig::google("web").build().expect("valid");
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Apple])
             .apple(google)
             .build()
@@ -2394,6 +2484,7 @@ mod tests {
             .build()
             .expect("valid");
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Okta, AuthMethod::Auth0])
             .okta(auth0)
             .auth0(okta)
@@ -2431,6 +2522,7 @@ mod tests {
             ]
         );
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Oidc])
             .build()
             .expect_err("missing settings");
@@ -2441,6 +2533,7 @@ mod tests {
             ["AUTH_OIDC_ISSUER"]
         );
         let microsoft = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Microsoft])
             .microsoft(
                 MicrosoftConfig::builder(TENANT, CLIENT)
@@ -2494,6 +2587,7 @@ mod tests {
             ]
         );
         let error = AuthConfig::builder()
+            .public_url(SERVER)
             .methods(vec![AuthMethod::Forward])
             .build()
             .expect_err("missing settings");
@@ -2512,6 +2606,7 @@ mod tests {
     fn accepts_borrowed_maps() {
         let setup = setup();
         let env: HashMap<&str, &str> = HashMap::from([
+            ("AUTH_PUBLIC_URL", SERVER),
             ("AUTH_REGISTRATION", "open"),
             ("AUTH_OPAQUE_SETUP", setup.as_str()),
         ]);

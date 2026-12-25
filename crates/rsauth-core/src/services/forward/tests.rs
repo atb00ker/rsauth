@@ -3,6 +3,7 @@
 //! active) on the first sign-in; disabled accounts are refused; first-run setup works with the
 //! setup token; and with `forward` off there is no service at all.
 
+use crate::testing::SERVER;
 use std::net::IpAddr;
 
 use crate::config::{AuthConfig, ForwardConfig, NewAccounts};
@@ -34,6 +35,7 @@ async fn start(fakes: &Fakes, provider: &str, new_accounts: NewAccounts) -> Auth
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Forward])
         .forward(forward)
         .setup_token(SETUP)
@@ -212,6 +214,7 @@ async fn sessions_end_when_the_method_is_turned_off() {
         .await
         .expect("signed in");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password])
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)

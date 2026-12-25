@@ -3,6 +3,7 @@
 //! address; accounts are found by verified email only and created as the configuration says;
 //! first-run setup needs the setup token; and the limits hold per address and per client IP.
 
+use crate::testing::SERVER;
 use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
@@ -19,6 +20,7 @@ const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
 async fn start_with(fakes: &Fakes, methods: &[AuthMethod], email: EmailConfig) -> AuthService {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .email(email)
         .setup_token(SETUP)
@@ -685,6 +687,7 @@ async fn signed_in(auth: &AuthService, name: &str) -> Principal {
 /// Password and email sign-in, with open registration.
 async fn with_password(fakes: &Fakes, settings: EmailConfig) -> AuthService {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(settings)
         .registration(Signups::Open)

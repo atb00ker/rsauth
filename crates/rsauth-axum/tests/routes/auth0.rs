@@ -3,6 +3,8 @@
 //! is never asked.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind;
 use rsauth_core::testing::{FAKE_AUTH0_DOMAIN, FakeVerifier};
 use rsauth_core::{AuthConfig, AuthMethod, NewAccounts, OidcConfig};
 use serde_json::json;
@@ -17,10 +19,20 @@ async fn app(methods: &[AuthMethod]) -> App {
         .new_accounts(NewAccounts::Pending)
         .build()
         .expect("valid");
-    let app = App::with(AuthConfig::builder().methods(methods.to_vec()).auth0(auth0)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .methods(methods.to_vec())
+            .auth0(auth0),
+    )
+    .await;
     app.fakes.auth0.accept(
         "id.jane",
-        FakeVerifier::auth0("auth0|5f7c8ec7", Some("jane@example.com"), NONCE),
+        FakeVerifier::auth0(
+            "auth0|5f7c8ec7",
+            Some("jane@example.com"),
+            &bind(SERVER, NONCE),
+        ),
     );
     app
 }

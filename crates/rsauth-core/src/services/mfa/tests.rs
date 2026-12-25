@@ -5,6 +5,7 @@
 //! sensitive operations need a recent step-up; changes revoke the other sessions; and while
 //! `AUTH_MFA` is off nothing here runs.
 
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -25,7 +26,9 @@ const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const OTHER_KEY: &str = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
 
 async fn harness(settings: MfaBuilder) -> (Harness, Arc<MfaService>) {
-    let config = AuthConfig::builder().mfa(settings.build().expect("valid settings"));
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .mfa(settings.build().expect("valid settings"));
     let harness = Harness::with(config).await;
     let mfa = harness.auth.mfa().expect("two-factor on").clone();
     (harness, mfa)
@@ -690,6 +693,7 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
     let fakes = Fakes::new();
     let config = |settings: MfaBuilder| {
         AuthConfig::builder()
+            .public_url(SERVER)
             .mfa(settings.build().expect("valid"))
             .setup_token(SETUP)
             .opaque_setup(Fakes::SETUP)
@@ -785,6 +789,7 @@ async fn email_sign_in_takes_the_second_step_too() {
     .build()
     .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(email)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
@@ -853,6 +858,7 @@ async fn email_sign_in_takes_the_second_step_too() {
 async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
     let fakes = Fakes::new();
     let enabled = AuthConfig::builder()
+        .public_url(SERVER)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -878,6 +884,7 @@ async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
         .await
         .expect("confirms");
     let off = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .build()
@@ -1021,6 +1028,7 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .passkeys(Arc::new(keys::tests::SealedKeys))
         .webauthn(Arc::new(keys::tests::SealedKeys));
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(email_settings())
         .vault(true)
@@ -1134,6 +1142,7 @@ async fn while_on_the_ports_are_required() {
     let mut ports = fakes.ports();
     ports.mfa_crypto = None;
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -1571,6 +1580,7 @@ async fn an_unreadable_secret_is_an_internal_error_that_counts_no_failure() {
     let fakes = Fakes::new();
     let config = |settings: MfaBuilder| {
         AuthConfig::builder()
+            .public_url(SERVER)
             .mfa(settings.build().expect("valid"))
             .setup_token(SETUP)
             .opaque_setup(Fakes::SETUP)
@@ -1642,6 +1652,7 @@ async fn an_unreadable_secret_is_an_internal_error_that_counts_no_failure() {
 #[tokio::test]
 async fn every_sensitive_operation_needs_a_recent_step_up() {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(email_settings())
         .vault(true)
@@ -1713,6 +1724,7 @@ async fn deciding_on_an_account_needs_a_recent_step_up() {
         .expect("valid");
     let harness = Harness::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .registration(Signups::Pending)
             .signup(signup)
             .mfa(MfaConfig::builder(KEY).build().expect("valid")),

@@ -4,6 +4,8 @@
 
 use axum::http::StatusCode;
 use rsauth_core::testing::FakeVerifier;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind;
 use rsauth_core::{APPLE_ISSUER, AuthConfig, AuthMethod, NewAccounts, OidcConfig};
 use serde_json::json;
 
@@ -17,10 +19,16 @@ async fn app(methods: &[AuthMethod]) -> App {
         .new_accounts(NewAccounts::Pending)
         .build()
         .expect("valid");
-    let app = App::with(AuthConfig::builder().methods(methods.to_vec()).apple(apple)).await;
+    let app = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .methods(methods.to_vec())
+            .apple(apple),
+    )
+    .await;
     app.fakes.apple.accept(
         "id.jane",
-        FakeVerifier::apple("1045", Some("jane@example.com"), NONCE),
+        FakeVerifier::apple("1045", Some("jane@example.com"), &bind(SERVER, NONCE)),
     );
     app
 }

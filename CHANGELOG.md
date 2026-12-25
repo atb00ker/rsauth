@@ -10,6 +10,14 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: a sign-in made for one server is worth nothing at another one ([#171](https://github.com/atb00ker/rsauth/issues/171), [ADR-027](./docs/adr/027-sign-in-bound-to-the-server.md)). A dishonest server that a client was connected to could pass a provider sign-in, a passkey, a security key answer, or a password sign-in on to the person's real server. Mails with a code or a link now name the server; a typed code still cannot be bound. Upgrade (every client that signs in must change):
+  - Set `AUTH_PUBLIC_URL` (`AuthConfigBuilder::public_url`) to the origin clients use, such as `https://auth.example.com` (`http://` only to the loopback host, so a server reached over plain HTTP on a network needs TLS first). Startup fails without it unless the only methods are `microsoft` and `forward`, without security keys and self-signup.
+  - Provider sign-in: give the provider `bindToServer(server, random)` as `nonce` and send `random` as `nonce`. `@auth0/auth0-spa-js` cannot set a nonce and no longer works; Apple clients must not hash the bound value again.
+  - Passkeys and security keys: replace `options.challenge` with `bindToServer(server, options.challenge)` before the browser call, also when registering.
+  - Passwords: send `serverProof: bindToServer(server, sessionKey)` with `/auth/opaque/login/finish`, `/confirm`, and `/password/finish`. Stored passwords stay valid. Without axum, `login_finish`, `confirm_finish`, and `change_finish` take the proof.
+  - Rust clients use `rsauth::bind_to_server`. Take the matching `@rsauth/contracts`.
+  - Custom ports: `OpaqueServer::finish` returns the session key (`Option<Vec<u8>>`).
+  - Tests: fake identities carry `rsauth::testing::bind(SERVER, value)` as their nonce, fake WebAuthn answers sign `bind_challenge(SERVER, &challenge)`, and `FakeOpaque::proof` makes the server proof.
 - Security: a stranger can no longer keep an owner locked out ([#166](https://github.com/atb00ker/rsauth/issues/166), [ADR-002](./docs/adr/002-lockout-and-upgrades.md)). A sign-in that proves the password answers a device token (`data.device`, `OpaqueSignIn::device`), and attempts that send it have a lockout of their own. Locks of everybody else now end at 1 hour by default (`AUTH_LOCKOUT_MAX_MINUTES`, was 1440), the lockout counter starts over 72 hours after the last lock, the purge deletes the rows of unknown usernames then, and `auth.unlock_account` unlocks an account from the database. Upgrade:
   - Recreate the database (`auth.devices`, `auth.opaque_states.device`, `auth.unlock_account` in the baseline migration).
   - Keep the device token on the client, per account, and send it as `device` with `POST /auth/opaque/login/start` and `/password/start` ([integration guide](./docs/integration.md)). Without axum, set it with `ClientInfo::with_device`. Take the matching `@rsauth/contracts`.

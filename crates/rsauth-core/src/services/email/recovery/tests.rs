@@ -3,6 +3,7 @@
 //! lockout; recovery challenges never sign in, and sign-in challenges never reset; and recovery
 //! exists only while both methods and the recovery page are configured.
 
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
@@ -37,6 +38,7 @@ fn settings(recovery: bool) -> EmailConfig {
 
 async fn start(fakes: &Fakes, methods: &[AuthMethod], recovery: bool) -> AuthService {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .opaque_setup(Fakes::setup(5))
         .email(settings(recovery))
@@ -95,6 +97,7 @@ async fn login(
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(password),
+            &FakeOpaque::proof(SERVER, password),
             from,
         )
         .await
@@ -428,6 +431,7 @@ async fn recovery_exists_only_with_both_methods_and_the_page() {
     let (auth, _) = both(&fakes).await;
     assert!(auth.setup_status().await.expect("status").password_recovery);
     let error = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(settings(true))
         .build()
@@ -567,6 +571,7 @@ async fn a_password_change_and_a_reset_name_the_address_that_still_signs_in() {
             &jane,
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &FakeOpaque::upload(NEW),
             &client(),
         )

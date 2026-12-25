@@ -4,8 +4,11 @@
 use crate::config::{AuthConfig, OidcConfig, Signups};
 use crate::entities::Provider;
 use crate::error::AuthError;
+use crate::ports::UserRepository;
 use crate::services::AuthService;
 use crate::services::fixture::{SETUP, client};
+use crate::testing::SERVER;
+use crate::testing::bind;
 use crate::testing::{FAKE_ISSUER, FAKE_OKTA_ISSUER, FakeVerifier, Fakes};
 use crate::values::AuthMethod;
 
@@ -20,6 +23,7 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod]) -> AuthService {
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .okta(okta)
         .oidc(oidc)
@@ -38,7 +42,11 @@ async fn exchanges_an_okta_id_token_for_a_session() {
     let fakes = Fakes::new();
     fakes.okta.accept(
         "id.jane",
-        FakeVerifier::okta("00u1a2b3", Some("Jane.Doe@example.com"), NONCE),
+        FakeVerifier::okta(
+            "00u1a2b3",
+            Some("Jane.Doe@example.com"),
+            &bind(SERVER, NONCE),
+        ),
     );
     let auth = start(&fakes, &[AuthMethod::Okta]).await;
     assert!(auth.oidc().is_none());
@@ -68,19 +76,20 @@ async fn exchanges_an_okta_id_token_for_a_session() {
 async fn okta_and_openid_connect_stay_apart() {
     let fakes = Fakes::new();
     // The same subject at both providers is two people.
-    fakes
-        .okta
-        .accept("id.okta", FakeVerifier::okta("sub-jane", None, NONCE));
+    fakes.okta.accept(
+        "id.okta",
+        FakeVerifier::okta("sub-jane", None, &bind(SERVER, NONCE)),
+    );
     fakes.oidc.accept(
         "id.oidc",
-        FakeVerifier::openid("sub-jane", Some("jane"), None, NONCE),
+        FakeVerifier::openid("sub-jane", Some("jane"), None, &bind(SERVER, NONCE)),
     );
     // An identity of another provider, or of another issuer, is refused.
     fakes.okta.accept(
         "id.provider",
-        FakeVerifier::openid("sub-bob", Some("bob"), None, NONCE),
+        FakeVerifier::openid("sub-bob", Some("bob"), None, &bind(SERVER, NONCE)),
     );
-    let mut elsewhere = FakeVerifier::okta("sub-jane", None, NONCE);
+    let mut elsewhere = FakeVerifier::okta("sub-jane", None, &bind(SERVER, NONCE));
     elsewhere.key.tenant = "https://other.example.com".to_owned();
     fakes.okta.accept("id.issuer", elsewhere);
     let auth = start(&fakes, &[AuthMethod::Okta, AuthMethod::Oidc]).await;
@@ -121,4 +130,26 @@ async fn okta_and_openid_connect_stay_apart() {
         .await
         .expect_err("method off");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
+}
+
+/// A server that passes a sign-in on: the client is connected to it, so the nonce it asks the
+/// provider for is made for its address.
+#[tokio::test]
+async fn refuses_an_okta_sign_in_made_for_another_server() {
+    let fakes = Fakes::new();
+    let nonce = bind("https://other.example", NONCE);
+    fakes.okta.accept(
+        "id.relayed",
+        FakeVerifier::okta("00u1", Some("jane"), &nonce),
+    );
+    let auth = start(&fakes, &[AuthMethod::Okta]).await;
+    let service = auth.okta().expect("enabled");
+    for sent in [NONCE, &nonce] {
+        let error = service
+            .sign_in("id.relayed", sent, &client())
+            .await
+            .expect_err("relayed");
+        assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
+    }
+    assert_eq!(fakes.store.count().await.expect("counted"), 0);
 }

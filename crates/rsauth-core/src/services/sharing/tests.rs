@@ -1,3 +1,4 @@
+use crate::testing::SERVER;
 use serde_json::json;
 
 use super::*;
@@ -60,7 +61,7 @@ fn key(revision: i64, byte: u8) -> SharingInput {
 }
 
 async fn setup() -> Setup {
-    let harness = Harness::with(AuthConfig::builder().vault(true)).await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
     let ann = harness.root().await;
     let mut others = Vec::new();
     for name in ["bob", "cyd"] {
@@ -186,7 +187,7 @@ async fn a_sharing_key_needs_the_vault_proof_and_the_revision() {
 
 #[tokio::test]
 async fn a_sharing_key_needs_a_vault() {
-    let harness = Harness::with(AuthConfig::builder().vault(true)).await;
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
     let caller = harness.root().await;
     let sharing = harness.auth.sharing().expect("vault on");
     let error = sharing.save(&caller, key(0, 1)).await;

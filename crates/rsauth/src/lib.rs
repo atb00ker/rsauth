@@ -64,13 +64,14 @@
 //! let client = ClientInfo::new(ip, "example-agent/1.0");
 //! auth.limiter().check(client.ip())?; // per-IP request limit of the public operations
 //! // Passwords use OPAQUE: the client sends its credential request, then its finalization, and
-//! // the server never sees the password (`rsauth::opaque::Login` is a Rust client).
-//! # let (request, finalization) = (vec![0_u8], vec![0_u8]);
+//! // the server never sees the password (`rsauth::opaque::Login` is a Rust client). With the
+//! // finalization it sends a proof made for this server (`rsauth::bind_to_server`).
+//! # let (request, finalization, server_proof) = (vec![0_u8], vec![0_u8], String::new());
 //! let opaque = auth.opaque().ok_or("password sign-in is off")?; // `AUTH_METHODS`
 //! let step = opaque.login_start("alice", &request, &client).await?;
 //! // ... the client finishes its half with `step.response` ...
 //! let proven = opaque
-//!     .login_finish(step.token.expose(), &finalization, &client)
+//!     .login_finish(step.token.expose(), &finalization, &server_proof, &client)
 //!     .await?;
 //! // `proven.rekey`: the record predates a setup rotation; register it again (ADR-017).
 //! let signed = match proven.outcome {
@@ -192,6 +193,10 @@ pub use rsauth_core::{
 #[cfg(feature = "email")]
 pub use rsauth_core::{Delivery, EmailService};
 
+/// What a Rust client sends for the server it talks to (ADR-027): provider nonces, passkey and
+/// security key challenges, and the OPAQUE server proof.
+#[cfg(feature = "crypto")]
+pub use rsauth_crypto::bind_to_server;
 /// base64url without padding (RFC 4648, section 5), the text form of every binary WebAuthn and
 /// vault value: `encode`, and a strict `decode` that accepts only the canonical form.
 pub mod base64url {
@@ -289,7 +294,8 @@ pub mod ports {
 pub mod testing {
     pub use rsauth_core::testing::{
         FAKE_AUTH0_DOMAIN, FAKE_ISSUER, FAKE_OKTA_ISSUER, FAKE_PRESENT, FAKE_TENANT, FakeClock,
-        FakeKeys, FakeMailer, FakeOpaque, FakeTokens, FakeVerifier, Fakes, MemoryStore,
+        FakeKeys, FakeMailer, FakeOpaque, FakeTokens, FakeVerifier, Fakes, MemoryStore, SERVER,
+        bind, bind_challenge,
     };
 }
 

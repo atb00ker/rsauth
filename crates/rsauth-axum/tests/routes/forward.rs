@@ -4,6 +4,7 @@
 //! routes exist.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{AuthConfig, AuthMethod, ForwardConfig, IpRange, NewAccounts};
 use serde_json::json;
 
@@ -21,6 +22,7 @@ async fn app(methods: &[AuthMethod]) -> App {
         .expect("valid");
     App::with(
         AuthConfig::builder()
+            .public_url(SERVER)
             .methods(methods.to_vec())
             .forward(forward)
             .trusted_proxies(vec![

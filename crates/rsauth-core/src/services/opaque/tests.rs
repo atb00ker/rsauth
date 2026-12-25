@@ -5,6 +5,7 @@
 //! ports while password sign-in is off.
 
 use crate::config::Signups;
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -27,7 +28,9 @@ fn setup() -> String {
 }
 
 fn config() -> AuthConfigBuilder {
-    AuthConfig::builder().opaque_setup(setup())
+    AuthConfig::builder()
+        .public_url(SERVER)
+        .opaque_setup(setup())
 }
 
 async fn harness() -> (Harness, Arc<OpaqueService>) {
@@ -72,6 +75,7 @@ async fn login_from(
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(password),
+            &FakeOpaque::proof(SERVER, password),
             client,
         )
         .await
@@ -87,6 +91,7 @@ async fn device_login(opaque: &OpaqueService, client: &ClientInfo) -> AuthResult
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             client,
         )
         .await?;
@@ -431,6 +436,7 @@ async fn unknown_usernames_get_the_same_answer_and_fail_the_same_way() {
         .login_finish(
             known.token.expose(),
             &FakeOpaque::finalization(WRONG),
+            &FakeOpaque::proof(SERVER, WRONG),
             &client(),
         )
         .await
@@ -439,6 +445,7 @@ async fn unknown_usernames_get_the_same_answer_and_fail_the_same_way() {
         .login_finish(
             unknown.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &client(),
         )
         .await
@@ -509,6 +516,7 @@ async fn the_start_that_fills_the_window_locks_until_it_proves_the_password() {
             .login_finish(
                 step.token.expose(),
                 &FakeOpaque::finalization(PASSWORD),
+                &FakeOpaque::proof(SERVER, PASSWORD),
                 &client(),
             )
             .await
@@ -606,12 +614,13 @@ async fn states_work_once_and_expire() {
         .await
         .expect("answered");
     let finalization = FakeOpaque::finalization(PASSWORD);
+    let proof = FakeOpaque::proof(SERVER, PASSWORD);
     opaque
-        .login_finish(step.token.expose(), &finalization, &client())
+        .login_finish(step.token.expose(), &finalization, &proof, &client())
         .await
         .expect("first use");
     let error = opaque
-        .login_finish(step.token.expose(), &finalization, &client())
+        .login_finish(step.token.expose(), &finalization, &proof, &client())
         .await
         .expect_err("used");
     assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
@@ -625,7 +634,7 @@ async fn states_work_once_and_expire() {
     );
     harness.fakes.clock.advance(SignedDuration::from_secs(61));
     let error = opaque
-        .login_finish(step.token.expose(), &finalization, &client())
+        .login_finish(step.token.expose(), &finalization, &proof, &client())
         .await
         .expect_err("expired");
     assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
@@ -636,7 +645,7 @@ async fn states_work_once_and_expire() {
         .await
         .expect("starts");
     let error = opaque
-        .login_finish(step.token.expose(), &finalization, &client())
+        .login_finish(step.token.expose(), &finalization, &proof, &client())
         .await
         .expect_err("not a sign-in");
     assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
@@ -659,6 +668,7 @@ async fn a_record_replaced_during_the_sign_in_withdraws_its_session() {
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &client(),
         )
         .await
@@ -771,6 +781,7 @@ async fn change_from(
             principal,
             step.token.expose(),
             &FakeOpaque::finalization(current),
+            &FakeOpaque::proof(SERVER, current),
             &FakeOpaque::upload(new),
             client,
         )
@@ -829,6 +840,7 @@ async fn a_change_state_belongs_to_its_caller() {
             &user,
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &FakeOpaque::upload(WRONG),
             &client(),
         )
@@ -865,6 +877,7 @@ async fn a_record_replaced_before_the_second_step_gets_no_challenge() {
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &client(),
         )
         .await
@@ -893,6 +906,7 @@ async fn a_proven_password_gives_back_the_slot_of_its_start() {
             .login_finish(
                 step.token.expose(),
                 &FakeOpaque::finalization(PASSWORD),
+                &FakeOpaque::proof(SERVER, PASSWORD),
                 &roaming,
             )
             .await
@@ -1181,6 +1195,7 @@ async fn enrollments_expire_and_are_purged() {
 async fn the_ports_need_a_readable_setup() {
     let fakes = Fakes::new();
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(setup())
         .build()
         .expect("valid");
@@ -1220,7 +1235,7 @@ impl OpaqueServer for Sealed {
     ) -> AuthResult<Option<(Vec<u8>, Vec<u8>)>> {
         panic!("the OPAQUE server was called while password sign-in is off")
     }
-    fn finish(&self, _: &[u8], _: &[u8]) -> bool {
+    fn finish(&self, _: &[u8], _: &[u8]) -> Option<Vec<u8>> {
         panic!("the OPAQUE server was called while password sign-in is off")
     }
 }
@@ -1307,6 +1322,7 @@ async fn disabled_password_sign_in_seals_the_opaque_ports() {
     .build()
     .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(email)
         .setup_token(SETUP)
@@ -1350,4 +1366,53 @@ async fn disabled_password_sign_in_seals_the_opaque_ports() {
     auth.purge().await.expect("purges");
     let status = auth.setup_status().await.expect("status");
     assert_eq!(status.registration, Signups::Off);
+}
+
+/// A server that passes the OPAQUE messages on: the client is connected to it, so the proof it
+/// sends with the right password is made for its address. Sign-in, confirmation, and password
+/// change all refuse it.
+#[tokio::test]
+async fn refuses_a_password_proof_made_for_another_server() {
+    let (harness, opaque) = with(config().registration(Signups::Open)).await;
+    let signed = register(&opaque, "root", PASSWORD).await;
+    let root = harness.principal(&signed).await;
+    let finalization = FakeOpaque::finalization(PASSWORD);
+    let relayed = FakeOpaque::proof("https://other.example", PASSWORD);
+    let request = FakeOpaque::request();
+    let caller = client();
+    let start = || opaque.login_start("root", &request, &caller);
+    let step = start().await.expect("answered");
+    let error = opaque
+        .login_finish(step.token.expose(), &finalization, &relayed, &client())
+        .await
+        .expect_err("relayed");
+    assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
+    let step = start().await.expect("answered");
+    let error = opaque
+        .confirm_finish(
+            &root,
+            step.token.expose(),
+            &finalization,
+            &relayed,
+            &client(),
+        )
+        .await
+        .expect_err("relayed");
+    assert!(matches!(error, AuthError::Validation { .. }), "{error:?}");
+    let step = opaque
+        .change_start(&root, &request, &request, &client())
+        .await
+        .expect("answered");
+    let error = opaque
+        .change_finish(
+            &root,
+            step.token.expose(),
+            &finalization,
+            &relayed,
+            &FakeOpaque::upload("another long passphrase"),
+            &client(),
+        )
+        .await
+        .expect_err("relayed");
+    assert!(matches!(error, AuthError::Validation { .. }), "{error:?}");
 }

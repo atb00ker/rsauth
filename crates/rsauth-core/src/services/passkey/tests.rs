@@ -2,6 +2,8 @@
 //! rule of the assertion check, the lockout, accounts that may not sign in, the sealed ports
 //! while the method is off, and the administrator reset of second factors.
 
+use crate::testing::SERVER;
+use crate::testing::bind_challenge;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -45,6 +47,7 @@ fn mfa_settings(reset: bool) -> MfaConfig {
 /// Password and passkey sign-in, security keys on.
 fn settings(reset: bool) -> AuthConfigBuilder {
     AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Passkey])
         .mfa(mfa_settings(reset))
 }
@@ -81,7 +84,13 @@ impl SoftKey {
     }
 
     fn flagged(&self, challenge: &[u8], count: u32, flags: u8) -> Assertion {
-        let mut assertion = FakeKeys::flagged(&self.id, &self.public, challenge, count, flags);
+        let mut assertion = FakeKeys::flagged(
+            &self.id,
+            &self.public,
+            &bind_challenge(SERVER, challenge),
+            count,
+            flags,
+        );
         assertion.user_handle = Some(self.handle.clone());
         assertion
     }
@@ -95,7 +104,11 @@ async fn enroll(mfa: &MfaService, principal: &Principal, key: &mut SoftKey) -> P
         .await
         .expect("registration starts");
     key.handle.clone_from(&options.user_handle);
-    let attestation = FakeKeys::attestation(&key.id, &key.public, &options.challenge);
+    let attestation = FakeKeys::attestation(
+        &key.id,
+        &key.public,
+        &bind_challenge(SERVER, &options.challenge),
+    );
     mfa.register(principal, &attestation, None, true)
         .await
         .expect("registers")
@@ -196,14 +209,22 @@ async fn registration_of_a_passkey_requires_verification_and_a_resident_key() {
     let (harness, _passkey, mfa) = on().await;
     let root = root(&harness).await;
     let options = mfa.register_options(&root, true).await.expect("starts");
-    let unverified = FakeKeys::unverified(b"id-blue", b"public-blue", &options.challenge);
+    let unverified = FakeKeys::unverified(
+        b"id-blue",
+        b"public-blue",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     let error = mfa
         .register(&root, &unverified, None, true)
         .await
         .expect_err("user not verified");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     let options = mfa.register_options(&root, true).await.expect("starts");
-    let mut local = FakeKeys::attestation(b"id-blue", b"public-blue", &options.challenge);
+    let mut local = FakeKeys::attestation(
+        b"id-blue",
+        b"public-blue",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     local.discoverable = Some(false);
     let error = mfa
         .register(&root, &local, None, true)
@@ -213,7 +234,11 @@ async fn registration_of_a_passkey_requires_verification_and_a_resident_key() {
     assert!(harness.fakes.store.all_passkeys().is_empty());
     // As a second factor the same response is fine, and it is not a sign-in passkey.
     let options = mfa.register_options(&root, false).await.expect("starts");
-    let unverified = FakeKeys::unverified(b"id-blue", b"public-blue", &options.challenge);
+    let unverified = FakeKeys::unverified(
+        b"id-blue",
+        b"public-blue",
+        &bind_challenge(SERVER, &options.challenge),
+    );
     let key = mfa
         .register(&root, &unverified, None, false)
         .await
@@ -229,7 +254,11 @@ async fn a_second_factor_key_does_not_sign_in() {
     let options = mfa.register_options(&root, false).await.expect("starts");
     let mut blue = SoftKey::new("blue");
     blue.handle.clone_from(&options.user_handle);
-    let attestation = FakeKeys::attestation(&blue.id, &blue.public, &options.challenge);
+    let attestation = FakeKeys::attestation(
+        &blue.id,
+        &blue.public,
+        &bind_challenge(SERVER, &options.challenge),
+    );
     mfa.register(&root, &attestation, None, false)
         .await
         .expect("registers");
@@ -665,6 +694,7 @@ async fn while_passkey_is_off_there_is_no_service_and_no_port_is_touched() {
 
     let fakes = harness.fakes.clone();
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .mfa(mfa_settings(false))
         .setup_token(crate::services::fixture::SETUP)
         .opaque_setup(Fakes::SETUP)
@@ -998,6 +1028,7 @@ async fn a_session_alone_adds_no_first_factor_and_no_passkey() {
             &stolen,
             start.token.expose(),
             &FakeOpaque::finalization("not the password"),
+            &FakeOpaque::proof(SERVER, "not the password"),
             &client(),
         )
         .await;
@@ -1070,6 +1101,7 @@ async fn every_password_reset_ends_sign_in_passkeys() {
                         &alice,
                         step.token.expose(),
                         &FakeOpaque::finalization(PASSWORD),
+                        &FakeOpaque::proof(SERVER, PASSWORD),
                         &FakeOpaque::upload(PASSWORD),
                         &client(),
                     )
@@ -1154,4 +1186,25 @@ async fn an_account_without_a_password_confirms_with_a_mailed_code() {
     assert!(matches!(refused, Err(AuthError::ReauthRequired)));
     confirm_address(&harness, &principal, "jane@example.com").await;
     mfa.begin(&principal).await.expect("confirmed by mail");
+}
+
+/// A server that passes this server's options on: the client is connected to it, so what the
+/// browser signs is made for its address.
+#[tokio::test]
+async fn refuses_a_passkey_sign_in_made_for_another_server() {
+    let (harness, passkey, mfa) = on().await;
+    let root = root(&harness).await;
+    let mut blue = SoftKey::new("blue");
+    enroll(&mfa, &root, &mut blue).await;
+    let start = passkey.begin(&client()).await.expect("begins");
+    let challenge = bind_challenge("https://other.example", &start.options.challenge);
+    let mut relayed = FakeKeys::flagged(&blue.id, &blue.public, &challenge, 1, VERIFIED);
+    relayed.user_handle = Some(blue.handle.clone());
+    let error = passkey
+        .finish(start.token.expose(), &relayed, &client())
+        .await
+        .expect_err("relayed");
+    assert!(matches!(error, AuthError::PasskeyRejected), "{error:?}");
+    // The same key signs in for this server.
+    sign_in(&passkey, &blue, 2).await.expect("signs in");
 }

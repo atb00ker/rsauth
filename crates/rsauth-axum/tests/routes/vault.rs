@@ -4,6 +4,7 @@
 use axum::http::StatusCode;
 use rsauth_core::AuthConfig;
 use rsauth_core::ports::Digest;
+use rsauth_core::testing::SERVER;
 use rsauth_core::values::base64::encode;
 use serde_json::{Value, json};
 
@@ -43,7 +44,7 @@ fn body(app: &App) -> Value {
 }
 
 async fn vault_app() -> (App, String) {
-    let app = App::with(AuthConfig::builder().vault(true)).await;
+    let app = App::with(AuthConfig::builder().public_url(SERVER).vault(true)).await;
     let token = app.root().await;
     (app, token)
 }

@@ -121,6 +121,8 @@ impl Notice {
 /// their decision.
 pub struct SignupService {
     config: SignupConfig,
+    /// `AUTH_PUBLIC_URL`, which the approval mail names.
+    address: String,
     signups: Arc<dyn SignupRepository>,
     users: Arc<dyn UserRepository>,
     mailer: Arc<dyn Mailer>,
@@ -151,6 +153,7 @@ impl SignupService {
         let hour = SignedDuration::from_hours(1);
         Ok(Self {
             config: config.clone(),
+            address: auth.public_url().to_owned(),
             signups,
             users: ports.users.clone(),
             mailer,
@@ -447,8 +450,11 @@ impl SignupService {
             ("Signed up with", request.method.as_str().to_owned()),
         ];
         let note = request.note.as_deref().unwrap_or("none");
-        let intro = "Someone asked for an account. Open a link to review the request; nothing \
-                     changes until you confirm on that page.";
+        let intro = format!(
+            "Someone asked for an account on the server at {}. Open a link to review the \
+             request; nothing changes until you confirm on that page.",
+            self.address
+        );
         let closing = format!(
             "The links work once and expire in {lifetime}. If you do nothing, the account keeps \
              waiting and cannot use the application."
@@ -456,7 +462,7 @@ impl SignupService {
         let mut text = format!("{intro}\n\n");
         let mut html = format!(
             "<!DOCTYPE html>\n<html>\n<body>\n<p>{}</p>\n<table>\n",
-            escape(intro)
+            escape(&intro)
         );
         for (label, value) in &rows {
             text.push_str(&format!("{label}: {value}\n"));

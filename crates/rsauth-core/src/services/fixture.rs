@@ -1,6 +1,7 @@
 //! Shared setup for the service tests: the services over one set of fakes, with password sign-in
 //! played through OPAQUE and the transparent `FakeOpaque`.
 
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use crate::config::{AuthConfig, AuthConfigBuilder};
@@ -51,7 +52,7 @@ impl Harness {
 
     /// Both services with the default configuration.
     pub(super) async fn start() -> Self {
-        Self::with(AuthConfig::builder()).await
+        Self::with(AuthConfig::builder().public_url(SERVER)).await
     }
 
     /// Self-registration with the setup token and [`PASSWORD`].
@@ -150,6 +151,7 @@ pub(crate) async fn sign_in(
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(password),
+            &FakeOpaque::proof(SERVER, password),
             client,
         )
         .await
@@ -191,6 +193,7 @@ pub(crate) async fn change(
             principal,
             step.token.expose(),
             &FakeOpaque::finalization(current),
+            &FakeOpaque::proof(SERVER, current),
             &FakeOpaque::upload(new),
             client,
         )

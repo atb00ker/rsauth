@@ -6,6 +6,7 @@
 //! at. The tests are ignored by default;
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
+use rsauth_core::testing::SERVER;
 use std::net::SocketAddr;
 
 use axum::Router;
@@ -34,6 +35,7 @@ fn encryption() -> EncryptionConfig {
 
 fn config() -> AuthConfig {
     AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .encryption(encryption())
@@ -161,6 +163,7 @@ async fn login(router: &Router, username: &str, password: &str) -> Option<(Statu
                 Some(json!({
                     "login": body["data"]["login"],
                     "credentialFinalization": encode(&logged.finalization),
+                    "serverProof": server_proof(&logged),
                 })),
             )
             .await,
@@ -168,6 +171,12 @@ async fn login(router: &Router, username: &str, password: &str) -> Option<(Statu
         Err(ClientError::Rejected) => None,
         Err(error) => panic!("client failed: {error}"),
     }
+}
+
+/// What the client of the server at [`SERVER`] sends with a finalization.
+fn server_proof(logged: &rsauth::opaque::LoggedIn) -> String {
+    let key = encode(&logged.session_key);
+    rsauth::bind_to_server(SERVER, &key)
 }
 
 /// Confirms `password` in the session of `token`, with the real client.
@@ -193,6 +202,7 @@ async fn confirm(router: &Router, token: &str, username: &str, password: &str) {
         Some(json!({
             "login": body["data"]["login"],
             "credentialFinalization": encode(&logged.finalization),
+            "serverProof": server_proof(&logged),
         })),
     )
     .await;
@@ -467,6 +477,7 @@ async fn recreates_a_schema_from_an_earlier_commit(pool: PgPool) {
 async fn serves_access_tokens_on_postgres(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .encryption(encryption())
@@ -657,7 +668,11 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
         bytes
     }
 
-    let challenge = |options: &Value| decode(options["data"]["challenge"].as_str().expect("set"));
+    // What the client hands the browser: the challenge, made its server's (ADR-027).
+    let challenge = |options: &Value| {
+        let challenge = options["data"]["challenge"].as_str().expect("set");
+        decode(&rsauth::bind_to_server(SERVER, challenge))
+    };
     let assertion = |options: &Value, count: u32| {
         let made = FakeKeys::assertion(b"key-1", b"public-1", &challenge(options), count);
         json!({
@@ -678,6 +693,7 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
             .build()
             .expect("valid relying party");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .mfa(
@@ -857,6 +873,7 @@ async fn serves_opaque_on_postgres(pool: PgPool) {
         Some(json!({
             "change": body["data"]["change"],
             "credentialFinalization": encode(&proven.finalization),
+            "serverProof": server_proof(&proven),
             "registrationRecord": encode(&record.upload),
         })),
     )
@@ -923,6 +940,7 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
     let setup = generate_setup();
     let config = |encryption: Option<EncryptionConfig>| {
         let builder = AuthConfig::builder()
+            .public_url(SERVER)
             .setup_token(SETUP)
             .opaque_setup(setup.clone());
         match encryption {
@@ -1025,6 +1043,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
 
     rsauth::migrate(&pool).await.expect("migrated");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(generate_setup())
         .encryption(encryption())
@@ -1217,6 +1236,7 @@ async fn change(router: &Router, token: &str, new: &str) -> (StatusCode, Value) 
         Some(json!({
             "change": body["data"]["change"],
             "credentialFinalization": encode(&proof.finalization),
+            "serverProof": server_proof(&proof),
             "registrationRecord": encode(&registered.upload),
         })),
     )
@@ -1235,6 +1255,7 @@ async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
         .pool(pool.clone())
         .config(
             AuthConfig::builder()
+                .public_url(SERVER)
                 .setup_token(SETUP)
                 .opaque_setup(generate_setup())
                 .encryption(encryption())

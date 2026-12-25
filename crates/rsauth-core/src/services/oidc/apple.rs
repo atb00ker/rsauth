@@ -3,8 +3,11 @@
 
 use crate::config::{APPLE_ISSUER, AuthConfig, OidcConfig, Signups};
 use crate::error::AuthError;
+use crate::ports::UserRepository;
 use crate::services::AuthService;
 use crate::services::fixture::{SETUP, client};
+use crate::testing::SERVER;
+use crate::testing::bind;
 use crate::testing::{FakeVerifier, Fakes};
 use crate::values::AuthMethod;
 
@@ -20,6 +23,7 @@ async fn start(fakes: &Fakes, methods: &[AuthMethod]) -> AuthService {
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(methods.to_vec())
         .apple(apple)
         .google(google)
@@ -41,7 +45,7 @@ async fn exchanges_an_apple_identity_token_for_a_session() {
         FakeVerifier::apple(
             "001234.abcd.0042",
             Some("x7k2p9@privaterelay.appleid.com"),
-            NONCE,
+            &bind(SERVER, NONCE),
         ),
     );
     let auth = start(&fakes, &[AuthMethod::Apple]).await;
@@ -70,16 +74,19 @@ async fn exchanges_an_apple_identity_token_for_a_session() {
 #[tokio::test]
 async fn apple_and_google_stay_apart() {
     let fakes = Fakes::new();
-    fakes
-        .apple
-        .accept("id.apple", FakeVerifier::apple("sub-jane", None, NONCE));
-    fakes
-        .google
-        .accept("id.google", FakeVerifier::google("sub-jane", None, NONCE));
+    fakes.apple.accept(
+        "id.apple",
+        FakeVerifier::apple("sub-jane", None, &bind(SERVER, NONCE)),
+    );
+    fakes.google.accept(
+        "id.google",
+        FakeVerifier::google("sub-jane", None, &bind(SERVER, NONCE)),
+    );
     // A Google identity from the Apple verifier is refused.
-    fakes
-        .apple
-        .accept("id.forged", FakeVerifier::google("sub-bob", None, NONCE));
+    fakes.apple.accept(
+        "id.forged",
+        FakeVerifier::google("sub-bob", None, &bind(SERVER, NONCE)),
+    );
     let auth = start(&fakes, &[AuthMethod::Apple, AuthMethod::Google]).await;
     let apple = auth.apple().expect("apple");
     let google = auth.google().expect("google");
@@ -116,4 +123,25 @@ async fn apple_and_google_stay_apart() {
         .await
         .expect_err("method off");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
+}
+
+/// A server that passes a sign-in on: the client is connected to it, so the nonce it asks the
+/// provider for is made for its address.
+#[tokio::test]
+async fn refuses_an_apple_sign_in_made_for_another_server() {
+    let fakes = Fakes::new();
+    let nonce = bind("https://other.example", NONCE);
+    fakes
+        .apple
+        .accept("id.relayed", FakeVerifier::apple("001234", None, &nonce));
+    let auth = start(&fakes, &[AuthMethod::Apple]).await;
+    let service = auth.apple().expect("enabled");
+    for sent in [NONCE, &nonce] {
+        let error = service
+            .sign_in("id.relayed", sent, &client())
+            .await
+            .expect_err("relayed");
+        assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
+    }
+    assert_eq!(fakes.store.count().await.expect("counted"), 0);
 }

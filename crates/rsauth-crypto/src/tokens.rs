@@ -36,6 +36,17 @@ impl TokenIssuer for RandomTokens {
     }
 }
 
+/// What a client makes of `value` for the server at `server` (ADR-027): base64url SHA-256 of
+/// the address, a line feed, and `value`. `value` is the random value a provider nonce is made
+/// from, the `challenge` of a `WebAuthn` ceremony (base64url, as received), or the OPAQUE session
+/// key (base64url). `server` is the origin the client sends its requests to, such as
+/// `https://auth.example.com`, from its own configuration and never from an answer of the
+/// server; a trailing slash is dropped.
+pub fn bind_to_server(server: &str, value: &str) -> String {
+    let server = server.trim_end_matches('/');
+    URL_SAFE_NO_PAD.encode(Sha256::digest(format!("{server}\n{value}")))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -69,6 +80,14 @@ mod tests {
     fn returns_the_hash_of_the_issued_token() {
         let (token, hash) = RandomTokens.issue();
         assert_eq!(RandomTokens.hash(token.expose()), hash);
+    }
+
+    #[test]
+    fn binds_a_value_to_one_server() {
+        // The same vector as `bindToServer` of `@rsauth/contracts`.
+        let bound = bind_to_server("https://auth.example/", "value");
+        assert_eq!(bound, "aAgbm3Ppo5hHcjKB8ZG6kNKYpT9CVV5mk7FFTbzqa80");
+        assert_ne!(bound, bind_to_server("https://other.example", "value"));
     }
 
     #[test]

@@ -2,10 +2,11 @@
 
 /**
  * `POST /auth/oidc/session`: the ID token the client got from the provider (authorization code
- * flow with PKCE), with the nonce it sent in its authorization request.
+ * flow with PKCE), with the random value it made the nonce of its authorization request from.
  */
 export type OidcSessionRequest = { idToken: string, 
 /**
- * The `nonce` of the authorization request; the ID token's `nonce` claim must equal it.
+ * The random value: the ID token's `nonce` claim must be the base64url SHA-256 of the
+ * address of the server the client talks to, a line feed, and this value.
  */
 nonce: string, };

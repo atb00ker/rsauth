@@ -5,6 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ports::{Digest, KeyedHasher, MfaCrypto, TokenIssuer};
+use crate::values::base64;
 use crate::values::{SessionToken, TokenHash};
 
 /// A token issuer with predictable tokens (`token-1`, `token-2`, ...).
@@ -184,6 +185,23 @@ mod sha1 {
         }
         out
     }
+}
+
+/// What a client connected to the server at `server` makes of `value` (a random nonce, or a
+/// `WebAuthn` challenge or OPAQUE session key in base64url) under [`FakeTokens`].
+pub fn bind(server: &str, value: &str) -> String {
+    base64::encode(
+        TokenIssuer::hash(&FakeTokens::default(), &format!("{server}\n{value}")).as_bytes(),
+    )
+}
+
+/// The challenge a client connected to the server at `server` hands the browser for the
+/// `challenge` of a ceremony, under [`FakeTokens`].
+pub fn bind_challenge(server: &str, challenge: &[u8]) -> Vec<u8> {
+    let bound = format!("{server}\n{}", base64::encode(challenge));
+    TokenIssuer::hash(&FakeTokens::default(), &bound)
+        .as_bytes()
+        .to_vec()
 }
 
 #[cfg(test)]

@@ -105,6 +105,9 @@ pub struct OpaqueLoginFinishRequest {
     pub login: String,
     /// base64url.
     pub credential_finalization: String,
+    /// The base64url SHA-256 of the address of the server the client talks to, a line feed, and
+    /// the session key of `finishLogin`.
+    pub server_proof: String,
 }
 
 impl fmt::Debug for OpaqueLoginFinishRequest {
@@ -113,6 +116,7 @@ impl fmt::Debug for OpaqueLoginFinishRequest {
             .debug_struct("OpaqueLoginFinishRequest")
             .field("login", &REDACTED)
             .field("credential_finalization", &REDACTED)
+            .field("server_proof", &REDACTED)
             .finish()
     }
 }
@@ -128,6 +132,9 @@ pub struct OpaqueConfirmRequest {
     pub login: String,
     /// base64url.
     pub credential_finalization: String,
+    /// The base64url SHA-256 of the address of the server the client talks to, a line feed, and
+    /// the session key of `finishLogin`.
+    pub server_proof: String,
 }
 
 impl fmt::Debug for OpaqueConfirmRequest {
@@ -136,6 +143,7 @@ impl fmt::Debug for OpaqueConfirmRequest {
             .debug_struct("OpaqueConfirmRequest")
             .field("login", &REDACTED)
             .field("credential_finalization", &REDACTED)
+            .field("server_proof", &REDACTED)
             .finish()
     }
 }
@@ -307,6 +315,9 @@ pub struct OpaquePasswordFinishRequest {
     pub change: String,
     /// base64url.
     pub credential_finalization: String,
+    /// The base64url SHA-256 of the address of the server the client talks to, a line feed, and
+    /// the session key of `finishLogin`.
+    pub server_proof: String,
     /// base64url.
     pub registration_record: String,
 }
@@ -317,6 +328,7 @@ impl fmt::Debug for OpaquePasswordFinishRequest {
             .debug_struct("OpaquePasswordFinishRequest")
             .field("change", &REDACTED)
             .field("credential_finalization", &REDACTED)
+            .field("server_proof", &REDACTED)
             .field("registration_record", &REDACTED)
             .finish()
     }

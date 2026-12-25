@@ -3,6 +3,8 @@
 //! `google`, `apple`, `okta`, and `auth0` start from presets such as [`OidcConfig::google`] (see
 //! `crate::config::google`). Each is read only while its method is in `AUTH_METHODS`.
 
+use std::net::Ipv6Addr;
+
 use jiff::SignedDuration;
 
 use crate::config::microsoft::NewAccounts;
@@ -468,6 +470,39 @@ pub(crate) fn domain_name(value: &str) -> bool {
                     .chars()
                     .all(|char| char.is_ascii_lowercase() || char.is_ascii_digit() || char == '-')
         })
+}
+
+/// Whether `value` is an origin exactly as browsers write it (`new URL(value).origin`), since
+/// clients hash that text: a [`url`] of a lowercase ASCII host (`xn--` for other scripts) or a
+/// shortened IPv6 address, and a port only when it is not the scheme's default.
+pub(crate) fn origin(value: &str) -> bool {
+    let Some((scheme, authority)) = value.split_once("://") else {
+        return false;
+    };
+    // The colons of an IPv6 address are inside its brackets.
+    let split = authority
+        .rfind(':')
+        .filter(|at| !authority[*at..].contains(']'));
+    let (host, port) = split.map_or((authority, None), |at| {
+        (&authority[..at], Some(&authority[at + 1..]))
+    });
+    let default = if scheme == "https" { 443 } else { 80 };
+    let port_ok = port.is_none_or(|text| {
+        text.parse::<u16>()
+            .is_ok_and(|port| port != default && port.to_string() == text)
+    });
+    let host_ok = match host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        Some(address) => address
+            .parse::<Ipv6Addr>()
+            .is_ok_and(|parsed| parsed.to_string() == address),
+        None => host
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_')),
+    };
+    url(value) && host_ok && port_ok
 }
 
 /// Whether `value` is an issuer or key set URL RSAuth fetches from: `https://` with a host, or

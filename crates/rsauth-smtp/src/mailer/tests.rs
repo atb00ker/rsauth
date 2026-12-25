@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rsauth_core::testing::Fakes;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{AuthConfig, AuthMethod, ClientInfo, EmailConfig, Signups};
 use rustls::crypto::aws_lc_rs::{self, kx_group};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
@@ -32,6 +33,7 @@ async fn mail() -> Mail {
         .build()
         .expect("valid");
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .methods(vec![AuthMethod::Email])
         .email(email)
         .build()

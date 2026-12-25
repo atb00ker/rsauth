@@ -1,6 +1,7 @@
 //! The builder over core's in-memory fakes: storage choice, the setup-token log, and the router
 //! and guard it hands out.
 
+use rsauth_core::testing::SERVER;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, Once};
 
@@ -21,6 +22,7 @@ use rsauth::{AuthConfig, AuthUser, BuildError, ClientInfo, RsAuth};
 /// The defaults with the OPAQUE setup that password sign-in needs.
 fn defaults() -> AuthConfig {
     AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid config")
@@ -164,6 +166,7 @@ async fn logs_a_generated_setup_token_that_registers_the_first_account() {
 #[tokio::test]
 async fn does_not_log_a_configured_setup_token() {
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .build()
@@ -177,6 +180,7 @@ async fn does_not_log_a_configured_setup_token() {
 async fn does_not_log_a_setup_token_once_an_account_exists() {
     let fakes = Fakes::new();
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .build()
@@ -196,6 +200,7 @@ async fn hands_out_a_router_and_guard_for_any_application_state() {
     }
 
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .setup_token(SETUP)
         .opaque_setup(Fakes::SETUP)
         .rate_limit_per_minute(7)

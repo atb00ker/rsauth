@@ -5,6 +5,8 @@
 
 use axum::http::StatusCode;
 use rsauth_core::testing::FakeKeys;
+use rsauth_core::testing::SERVER;
+use rsauth_core::testing::bind_challenge;
 use rsauth_core::values::base64;
 use rsauth_core::{AuthConfig, AuthConfigBuilder, MfaBuilder, MfaConfig, Role, WebAuthnConfig};
 use serde_json::{Value, json};
@@ -21,7 +23,7 @@ fn relying_party() -> WebAuthnConfig {
 }
 
 fn keys_on(settings: MfaBuilder) -> AuthConfigBuilder {
-    AuthConfig::builder().mfa(
+    AuthConfig::builder().public_url(SERVER).mfa(
         settings
             .webauthn(relying_party())
             .build()
@@ -53,7 +55,11 @@ impl SoftKey {
 
     /// `RegistrationResponseJSON` for the options in `reply`.
     pub(crate) fn registration(&self, options: &Value) -> Value {
-        let attestation = FakeKeys::attestation(&self.id, &self.public, &challenge(options));
+        let attestation = FakeKeys::attestation(
+            &self.id,
+            &self.public,
+            &bind_challenge(SERVER, &challenge(options)),
+        );
         json!({
             "id": self.credential_id(),
             "rawId": self.credential_id(),
@@ -76,7 +82,12 @@ impl SoftKey {
 
     /// An assertion signed with `signature` instead of the key's own.
     fn signed(&self, options: &Value, count: u32, signature: &[u8]) -> Value {
-        let assertion = FakeKeys::assertion(&self.id, &self.public, &challenge(options), count);
+        let assertion = FakeKeys::assertion(
+            &self.id,
+            &self.public,
+            &bind_challenge(SERVER, &challenge(options)),
+            count,
+        );
         json!({
             "id": self.credential_id(),
             "rawId": self.credential_id(),
@@ -161,8 +172,12 @@ const ROUTES: [&str; 6] = [
 #[tokio::test]
 async fn while_keys_are_off_there_are_no_routes() {
     let mfa_off = App::start().await;
-    let keys_off =
-        App::with(AuthConfig::builder().mfa(MfaConfig::builder(KEY).build().expect("valid"))).await;
+    let keys_off = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .mfa(MfaConfig::builder(KEY).build().expect("valid")),
+    )
+    .await;
     for app in [&mfa_off, &keys_off] {
         let token = app.root().await;
         for path in ROUTES {

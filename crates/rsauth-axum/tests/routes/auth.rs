@@ -1,6 +1,7 @@
 //! `/auth/*`: setup, registration and sign-in over OPAQUE, profile, password, and sessions.
 
 use axum::http::StatusCode;
+use rsauth_core::testing::SERVER;
 use rsauth_core::{AuthConfig, Signups};
 use serde_json::json;
 
@@ -55,7 +56,12 @@ async fn later_registrations_follow_the_registration_setting() {
     let reply = closed.register("alice", None).await;
     reply.assert_error(StatusCode::FORBIDDEN, "REGISTRATION_CLOSED");
 
-    let open = App::with(AuthConfig::builder().registration(Signups::Open)).await;
+    let open = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .registration(Signups::Open),
+    )
+    .await;
     open.root().await;
     let reply = open.register("alice", None).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
@@ -63,7 +69,12 @@ async fn later_registrations_follow_the_registration_setting() {
     let taken = open.register("ALICE", None).await;
     taken.assert_error(StatusCode::CONFLICT, "USERNAME_TAKEN");
 
-    let pending = App::with(AuthConfig::builder().registration(Signups::Pending)).await;
+    let pending = App::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .registration(Signups::Pending),
+    )
+    .await;
     pending.root().await;
     let reply = pending.register("alice", None).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);

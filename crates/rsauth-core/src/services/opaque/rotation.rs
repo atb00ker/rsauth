@@ -6,6 +6,7 @@
 //! administrators count the records per setup, the rekey token and the token of the move's
 //! start each work only for their own step, and a grant that cannot be stored leaves no session.
 
+use crate::testing::SERVER;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -72,6 +73,7 @@ async fn sign_in(
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(password),
+            &FakeOpaque::proof(SERVER, password),
             &client(),
         )
         .await
@@ -117,7 +119,7 @@ fn rekey_error(error: &AuthError) -> bool {
 
 #[tokio::test]
 async fn a_record_under_the_previous_setup_signs_in_and_moves_to_the_current_one() {
-    let harness = rotated(AuthConfig::builder()).await;
+    let harness = rotated(AuthConfig::builder().public_url(SERVER)).await;
     let opaque = &harness.opaque;
     let previous = opaque.previous_key().expect("a previous setup").to_owned();
     assert_ne!(previous, opaque.server_key());
@@ -175,7 +177,7 @@ async fn a_record_under_the_previous_setup_signs_in_and_moves_to_the_current_one
 
 #[tokio::test]
 async fn a_moved_record_keeps_its_known_devices() {
-    let harness = rotated(AuthConfig::builder()).await;
+    let harness = rotated(AuthConfig::builder().public_url(SERVER)).await;
     let opaque = &harness.opaque;
     let proven = sign_in(opaque, "root", PASSWORD).await.expect("signs in");
     let device = proven.device.clone().expect("a new device");
@@ -198,6 +200,7 @@ async fn a_moved_record_keeps_its_known_devices() {
         .login_finish(
             step.token.expose(),
             &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
             &known,
         )
         .await
@@ -207,7 +210,12 @@ async fn a_moved_record_keeps_its_known_devices() {
 
 #[tokio::test]
 async fn records_under_the_current_setup_get_no_rekey() {
-    let harness = Harness::with(AuthConfig::builder().opaque_previous(old())).await;
+    let harness = Harness::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .opaque_previous(old()),
+    )
+    .await;
     harness.register("root").await.expect("registers");
     let proven = sign_in(&harness.opaque, "root", PASSWORD)
         .await
@@ -224,7 +232,9 @@ async fn records_under_the_current_setup_get_no_rekey() {
 
 #[tokio::test]
 async fn a_rekey_token_belongs_to_its_sign_in() {
-    let config = AuthConfig::builder().registration(Signups::Open);
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .registration(Signups::Open);
     let fakes = Fakes::new();
     let opaque = before(&fakes, config.clone()).await;
     let older = register(&opaque, "root", PASSWORD)
@@ -294,7 +304,7 @@ async fn a_rekey_token_belongs_to_its_sign_in() {
 
 #[tokio::test]
 async fn a_record_replaced_meanwhile_is_not_moved() {
-    let harness = rotated(AuthConfig::builder()).await;
+    let harness = rotated(AuthConfig::builder().public_url(SERVER)).await;
     let opaque = &harness.opaque;
     let proven = sign_in(opaque, "root", PASSWORD).await.expect("signs in");
     let token = proven.rekey.clone().expect("a rekey");
@@ -334,7 +344,9 @@ async fn a_record_replaced_meanwhile_is_not_moved() {
 
 #[tokio::test]
 async fn records_under_either_setup_and_unknown_usernames_answer_alike() {
-    let config = AuthConfig::builder().registration(Signups::Open);
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .registration(Signups::Open);
     let fakes = Fakes::new();
     let opaque = before(&fakes, config.clone()).await;
     register(&opaque, "root", PASSWORD)
@@ -382,6 +394,7 @@ async fn records_under_either_setup_and_unknown_usernames_answer_alike() {
             .login_finish(
                 step.token.expose(),
                 &FakeOpaque::finalization(WRONG),
+                &FakeOpaque::proof(SERVER, WRONG),
                 &client(),
             )
             .await
@@ -397,12 +410,12 @@ async fn records_under_either_setup_and_unknown_usernames_answer_alike() {
 #[tokio::test]
 async fn without_the_previous_setup_its_records_answer_like_unknown_usernames() {
     let fakes = Fakes::new();
-    let opaque = before(&fakes, AuthConfig::builder()).await;
+    let opaque = before(&fakes, AuthConfig::builder().public_url(SERVER)).await;
     register(&opaque, "root", PASSWORD)
         .await
         .expect("registers");
     let old_key = opaque.server_key().to_owned();
-    let harness = Harness::on(fakes, AuthConfig::builder()).await;
+    let harness = Harness::on(fakes, AuthConfig::builder().public_url(SERVER)).await;
     assert!(harness.opaque.previous_key().is_none());
     let error = sign_in(&harness.opaque, "root", PASSWORD)
         .await
@@ -424,7 +437,7 @@ async fn without_the_previous_setup_its_records_answer_like_unknown_usernames() 
 #[tokio::test]
 async fn a_second_step_keeps_the_rekey_token() {
     let mfa = MfaConfig::builder(MFA_KEY).build().expect("valid");
-    let config = AuthConfig::builder().mfa(mfa);
+    let config = AuthConfig::builder().public_url(SERVER).mfa(mfa);
     let fakes = Fakes::new();
     let opaque = before(&fakes, config.clone()).await;
     let signed = register(&opaque, "root", PASSWORD)
@@ -468,7 +481,7 @@ async fn a_second_step_keeps_the_rekey_token() {
 
 #[tokio::test]
 async fn a_rekey_token_cannot_finish_a_move() {
-    let harness = rotated(AuthConfig::builder()).await;
+    let harness = rotated(AuthConfig::builder().public_url(SERVER)).await;
     let opaque = &harness.opaque;
     let before = record(&harness, "root").await;
     let proven = sign_in(opaque, "root", PASSWORD).await.expect("signs in");
@@ -502,7 +515,7 @@ async fn a_rekey_token_cannot_finish_a_move() {
 
 #[tokio::test]
 async fn the_token_of_a_rekey_start_is_no_grant() {
-    let harness = rotated(AuthConfig::builder()).await;
+    let harness = rotated(AuthConfig::builder().public_url(SERVER)).await;
     let opaque = &harness.opaque;
     let proven = sign_in(opaque, "root", PASSWORD).await.expect("signs in");
     let token = proven.rekey.clone().expect("a rekey");
@@ -533,7 +546,7 @@ async fn the_token_of_a_rekey_start_is_no_grant() {
 
 #[tokio::test]
 async fn the_finish_of_a_move_checks_the_session_again() {
-    let harness = rotated(AuthConfig::builder()).await;
+    let harness = rotated(AuthConfig::builder().public_url(SERVER)).await;
     let opaque = &harness.opaque;
     let proven = sign_in(opaque, "root", PASSWORD).await.expect("signs in");
     let token = proven.rekey.clone().expect("a rekey");
@@ -558,7 +571,7 @@ async fn the_finish_of_a_move_checks_the_session_again() {
 
 #[tokio::test]
 async fn a_grant_that_cannot_be_stored_leaves_no_session() {
-    let config = AuthConfig::builder();
+    let config = AuthConfig::builder().public_url(SERVER);
     let fakes = Fakes::new();
     let opaque = before(&fakes, config.clone()).await;
     register(&opaque, "root", PASSWORD)
@@ -695,6 +708,7 @@ async fn the_previous_setup_must_be_readable_and_differ() {
     let mut same = vec![5; 128];
     same[100] = 9;
     let config = AuthConfig::builder()
+        .public_url(SERVER)
         .opaque_setup(Fakes::SETUP)
         .opaque_previous(format!("{}:{}", FakeOpaque::SUITE, base64::encode(&same)))
         .build()
@@ -716,11 +730,14 @@ async fn setups_of_another_suite_are_refused_at_startup() {
     let other = format!("opaque-v1:{}", base64::encode(&[7; 128]));
     for (config, variable) in [
         (
-            AuthConfig::builder().opaque_setup(&other),
+            AuthConfig::builder()
+                .public_url(SERVER)
+                .opaque_setup(&other),
             "AUTH_OPAQUE_SETUP",
         ),
         (
             AuthConfig::builder()
+                .public_url(SERVER)
                 .opaque_setup(Fakes::SETUP)
                 .opaque_previous(&other),
             "AUTH_OPAQUE_SETUP_PREVIOUS",

@@ -99,6 +99,8 @@ pub struct EmailService {
     #[cfg(feature = "password")]
     records: Option<Arc<dyn OpaqueRepository>>,
     config: EmailConfig,
+    /// `AUTH_PUBLIC_URL`, which the mails name.
+    address: String,
 }
 
 name_only_debug!(EmailService);
@@ -145,6 +147,7 @@ impl EmailService {
             sessions,
             setup,
             recent: config.recent_sign_in(),
+            address: config.public_url().to_owned(),
             guard: LoginGuard::new(ports.users.clone(), ports.clock.clone(), config),
             starts: RateLimiter::per(
                 ports.clock.clone(),
@@ -703,7 +706,8 @@ impl Delivery {
             Purpose::Recover => config.recovery_link(token),
             _ => None,
         };
-        let mail = compose(config, self.email.clone(), plan.purpose, code, link);
+        let server = &self.service.address;
+        let mail = compose(config, server, self.email.clone(), plan.purpose, code, link);
         self.service.mailer.send(&mail).await?;
         tracing::info!(email = %self.email, purpose = %plan.purpose, ip = ?self.ip, "rsauth.email.sent");
         Ok(())
