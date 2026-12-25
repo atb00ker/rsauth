@@ -21,6 +21,7 @@ CREATE TABLE auth.users (
   access_ended_at      timestamptz,
   failed_login_count   integer     NOT NULL DEFAULT 0,
   lockout_count        integer     NOT NULL DEFAULT 0,
+  failed_streak        integer     NOT NULL DEFAULT 0,
   id                   uuid        PRIMARY KEY,
   username             text        NOT NULL,
   display_name         bytea       NOT NULL CONSTRAINT users_display_name_check
@@ -97,6 +98,7 @@ CREATE TABLE auth.login_failures (
   locked_until         timestamptz,
   failed_login_count   integer     NOT NULL DEFAULT 0,
   lockout_count        integer     NOT NULL DEFAULT 0,
+  failed_streak        integer     NOT NULL DEFAULT 0,
   username             text        PRIMARY KEY
 );
 
@@ -516,7 +518,7 @@ AS $$
     SELECT 'device:' || encode(d.token_hash, 'hex') FROM auth.devices d WHERE d.user_id = account
   );
   WITH done AS (
-    UPDATE auth.users SET failed_login_count = 0, lockout_count = 0,
+    UPDATE auth.users SET failed_login_count = 0, lockout_count = 0, failed_streak = 0,
       last_failed_login_at = NULL, locked_until = NULL
     WHERE id = account
     RETURNING 1

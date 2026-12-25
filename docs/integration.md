@@ -1988,6 +1988,8 @@ if (data.device) localStorage.setItem(`device:${username.toLowerCase()}`, data.d
 
 Attempts with a known token have their own lockout, so a stranger who keeps guessing cannot lock this device out. A new password makes the tokens void, except the one sent with `opaquePasswordStart`; the next sign-in answers a new one. Without axum, pass it with `ClientInfo::with_device` and keep `OpaqueSignIn::device` on the client.
 
+After 100 wrong passwords in a row, only a device with a known token can try the password. A new device gets `INVALID_CREDENTIALS` even for the right one, so say so beside that error: use a device you have signed in on, reset the password by mail, or ask an administrator. A sign-in on a known device, a reset, and an unlock start the count again. Keeping the device token is what lets an owner in while somebody else is guessing.
+
 **A locked-out administrator.** Whoever can reach the database unlocks an account and its devices with:
 
 ```sql

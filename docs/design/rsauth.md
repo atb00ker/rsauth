@@ -210,6 +210,7 @@ trait UserRepository {
     async fn reserve(&self, subject: &Subject, at, since, threshold: u32) -> Result<Reservation>; // one atomic statement
     async fn lock(&self, subject: &Subject, seen: Lockout, until) -> Result<bool>; // only while the state still holds `seen`
     async fn clear(&self, subject: &Subject, at) -> Result<Option<Lockout>>; // unless locked at `at`
+    async fn forgive(&self, user: UserId) -> Result<()>;  // the streak only
     async fn unlock(&self, user: UserId) -> Result<()>;   // the account and its devices
     async fn prune(&self, since, at) -> Result<u64>; // stale states kept apart from accounts
 }
@@ -405,6 +406,8 @@ Three layers, all on by default:
 
 1. **Account lockout (persisted).** Every password check is reserved before it runs, in one atomic statement (`UPDATE ... WHERE <not locked and the window is not full> RETURNING`): the reservation counts the attempt as a failure and is refused while the account is locked or while `lockout_threshold` (default 5) failures, finished or still running, already fall inside the failure window (15 minutes). Concurrent attempts queue on the row, so a burst gets no more password checks than the threshold allows, and no OPAQUE work is spent on a refused one. A wrong password whose reservation reached the threshold locks the account until `now + lockout_duration`, but only while the stored state still holds the failures it saw (so concurrent failures lock once, and a correct password that finished first is not undone). The duration doubles with each consecutive lockout (`lockouts` counter): 15 minutes, 30, 60, and so on, capped at `lockout_max` (default 1 hour). The `lockouts` counter starts over once the last lock ended 72 hours ago (`Lockout::MEMORY`). While locked, login is refused **before** the password is checked, so even the correct password fails. A correct password clears `failed_count` and `lockouts` with a statement that leaves a locked account alone, so a lock that a concurrent failure set during the check still wins. Failures older than the window start a new count. An administrator can unlock an account, and an administrator password reset also unlocks it; an operator does the same in the database with `auth.unlock_account`.
 
+   **Limit of wrong passwords in a row.** The account also counts wrong passwords since the last right one (`failed_streak`, however far apart). Past 100 (`Lockout::LIMIT`, after NIST SP 800-63B), a sign-in start from anything but a known device is answered with the fake record of an unknown username, so it fails as `InvalidCredentials` even with the right password and tells nothing about the account. A sign-in on a known device, a password recovery, an administrator's password reset or unlock, and `auth.unlock_account` start the count again. Somebody who knows a username can reach the limit, so tell people who cannot sign in on a new device to use one they know, reset the password by mail, or ask an administrator.
+
    A sign-in that proves the password gets a random **device token** (stored hashed in `auth.devices` with the record's credential identifier, the 20 used last per account). A login or password change start that carries a token of its account counts in that device's own state (`Subject::Device`, kept in `auth.login_failures`) instead of the account's, so strangers cannot lock a known device out. A new password voids the tokens, except the one of the device that made a change; a rekey keeps them. A token is looked up for unknown usernames too, so timing reveals nothing.
 
    Existing sessions stay valid during a lockout (the lock is about guessing, not compromise).
@@ -491,6 +494,7 @@ The repositories (`SqlxUserRepository`, `SqlxSessionRepository`) use runtime-che
 | `locked_until` | `timestamptz` | null; set and in the future means login is refused |
 | `failed_login_count` | `integer` | not null, default 0 |
 | `lockout_count` | `integer` | not null, default 0 |
+| `failed_streak` | `integer` | not null, default 0; wrong passwords since the last right one |
 | `id` | `uuid` | primary key |
 | `username` | `text` | not null; unique index on `lower(username)` |
 | `display_name` | `bytea` | not null, `CHECK (octet_length(display_name) > 9)`; sealed ([ADR-020](../adr/020-sealed-display-names.md)): a format version byte (`1`), the 8-byte id of the key that sealed it (`HMAC-SHA256(names key, "rsauth.names.key-id")`), then the XChaCha20-Poly1305 nonce and ciphertext under the names key (`HMAC-SHA256(AUTH_ENCRYPTION_KEY, "rsauth.encryption.names")`), with the header and the account id as associated data. No query sorts or filters by it |
@@ -509,6 +513,7 @@ The lockout state of usernames without an account and of known devices (keyed `d
 | `locked_until` | `timestamptz` | null |
 | `failed_login_count` | `integer` | not null, default 0 |
 | `lockout_count` | `integer` | not null, default 0 |
+| `failed_streak` | `integer` | not null, default 0 |
 | `username` | `text` | primary key; the lowercase username |
 
 ### `auth.identities`

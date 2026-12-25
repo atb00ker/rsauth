@@ -24,12 +24,20 @@ pub struct Lockout {
     pub last_failed_at: Option<Timestamp>,
     /// Sign-in is refused until this time, even with the correct password.
     pub locked_until: Option<Timestamp>,
+    /// Wrong passwords since the last right one, however far apart: past [`Lockout::LIMIT`] the
+    /// password answers only devices that signed in before.
+    pub streak: u32,
 }
 
 impl Lockout {
     /// How long after its end the last lock still counts. Then the next lock starts at the first
     /// length again, and the state of a username without an account can go.
     pub const MEMORY: SignedDuration = SignedDuration::from_hours(72);
+
+    /// Wrong passwords in a row after which a new device can no longer try one (the limit of
+    /// NIST SP 800-63B). A sign-in on a known device, a password reset, and an unlock start the
+    /// count again.
+    pub const LIMIT: u32 = 100;
 
     /// The state at `at`: without the lockouts that are older than [`Lockout::MEMORY`].
     /// Repositories apply it before [`Lockout::reserve`].
@@ -77,6 +85,7 @@ impl Lockout {
     pub fn fail(self, at: Timestamp, since: Timestamp) -> Self {
         Self {
             failed_count: self.failures(since).saturating_add(1),
+            streak: self.streak.saturating_add(1),
             last_failed_at: Some(at),
             ..self
         }

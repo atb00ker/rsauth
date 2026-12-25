@@ -84,6 +84,10 @@ pub trait UserRepository: Send + Sync {
     /// state is returned. `NotFound` for a missing [`Subject::User`].
     async fn clear(&self, subject: &Subject, at: Timestamp) -> AuthResult<Option<Lockout>>;
 
+    /// Starts the account's [`Lockout::streak`] again after a right password on a known device,
+    /// leaving its other counts and its lock as they are.
+    async fn forgive(&self, user: UserId) -> AuthResult<()>;
+
     /// Resets an account's state (an administrator unlock or password reset). `NotFound` when
     /// the user is missing.
     async fn unlock(&self, caller: Option<&Caller>, user: UserId) -> AuthResult<()>;

@@ -59,7 +59,7 @@ Three layers, all on by default and configurable:
 ### Negative
 
 - Anyone who knows a username can lock that account for devices that never signed in to it, for up to the cap at a time and again after it. Known devices, the per-IP limits, and the two unlocks keep this bounded; the alternative is unlimited slow guessing.
-- A patient attacker gets at most 384 guesses a day per account (and per stolen device token) with the defaults: 4 per failure window never lock, whatever the cap is. Running into the 1 hour lock each time gives 120. That is more than the 100 consecutive failures NIST SP 800-63B allows before a password is disabled, which would let a stranger disable it. The password policy has to carry that.
+- A patient attacker gets at most 100 guesses at a password (and at most 384 a day per stolen device token, with the defaults). Past 100 wrong passwords in a row, new devices are answered like unknown usernames until a sign-in on a known device, a password reset, or an unlock. NIST SP 800-63B disables the password at that point; keeping known devices working means a stranger who knows a username cannot shut its owner out entirely. Somebody with no known device, no verified address, and no other administrator needs `auth.unlock_account`.
 - Every sign-in attempt writes to the database (the reservation), and unknown usernames create rows until they are purged; applications must call `purge` periodically.
 - Per-IP limits are per instance, so N instances allow N times the configured rate from one client.
 - Breaking schema changes take two releases, and some upgrades must not skip a release.

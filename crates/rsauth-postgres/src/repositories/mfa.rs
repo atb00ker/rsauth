@@ -19,7 +19,7 @@ use crate::repositories::shared::{admit, advisory_lock, count, end_access, inter
 /// The columns of `auth.mfa_failures` under the names of [`LockoutRow`].
 macro_rules! lockout {
     () => {
-        "failed_count AS failed_login_count, lockout_count, last_failed_at AS last_failed_login_at, locked_until"
+        "failed_count AS failed_login_count, lockout_count, 0 AS failed_streak, last_failed_at AS last_failed_login_at, locked_until"
     };
 }
 
