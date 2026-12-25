@@ -1,6 +1,6 @@
 //! What an account knows about others (ADR-024): the keys it accepted, the last header of each
 //! group it saw, and its own earlier sharing keys. It is stored on the server, sealed under the
-//! account's sharing key ([`Identity::save`]), so every device of the account shares it.
+//! account's data key ([`Identity::save`]), so every device of the account shares it.
 
 use std::collections::BTreeMap;
 
@@ -124,9 +124,13 @@ impl Trust {
         self.groups.remove(group);
     }
 
-    /// A new sharing key in place of `identity`, which stays here so that groups under it still
-    /// open. Save both, then change every group the account manages so that it lists the new key;
-    /// managers of the other groups have to accept it. Everybody who accepted the old key is told.
+    /// A new sharing key in place of `identity`, which stays here so that groups this account
+    /// knows under it still open; it introduces no other group. Save both, then change every group
+    /// the account manages so that it lists the new key; managers of the other groups have to
+    /// accept it. Everybody who accepted the old key is told.
+    ///
+    /// First open every group the account is in, so that it is known here: one that `identity`
+    /// signed and this trust does not know is refused afterwards.
     pub fn replace(
         &mut self,
         source: &mut dyn Random,

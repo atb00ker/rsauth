@@ -86,6 +86,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] Session tokens never appear in addresses or logs. Signing out calls the server, then clears the stored token and the account's data.
 - [ ] A browser session in a cookie has `HttpOnly`, `Secure`, and `SameSite`, and changes need a CSRF defense.
 - [ ] The client acts on `rekey` after a sign-in, or the operator knows that the OPAQUE setup cannot be rotated without locking people out.
+- [ ] With sharing: the client opens `GET /auth/sharing` with the current keys only, never a retired one, and sends the sharing state with every rotation.
 
 ## Record the Result
 

@@ -11,6 +11,7 @@ use crate::Random;
 use crate::encoding::{decode, encode};
 use crate::error::VaultError;
 use crate::frame::frame;
+use crate::identity::SaveSharing;
 use crate::kdf::{KdfParams, check_passphrase};
 use crate::key::{DataKey, KEY_BYTES, Kid, NONCE_BYTES, hkdf};
 use crate::password;
@@ -107,6 +108,9 @@ pub struct Rotation {
     pub retired_seal: String,
     /// The old key wrapped under the new one, for records not encrypted again yet.
     pub retired_wrap: String,
+    /// The sharing state sealed under the new key, while the account has a sharing key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<SaveSharing>,
 }
 
 /// Body of `POST /auth/vault/disable`. Holds the proof: keep it out of logs.
@@ -463,6 +467,10 @@ impl Keys {
     /// The request that replaces `old`'s vault (`header`) with this key and `slots`, and the
     /// header the server will store when it accepts it (one epoch above `header`). A holder that
     /// keeps the vault itself, with no server in between, stores that header and its epoch.
+    ///
+    /// While the account has a sharing key, `sharing` is its state sealed under this key
+    /// ([`crate::Identity::save`] with these keys and the stored revision), and the server refuses
+    /// the request without it.
     pub fn rotate(
         &self,
         source: &mut dyn Random,
@@ -470,11 +478,20 @@ impl Keys {
         header: &Header,
         slots: Vec<Slot>,
         seen: Option<i64>,
+        sharing: Option<SaveSharing>,
     ) -> Result<(Rotation, Header), VaultError> {
         old.verify(header, seen)?;
         let slots = check_set(slots)?;
         if self.kid == old.kid {
             return Err(VaultError::invalid("a new key needs a new key id"));
+        }
+        if sharing
+            .as_ref()
+            .is_some_and(|sharing| sharing.kid != self.kid.to_string())
+        {
+            return Err(VaultError::invalid(
+                "the sharing state must be sealed under the new key",
+            ));
         }
         let epoch = next(header.epoch)?;
         let verifier = self.verifier();
@@ -498,6 +515,7 @@ impl Keys {
             slots,
             retired_seal: old.retire(header.epoch, Some(&self.kid)),
             retired_wrap: self.wrap_past(source, old)?,
+            sharing,
         };
         Ok((rotation, next))
     }

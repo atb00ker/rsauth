@@ -21,8 +21,8 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     AccessTokenRepository, EmailRepository, IdentityRepository, OpaqueRepository,
-    PasskeyRepository, ReplayRepository, SessionRepository, SharingRepository, SignupRepository,
-    UserRepository, VaultRepository,
+    PasskeyRepository, Replaced, ReplayRepository, SessionRepository, SharingRepository,
+    SignupRepository, UserRepository, VaultRepository,
 };
 use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, GroupId, Kid, Page, PasskeyId, Role,
@@ -1447,16 +1447,25 @@ impl VaultRepository for MemoryStore {
         &self,
         vault: &Vault,
         epoch: i64,
-        retired: Option<&RetiredKey>,
+        replaced: Option<Replaced<'_>>,
     ) -> AuthResult<bool> {
         let mut state = self.open()?;
+        if let Some(replaced) = replaced {
+            let stored = state.sharing.get(&vault.user_id).map(|key| key.revision);
+            if stored != replaced.sharing.map(|key| key.revision - 1) {
+                return Ok(false);
+            }
+        }
         match state.vaults.get_mut(&vault.user_id) {
             Some(stored) if stored.epoch == epoch && stored.created_at == vault.created_at => {
                 *stored = vault.clone();
                 stored.slots.sort_by_key(|slot| slot.id);
-                if let Some(retired) = retired {
+                if let Some(Replaced { retired, sharing }) = replaced {
                     let keys = state.retired.entry(retired.user_id).or_default();
                     keys.push(retired.clone());
+                    if let Some(sharing) = sharing {
+                        state.sharing.insert(sharing.user_id, sharing.clone());
+                    }
                 }
                 Ok(true)
             }

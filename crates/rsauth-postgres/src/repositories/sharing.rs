@@ -292,12 +292,14 @@ impl SharingRepository for SqlxSharingRepository {
 
     async fn save(&self, key: &SharingKey) -> AuthResult<bool> {
         // Both statements read the vault, so a key is never stored under a data key that a
-        // rotation replaced before it.
+        // rotation replaced before it. The first one locks it, since a rotation has no sharing
+        // key row to wait on yet.
         let query = if key.revision == 1 {
             "INSERT INTO auth.sharing_keys (created_at, updated_at, revision, user_id, kid, \
              scheme, encryption, signing, sealed, trust) \
              SELECT $1, $2, $3, user_id, kid, $6, $7, $8, $9, $10 \
-             FROM auth.vaults WHERE user_id = $4 AND kid = $5 ON CONFLICT (user_id) DO NOTHING"
+             FROM auth.vaults WHERE user_id = $4 AND kid = $5 FOR SHARE \
+             ON CONFLICT (user_id) DO NOTHING"
         } else {
             "UPDATE auth.sharing_keys AS stored SET updated_at = $2, revision = $3, kid = $5, \
              scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10 \

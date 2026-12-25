@@ -40,7 +40,7 @@ pub use crate::ports::sharing::SharingRepository;
 pub use crate::ports::signups::SignupRepository;
 pub use crate::ports::tokens::TokenIssuer;
 pub use crate::ports::users::UserRepository;
-pub use crate::ports::vaults::{Digest, VaultRepository};
+pub use crate::ports::vaults::{Digest, Replaced, VaultRepository};
 
 /// The adapters the services run on. The `rsauth` facade fills it with the crypto and Postgres
 /// adapters; tests fill it with the in-memory fakes from the `testing` module.

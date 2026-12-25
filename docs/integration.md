@@ -1453,10 +1453,13 @@ Rotation makes a new data key and key id, and wraps it into a full new slot set,
 let fresh = Keys::generate(&mut random);
 let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
-let (rotation, next) = fresh.rotate(&mut random, &keys, &header, vec![slot], seen)?; // body of POST /auth/vault/rotate
+// While the account has a sharing key (`GET /auth/sharing`, opened with `keys`), else `None`.
+// After a theft, `identity` is the one `trust.replace` returned.
+let state = identity.save(&mut random, &fresh, &trust, sharing.revision)?;
+let (rotation, next) = fresh.rotate(&mut random, &keys, &header, vec![slot], seen, Some(state))?; // body of POST /auth/vault/rotate
 ```
 
-`next` is the header the server stores when it accepts the rotation, one epoch above `header`.
+`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server stores the sharing state with it, at `sharing.revision + 1`, and answers `400` without it while the account has a sharing key, `409 SHARING_CONFLICT` when another device saved it in between.
 
 Then the application re-encrypts its records under `fresh`. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
 
@@ -1539,7 +1542,7 @@ Rollback of records, deletion, and metadata are outside the vault's protection: 
 
 Encrypted accounts share a collection (a list, a project) through a **group**: a key of its own that is encrypted for each member ([ADR-024](./adr/024-sharing-between-encrypted-accounts.md)). `auth.sharing()` and the `/auth/sharing` routes are on with the vault. Each application route that touches a shared record asks who is in the group.
 
-Every account that shares needs a sharing key. Make it when encryption is turned on, and save it again whenever `trust` changes or the data key was rotated:
+Every account that shares needs a sharing key. Make it when encryption is turned on, and save it again whenever `trust` changes. A rotation of the data key carries it ([Rotate the Key](#rotate-the-key)):
 
 ```rust
 use rsauth::vault::{Identity, OsRandom, Sharing, Trust};
@@ -1554,7 +1557,7 @@ let sharing: Sharing = get("/auth/sharing").await?;
 let (identity, trust) = sharing.open(&keys, account, seen)?;
 ```
 
-`sharing.kid` names the data key that opens it. When that is not the current one, open it with the retired key (`Keys::open_retired`), then save it under the current key.
+Open it with the vault's current keys only. Never open it with a retired key: whoever holds a replaced key can seal a state of their own under it, and a dishonest server can serve that. `VaultError::OtherKey` means that the device's keys are not the current ones.
 
 **Check the other person's key first.** The server hands it out, so a dishonest server could hand out its own:
 
@@ -1581,13 +1584,15 @@ let seat = |account: &str, key, manager| Seat { account: account.to_owned(), key
 let me = seat(account, identity.public(), true);
 let id = new_id(&mut OsRandom);
 let (group, change) =
-    identity.create_group(&mut OsRandom, &mut trust, &id, &[me.clone(), seat(person, key, false)])?;
+    identity.create_group(&mut OsRandom, &keys, &mut trust, &id, &[me.clone(), seat(person, key, false)])?;
 // POST /auth/sharing/groups, then PUT /auth/sharing with the new trust.
 
 // Everybody who should be in the group from now on. Leaving somebody out replaces the key.
-let (group, change) = group.change(&mut OsRandom, &identity, &mut trust, &[me], false)?;
+let (group, change) = group.change(&mut OsRandom, &identity, &keys, &mut trust, &[me], false)?;
 // PUT /auth/sharing/groups/{id}
 ```
+
+Both bodies hold the vault's proof, as `DELETE /auth/sharing/groups/{id}` does in `{ "proof": keys.proof() }`: keep them out of logs.
 
 `409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read. Adding a member to a group they did not ask for shows them nothing until they accept the manager's key, but list only collections whose invitation they accepted.
 
@@ -1622,7 +1627,13 @@ admit(Some(&place.status()), record.kid.as_deref())?; // refuses plaintext and e
 
 **A value for one account.** `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` encrypts something that only that account opens (`identity.open`), also on a server that receives it for the person. It does not prove who sent it.
 
-After a device was stolen, rotate the vault, replace the sharing key (`trust.replace`), and change every group the account manages with the new key. Members of other groups accept it again.
+After a device was stolen:
+
+1. End its session, so that it cannot store anything more.
+2. Open every group of `GET /auth/sharing/groups`, so that `trust` knows them all. A group that the old sharing key signed and `trust` does not know is refused after the next step.
+3. Replace the sharing key (`trust.replace`) and rotate the vault with it saved under the new data key, with a new passphrase and recovery key: a dishonest server can still show the old vault to a device without the new data key.
+4. Change every group the account manages with the new key. Members of other groups accept it again.
+5. Ask the person to compare the codes of the people they share with again: the thief could change the accepted keys until the rotation.
 
 In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `createGroup`, `openGroup`, `changeGroup`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
 

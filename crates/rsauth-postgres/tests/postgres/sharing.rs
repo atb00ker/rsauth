@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, Kid, PastKey, PublicKey,
+    AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, Kid, PastKey, PublicKey, Replaced,
     RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust,
     SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Update, UserId,
     UserRepository, Vault, VaultRepository, VaultScheme, Verifier,
@@ -289,4 +289,66 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     deleted.expect("deleted");
     let group = sharing.group(id()).await.expect("read").expect("stays");
     assert!(group.members.is_empty());
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_rotation_stores_the_sharing_key_in_the_same_step(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let vault = VaultRepository::find(&vaults, ann).await.expect("read");
+    let vault = vault.expect("vault");
+    let mut next = vault.clone();
+    (next.kid, next.epoch) = (kid(2), vault.epoch + 1);
+    let retired = RetiredKey::new(&vault, vault.seal.clone(), at(5));
+    let mut skipping = key(ann, 3, 3);
+    skipping.kid = kid(2);
+    for refused in [None, Some(&skipping)] {
+        let replaced = Replaced {
+            retired: &retired,
+            sharing: refused,
+        };
+        let saved = vaults.save(&next, vault.epoch, Some(replaced)).await;
+        assert!(!saved.expect("refused"));
+    }
+    assert_eq!(vaults.retired(ann).await.expect("read"), Vec::new());
+    let mut moved = key(ann, 2, 3);
+    moved.kid = kid(2);
+    let replaced = Replaced {
+        retired: &retired,
+        sharing: Some(&moved),
+    };
+    let saved = vaults.save(&next, vault.epoch, Some(replaced)).await;
+    assert!(saved.expect("saved"));
+    assert_eq!(sharing.find(ann).await.expect("read"), Some(moved));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_first_sharing_key_waits_for_a_rotation(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    sqlx::query("DELETE FROM auth.sharing_keys WHERE user_id = $1")
+        .bind(ann.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("no sharing key");
+    // A rotation that has not committed yet.
+    let mut rotation = pool.begin().await.expect("begin");
+    sqlx::query("UPDATE auth.vaults SET kid = $2, epoch = epoch + 1 WHERE user_id = $1")
+        .bind(ann.as_uuid())
+        .bind(kid(2).as_str())
+        .execute(&mut *rotation)
+        .await
+        .expect("rotated");
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let (saved, ()) = tokio::join!(
+        async { sharing.save(&key(ann, 1, 1)).await.expect("answered") },
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            rotation.commit().await.expect("committed");
+        }
+    );
+    assert!(!saved, "stored under the replaced key");
+    assert_eq!(sharing.find(ann).await.expect("read"), None);
 }

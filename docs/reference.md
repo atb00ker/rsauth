@@ -231,10 +231,10 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `PUT /auth/sharing` | vault | user, proof | Store the sharing key or its next revision |
 | `GET /auth/sharing/people/{id}` | vault | user | Another account's public sharing key |
 | `GET /auth/sharing/groups` | vault | user | The caller's groups |
-| `POST /auth/sharing/groups` | vault | user | Create a group |
+| `POST /auth/sharing/groups` | vault | user, proof | Create a group |
 | `GET /auth/sharing/groups/{id}` | vault | member | The group's headers, the caller's grant, and the earlier keys |
-| `PUT /auth/sharing/groups/{id}` | vault | manager | Change the members or the key |
-| `DELETE /auth/sharing/groups/{id}` | vault | manager | Delete the group |
+| `PUT /auth/sharing/groups/{id}` | vault | manager, proof | Change the members or the key |
+| `DELETE /auth/sharing/groups/{id}` | vault | manager, proof | Delete the group |
 | `POST /auth/sharing/groups/{id}/leave` | vault | member | Leave the group |
 | `GET /auth/tokens` | tokens | user, session | The caller's unexpired personal access tokens, without the secret |
 | `POST /auth/tokens` | tokens | user, session, recent sign-in | Create a token with a name, scopes, and `expiresInDays`; returns the token once |

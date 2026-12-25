@@ -18,14 +18,14 @@ Password managers solve this with a second key: each shared collection has a key
 ### A sharing key for each account
 
 - An account that shares has one random 32-byte seed. HKDF-SHA256 derives two key pairs from it: X-Wing (X25519 with ML-KEM-768) for encryption and Ed25519 for signatures.
-- The seed is sealed under the account's data key and stored on the server, so every device that unlocks the vault has it. After the data key is rotated, the old seal still opens through the retired key, and the client saves the seed again.
+- The seed is sealed under the account's data key and stored on the server, so every device that unlocks the vault has it. A rotation of the data key carries the seed and the trust, sealed under the new key, and the server stores both with the new vault in one transaction. It refuses a rotation without them while the account has a sharing key. So a state under a replaced key is never needed again: a client opens it only with the vault's current key.
 - The public half is `{ scheme, encryption, signing }`. Every signed-in account can read it by account id.
 - Turning encryption off deletes the sharing key. The server refuses it while the account is in a group.
 
 ### Checking another person's key
 
 - The code of a key is six groups of five digits, from a hash of the account id and both public keys. Two people compare it over a call or in person.
-- A client accepts a key once, and remembers it in the account's **trust**: the accepted keys, and the last header of each group. Trust is sealed under the sharing key and stored on the server, so all devices of the account share it. Its revision only grows, and a device refuses one below the highest it stored.
+- A client accepts a key once, and remembers it in the account's **trust**: the accepted keys, and the last header of each group. Trust is sealed under the data key and stored on the server, so all devices of the account share it. The sharing key would not do: it outlives a rotation of the data key. Its revision only grows, and a device refuses one below the highest it stored.
 - The library encrypts nothing for a key that was never accepted (`Untrusted`), and refuses a key that differs from the accepted one (`KeyChanged`) until the person accepts it again. Applications show both, and never accept a changed key silently.
 - Accepting without comparing is possible and recorded as such. It protects against a server that turns dishonest later, not against one that was dishonest from the start.
 
@@ -35,7 +35,7 @@ A group is a set of accounts with one random key of the same kind as an account'
 
 - **Header.** The group's state is JSON text signed by one of its managers: scheme, group id, epoch, key id, a commitment to the key, the hash of the header before it, the signer, and the members with their key fingerprints. Each header must be signed by a manager of the one before it. A device that checked one header can check all later ones, so the server can neither add a member nor change who manages the group.
 - **Grants.** The group key is encrypted for each member's public key, bound to the group, the key id, and the member. The commitment in the header stops a manager or server from giving members different keys.
-- **First contact.** A device that never saw the group opens it only when its person accepted the key of the manager who signed.
+- **First contact.** A device that never saw the group opens it only when its person accepted the key of the manager who signed. For a header the account signed itself, only its current sharing key counts. Earlier keys continue the groups the account already knows, and open their grants.
 - **Adding** a member keeps the key and needs one grant. New members can read what the group wrote before.
 - **Removing** a member makes a new key for everybody who stays. The old key is wrapped under the new one, so earlier records stay readable, and records move to the new key as they are next written. The server refuses a change that removes somebody and keeps the key.
 - **Leaving.** The server drops the member at once. The next device of a manager sees that somebody is gone and replaces the key.
@@ -44,7 +44,7 @@ A group is a set of accounts with one random key of the same kind as an account'
 
 ### What the server does
 
-The server stores public keys, headers, grants, and wrapped keys. It checks everything that is not cryptography: who may change the group, that the epoch grows by one, that a removal replaces the key, that everybody has the grant they need, and that every new member is an active account with encryption on. It does not check signatures. Clients do, since a server that cheats would not.
+The server stores public keys, headers, grants, and wrapped keys. Creating, changing, and deleting a group need the proof of the caller's data key, so a session alone does none of these. It checks everything that is not cryptography: who may change the group, that the epoch grows by one, that a removal replaces the key, that everybody has the grant they need, and that every new member is an active account with encryption on. It does not check signatures. Clients do, since a server that cheats would not.
 
 An application links each shared collection to a group id. Its server asks who is in the group (`SharingService::membership`) and accepts only records under the group's current key (`admit`), as it does for an account's own records. Invitations, their acceptance, and roles such as viewer and editor stay with the application.
 
@@ -56,7 +56,9 @@ Everybody in a group has encryption on. An encrypted account does not join a pla
 
 ### A stolen device
 
-Rotating the data key does not change the sharing key, which the thief has as well. The person rotates the data key, replaces the sharing key (`Trust::replace`), and renews every group they manage. The other members see the changed key and accept it again.
+Rotating the data key does not change the sharing key, which the thief has as well. The person replaces the sharing key (`Trust::replace`), rotates the data key with the new state in the same request, and renews every group they manage. The other members see the changed key and accept it again.
+
+From the rotation on, the old data key writes no state that a device with the new one opens, proves nothing to the server, and the old sharing key introduces no group.
 
 ### Algorithms
 
@@ -83,6 +85,11 @@ Rotating the data key does not change the sharing key, which the thief has as we
 - A removed member keeps what they already read, and the keys for it.
 - The server sees who is in which group, who manages it, and when it changes.
 - A removed manager who works together with a dishonest server can show a false continuation of the group to a device that has not seen the removal.
+- Until the rotation the thief's data key is the current one. A list of accepted keys that they stored before it, or that a dishonest server serves for them, is carried over. After a theft the person compares the codes again.
+- A device that does not have the new data key yet cannot tell the replaced vault from the current one. A dishonest server can show it with a higher epoch, and it opens with the old passphrase or recovery key. After a theft the person chooses new ones with the rotation.
+- Until a group is renewed, its last header still lists the replaced sharing key, so whoever has it can, with a dishonest server, continue that group.
+- A device that introduces itself to a group whose last header the account signed with an earlier key, refuses it when the trust does not know the group. The account opens all its groups before it replaces the key.
+- Leaving a group needs no proof, so a stolen session can take its account out of one.
 - Every member can write with the group key. That a viewer does not write, and who wrote a record, is enforced by the application's server only.
 - A device that stored nothing yet cannot notice that the server serves an older trust or an older header.
 - The server says which group belongs to a collection. Applications seal the collection's name and id under the group key, so that a swapped group is noticed.

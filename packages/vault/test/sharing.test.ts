@@ -9,6 +9,7 @@ import {
   changedMembers,
   changeGroup,
   createGroup,
+  createVault,
   departedMembers,
   type Envelope,
   errorAccount,
@@ -23,6 +24,7 @@ import {
   keyCode,
   keyId,
   loadVault,
+  newRecoveryKey,
   newSlotId,
   newTrust,
   openFor,
@@ -30,7 +32,9 @@ import {
   openSharing,
   openValue,
   publicKey,
+  recoverySlot,
   replaceIdentity,
+  rotate,
   type Seat,
   type Sharing,
   saveSharing,
@@ -102,13 +106,13 @@ describe("a group", () => {
     const id = newSlotId();
     const seats = [seat(ann, true), seat(bob, false)];
     assert.throws(
-      () => createGroup(ann.identity, ann.trust, id, seats),
+      () => createGroup(ann.identity, generateKeys(), ann.trust, id, seats),
       (error) => isVaultError(error, "Untrusted") && errorAccount(error) === bob.account
     );
     assert.equal(familiarity(ann.trust, bob.account, publicKey(bob.identity)), "new");
     ann.trust = acceptKey(ann.trust, bob.account, publicKey(bob.identity), true);
     assert.equal(familiarity(ann.trust, bob.account, publicKey(bob.identity)), "verified");
-    const made = createGroup(ann.identity, ann.trust, id, seats);
+    const made = createGroup(ann.identity, generateKeys(), ann.trust, id, seats);
 
     const grant = made.change.grants.find((one) => one.account === bob.account);
     assert.ok(grant);
@@ -127,7 +131,7 @@ describe("a group", () => {
 
     const left = { ...made.group, members: [ann.account] };
     assert.deepEqual(departedMembers(left), [bob.account]);
-    const after = changeGroup(left, ann.identity, made.trust, [seat(ann, true)]);
+    const after = changeGroup(left, ann.identity, generateKeys(), made.trust, [seat(ann, true)]);
     assert.notEqual(keyId(after.group.keys), keyId(made.group.keys));
     assert.ok(after.change.wrap);
     const later = sealValue(after.group.keys, LABEL, "note", "2", { text: "bread" });
@@ -145,14 +149,21 @@ describe("a group", () => {
     const bob = person();
     ann.trust = acceptKey(ann.trust, bob.account, publicKey(bob.identity), true);
     const own = seat(ann, true);
-    const made = createGroup(ann.identity, ann.trust, newSlotId(), [own, seat(bob, false)]);
+    const made = createGroup(ann.identity, generateKeys(), ann.trust, newSlotId(), [
+      own,
+      seat(bob, false),
+    ]);
     assert.deepEqual(changedMembers(made.trust, made.group.header), []);
     const replaced = replaceIdentity(bob.trust, bob.identity);
     assert.equal(replaced.trust.earlier.length, 1);
     const key = publicKey(replaced.identity);
     assert.equal(familiarity(made.trust, bob.account, key), "changed");
     assert.throws(
-      () => changeGroup(made.group, ann.identity, made.trust, [own, { ...seat(bob, false), key }]),
+      () =>
+        changeGroup(made.group, ann.identity, generateKeys(), made.trust, [
+          own,
+          { ...seat(bob, false), key },
+        ]),
       (error) => isVaultError(error, "KeyChanged") && errorAccount(error) === bob.account
     );
     const trust = acceptKey(made.trust, bob.account, key, true);
@@ -177,6 +188,30 @@ test("the sharing key and trust survive a round trip", () => {
   assert.throws(
     () => openSharing(stored, generateKeys(), ann.account, 0),
     (error) => isVaultError(error, "OtherKey")
+  );
+});
+
+test("a rotation carries the sharing state under the new key", () => {
+  const ann = person();
+  const keys = generateKeys();
+  const next = generateKeys();
+  const recovery = (under: string) =>
+    recoverySlot(under, newSlotId(), "Recovery key", newRecoveryKey());
+  const created = createVault(keys, [recovery(keys)], 1);
+  const sharing = saveSharing(ann.identity, next, ann.trust, 1);
+  const { rotation } = rotate(next, keys, created, [recovery(next)], 1, sharing);
+  assert.deepEqual(rotation.sharing, sharing);
+  assert.throws(
+    () =>
+      rotate(
+        next,
+        keys,
+        created,
+        [recovery(next)],
+        1,
+        saveSharing(ann.identity, keys, ann.trust, 1)
+      ),
+    (error) => isVaultError(error, "Invalid")
   );
 });
 

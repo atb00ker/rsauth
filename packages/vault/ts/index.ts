@@ -104,6 +104,7 @@ export type Rotation = {
   slots: Slot[];
   retiredSeal: string;
   retiredWrap: string;
+  sharing?: SaveSharing;
 };
 
 /** The `POST /auth/vault/disable` body. Holds the proof: keep it out of logs. */
@@ -607,16 +608,18 @@ export function change(
 
 /**
  * Replaces `current`'s vault with `next` and `slots` made with `next` (`seen` as for `open`), and
- * the header the server will store (one epoch above `header`).
+ * the header the server will store (one epoch above `header`). While the account has a sharing
+ * key, `sharing` is `saveSharing` made with `next` and the stored revision, otherwise `null`.
  */
 export function rotate(
   next: Keys,
   current: Keys,
   header: Header,
   slots: Slot[],
-  seen: number | null
+  seen: number | null,
+  sharing: SaveSharing | null
 ): { rotation: Rotation; header: Header } {
-  return wasm.rotate(next, current, header, slots, seen ?? undefined);
+  return wasm.rotate(next, current, header, slots, seen ?? undefined, sharing);
 }
 
 /**
@@ -825,7 +828,7 @@ export type SaveSharing = {
 /** `GET /auth/sharing` (`data`). */
 export type Sharing = {
   revision: number;
-  /** The data key that opens it: after a rotation, a retired one (`openRetired`). */
+  /** The data key that seals it: the vault's current one. */
   kid: string;
   publicKey: PublicKey;
   sealed: string;
@@ -847,10 +850,14 @@ export type GroupHeader = {
   members: { account: string; fingerprint: string; signing: string; manager: boolean }[];
 };
 
-/** The body of `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`. */
+/**
+ * The body of `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`. Holds the proof of
+ * key possession: keep it out of logs.
+ */
 export type GroupChange = {
   header: string;
   signature: string;
+  proof: string;
   grants: { account: string; sealed: string }[];
   wrap?: string;
 };
@@ -919,7 +926,8 @@ export function saveSharing(
 /**
  * The sharing key and trust of `account`. `seen` is the highest revision this device stored, 0 for
  * none: an older answer throws `Rollback`. Throws `OtherKey` when `sharing.kid` is not the id of
- * `keys`: open it with the retired key of that id, then save it again under the current one.
+ * `keys`. Pass the vault's current keys only: whoever holds a replaced key can seal a state under
+ * it, so never open one with a retired key.
  */
 export function openSharing(
   sharing: Sharing,
@@ -954,8 +962,10 @@ export function forgetGroup(trust: Trust, group: string): Trust {
 }
 
 /**
- * A new sharing key, for after a device was stolen. Groups under the old one still open. Save both,
- * then change every group the account manages (`changeGroup` with the new key in its seat).
+ * A new sharing key, for after a device was stolen. Groups the account knows under the old one
+ * still open, so open every group first (`openGroup`): one that the old key signed and `trust` does
+ * not know is refused afterwards. Save both, then change every group the account manages
+ * (`changeGroup` with the new key in its seat).
  */
 export function replaceIdentity(
   trust: Trust,
@@ -965,17 +975,19 @@ export function replaceIdentity(
 }
 
 /**
- * A new group with the id `id` (a new UUID) and `seats`, the caller among them as a manager. Once
+ * A new group with the id `id` (a new UUID) and `seats`, the caller among them as a manager.
+ * `keys` are the account's own, whose proof the server asks for. Once
  * the server took `change`, keep `group` and save `trust`. Throws `Untrusted` or `KeyChanged` for
  * a member whose key the person has to accept first (`errorAccount`).
  */
 export function createGroup(
   identity: Identity,
+  keys: Keys,
   trust: Trust,
   id: string,
   seats: Seat[]
 ): { group: Group; change: GroupChange; trust: Trust } {
-  return wasm.createGroup(identity, trust, id, seats);
+  return wasm.createGroup(identity, keys, trust, id, seats);
 }
 
 /**
@@ -1001,11 +1013,12 @@ export function openGroup(
 export function changeGroup(
   group: Group,
   identity: Identity,
+  keys: Keys,
   trust: Trust,
   seats: Seat[],
   renew = false
 ): { group: Group; change: GroupChange; trust: Trust } {
-  return wasm.changeGroup(group, identity, trust, seats, renew);
+  return wasm.changeGroup(group, identity, keys, trust, seats, renew);
 }
 
 /**

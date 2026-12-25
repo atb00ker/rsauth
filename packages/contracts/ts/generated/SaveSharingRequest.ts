@@ -22,6 +22,6 @@ kid: string, publicKey: SharingPublicKey,
  */
 sealed: string, 
 /**
- * What the account knows about others, sealed under the sharing key.
+ * What the account knows about others, sealed under the data key.
  */
 trust: string, };

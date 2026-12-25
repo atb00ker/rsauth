@@ -8,9 +8,9 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RetiredKey,
-    RetiredWrap, RpId, Salt, Scheme, Seal, SlotId, SlotKind, UserId, Vault, VaultRepository,
-    VaultScheme, VaultStatus, Verifier, Wrap,
+    AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced,
+    RetiredKey, RetiredWrap, RpId, Salt, Scheme, Seal, SharingKey, SlotId, SlotKind, UserId, Vault,
+    VaultRepository, VaultScheme, VaultStatus, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -244,6 +244,36 @@ fn in_use(key: &'static str) -> impl Fn(sqlx::Error) -> AuthError {
     }
 }
 
+/// Stores `sharing` over the revision before it; `false` when that is not the stored one.
+async fn replace_sharing(conn: &mut PgConnection, sharing: &SharingKey) -> AuthResult<bool> {
+    let updated = sqlx::query(
+        "UPDATE auth.sharing_keys SET updated_at = $2, revision = $3, kid = $4, scheme = $5, \
+         encryption = $6, signing = $7, sealed = $8, trust = $9 \
+         WHERE user_id = $1 AND revision = $3 - 1",
+    )
+    .bind(sharing.user_id.as_uuid())
+    .bind(sharing.updated_at.sql())
+    .bind(sharing.revision)
+    .bind(sharing.kid.as_str())
+    .bind(&sharing.public_key.scheme)
+    .bind(sharing.public_key.encryption.as_str())
+    .bind(sharing.public_key.signing.as_str())
+    .bind(sharing.sealed.as_str())
+    .bind(sharing.trust.as_str())
+    .execute(conn)
+    .await
+    .map_err(internal("rsauth.vaults.save.failed"))?;
+    Ok(updated.rows_affected() > 0)
+}
+
+async fn has_sharing(conn: &mut PgConnection, user: UserId) -> AuthResult<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM auth.sharing_keys WHERE user_id = $1)")
+        .bind(user.as_uuid())
+        .fetch_one(conn)
+        .await
+        .map_err(internal("rsauth.vaults.save.failed"))
+}
+
 #[async_trait]
 impl VaultRepository for SqlxVaultRepository {
     async fn find(&self, user: UserId) -> AuthResult<Option<Vault>> {
@@ -326,7 +356,7 @@ impl VaultRepository for SqlxVaultRepository {
         &self,
         vault: &Vault,
         epoch: i64,
-        retired: Option<&RetiredKey>,
+        replaced: Option<Replaced<'_>>,
     ) -> AuthResult<bool> {
         let key = "rsauth.vaults.save.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
@@ -358,8 +388,16 @@ impl VaultRepository for SqlxVaultRepository {
             .await
             .map_err(internal(key))?;
         insert_slots(&mut tx, vault, key).await?;
-        if let Some(retired) = retired {
-            insert_retired(&mut tx, retired).await?;
+        if let Some(replaced) = replaced {
+            insert_retired(&mut tx, replaced.retired).await?;
+            // The vault row is locked, so no first sharing key can be stored in between.
+            let current = match replaced.sharing {
+                Some(sharing) => replace_sharing(&mut tx, sharing).await?,
+                None => !has_sharing(&mut tx, vault.user_id).await?,
+            };
+            if !current {
+                return Ok(false);
+            }
         }
         tx.commit().await.map_err(internal(key))?;
         Ok(true)

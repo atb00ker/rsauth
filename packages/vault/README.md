@@ -172,7 +172,7 @@ if (familiarity(trust, person, key) !== "verified") {
   show(keyCode(person, key));
   trust = acceptKey(trust, person, key, compared);
 }
-const made = createGroup(identity, trust, newSlotId(), [
+const made = createGroup(identity, keys, trust, newSlotId(), [
   { account, key: publicKey(identity), manager: true },
   { account: person, key, manager: false },
 ]);
@@ -184,6 +184,8 @@ await put("/auth/sharing", saveSharing(identity, keys, trust, revision));
 const { group } = openGroup(identity, trust, id, state); // GET /auth/sharing/groups/{id}
 const envelope = sealValue(group.keys, "my-app/record/v1", "task", taskId, task);
 ```
+
+`createGroup` and `changeGroup` take the account's own keys, whose proof the server asks for. `openSharing` takes the current keys only, never a retired one. While the account has a sharing key, `rotate` takes `saveSharing` made with the new keys as its last argument.
 
 `Untrusted` and `KeyChanged` errors carry the account they are about (`errorAccount(error)`). The steps, and what the application's server checks, are in the [integration guide](../../docs/integration.md#sharing-encrypted-data).
 

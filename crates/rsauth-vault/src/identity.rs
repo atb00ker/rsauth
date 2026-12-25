@@ -223,13 +223,10 @@ impl Identity {
         box_key(&shared).open(nonce, message, &aad)
     }
 
-    fn trust_key(&self) -> DataKey {
-        DataKey::new(*hkdf(self.seed.as_ref(), None, TRUST))
-    }
-
-    /// The body of `PUT /auth/sharing`: this key sealed under the account's data key, and `trust`
-    /// sealed under this key. `revision` is that of the stored state, 0 when there is none; the
-    /// server refuses the body when another device saved in between.
+    /// The body of `PUT /auth/sharing`: this key and `trust`, both sealed under the account's data
+    /// key. `revision` is that of the stored state, 0 when there is none; the server refuses the
+    /// body when another device saved in between. A rotation of the data key carries it, made with
+    /// the new keys ([`Keys::rotate`]).
     pub fn save(
         &self,
         source: &mut dyn Random,
@@ -245,21 +242,18 @@ impl Identity {
         let next = revision
             .checked_add(1)
             .ok_or_else(|| VaultError::invalid("revision is out of range"))?;
-        let aad = trust_aad(&self.account, next);
-        let (nonce, book) = self.trust_key().seal(source, &json, &aad)?;
+        let next = next.to_be_bytes();
+        let fields = [keys.kid().bytes(), self.account.as_bytes(), &next];
+        let book = keys.encrypt(source, TRUST, &fields, &json)?;
         Ok(SaveSharing {
             revision,
             proof: keys.proof(),
             kid: keys.kid().to_string(),
             public_key: self.public(),
             sealed: encode(&sealed),
-            trust: encode(&[nonce.as_slice(), &book].concat()),
+            trust: encode(&book),
         })
     }
-}
-
-fn trust_aad(account: &str, revision: i64) -> Vec<u8> {
-    frame(TRUST, &[account.as_bytes(), &revision.to_be_bytes()])
 }
 
 /// Body of `PUT /auth/sharing`. Holds the proof of the vault: keep it out of logs.
@@ -290,8 +284,8 @@ impl std::fmt::Debug for SaveSharing {
 #[serde(rename_all = "camelCase")]
 pub struct Sharing {
     pub revision: i64,
-    /// The data key that `sealed` needs. After a rotation of the data key it is the old one: open
-    /// it with that key ([`Keys::open_retired`]), then save it again under the current one.
+    /// The data key that seals `sealed` and `trust`: the vault's current one, since a rotation
+    /// stores them again.
     pub kid: String,
     pub public_key: PublicKey,
     pub sealed: String,
@@ -301,7 +295,8 @@ pub struct Sharing {
 impl Sharing {
     /// The sharing key and trust of `account`. [`VaultError::OtherKey`] when they are sealed
     /// under another data key, [`VaultError::Rollback`] when `seen`, the highest revision this
-    /// device stored, is above theirs.
+    /// device stored, is above theirs. Pass the vault's current keys only: whoever holds a
+    /// replaced key can seal a state of their own under it, so never open one with a retired key.
     pub fn open(
         &self,
         keys: &Keys,
@@ -326,12 +321,9 @@ impl Sharing {
         if identity.public() != self.public_key {
             return Err(VaultError::Damaged);
         }
-        let book = decode(&self.trust, "trust")?;
-        let (nonce, book) = book
-            .split_first_chunk::<NONCE_BYTES>()
-            .ok_or(VaultError::Damaged)?;
-        let aad = trust_aad(account, self.revision);
-        let json = identity.trust_key().open(nonce, book, &aad)?;
+        let revision = self.revision.to_be_bytes();
+        let fields = [keys.kid().bytes(), account.as_bytes(), &revision];
+        let json = keys.decrypt(TRUST, &fields, &decode(&self.trust, "trust")?)?;
         let trust = serde_json::from_slice(&json).map_err(|_| VaultError::Damaged)?;
         Ok((identity, trust))
     }

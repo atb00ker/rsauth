@@ -39,7 +39,7 @@ pub struct SaveSharingRequest {
     pub public_key: SharingPublicKey,
     /// The private sharing key, sealed under the data key.
     pub sealed: String,
-    /// What the account knows about others, sealed under the sharing key.
+    /// What the account knows about others, sealed under the data key.
     pub trust: String,
 }
 
@@ -62,8 +62,7 @@ impl fmt::Debug for SaveSharingRequest {
 pub struct SharingResponse {
     /// Grows by one with every save; send it back with the next one.
     pub revision: i64,
-    /// The data key that seals `sealed`. After a rotation it is a retired one: open the key with
-    /// it, then save it again.
+    /// The data key that seals `sealed` and `trust`: the vault's current one.
     pub kid: String,
     pub public_key: SharingPublicKey,
     pub sealed: String,
@@ -95,7 +94,7 @@ pub struct SharingGrant {
 
 /// `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`: a new group, or the next
 /// state of one.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(as = rsauth::SharingGroupRequest)]
@@ -103,12 +102,43 @@ pub struct SharingGroupRequest {
     /// The exact JSON text that was signed. It names the group, the epoch, and the members.
     pub header: String,
     pub signature: String,
+    /// The vault's proof of key possession.
+    pub proof: String,
     /// For everybody when the group key is new, otherwise for the members who were added.
     pub grants: Vec<SharingGrant>,
     /// The key before this one, wrapped under the new one; present when the key of an existing
     /// group is replaced, which a removal requires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<String>,
+}
+
+impl fmt::Debug for SharingGroupRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SharingGroupRequest")
+            .field("header", &self.header)
+            .field("proof", &REDACTED)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `DELETE /auth/sharing/groups/{id}`.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::DeleteSharingGroupRequest)]
+pub struct DeleteSharingGroupRequest {
+    /// The vault's proof of key possession.
+    pub proof: String,
+}
+
+impl fmt::Debug for DeleteSharingGroupRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DeleteSharingGroupRequest")
+            .field("proof", &REDACTED)
+            .finish()
+    }
 }
 
 /// An item of `GET /auth/sharing/groups`.
@@ -178,8 +208,9 @@ mod tests {
         let parsed: SaveSharingRequest = serde_json::from_str(&body("")).expect("valid");
         assert!(!format!("{parsed:?}").contains("secret-proof"));
         assert!(serde_json::from_str::<SaveSharingRequest>(&body(r#","seed":"z""#)).is_err());
-        let group = r#"{"header":"{}","signature":"s","grants":[]}"#;
+        let group = r#"{"header":"{}","signature":"s","proof":"secret-proof","grants":[]}"#;
         let parsed: SharingGroupRequest = serde_json::from_str(group).expect("valid");
+        assert!(!format!("{parsed:?}").contains("secret-proof"));
         assert_eq!(parsed.wrap, None);
     }
 }

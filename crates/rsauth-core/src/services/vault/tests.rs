@@ -5,6 +5,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::AuthConfig;
+use crate::ports::Replaced;
 use crate::services::AuthService;
 use crate::services::fixture::Harness;
 use crate::testing::Fakes;
@@ -1435,7 +1436,7 @@ impl VaultRepository for Sealed {
     async fn insert(&self, _: &Vault) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
-    async fn save(&self, _: &Vault, _: i64, _: Option<&RetiredKey>) -> AuthResult<bool> {
+    async fn save(&self, _: &Vault, _: i64, _: Option<Replaced<'_>>) -> AuthResult<bool> {
         panic!("the vault storage was called while the vault is off")
     }
     async fn delete(&self, _: &RetiredKey, _: Timestamp) -> AuthResult<bool> {

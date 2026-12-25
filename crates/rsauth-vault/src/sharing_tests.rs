@@ -6,14 +6,21 @@ use crate::encoding::{decode, encode};
 use crate::group::{GroupHeader, GroupState, PastKey, SignedHeader};
 use crate::tests::stream;
 use crate::{
-    Familiarity, Group, GroupChange, Identity, Keys, PublicKey, Seat, Sharing, Trust, VaultError,
+    Familiarity, Group, GroupChange, Identity, Keys, PublicKey, SaveSharing, Seat, Sharing, Trust,
+    VaultError,
 };
 
 const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
 const BOB: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000b";
 const CAROL: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000c";
 const GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f1";
+const OTHER: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f2";
 const LABEL: &str = "my-app/record/v1";
+
+/// The vault keys whose proof goes with a group change.
+fn account() -> Keys {
+    Keys::generate(&mut stream(200))
+}
 
 struct Person {
     identity: Identity,
@@ -112,7 +119,7 @@ fn shared() -> Shared {
     let seats = [seat(&bob, false), seat(&alice, true)];
     let (group, change) = alice
         .identity
-        .create_group(&mut stream(3), &mut alice.trust, GROUP, &seats)
+        .create_group(&mut stream(3), &account(), &mut alice.trust, GROUP, &seats)
         .expect("created");
     let mut server = Server::default();
     server.take(&change);
@@ -129,6 +136,7 @@ fn changed(shared: &mut Shared, seats: &[Seat], renew: bool) -> Result<GroupChan
     let (group, change) = shared.group.change(
         &mut stream(50),
         &alice.identity,
+        &account(),
         &mut alice.trust,
         seats,
         renew,
@@ -209,6 +217,7 @@ fn a_new_member_reads_what_was_there() {
         .change(
             &mut stream(60),
             &carol.identity,
+            &account(),
             &mut carol.trust,
             &seats,
             false,
@@ -290,7 +299,7 @@ fn a_key_is_used_only_once_it_is_accepted() {
     let create = |alice: &mut Person, seats: &[Seat]| {
         alice
             .identity
-            .create_group(&mut stream(3), &mut alice.trust, GROUP, seats)
+            .create_group(&mut stream(3), &account(), &mut alice.trust, GROUP, seats)
     };
     let refused = create(&mut alice, &seats).unwrap_err();
     assert_eq!(refused, VaultError::Untrusted(BOB.to_owned()));
@@ -338,7 +347,13 @@ fn the_server_cannot_forge_a_group() {
     let seats = [seat(&mallory, true), seat(&shared.bob, false)];
     let (_, change) = mallory
         .identity
-        .create_group(&mut stream(3), &mut mallory.trust, GROUP, &seats)
+        .create_group(
+            &mut stream(3),
+            &account(),
+            &mut mallory.trust,
+            GROUP,
+            &seats,
+        )
         .expect("created");
     let mut fake = Server::default();
     fake.take(&change);
@@ -517,6 +532,7 @@ fn changes_have_to_make_sense() {
     let refused = bob.change(
         &mut stream(8),
         &shared.bob.identity,
+        &account(),
         &mut shared.bob.trust,
         &same,
         true,
@@ -700,4 +716,100 @@ fn matches_the_sharing_vectors() {
         .open("my-app/box/v1", &[b"message", b"1"], &boxed)
         .expect("opened");
     assert_eq!(&*opened, b"hello");
+}
+
+/// A server keeps what the client sent.
+fn stored(body: SaveSharing) -> Sharing {
+    Sharing {
+        revision: body.revision + 1,
+        kid: body.kid,
+        public_key: body.public_key,
+        sealed: body.sealed,
+        trust: body.trust,
+    }
+}
+
+#[test]
+fn a_replaced_data_key_writes_no_state() {
+    let shared = shared();
+    let identity = &shared.alice.identity;
+    let old = Keys::generate(&mut stream(20));
+    let fresh = Keys::generate(&mut stream(21));
+    let save = |keys: &Keys, trust: &Trust, revision| {
+        let body = identity.save(&mut stream(30), keys, trust, revision);
+        stored(body.expect("saved"))
+    };
+    // The rotation stored the state under the new key, revision 6.
+    let current = save(&fresh, &shared.alice.trust, 5);
+    current.open(&fresh, ALICE, 6).expect("opened");
+
+    // The holder of the old key puts a key of their own in Bob's place, with a higher revision.
+    let mut trust = shared.alice.trust.clone();
+    let mallory = person(BOB, 77);
+    trust
+        .accept(BOB, &mallory.public(), true)
+        .expect("forged pin");
+    let forged = save(&old, &trust, 6);
+    assert_eq!(
+        forged.open(&fresh, ALICE, 6).err(),
+        Some(VaultError::OtherKey)
+    );
+    let relabelled = Sharing {
+        kid: fresh.kid().to_string(),
+        ..forged.clone()
+    };
+    assert_eq!(
+        relabelled.open(&fresh, ALICE, 6).err(),
+        Some(VaultError::Damaged)
+    );
+    // They also know the sharing key, which the person did not replace: the genuine seal of it
+    // beside their list of accepted keys does not open either.
+    let mixed = Sharing {
+        trust: forged.trust,
+        revision: forged.revision,
+        ..current
+    };
+    assert_eq!(
+        mixed.open(&fresh, ALICE, 6).err(),
+        Some(VaultError::Damaged)
+    );
+}
+
+#[test]
+fn a_replaced_sharing_key_introduces_no_group() {
+    let mut shared = shared();
+    let old = shared.alice.identity.clone();
+    shared.alice.identity = shared
+        .alice
+        .trust
+        .replace(&mut stream(120), &old)
+        .expect("replaced");
+    // A group the account knows still opens.
+    shared
+        .alice
+        .open(&shared.server.state(ALICE, 1))
+        .expect("known");
+
+    let mut thief = Trust::new();
+    thief
+        .accept(BOB, &shared.bob.public(), true)
+        .expect("accepted");
+    let seats = [
+        Seat {
+            account: ALICE.to_owned(),
+            key: old.public(),
+            manager: true,
+        },
+        seat(&shared.bob, true),
+    ];
+    let (_, change) = old
+        .create_group(&mut stream(130), &account(), &mut thief, OTHER, &seats)
+        .expect("created");
+    let mut server = Server::default();
+    server.take(&change);
+    let alice = &mut shared.alice;
+    let opened = alice
+        .identity
+        .open_group(&mut alice.trust, OTHER, &server.state(ALICE, 1));
+    assert_eq!(opened.err(), Some(VaultError::Seal));
 }

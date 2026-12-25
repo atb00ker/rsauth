@@ -11,6 +11,10 @@ export type SharingGroupRequest = {
  */
 header: string, signature: string, 
 /**
+ * The vault's proof of key possession.
+ */
+proof: string, 
+/**
  * For everybody when the group key is new, otherwise for the members who were added.
  */
 grants: Array<SharingGrant>, 

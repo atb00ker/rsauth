@@ -399,6 +399,7 @@ fn rotation_moves_to_a_new_key() {
             &vault.header,
             vec![slot.clone()],
             Some(1),
+            None,
         )
         .expect("rotation");
     assert_eq!(
@@ -445,7 +446,14 @@ fn rotation_moves_to_a_new_key() {
     assert!(
         vault
             .keys
-            .rotate(&mut random, &vault.keys, &vault.header, vec![slot], None)
+            .rotate(
+                &mut random,
+                &vault.keys,
+                &vault.header,
+                vec![slot],
+                None,
+                None
+            )
             .is_err(),
         "same key id"
     );
@@ -929,7 +937,14 @@ fn every_operation_refuses_a_rolled_back_header() {
         .expect("slot");
     assert_eq!(
         fresh
-            .rotate(&mut random, &vault.keys, &vault.header, vec![slot], Some(5))
+            .rotate(
+                &mut random,
+                &vault.keys,
+                &vault.header,
+                vec![slot],
+                Some(5),
+                None
+            )
             .err(),
         Some(VaultError::Rollback)
     );
@@ -1365,7 +1380,14 @@ fn rotated() -> Rotated {
         .recovery(&mut random, RECOVERY_ID, "", &old.recovery)
         .expect("slot");
     let (rotation, header) = fresh
-        .rotate(&mut random, &old.keys, &old.header, vec![slot], Some(1))
+        .rotate(
+            &mut random,
+            &old.keys,
+            &old.header,
+            vec![slot],
+            Some(1),
+            None,
+        )
         .expect("rotation");
     let retired = RetiredKey {
         kid: old.header.kid.clone(),

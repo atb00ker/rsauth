@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, RetiredKey, RetiredWrap,
-    Role, RpId, Salt, Scheme, Seal, SlotId, SlotKind, UserId, UserRepository, Vault,
+    AuthError, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced, RetiredKey,
+    RetiredWrap, Role, RpId, Salt, Scheme, Seal, SlotId, SlotKind, UserId, UserRepository, Vault,
     VaultRepository, VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
@@ -390,12 +390,16 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
     let wrap = RetiredWrap::parse(&encode(&[4; 73]), "wrap").expect("wrap");
     let replaced = retired(&first).replaced(second.kid.clone(), wrap);
     // Refused writes record nothing.
-    let stale = vaults.save(&second, 6, Some(&replaced)).await;
+    let rotation = Replaced {
+        retired: &replaced,
+        sharing: None,
+    };
+    let stale = vaults.save(&second, 6, Some(rotation)).await;
     assert!(!stale.expect("refused"));
     let late = vaults.delete(&retired(&first), at(9)).await;
     assert!(!late.expect("refused"));
     assert_eq!(vaults.retired(user.id).await.expect("none"), Vec::new());
-    let rotated = vaults.save(&second, 7, Some(&replaced)).await;
+    let rotated = vaults.save(&second, 7, Some(rotation)).await;
     assert!(rotated.expect("saved"));
     let last = retired(&second);
     assert!(vaults.delete(&last, at(0)).await.expect("deleted"));
