@@ -10,6 +10,9 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security: changing or removing the email address needs the password ([ADR-006](./docs/adr/006-email-sign-in.md)). Upgrade:
+  - On `REAUTH_REQUIRED` from `POST /auth/email/change` or `DELETE /auth/email`, ask for the password and confirm it (`POST /auth/opaque/confirm`, `OpaqueService::confirm_finish`), then retry. Accounts without a password sign in again, as before.
+  - Custom ports: `prove` and `proven` moved from `MfaRepository` to `SessionRepository`.
 - See [BRANDING.md](BRANDING.md) for logo and icon permissions, including reuse in forks.
 - The integration guide lists every sign-in method and setting, and a test keeps it so. Its web sample checks `iss` beside `state`, and it says to back up `AUTH_ENCRYPTION_KEY` apart from the database. `scripts/check-integration.sh` also refuses a dependency on `rsauth-contracts` and looks for published secrets in every tracked file outside the Rust sources ([#169](https://github.com/atb00ker/rsauth/issues/169)).
   - Keep the backup of `AUTH_ENCRYPTION_KEY` apart from the database backup.
