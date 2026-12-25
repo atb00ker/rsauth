@@ -978,8 +978,8 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     use rsauth::vault::{
-        Familiarity, Group, GroupState, Identity, Keys, OsRandom, PublicKey, RecoveryKey, Seat,
-        Sharing, Trust, VaultError, new_id,
+        Familiarity, Group, GroupState, Header, Identity, Keys, OsRandom, PublicKey, RecoveryKey,
+        Seat, Sharing, Trust, VaultError, new_id,
     };
 
     struct Person {
@@ -1069,7 +1069,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     };
     let (group, change) = ann
         .identity
-        .create_group(source, &mut ann.trust, &id, &seats(true))
+        .create_group(source, &ann.keys, &mut ann.trust, &id, &seats(true))
         .expect("group");
     let groups = "/api/auth/sharing/groups";
     let (status, answer) = send(&router, "POST", groups, Some(&ann.token), body(change)).await;
@@ -1110,10 +1110,18 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(trust.epoch(&id), Some(1));
 
     // Bob does not manage the group and cannot be left with its key after his removal.
-    let (status, _) = send(&router, "DELETE", &one, Some(&bob.token), None).await;
+    let proof = Some(serde_json::json!({ "proof": bob.keys.proof() }));
+    let (status, _) = send(&router, "DELETE", &one, Some(&bob.token), proof).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (group, change) = group
-        .change(source, &ann.identity, &mut ann.trust, &seats(false), false)
+        .change(
+            source,
+            &ann.identity,
+            &ann.keys,
+            &mut ann.trust,
+            &seats(false),
+            false,
+        )
         .expect("removed");
     let (status, answer) = send(&router, "PUT", &one, Some(&ann.token), body(change)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1142,6 +1150,29 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         .keys()
         .open_record("my-app/note/v1", "note", "2", &later);
     assert_eq!(note.expect("read").as_slice(), b"bread");
+    // Bob replaces his data key: the sharing key moves to the new one in the same request.
+    let (_, answer) = send(&router, "GET", "/api/auth/vault", Some(&bob.token), None).await;
+    let header: Header = read(&answer);
+    let fresh = Keys::generate(source);
+    let slot = new_id(source);
+    let paper = RecoveryKey::generate(source);
+    let slot = fresh
+        .recovery(source, &slot, "Paper", &paper)
+        .expect("slot");
+    let state = bob.identity.save(source, &fresh, &bob.trust, 2);
+    let state = Some(state.expect("saved"));
+    let (rotation, _) = fresh
+        .rotate(source, &bob.keys, &header, vec![slot], None, state)
+        .expect("rotation");
+    let rotate = "/api/auth/vault/rotate";
+    let (status, answer) = send(&router, "POST", rotate, Some(&bob.token), body(rotation)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
+    let stored: Sharing = read(&answer);
+    stored.open(&fresh, &bob_id, 3).expect("under the new key");
+    let refused = stored.open(&bob.keys, &bob_id, 3);
+    assert!(matches!(refused, Err(VaultError::OtherKey)));
+
     let uri = format!("{one}/leave");
     let (status, answer) = send(&router, "POST", &uri, Some(&ann.token), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");

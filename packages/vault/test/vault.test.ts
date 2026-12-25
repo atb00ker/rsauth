@@ -233,7 +233,8 @@ describe("a vault's life", () => {
       keys,
       edited.header,
       [recoverySlot(next, newSlotId(), "Recovery key", newRecoveryKey())],
-      2
+      2,
+      null
     );
     assert.equal(rotated.rotation.kid, keyId(next));
     assert.equal(rotated.rotation.scheme, "rsauth/v1");
@@ -374,7 +375,7 @@ describe("records and files", () => {
     assert.equal(standing(keys, 1, null, [ended], true), "off");
 
     const next = generateKeys();
-    const { rotation, header: later } = rotate(next, keys, header, slots(next), 1);
+    const { rotation, header: later } = rotate(next, keys, header, slots(next), 1, null);
     const replaced: RetiredKey = {
       kid: keyId(keys),
       epoch: rotation.epoch,

@@ -10,6 +10,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::sharing::SaveSharingRequest;
+
 /// What `Debug` prints instead of a proof.
 const REDACTED: &str = "***";
 
@@ -212,7 +214,7 @@ impl fmt::Debug for ChangeVaultRequest {
 /// `POST /auth/vault/rotate`: a new data key with a new key id and slot set, proven with the old
 /// one and sealed for `epoch + 1`.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(as = rsauth::RotateVaultRequest)]
 pub struct RotateVaultRequest {
@@ -229,6 +231,10 @@ pub struct RotateVaultRequest {
     pub retired_seal: String,
     /// The old data key wrapped under the new one.
     pub retired_wrap: String,
+    /// The sharing key and trust sealed under the new key: required while the account has a
+    /// sharing key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<SaveSharingRequest>,
 }
 
 impl fmt::Debug for RotateVaultRequest {
@@ -244,6 +250,7 @@ impl fmt::Debug for RotateVaultRequest {
             .field("slots", &self.slots)
             .field("retired_seal", &self.retired_seal)
             .field("retired_wrap", &self.retired_wrap)
+            .field("sharing", &self.sharing)
             .finish()
     }
 }

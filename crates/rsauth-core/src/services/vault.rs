@@ -22,8 +22,11 @@ use crate::config::AuthConfig;
 use crate::entities::{KeySlot, MAX_SLOTS, Principal, RetiredKey, Vault, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{Clock, Digest, OpaqueRepository, Ports, SharingRepository, VaultRepository};
+use crate::ports::{
+    Clock, Digest, OpaqueRepository, Ports, Replaced, SharingRepository, VaultRepository,
+};
 use crate::services::setups::Setups;
+use crate::services::sharing::SharingInput;
 use crate::services::stepup::StepUp;
 use crate::values::{
     AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
@@ -376,6 +379,8 @@ pub struct Rotation {
     pub retired_seal: String,
     /// The old key wrapped under the new one.
     pub retired_wrap: String,
+    /// The sharing key sealed under the new key: required while the account has one.
+    pub sharing: Option<SharingInput>,
 }
 
 impl Rotation {
@@ -392,7 +397,15 @@ impl Rotation {
             vault,
             retired_seal: retired_seal.into(),
             retired_wrap: retired_wrap.into(),
+            sharing: None,
         }
+    }
+
+    /// The sharing key and trust sealed under the new key, stored in the same step.
+    #[must_use]
+    pub fn sharing(mut self, sharing: SharingInput) -> Self {
+        self.sharing = Some(sharing);
+        self
     }
 }
 
@@ -419,6 +432,7 @@ impl std::fmt::Debug for Rotation {
             .field("vault", &self.vault)
             .field("retired_seal", &self.retired_seal)
             .field("retired_wrap", &self.retired_wrap)
+            .field("sharing", &self.sharing)
             .finish()
     }
 }
@@ -612,6 +626,10 @@ impl VaultService {
     /// Replaces the data key: a new key id, verifier, and slot set, proven with the old key.
     /// Errors as for [`VaultService::change`]; a key id the account used before is `Validation`.
     /// The old key joins [`VaultService::retired`].
+    ///
+    /// While the account has a sharing key, `rotation.sharing` holds it sealed under the new key,
+    /// with the stored revision (`SharingConflict` otherwise), and both are stored in one step:
+    /// nothing under the replaced key stays.
     pub async fn rotate(&self, principal: &Principal, rotation: Rotation) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -635,8 +653,33 @@ impl VaultService {
         let seal = Seal::parse(&rotation.retired_seal, "retiredSeal")?;
         let wrap = RetiredWrap::parse(&rotation.retired_wrap, "retiredWrap")?;
         let retired = RetiredKey::new(&current, seal, now).replaced(built.kid.clone(), wrap);
+        let stored = self.sharing.find(principal.user_id).await?;
+        let sharing = match (stored, &rotation.sharing) {
+            (None, None) => None,
+            (None, Some(_)) => return Err(AuthError::SharingConflict),
+            (Some(_), None) => {
+                return Err(AuthError::validation(
+                    "sharing",
+                    "Send the sharing key sealed under the new key.",
+                ));
+            }
+            (Some(stored), Some(input)) => {
+                if Kid::parse(&input.kid, "sharing.kid")? != built.kid {
+                    return Err(AuthError::validation("sharing.kid", "Must be the new key."));
+                }
+                if input.revision != stored.revision {
+                    return Err(AuthError::SharingConflict);
+                }
+                let kid = built.kid.clone();
+                Some(input.stored(principal.user_id, kid, stored.created_at, now)?)
+            }
+        };
         let vault = built.stamped(next(current.epoch)?, current.created_at, now);
-        self.save(&vault, current.epoch, Some(&retired)).await?;
+        let replaced = Replaced {
+            retired: &retired,
+            sharing: sharing.as_ref(),
+        };
+        self.save(&vault, current.epoch, Some(replaced)).await?;
         tracing::info!(user_id = %principal.user_id, "rsauth.vault.rotated");
         self.mark(vault).await
     }
@@ -781,9 +824,9 @@ impl VaultService {
         &self,
         vault: &Vault,
         epoch: i64,
-        retired: Option<&RetiredKey>,
+        replaced: Option<Replaced<'_>>,
     ) -> AuthResult<()> {
-        if self.vaults.save(vault, epoch, retired).await? {
+        if self.vaults.save(vault, epoch, replaced).await? {
             Ok(())
         } else {
             Err(AuthError::VaultConflict)

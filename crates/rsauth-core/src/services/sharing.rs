@@ -11,6 +11,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::config::AuthConfig;
@@ -84,13 +85,47 @@ impl std::fmt::Debug for SharingInput {
     }
 }
 
-/// A new group, or the next state of one, as a manager's client made it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+impl SharingInput {
+    /// The stored form of this input: the next revision of `user`'s sharing key under `kid`.
+    pub(crate) fn stored(
+        &self,
+        user: UserId,
+        kid: Kid,
+        created_at: Timestamp,
+        now: Timestamp,
+    ) -> AuthResult<SharingKey> {
+        if self.scheme != SHARING_SCHEME {
+            return Err(AuthError::validation(
+                "publicKey.scheme",
+                "Must be rsauth/sharing/v1.",
+            ));
+        }
+        Ok(SharingKey {
+            user_id: user,
+            revision: next(self.revision)?,
+            kid,
+            public_key: PublicKey {
+                scheme: self.scheme.clone(),
+                encryption: EncryptionKey::parse(&self.encryption, "publicKey.encryption")?,
+                signing: SigningKey::parse(&self.signing, "publicKey.signing")?,
+            },
+            sealed: SealedIdentity::parse(&self.sealed, "sealed")?,
+            trust: SealedTrust::parse(&self.trust, "trust")?,
+            created_at,
+            updated_at: now,
+        })
+    }
+}
+
+/// A new group, or the next state of one, as a manager's client made it. `Debug` hides the proof.
+#[derive(Clone, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct GroupInput {
     /// The signed JSON text.
     pub header: String,
     pub signature: String,
+    /// The proof of the vault's data key, as for every change of the vault.
+    pub proof: String,
     /// The group key wrapped for members, by account.
     pub grants: Vec<(String, String)>,
     /// The key before this one, wrapped under the new one.
@@ -101,11 +136,13 @@ impl GroupInput {
     pub fn new(
         header: impl Into<String>,
         signature: impl Into<String>,
+        proof: impl Into<String>,
         grants: Vec<(String, String)>,
     ) -> Self {
         Self {
             header: header.into(),
             signature: signature.into(),
+            proof: proof.into(),
             grants,
             wrap: None,
         }
@@ -116,6 +153,16 @@ impl GroupInput {
     pub fn wrap(mut self, wrap: impl Into<String>) -> Self {
         self.wrap = Some(wrap.into());
         self
+    }
+}
+
+impl std::fmt::Debug for GroupInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GroupInput")
+            .field("header", &self.header)
+            .field("proof", &"***")
+            .finish_non_exhaustive()
     }
 }
 
@@ -247,38 +294,17 @@ impl SharingService {
         if kid != vault.kid {
             return Err(AuthError::VaultConflict);
         }
-        if input.scheme != SHARING_SCHEME {
-            return Err(AuthError::validation(
-                "publicKey.scheme",
-                "Must be rsauth/sharing/v1.",
-            ));
-        }
-        let public_key = PublicKey {
-            scheme: input.scheme,
-            encryption: EncryptionKey::parse(&input.encryption, "publicKey.encryption")?,
-            signing: SigningKey::parse(&input.signing, "publicKey.signing")?,
-        };
-        let sealed = SealedIdentity::parse(&input.sealed, "sealed")?;
-        let trust = SealedTrust::parse(&input.trust, "trust")?;
+        let now = self.clock.now();
+        let mut key = input.stored(principal.user_id, kid, now, now)?;
         let stored = self.sharing.find(principal.user_id).await?;
-        let known = stored.as_ref().map(|key| &key.public_key) == Some(&public_key);
+        let known = stored.as_ref().map(|stored| &stored.public_key) == Some(&key.public_key);
         if !known {
             self.step.check(principal).await?;
         }
-        if stored.as_ref().map_or(0, |key| key.revision) != input.revision {
+        if stored.as_ref().map_or(0, |stored| stored.revision) != input.revision {
             return Err(AuthError::SharingConflict);
         }
-        let now = self.clock.now();
-        let key = SharingKey {
-            user_id: principal.user_id,
-            revision: next(input.revision)?,
-            kid,
-            public_key,
-            sealed,
-            trust,
-            created_at: stored.map_or(now, |key| key.created_at),
-            updated_at: now,
-        };
+        key.created_at = stored.map_or(now, |stored| stored.created_at);
         if !self.sharing.save(&key).await? {
             return Err(AuthError::SharingConflict);
         }
@@ -322,11 +348,13 @@ impl SharingService {
             .ok_or(AuthError::not_found("Group"))
     }
 
-    /// Creates a group with the caller as a manager. `SharingConflict` when the id is taken;
+    /// Creates a group with the caller as a manager, proven with their vault's data key
+    /// (`ProofInvalid`). `SharingConflict` when the id is taken;
     /// `Validation` when a member has no sharing key or the parts do not fit together.
     pub async fn create(&self, principal: &Principal, input: GroupInput) -> AuthResult<GroupView> {
         principal.require_sign_in()?;
         approved(principal)?;
+        self.vault.proven(principal, &input.proof).await?;
         let header = parse(&input.header)?;
         if header.epoch != 1 {
             return Err(AuthError::validation("header", "A new group has epoch 1."));
@@ -358,7 +386,8 @@ impl SharingService {
     }
 
     /// Replaces the members or the key of a group. Only a manager may (`Forbidden`), and only on
-    /// the epoch after the stored one (`SharingConflict`). When a member of the last header is
+    /// the epoch after the stored one (`SharingConflict`), with the proof of their vault's data
+    /// key (`ProofInvalid`). When a member of the last header is
     /// gone, the group needs a new key; everybody who joins, or everybody when the key is new,
     /// needs a grant (`Validation`).
     pub async fn change(
@@ -370,6 +399,7 @@ impl SharingService {
         principal.require_sign_in()?;
         approved(principal)?;
         let current = self.managed(principal, id).await?;
+        self.vault.proven(principal, &input.proof).await?;
         let header = parse(&input.header)?;
         if header.id != id {
             return Err(AuthError::validation(
@@ -409,11 +439,13 @@ impl SharingService {
         Ok(())
     }
 
-    /// Deletes a group. Only a manager may (`Forbidden`).
-    pub async fn delete(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+    /// Deletes a group. Only a manager may (`Forbidden`), with the proof of their vault's data
+    /// key (`ProofInvalid`).
+    pub async fn delete(&self, principal: &Principal, id: GroupId, proof: &str) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.managed(principal, id).await?;
+        self.vault.proven(principal, proof).await?;
         self.sharing.delete_group(id).await?;
         tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-deleted");
         Ok(())

@@ -10,7 +10,6 @@ export type SharingResponse = {
  */
 revision: number, 
 /**
- * The data key that seals `sealed`. After a rotation it is a retired one: open the key with
- * it, then save it again.
+ * The data key that seals `sealed` and `trust`: the vault's current one.
  */
 kid: string, publicKey: SharingPublicKey, sealed: string, trust: string, };

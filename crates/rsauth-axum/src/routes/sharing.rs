@@ -5,9 +5,9 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
-    DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest, SharingGroupQuery,
-    SharingGroupRequest, SharingGroupResponse, SharingHeader, SharingMembership, SharingPastKey,
-    SharingPublicKey, SharingResponse,
+    DeleteSharingGroupRequest, DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest,
+    SharingGroupQuery, SharingGroupRequest, SharingGroupResponse, SharingHeader, SharingMembership,
+    SharingPastKey, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{GroupId, GroupInput, GroupView, PublicKey, SharingInput, SharingKey, UserId};
 
@@ -40,11 +40,23 @@ fn to_sharing(key: SharingKey) -> Json<DetailsResponse<SharingResponse>> {
 fn to_input(body: SharingGroupRequest) -> GroupInput {
     let grants = body.grants.into_iter();
     let grants = grants.map(|grant| (grant.account, grant.sealed)).collect();
-    let input = GroupInput::new(body.header, body.signature, grants);
+    let input = GroupInput::new(body.header, body.signature, body.proof, grants);
     match body.wrap {
         Some(wrap) => input.wrap(wrap),
         None => input,
     }
+}
+
+pub(crate) fn sharing_input(body: SaveSharingRequest) -> SharingInput {
+    let key = body.public_key;
+    SharingInput::new(
+        body.revision,
+        body.proof,
+        body.kid,
+        (key.scheme, key.encryption, key.signing),
+        body.sealed,
+        body.trust,
+    )
 }
 
 fn to_group(view: GroupView) -> Group {
@@ -110,15 +122,7 @@ pub(crate) async fn save(
     user: AuthUser,
     JsonBody(body): JsonBody<SaveSharingRequest>,
 ) -> Result<Json<DetailsResponse<SharingResponse>>, HttpError> {
-    let key = body.public_key;
-    let input = SharingInput::new(
-        body.revision,
-        body.proof,
-        body.kid,
-        (key.scheme, key.encryption, key.signing),
-        body.sealed,
-        body.trust,
-    );
+    let input = sharing_input(body);
     Ok(to_sharing(state.sharing()?.save(&user, input).await?))
 }
 
@@ -190,6 +194,7 @@ pub(crate) async fn groups(
         (status = 201, description = "Created", body = DetailsResponse<SharingGroupResponse>),
         (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "Wrong proof (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 409, description = "The id is taken (`SHARING_CONFLICT`)", body = ErrorResponse),
     )
 )]
@@ -241,7 +246,7 @@ pub(crate) async fn group(
         (status = 200, description = "Changed; the headers start at the new one", body = DetailsResponse<SharingGroupResponse>),
         (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
         (status = 409, description = "The group changed in between (`SHARING_CONFLICT`)", body = ErrorResponse),
     )
@@ -268,10 +273,11 @@ pub(crate) async fn change(
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
     params(("id" = uuid::Uuid, Path, description = "The group's id")),
+    request_body = DeleteSharingGroupRequest,
     responses(
         (status = 204, description = "Deleted"),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
 )]
@@ -279,8 +285,12 @@ pub(crate) async fn delete(
     State(state): State<AuthState>,
     user: AuthUser,
     IdPath(id): IdPath,
+    JsonBody(body): JsonBody<DeleteSharingGroupRequest>,
 ) -> Result<StatusCode, HttpError> {
-    state.sharing()?.delete(&user, GroupId::from(id)).await?;
+    let sharing = state.sharing()?;
+    sharing
+        .delete(&user, GroupId::from(id), &body.proof)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

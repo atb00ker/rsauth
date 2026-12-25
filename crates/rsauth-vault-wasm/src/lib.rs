@@ -12,8 +12,8 @@ use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{
     Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener, FileSealer, Group, GroupChange,
     GroupExport, GroupHeader, GroupState, Header, Identity, Keys, PublicKey, RecoveryKey,
-    RetiredKey, Seat, Secret, Sharing, Slot, Standing, Trust, VaultError, new_id, new_prf_salt,
-    unlock,
+    RetiredKey, SaveSharing, Seat, Secret, Sharing, Slot, Standing, Trust, VaultError, new_id,
+    new_prf_salt, unlock,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -483,7 +483,8 @@ struct Rotated {
 }
 
 /// The `POST /auth/vault/rotate` body (`rotation`): `next` replaces `current` with `slots` (made
-/// with `next`), and the header the server will store (`header`).
+/// with `next`) and the sharing state saved with `next` (`sharing`, or null), and the header the
+/// server will store (`header`).
 #[wasm_bindgen]
 pub fn rotate(
     next: &str,
@@ -491,12 +492,14 @@ pub fn rotate(
     header: JsValue,
     slots: JsValue,
     seen: Option<f64>,
+    sharing: JsValue,
 ) -> Result<JsValue, JsValue> {
     let seen = epochs(seen)?;
     let header: Header = read(header)?;
     let slots: Vec<Slot> = read(slots)?;
+    let sharing: Option<SaveSharing> = read(sharing)?;
     let (rotation, header) = keys(next)?
-        .rotate(&mut system, &keys(current)?, &header, slots, seen)
+        .rotate(&mut system, &keys(current)?, &header, slots, seen, sharing)
         .map_err(thrown)?;
     write(&Rotated { rotation, header })
 }
@@ -806,6 +809,7 @@ struct Changed {
 #[wasm_bindgen(js_name = createGroup)]
 pub fn create_group(
     identity_text: &str,
+    keys_text: &str,
     trust: JsValue,
     id: &str,
     seats: JsValue,
@@ -813,7 +817,7 @@ pub fn create_group(
     let mut trust: Trust = read(trust)?;
     let seats: Vec<Seat> = read(seats)?;
     let (group, change) = identity(identity_text)?
-        .create_group(&mut system, &mut trust, id, &seats)
+        .create_group(&mut system, &keys(keys_text)?, &mut trust, id, &seats)
         .map_err(thrown)?;
     let group = group.export();
     write(&Changed {
@@ -855,6 +859,7 @@ fn group(value: JsValue) -> Result<Group, JsValue> {
 pub fn change_group(
     current: JsValue,
     identity_text: &str,
+    keys_text: &str,
     trust: JsValue,
     seats: JsValue,
     renew: bool,
@@ -863,7 +868,14 @@ pub fn change_group(
     let seats: Vec<Seat> = read(seats)?;
     let identity = identity(identity_text)?;
     let (group, change) = group(current)?
-        .change(&mut system, &identity, &mut trust, &seats, renew)
+        .change(
+            &mut system,
+            &identity,
+            &keys(keys_text)?,
+            &mut trust,
+            &seats,
+            renew,
+        )
         .map_err(thrown)?;
     let group = group.export();
     write(&Changed {

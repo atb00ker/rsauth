@@ -16,6 +16,7 @@ use rsauth_core::{
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody};
+use crate::routes::sharing::sharing_input;
 use crate::state::AuthState;
 
 fn kind_name(kind: VaultSlotKind) -> &'static str {
@@ -256,11 +257,11 @@ pub(crate) async fn change(
     request_body = RotateVaultRequest,
     responses(
         (status = 200, description = "The vault under the new key", body = DetailsResponse<VaultResponse>),
-        (status = 400, description = "A bad value or slot set, or a key id used before (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "A bad value or slot set, a key id used before, or no `sharing` while the caller has a sharing key (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
-        (status = 409, description = "The vault changed since it was read (`VAULT_CONFLICT`)", body = ErrorResponse),
+        (status = 409, description = "The vault (`VAULT_CONFLICT`) or the sharing key (`SHARING_CONFLICT`) changed since it was read", body = ErrorResponse),
     )
 )]
 pub(crate) async fn rotate(
@@ -275,13 +276,16 @@ pub(crate) async fn rotate(
         body.seal,
         body.slots.into_iter().map(to_input).collect(),
     );
-    let rotation = Rotation::new(
+    let mut rotation = Rotation::new(
         body.epoch,
         body.proof,
         vault,
         body.retired_seal,
         body.retired_wrap,
     );
+    if let Some(sharing) = body.sharing {
+        rotation = rotation.sharing(sharing_input(sharing));
+    }
     let vault = state.vault()?.rotate(&user, rotation).await?;
     Ok(Json(to_vault(&vault)?))
 }

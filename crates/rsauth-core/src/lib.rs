@@ -63,7 +63,7 @@ pub use crate::names::Names;
 pub use crate::ports::{
     AccessTokenRepository, Clock, Digest, EmailRepository, IdentityRepository, IdentityVerifier,
     KeyedHasher, Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer,
-    PasskeyRepository, PasskeyVerifier, Ports, ReplayRepository, SessionRepository,
+    PasskeyRepository, PasskeyVerifier, Ports, Replaced, ReplayRepository, SessionRepository,
     SharingRepository, SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};

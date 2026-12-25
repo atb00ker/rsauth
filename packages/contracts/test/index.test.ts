@@ -533,6 +533,15 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     retiredWrap: "FFFF",
   };
   assert.equal(rotateVaultRequestSchema.safeParse(rotation).success, true);
+  const sharing = {
+    revision: 1,
+    proof: "AAAA",
+    kid: "BBBB",
+    publicKey: { scheme: "rsauth/sharing/v1", encryption: "CCCC", signing: "DDDD" },
+    sealed: "EEEE",
+    trust: "FFFF",
+  };
+  assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, sharing }).success, true);
   assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, scheme: "x" }).success, false);
 });
 

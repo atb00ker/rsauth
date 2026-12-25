@@ -144,16 +144,29 @@ pub struct PastKey {
     pub wrap: String,
 }
 
-/// The body of `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// The body of `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`. Holds the proof
+/// of the account's vault: keep it out of logs.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GroupChange {
     pub header: String,
     pub signature: String,
+    /// The proof of the account's data key.
+    pub proof: String,
     /// For everybody when the key is new, otherwise for the members who were added.
     pub grants: Vec<Grant>,
     /// The key before this one, wrapped under the new one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap: Option<String>,
+}
+
+impl std::fmt::Debug for GroupChange {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GroupChange")
+            .field("header", &self.header)
+            .field("proof", &"***")
+            .finish_non_exhaustive()
+    }
 }
 
 /// `GET /auth/sharing/groups/{id}`.
@@ -272,6 +285,7 @@ impl Group {
     }
 
     /// Changes the group so that `seats` are its members, the caller among them as a manager.
+    /// `account_keys` are the caller's own vault keys, whose proof the server asks for.
     /// Send the change, and once the server took it, keep the returned group and save `trust`.
     ///
     /// The group gets a new key when somebody is gone, when a member's own key changed, or when
@@ -284,6 +298,7 @@ impl Group {
         &self,
         source: &mut dyn Random,
         identity: &Identity,
+        account_keys: &Keys,
         trust: &mut Trust,
         seats: &[Seat],
         renew: bool,
@@ -336,14 +351,15 @@ impl Group {
             members,
         };
         let past = self.past.iter().cloned().chain(past).collect();
-        finish(trust, &signer, keys, header, grants, wrap, past)
+        let signer = (&signer, account_keys);
+        finish(trust, signer, keys, header, grants, wrap, past)
     }
 }
 
 /// Signs `header` and makes the request and the group it leads to.
 fn finish(
     trust: &mut Trust,
-    signer: &Identity,
+    (signer, account_keys): (&Identity, &Keys),
     keys: Keys,
     header: GroupHeader,
     grants: Vec<Grant>,
@@ -364,6 +380,7 @@ fn finish(
     let change = GroupChange {
         header: signed.header,
         signature: signed.signature,
+        proof: account_keys.proof(),
         grants,
         wrap,
     };
@@ -456,12 +473,14 @@ fn check(keys: &Keys) -> Zeroizing<[u8; KEY_BYTES]> {
 }
 
 impl Identity {
-    /// A new group `group` (a new UUID) with `seats`, the caller among them as a manager. Send
+    /// A new group `group` (a new UUID) with `seats`, the caller among them as a manager.
+    /// `account_keys` are the caller's own vault keys. Send
     /// the change, and once the server took it, keep the group and save `trust`. Errors as for
     /// [`Group::change`].
     pub fn create_group(
         &self,
         source: &mut dyn Random,
+        account_keys: &Keys,
         trust: &mut Trust,
         group: &str,
         seats: &[Seat],
@@ -481,7 +500,8 @@ impl Identity {
             signer: self.account().to_owned(),
             members,
         };
-        finish(trust, self, keys, header, grants, None, Vec::new())
+        let signer = (self, account_keys);
+        finish(trust, signer, keys, header, grants, None, Vec::new())
     }
 
     /// Opens group `group` from the server's answer, after checking every header in it. Ask the
@@ -566,10 +586,14 @@ impl Identity {
         header: &GroupHeader,
     ) -> Result<(), VaultError> {
         let signer = header.manager(&header.signer).ok_or(VaultError::Seal)?;
-        // The account itself made the group on another device.
+        // The account itself made the group on another device. An earlier key introduces
+        // nothing: it may have been replaced because somebody stole it.
         if signer.account == self.account() {
-            let own = trust.own(self, &signer.fingerprint)?;
-            return signed.check(&own.public().signing);
+            let own = self.public();
+            if own.fingerprint(self.account())? != signer.fingerprint {
+                return Err(VaultError::Seal);
+            }
+            return signed.check(&own.signing);
         }
         let pin = trust
             .pin(&signer.account)

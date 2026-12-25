@@ -4,7 +4,7 @@ use super::*;
 use crate::ports::Digest;
 use crate::services::UserChanges;
 use crate::services::fixture::{Harness, PASSWORD};
-use crate::services::{NewVault, SlotInput};
+use crate::services::{NewVault, Rotation, SlotInput};
 use crate::testing::Fakes;
 use crate::values::Role;
 use crate::values::base64::encode;
@@ -114,7 +114,11 @@ fn input(header: String, grants: &[&Principal]) -> GroupInput {
         .iter()
         .map(|who| (who.user_id.to_string(), encode(&[7; 1193])))
         .collect();
-    GroupInput::new(header, encode(&[9; 64]), grants)
+    GroupInput::new(header, encode(&[9; 64]), encode(&[1; 32]), grants)
+}
+
+fn proof() -> String {
+    encode(&[1; 32])
 }
 
 fn past() -> String {
@@ -324,19 +328,23 @@ async fn only_a_manager_changes_a_group_and_only_the_next_epoch() {
     let taken = [(ann, true), (bob, true)];
     let error = setup.change(bob, input(header(2, 10, bob, &taken), &[]));
     assert!(matches!(error.await, Err(AuthError::Forbidden { .. })));
-    let error = setup.sharing.delete(bob, id()).await;
+    let error = setup.sharing.delete(bob, id(), &proof()).await;
     assert!(matches!(error, Err(AuthError::Forbidden { .. })));
     let error = setup.change(cy, input(header(2, 10, cy, &[(cy, true)]), &[]));
     assert!(matches!(error.await, Err(AuthError::NotFound { .. })));
     let error = setup.change(ann, input(header(3, 10, ann, &taken), &[]));
     assert!(matches!(error.await, Err(AuthError::SharingConflict)));
     let other = GroupId::parse(OTHER_GROUP, "id").expect("valid");
-    let error = setup.sharing.delete(ann, other).await;
+    let error = setup.sharing.delete(ann, other, &proof()).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 
     let made = setup.change(ann, input(header(2, 10, ann, &taken), &[]));
     made.await.expect("bob manages");
-    setup.sharing.delete(bob, id()).await.expect("deleted");
+    setup
+        .sharing
+        .delete(bob, id(), &proof())
+        .await
+        .expect("deleted");
     let error = setup.sharing.group(ann, id(), None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 }
@@ -381,4 +389,60 @@ async fn encryption_stays_on_while_sharing() {
     disable(setup.bob.clone()).await.expect("off");
     let error = setup.sharing.get(&setup.bob).await;
     assert!(matches!(error, Err(AuthError::SharingMissing)));
+}
+
+#[tokio::test]
+async fn changing_a_group_needs_the_vault_proof() {
+    let setup = setup().await;
+    let ann = &setup.ann;
+    let wrong = |mut input: GroupInput| {
+        input.proof = encode(&[2; 32]);
+        input
+    };
+    let members = [(ann, true)];
+    let new = input(header(1, 10, ann, &members), &[ann]);
+    let error = setup.sharing.create(ann, wrong(new)).await;
+    assert!(matches!(error, Err(AuthError::ProofInvalid)));
+    setup.group().await;
+    let renewed = input(header(2, 11, ann, &members), &[ann]).wrap(past());
+    let error = setup.change(ann, wrong(renewed)).await;
+    assert!(matches!(error, Err(AuthError::ProofInvalid)));
+    let error = setup.sharing.delete(ann, id(), &encode(&[2; 32])).await;
+    assert!(matches!(error, Err(AuthError::ProofInvalid)));
+    let kept = setup.sharing.group(ann, id(), None).await.expect("kept");
+    assert_eq!(kept.group.epoch, 1);
+}
+
+#[tokio::test]
+async fn a_rotation_carries_the_sharing_key() {
+    let setup = setup().await;
+    let ann = &setup.ann;
+    let vaults = setup.harness.auth.vault().expect("vault on");
+    let rotation = |sharing: Option<SharingInput>| {
+        let mut next = vault();
+        next.kid = kid(2);
+        next.verifier = encode(&Fakes::new().tokens.sha256(&[2; 32]));
+        let seal = encode(&[5; 32]);
+        let mut rotation = Rotation::new(1, proof(), next, seal, encode(&[4; 73]));
+        rotation.sharing = sharing;
+        rotation
+    };
+    let moved = |revision: i64, under: u8| {
+        let mut input = key(revision, 1);
+        input.kid = kid(under);
+        input
+    };
+    let error = vaults.rotate(ann, rotation(None)).await;
+    assert_eq!(field(&error.expect_err("missing")), "sharing");
+    let error = vaults.rotate(ann, rotation(Some(moved(1, 1)))).await;
+    assert_eq!(field(&error.expect_err("old key")), "sharing.kid");
+    let error = vaults.rotate(ann, rotation(Some(moved(0, 2)))).await;
+    assert!(matches!(error, Err(AuthError::SharingConflict)));
+    let stored = setup.sharing.get(ann).await.expect("unchanged");
+    assert_eq!((stored.revision, stored.kid.as_str()), (1, kid(1).as_str()));
+
+    let rotated = vaults.rotate(ann, rotation(Some(moved(1, 2)))).await;
+    assert_eq!(rotated.expect("rotated").kid.as_str(), kid(2));
+    let stored = setup.sharing.get(ann).await.expect("moved");
+    assert_eq!((stored.revision, stored.kid.as_str()), (2, kid(2).as_str()));
 }

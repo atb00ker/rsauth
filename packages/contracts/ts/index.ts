@@ -20,6 +20,7 @@ import type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
 import type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
 import type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 import type { CreateVaultRequest } from "#generated/CreateVaultRequest";
+import type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
 import type { DisableVaultRequest } from "#generated/DisableVaultRequest";
 import type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
 import type { EmailSetupRequest } from "#generated/EmailSetupRequest";
@@ -115,6 +116,7 @@ export type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
 export type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
 export type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 export type { CreateVaultRequest } from "#generated/CreateVaultRequest";
+export type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
 export type { DetailsResponse } from "#generated/DetailsResponse";
 export type { DisableVaultRequest } from "#generated/DisableVaultRequest";
 export type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
@@ -1299,6 +1301,23 @@ export const changeVaultRequestSchema = z.strictObject({
   remove: z.array(z.uuid()).optional(),
 }) satisfies z.ZodType<ChangeVaultRequest>;
 
+/** An account's public sharing key (ADR-024). */
+export const sharingPublicKeySchema = z.strictObject({
+  scheme: z.string().min(1),
+  encryption: binary,
+  signing: binary,
+}) satisfies z.ZodType<SharingPublicKey>;
+
+/** `PUT /auth/sharing` */
+export const saveSharingRequestSchema = z.strictObject({
+  revision: z.number().int().min(0),
+  proof: base64url,
+  kid: binary,
+  publicKey: sharingPublicKeySchema,
+  sealed: binary,
+  trust: binary,
+}) satisfies z.ZodType<SaveSharingRequest>;
+
 /** `POST /auth/vault/rotate` */
 export const rotateVaultRequestSchema = z.strictObject({
   epoch: z.number().int().min(1),
@@ -1310,6 +1329,7 @@ export const rotateVaultRequestSchema = z.strictObject({
   slots: z.array(vaultSlotRequestSchema).min(1).max(24),
   retiredSeal: base64url,
   retiredWrap: base64url,
+  sharing: saveSharingRequestSchema.optional(),
 }) satisfies z.ZodType<RotateVaultRequest>;
 
 /** `POST /auth/vault/disable` */
@@ -1327,23 +1347,6 @@ export const vaultRetiredKeyResponseSchema = z.object({
   wrap: z.string().optional(),
   retiredAt: timestamp,
 }) satisfies z.ZodType<VaultRetiredKeyResponse>;
-
-/** An account's public sharing key (ADR-024). */
-export const sharingPublicKeySchema = z.strictObject({
-  scheme: z.string().min(1),
-  encryption: binary,
-  signing: binary,
-}) satisfies z.ZodType<SharingPublicKey>;
-
-/** `PUT /auth/sharing` */
-export const saveSharingRequestSchema = z.strictObject({
-  revision: z.number().int().min(0),
-  proof: base64url,
-  kid: binary,
-  publicKey: sharingPublicKeySchema,
-  sealed: binary,
-  trust: binary,
-}) satisfies z.ZodType<SaveSharingRequest>;
 
 export const sharingResponseSchema = z.object({
   revision: z.number().int(),
@@ -1367,9 +1370,15 @@ export const sharingGrantSchema = z.strictObject({
 /** `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}` */
 export const sharingGroupRequestSchema = z.strictObject({
   ...sharingHeaderSchema.shape,
+  proof: base64url,
   grants: z.array(sharingGrantSchema).max(100),
   wrap: binary.optional(),
 }) satisfies z.ZodType<SharingGroupRequest>;
+
+/** `DELETE /auth/sharing/groups/{id}` */
+export const deleteSharingGroupRequestSchema = z.strictObject({
+  proof: base64url,
+}) satisfies z.ZodType<DeleteSharingGroupRequest>;
 
 export const sharingMembershipSchema = z.object({
   id: z.string(),

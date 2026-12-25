@@ -264,8 +264,8 @@ pub mod ports {
         SignupRepository, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
     };
     pub use rsauth_core::{
-        CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
-        Scheme, Seal, SlotId, VaultRepository, Verifier, Wrap,
+        CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,
+        Salt, Scheme, Seal, SlotId, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
         EncryptionKey, GroupUpdate, SealedGrant, SealedIdentity, SealedTrust, SharingRepository,
