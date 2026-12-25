@@ -114,7 +114,8 @@ pub(crate) async fn verify(
 }
 
 /// Mails a code to a new address of the caller, to confirm it with `POST /auth/email/confirm`.
-/// Needs a recent sign-in (the session was created within `AUTH_RECENT_SIGNIN_MINUTES`), and is
+/// Needs the password confirmed in this session (`POST /auth/opaque/confirm`), or for an account
+/// without one a recent sign-in, both within `AUTH_RECENT_SIGNIN_MINUTES`, and is
 /// limited per client IP, per mailbox, and per account.
 #[utoipa::path(
     post,
@@ -126,7 +127,7 @@ pub(crate) async fn verify(
     responses(
         (status = 202, description = "A code is on its way to the address", body = DetailsResponse<EmailStartResponse>),
         (status = 400, description = "Not a valid email address, or a malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), a sign-in older than `AUTH_RECENT_SIGNIN_MINUTES` or without a session (`REAUTH_REQUIRED`): sign in again, or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), no password confirmed (or, without one, sign-in) within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`): confirm or sign in again, or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 429, description = "Too many requests from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
@@ -187,7 +188,7 @@ pub(crate) async fn confirm(
     security(("bearerAuth" = [])),
     responses(
         (status = 200, description = "The account without the address", body = DetailsResponse<UserResponse>),
-        (status = 401, description = "Missing session (`UNAUTHORIZED`), a sign-in older than `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 401, description = "Missing session (`UNAUTHORIZED`), no password confirmed (or, without one, sign-in) within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`), or signed in by email and has no password (`FORBIDDEN`)", body = ErrorResponse),
     )
 )]
