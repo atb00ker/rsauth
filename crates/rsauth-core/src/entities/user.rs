@@ -88,6 +88,8 @@ impl User {
                 .unwrap_or_else(|| self.display_name.clone()),
             role: patch.role.unwrap_or(self.role),
             disabled_at,
+            email: self.email.clone().filter(|_| !patch.remove_email),
+            email_verified_at: self.email_verified_at.filter(|_| !patch.remove_email),
             pending_since: if patch.approve {
                 None
             } else {
@@ -135,6 +137,9 @@ pub struct UserPatch {
     pub disabled: Option<bool>,
     /// Approves a pending account (clears [`User::pending_since`]); no effect on others.
     pub approve: bool,
+    /// Removes the account's email address and spends the open codes and links mailed for the
+    /// account or to that address.
+    pub remove_email: bool,
     /// Ends the account's access with the change: every session, open second-step challenge and
     /// ceremony, and access token, with [`User::access_ended_at`] set to the time of the change.
     pub end_access: bool,

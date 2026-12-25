@@ -8,4 +8,8 @@ export type PasswordSetResponse = {
 /**
  * How many sign-in passkeys it removed: the person registers them again.
  */
-passkeysEnded: number, };
+passkeysEnded: number, 
+/**
+ * The address that can still sign in by mail, to show the person; absent when none can.
+ */
+signInEmail?: string, };

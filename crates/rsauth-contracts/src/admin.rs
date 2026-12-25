@@ -58,6 +58,10 @@ pub struct EnrollmentResponse {
     pub expires_at: Timestamp,
     /// How many sign-in passkeys the reset removed (`0` for an invitation).
     pub passkeys_ended: u64,
+    /// The address that can still sign in by mail; absent when none can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sign_in_email: Option<String>,
 }
 
 impl fmt::Debug for EnrollmentResponse {
@@ -81,6 +85,10 @@ impl fmt::Debug for EnrollmentResponse {
 pub struct PasswordSetResponse {
     /// How many sign-in passkeys it removed: the person registers them again.
     pub passkeys_ended: u64,
+    /// The address that can still sign in by mail, to show the person; absent when none can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sign_in_email: Option<String>,
 }
 
 /// `GET /admin/opaque/records`: how many OPAQUE password records each server setup answers
@@ -113,6 +121,10 @@ pub struct UpdateUserRequest {
     pub role: Option<UserRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disabled: Option<bool>,
+    /// `true` removes the account's email address: it no longer signs in or recovers the
+    /// account, and gets a notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_email: Option<bool>,
 }
 
 #[cfg(test)]
@@ -160,6 +172,7 @@ mod tests {
             enrollment: "secret-enrollment".to_owned(),
             expires_at: at,
             passkeys_ended: 0,
+            sign_in_email: None,
         };
         let json = serde_json::to_value(&response).expect("serializes");
         assert_eq!(json["enrollment"], "secret-enrollment");

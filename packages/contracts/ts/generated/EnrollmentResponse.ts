@@ -21,4 +21,8 @@ expiresAt: string,
 /**
  * How many sign-in passkeys the reset removed (`0` for an invitation).
  */
-passkeysEnded: number, };
+passkeysEnded: number, 
+/**
+ * The address that can still sign in by mail; absent when none can.
+ */
+signInEmail?: string, };

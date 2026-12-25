@@ -55,6 +55,12 @@ pub trait EmailRepository: Send + Sync {
     /// verified it; `NotFound` when the account is gone.
     async fn verify(&self, caller: &Caller, email: &Email, at: Timestamp) -> AuthResult<User>;
 
+    /// Removes the account's email, in one transaction: checks `caller` ([`Caller::admit`]),
+    /// spends the open challenges of the account and of that address, and ends the account's
+    /// access but for the caller's session, as a password change does, setting
+    /// [`User::access_ended_at`] to `at`. Returns the account and the address it had verified.
+    async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)>;
+
     /// First-run setup by email: under the `register` lock, while no active administrator
     /// exists, the account becomes an approved administrator; `Forbidden` otherwise.
     async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User>;

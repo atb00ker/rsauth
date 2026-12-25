@@ -280,6 +280,10 @@ impl EmailRepository for Sealed {
         self.touched()
     }
 
+    async fn remove(&self, _caller: &Caller, _at: Timestamp) -> AuthResult<(User, Option<Email>)> {
+        self.touched()
+    }
+
     async fn promote(&self, _user: UserId, _at: Timestamp) -> AuthResult<User> {
         self.touched()
     }

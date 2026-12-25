@@ -177,6 +177,30 @@ pub(crate) async fn confirm(
     }))
 }
 
+/// Removes the caller's own email address: it no longer signs in or recovers the account, the
+/// other sessions end, and it gets a notice. Needs what a change of the address needs.
+#[utoipa::path(
+    delete,
+    path = "/auth/email",
+    operation_id = "rsauth_email_remove",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 200, description = "The account without the address", body = DetailsResponse<UserResponse>),
+        (status = 401, description = "Missing session (`UNAUTHORIZED`), a sign-in older than `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`), or signed in by email and has no password (`FORBIDDEN`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn remove(
+    State(state): State<AuthState>,
+    user: AuthUser,
+) -> Result<Json<DetailsResponse<UserResponse>>, HttpError> {
+    let account = state.email()?.remove(&user).await?;
+    Ok(Json(DetailsResponse {
+        data: to_user(&account),
+    }))
+}
+
 /// First-run setup with email sign-in: with the setup token, while no active administrator
 /// exists, the caller's account becomes an approved administrator.
 #[utoipa::path(

@@ -369,7 +369,8 @@ fn email_routes() -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
         .routes(routes!(email::verify));
     let signed_in = OpenApiRouter::default()
         .routes(routes!(email::change))
-        .routes(routes!(email::confirm));
+        .routes(routes!(email::confirm))
+        .routes(routes!(email::remove));
     (public, signed_in)
 }
 

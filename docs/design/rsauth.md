@@ -827,7 +827,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` is 
 | `PATCH /auth/me` | any | user | `displayName` |
 | `GET /admin/users` | any | administrator | paginated list |
 | `GET /admin/users/{id}` | any | administrator | one account |
-| `PATCH /admin/users/{id}` | any | administrator | `displayName`, `role`, `disabled` (a password reset is `POST /admin/users/{id}/enroll`) |
+| `PATCH /admin/users/{id}` | any | administrator | `displayName`, `role`, `disabled`, `removeEmail` (a password reset is `POST /admin/users/{id}/enroll`) |
 | `POST /admin/users/{id}/approve` | any | administrator | approves a pending account; returns it; while self-signup is on, the person is told by mail |
 | `POST /admin/users/{id}/reject` | any | administrator | deletes a pending account (`403` for others); `204`; while self-signup is on, the person is told by mail |
 | `POST /auth/signup` | signup | user, pending too | `email`, `note` (both optional); stores the request and mails the administrators after the answer; `202`; `403` unless the account is pending |
@@ -862,6 +862,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` is 
 | `POST /auth/email/confirm` | email | user | `code`; the address becomes the caller's verified email; returns the user |
 | `POST /auth/password/forgot` | recovery | public; rate limited | `email`; `202` `{ expiresInSecs }` for every address, then mails a recovery code and link to an account with a password whose verified address it is |
 | `POST /auth/password/reset` | recovery | public; rate limited | `email` and `code`, or `token`; revokes every session, clears the lockout, and offers an enrollment (the old password works until it is used); returns `user`, `enrollment`, `expiresAt` for `/auth/opaque/enroll/start` and `/finish` |
+| `DELETE /auth/email` | email | user | removes the caller's address, spends its codes and links, ends the other sessions, and mails it a notice; returns the user |
 | `POST /auth/email/setup` | email | email session, pending too; rate limited | `setupToken`; the caller becomes the first administrator |
 | `GET /auth/vault` | vault | user | the vault: `{ kid, epoch, verifier, seal, slots, createdAt, updatedAt }`; `404 VAULT_MISSING` |
 | `GET /auth/vault/next` | vault | user | `{ epoch }`: the start epoch of a new vault, above the current and every disabled vault's |

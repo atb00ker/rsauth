@@ -210,6 +210,7 @@ impl RecoveryService {
             expires_at: offer.expires_at,
             access: AccessLeft {
                 passkeys_ended: ended.passkeys,
+                sign_in_email: Some(email.clone()),
             },
         })
     }

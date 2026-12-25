@@ -174,6 +174,9 @@ pub(crate) async fn update(
     if let Some(disabled) = body.disabled {
         changes = changes.disabled(disabled);
     }
+    if body.remove_email == Some(true) {
+        changes = changes.remove_email();
+    }
     let account = state
         .admin()
         .update(&user, UserId::from(id), changes)

@@ -205,6 +205,20 @@ impl State {
         }
     }
 
+    /// Spends the open email challenges of the account and of `address`.
+    fn spend_challenges(&mut self, user: UserId, address: &Email, at: Timestamp) {
+        for challenge in self.challenges.values_mut() {
+            let theirs = challenge.user_id == Some(user)
+                || challenge
+                    .email
+                    .as_str()
+                    .eq_ignore_ascii_case(address.as_str());
+            if theirs {
+                challenge.consumed_at = challenge.consumed_at.or(Some(at));
+            }
+        }
+    }
+
     fn user(&mut self, id: UserId) -> AuthResult<&mut User> {
         self.users.get_mut(&id).ok_or(AuthError::not_found("User"))
     }
@@ -469,7 +483,11 @@ impl UserRepository for MemoryStore {
         let user = state.user(id)?;
         let updated = user.patched(patch, at);
         user.ensure_admin_remains(Some(&updated), others)?;
+        let address = user.email.clone().filter(|_| patch.remove_email);
         *user = updated.clone();
+        if let Some(address) = address {
+            state.spend_challenges(id, &address, at);
+        }
         if patch.end_access {
             state.end_access(id, None, at);
         }
@@ -1196,6 +1214,21 @@ impl EmailRepository for MemoryStore {
         stored.email_verified_at = Some(at);
         stored.updated_at = at;
         Ok(stored.clone())
+    }
+
+    async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)> {
+        let mut state = self.open()?;
+        state.admit(caller)?;
+        let user = state.user(caller.user_id)?;
+        let removed = user.verified_email().cloned();
+        let address = user.email.take();
+        user.email_verified_at = None;
+        user.updated_at = at;
+        if let Some(address) = address {
+            state.spend_challenges(caller.user_id, &address, at);
+        }
+        state.end_access(caller.user_id, caller.session_id, at);
+        Ok((state.user(caller.user_id)?.clone(), removed))
     }
 
     async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User> {

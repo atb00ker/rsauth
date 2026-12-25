@@ -12,7 +12,9 @@ use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{Caller, Principal, UserPatch};
 use crate::ports::{EmailRepository, Mail, UserRepository};
 use crate::services::fixture::{PASSWORD, SETUP, WRONG, client, client_at};
-use crate::services::{AuthService, NewAccessToken, OpaqueService, SignIn, SignedIn};
+use crate::services::{
+    AdminService, AuthService, NewAccessToken, OpaqueService, SignIn, SignedIn, UserChanges,
+};
 use crate::testing::{FakeMailer, FakeOpaque, Fakes};
 use crate::values::{AuthMethod, Role, Scope, UserId};
 
@@ -495,5 +497,86 @@ async fn the_new_password_ends_what_the_old_one_opened_after_the_reset() {
             .verify(script.token.expose(), Scope::Read)
             .await
             .is_err()
+    );
+}
+
+#[tokio::test]
+async fn an_administrator_removes_a_planted_address() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    let email = auth.email().expect("on").clone();
+    let admin = register(&auth, "root").await;
+    let admin = auth.verify(admin.token.expose()).await.expect("session");
+    let (jane, _) = account(&fakes, &auth, "jane", JANE).await;
+    // A code and a recovery link are already in the mailbox.
+    email
+        .start(JANE, &client())
+        .expect("started")
+        .send()
+        .await
+        .expect("delivered");
+    let code = last(&fakes, JANE).code().to_owned();
+    forgot(&recovery, JANE).await;
+    let link = token(&last(&fakes, JANE));
+
+    let users = AdminService::new(fakes.ports(), auth.config());
+    let updated = users
+        .update(&admin, jane.user_id, UserChanges::new().remove_email())
+        .await
+        .expect("removed");
+    assert_eq!(updated.email, None);
+    assert_eq!(updated.email_verified_at, None);
+    let notice = last(&fakes, JANE);
+    assert_eq!(notice.purpose(), Purpose::Changed);
+    assert_eq!(
+        notice.subject(),
+        "Your email address for Example was removed"
+    );
+    let reset = users.enroll(&admin, jane.user_id).await.expect("reset");
+    assert_eq!(reset.access.sign_in_email, None);
+    enroll(&auth, &reset, NEW).await;
+
+    let error = email.verify_code(JANE, &code, &client()).await;
+    assert!(matches!(error, Err(AuthError::InvalidCode)), "{error:?}");
+    let error = recovery.reset_token(&link, &client()).await;
+    assert!(matches!(error, Err(AuthError::InvalidCode)), "{error:?}");
+    let before = fakes.mailer.sent().len();
+    forgot(&recovery, JANE).await;
+    assert_eq!(fakes.mailer.sent().len(), before);
+}
+
+#[tokio::test]
+async fn a_password_change_and_a_reset_name_the_address_that_still_signs_in() {
+    let fakes = Fakes::new();
+    let (auth, _) = both(&fakes).await;
+    let admin = register(&auth, "root").await;
+    let admin = auth.verify(admin.token.expose()).await.expect("session");
+    let (jane, _) = account(&fakes, &auth, "jane", JANE).await;
+    let opaque = opaque(&auth);
+    let step = opaque
+        .change_start(
+            &jane,
+            &FakeOpaque::request(),
+            &FakeOpaque::request(),
+            &client(),
+        )
+        .await
+        .expect("starts");
+    let access = opaque
+        .change_finish(
+            &jane,
+            step.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::upload(NEW),
+            &client(),
+        )
+        .await
+        .expect("changed");
+    assert_eq!(access.sign_in_email.as_ref().map(Email::as_str), Some(JANE));
+    let users = AdminService::new(fakes.ports(), auth.config());
+    let reset = users.enroll(&admin, jane.user_id).await.expect("reset");
+    assert_eq!(
+        reset.access.sign_in_email.as_ref().map(Email::as_str),
+        Some(JANE)
     );
 }

@@ -271,6 +271,7 @@ export const authRoutes = {
   emailVerify: "/auth/email/verify",
   emailChange: "/auth/email/change",
   emailConfirm: "/auth/email/confirm",
+  email: "/auth/email",
   emailSetup: "/auth/email/setup",
   forwardSession: "/auth/forward/session",
   forwardSetup: "/auth/forward/setup",
@@ -1139,11 +1140,13 @@ export const enrollmentResponseSchema = z.object({
   enrollment: z.string(),
   expiresAt: timestamp,
   passkeysEnded: z.number().int().nonnegative(),
+  signInEmail: z.string().optional(),
 }) satisfies z.ZodType<EnrollmentResponse>;
 
 /** The answer to a password change and to an enrollment's finish: what it ended. */
 export const passwordSetResponseSchema = z.object({
   passkeysEnded: z.number().int().nonnegative(),
+  signInEmail: z.string().optional(),
 }) satisfies z.ZodType<PasswordSetResponse>;
 
 /**
@@ -1159,6 +1162,7 @@ export const updateUserRequestSchema = z.object({
   displayName: displayName.optional(),
   role: userRoleSchema.optional(),
   disabled: z.boolean().optional(),
+  removeEmail: z.boolean().optional(),
 }) satisfies z.ZodType<UpdateUserRequest>;
 
 /** Every kind of vault slot. */
