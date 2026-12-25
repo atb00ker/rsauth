@@ -1943,6 +1943,23 @@ mod tests {
     }
 
     #[test]
+    fn the_integration_guide_names_every_variable() {
+        let guide = include_str!("../../../docs/integration.md");
+        let named: HashSet<&str> = guide
+            .split(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+            .collect();
+        // `ORDER` also places builder-only settings, which have no variable.
+        let missing: Vec<_> = variables()
+            .filter(|name| name.starts_with("AUTH_") && !named.contains(name))
+            .collect();
+        assert_eq!(
+            missing,
+            Vec::<&str>::new(),
+            "add them to docs/integration.md"
+        );
+    }
+
+    #[test]
     fn error_message_is_a_dotted_key_with_the_variables() {
         let error = AuthConfig::parse(&env(&[
             ("AUTH_LOCKOUT_THRESHOLD", "0"),

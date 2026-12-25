@@ -31,7 +31,7 @@ Applications need sign-in with Microsoft Entra ID (single sign-on with the organ
 - **Accounts by stable ids.** `auth.identities` links (provider, tenant id, object id) to `auth.users (id)`. Email and name only seed a new account's username and display name; they never select an account.
 - **Pending accounts.** The first token of someone without an account creates one with role `user` and `pending_since` set (or approved at once with `AUTH_MICROSOFT_NEW_ACCOUNTS=active`). The guard answers pending accounts `403 ACCOUNT_PENDING` except on `GET /auth/me` and on application routes behind `guard().admit_pending()`. The application approves with `AuthService::approve`, or an administrator with `POST /admin/users/{id}/approve`.
 - **First administrator.** First-run setup lasts while no active administrator (approved, enabled) exists. With Microsoft sign-in, `POST /auth/microsoft/setup` with the setup token makes the caller the first administrator; it takes the same advisory lock as password registration, so setup is decided once across both methods.
-- **Keys.** The new crate `rsauth-microsoft` fetches the key set with hyper and rustls on ring, which axum and sqlx already bring, from the configured cloud's fixed sign-in host only (`AUTH_MICROSOFT_CLOUD`: global, US Government, or China). It honours `HTTPS_PROXY` and the platform's root certificates, follows no redirects, and reads at most 256 KiB. Keys stay fresh for a day and then keep answering while one refresh runs behind them; an unknown `kid` refreshes them at most once per five minutes, with one fetch for concurrent requests, in a task of its own so a cancelled request cannot abort the fetch and skip the cooldown; while refreshes fail, stored keys are used for up to three days. Applications can supply the keys themselves (`microsoft_keys`).
+- **Keys.** The new crate `rsauth-microsoft` fetches the key set with hyper and rustls on aws-lc-rs ([ADR-010](./010-post-quantum-tls.md)), from the configured cloud's fixed sign-in host only (`AUTH_MICROSOFT_CLOUD`: global, US Government, or China). It honours `HTTPS_PROXY` and the platform's root certificates, follows no redirects, and reads at most 256 KiB. Keys stay fresh for a day and then keep answering while one refresh runs behind them; an unknown `kid` refreshes them at most once per five minutes, with one fetch for concurrent requests, in a task of its own so a cancelled request cannot abort the fetch and skip the cooldown; while refreshes fail, stored keys are used for up to three days. Applications can supply the keys themselves (`microsoft_keys`).
 - **Token parsing with ring.** The compact JWS is parsed by a small, strict parser and the signature checked with ring's RSA PKCS#1 SHA-256 verification (2048 to 8192-bit keys), instead of a general JWT crate.
 
 ## Consequences
@@ -41,12 +41,12 @@ Applications need sign-in with Microsoft Entra ID (single sign-on with the organ
 - A deployment with one method contains no reachable code of the other: no routes, no objects, no token parsing. Tests seal the disabled method's ports and fail if any of them is called.
 - Existing MSAL clients work unchanged: they send the same access token they sent before.
 - The application decides what a new person may do, without RSAuth knowing about its registration steps.
-- The library still makes only one kind of outbound request, to one host per deployment, through crates already in the dependency tree.
+- The library still makes only one kind of outbound request, to one host per deployment, from one adapter.
 
 ### Negative
 
 - Microsoft-signed-in callers have no session to list or revoke; their access ends when the token expires or the account is disabled. Deleting their account does not end it: the next token creates a new account (pending by default).
-- The `microsoft` feature turns on rustls's `ring` provider in every application that turns it on; one that also has the `aws-lc-rs` provider must install a process-wide provider before calling `ClientConfig::builder()` or `ServerConfig::builder()`.
+- The `microsoft` feature turns on rustls's `aws-lc-rs` provider in every application that turns it on; one that also has the `ring` provider must install a process-wide provider before calling `ClientConfig::builder()` or `ServerConfig::builder()`.
 - Every request with a Microsoft token costs an RSA verification and one database read; the first request of a new person also writes an account.
 - `Principal::session_id` became an `Option`, `AdminService::new` takes the configuration, and setup counts active administrators instead of accounts: applications that use these directly need the upgrade notes.
 - Multi-tenant registrations, v1.0 tokens, and app-only tokens are not supported.
@@ -58,9 +58,8 @@ Applications need sign-in with Microsoft Entra ID (single sign-on with the organ
 ## Alternatives Considered
 
 - **Exchanging the Microsoft token for a RSAuth session.** One verification at sign-in, revocable sessions, and the session list for every method. Rejected for now: clients would change from the MSAL flow they use today, and the session path would run for Microsoft callers too. It can be added later as another route of Microsoft sign-in.
-- **Cargo features per method.** Removes a disabled method's code from the binary. Not chosen: the operator should pick methods without a rebuild. The runtime isolation above already keeps the code unreachable.
 - **A general JWT crate (`jsonwebtoken`).** Newer versions need a choice between aws-lc-rs (a C build) and RustCrypto's `rsa`; the parts RSAuth needs are small, and pinning RS256 by hand leaves no algorithm to confuse.
-- **`reqwest` for the key fetch.** Simpler code and built-in proxy support, but a large new dependency tree; hyper and rustls are already there.
+- **`reqwest` for the key fetch.** Simpler code and built-in proxy support, but a large new dependency tree; hyper is already there.
 - **Creating approved accounts by default.** Rejected as the default: an application that forgets to restrict who may sign in in Entra ID would let everyone in the tenant in. `active` is one setting away.
 
 ## References

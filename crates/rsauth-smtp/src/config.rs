@@ -80,9 +80,9 @@ impl SmtpConfig {
     }
 
     /// **Development only** (`AUTH_SMTP_LOG=true`): a mailer that sends nothing and logs every
-    /// mail's recipient, purpose, and subject at `warn` (`rsauth.mail.logged`), never its code or link, so sign-in and
-    /// recovery can be tried without a mail server. Whoever reads such logs can sign in as
-    /// anyone, so never turn it on where others read the logs.
+    /// mail's recipient, purpose, and subject at `warn` (`rsauth.mail.logged`), never its code or link, so the
+    /// application runs without a mail server, but nobody can sign in or recover with what is
+    /// logged: use a `Mailer` of your own for that in development.
     pub fn log(from: impl Into<String>) -> Result<Self, ConfigError> {
         let from = from.into();
         if mailbox(&from).is_none() {

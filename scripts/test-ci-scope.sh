@@ -52,6 +52,9 @@ expect push "$(git rev-parse HEAD^)" 'false false true'
 touch docs/reference.md
 commit
 expect push "$(git rev-parse HEAD^)" 'true false true'
+touch docs/integration.md
+commit
+expect push "$(git rev-parse HEAD^)" 'true false true'
 touch Cargo.lock
 commit
 expect push "$(git rev-parse HEAD^)" 'true false false'

@@ -34,7 +34,7 @@ tracing::info!("Account locked");
 
 The library crates depend on `tracing` only, never on `tracing-subscriber`: the application installs the subscriber. The example server installs its own.
 
-`println!`, `eprintln!`, and `dbg!` are denied workspace-wide by Clippy. The only exception is an `#[allow(clippy::print_stderr)]` block in a binary that reports a failure before the logger is installed.
+`println!`, `eprintln!`, and `dbg!` are denied workspace-wide by Clippy. The only exception is a block under `#[expect(clippy::print_stderr, reason = "...")]` in a binary that reports a failure before the logger is installed.
 
 ## Never Log Secrets
 

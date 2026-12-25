@@ -184,6 +184,35 @@ impl FromStr for Assurance {
 mod tests {
     use super::*;
 
+    /// The sign-in methods. The match has no wildcard, so a new variant has to be placed here.
+    fn sign_in_methods() -> impl Iterator<Item = AuthMethod> {
+        use AuthMethod::*;
+        std::iter::successors(Some(Password), |method| match method {
+            Password => Some(Microsoft),
+            Microsoft => Some(Oidc),
+            Oidc => Some(Google),
+            Google => Some(Apple),
+            Apple => Some(Okta),
+            Okta => Some(Auth0),
+            Auth0 => Some(Email),
+            Email => Some(Passkey),
+            Passkey => Some(Forward),
+            Forward | Totp | RecoveryCode | WebAuthn | AccessToken => None,
+        })
+    }
+
+    #[test]
+    fn the_integration_guide_lists_every_sign_in_method() {
+        let guide = include_str!("../../../../docs/integration.md");
+        for start in ["Each sign-in method is a feature", "| `AUTH_METHODS` |"] {
+            let line = guide.lines().find(|line| line.starts_with(start));
+            let line = line.unwrap_or_else(|| panic!("no line starts with {start}"));
+            for method in sign_in_methods() {
+                assert!(line.contains(&format!("`{method}`")), "{method}: {start}");
+            }
+        }
+    }
+
     #[test]
     fn round_trips_through_text() {
         assert_eq!(

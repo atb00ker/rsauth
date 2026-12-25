@@ -123,7 +123,7 @@ impl MfaConfig {
         std::iter::once(self.key()).chain(self.previous.as_ref())
     }
 
-    /// The issuer name authenticator apps show (`AUTH_MFA_ISSUER`). Default `RsAuth`.
+    /// The issuer name authenticator apps show (`AUTH_MFA_ISSUER`). Default `RSAuth`.
     pub fn issuer(&self) -> &str {
         &self.issuer
     }
