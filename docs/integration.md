@@ -1751,13 +1751,14 @@ Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the c
 
 ### Keep a Browser Unlocked
 
-A browser keeps the data key until the sign-in ends, so that a reload asks nothing ([ADR-030](./adr/030-browser-stays-unlocked.md)). `@rsauth/vault/kept` stores it in IndexedDB, encrypted under a WebCrypto key that cannot be exported, one entry for each server. Add no option for it.
+A browser keeps the data key until the sign-in ends, so that a reload asks nothing ([ADR-030](./adr/030-browser-stays-unlocked.md)). `@rsauth/vault/kept` stores it in IndexedDB, encrypted under a WebCrypto key that cannot be exported. Each account on a server has its own entry. Add no option for it.
 
 ```ts
 import { forgetKept, keepUnlocked } from "@rsauth/vault/kept";
 
-// Once signed in, at every start too. It deletes the key of another account of this server.
-const kept = await keepUnlocked(server, me.id, lock); // `lock` drops the key from memory
+// Once signed in, at every start too. Keep this id available until cleanup finishes.
+const account = me.id; // from GET /auth/me
+const kept = await keepUnlocked(server, account, lock);
 
 // On every read of the vault, in place of `standing`. It uses the kept key, keeps a key that is
 // `ready`, and deletes one that was replaced.
@@ -1769,11 +1770,12 @@ if (state.standing === "ask_server") {
 // After unlocking with a slot: `kept.standing(memory, header, retired, unlocked)`.
 // After the server took a rotation or `onlyMyDevices`: `await kept.save(fresh)`.
 
-// At sign-out, at a `401` that ends the session, and at a start without a session.
-await forgetKept(server);
+// At sign-out, at a `401` that ends this session, or at a start without this session.
+await forgetKept(server, account);
 ```
 
-- `lock` runs in every tab when the sign-in ends, in this tab or another. That tab's `save` then answers `false`, so it cannot put the key back. Nor can a tab that still holds a key that another one replaced.
+- Use the server address the requests go to and the verified account id for both calls. Save that pair so cleanup can run even after the session is gone. At startup call `forgetKept` for each saved pair whose session has ended. If deletion fails, still sign out and warn the person that the browser may still hold the key.
+- `lock` runs in every tab watching that account on that server when the sign-in ends. Drop that account's key from memory there. Other accounts stay unlocked. A stale tab's `save` answers `false` after sign-out or if another tab replaced the key.
 - Offline, take `me.id`, the header, and the retired keys from what the application cached, and ask `kept.standing` with them.
 - An application with a WebAssembly module of its own uses `load`, `save`, and `drop` around its own `standing`.
 - **The limit.** A script that runs in the page can use the key, and read it, while the person is signed in, as it can while the page is open. A copy of the disk may hold both keys. Keep a strict Content Security Policy. A person on a shared computer signs out.

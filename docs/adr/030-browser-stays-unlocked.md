@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted ([#196](https://github.com/atb00ker/rsauth/issues/196)). Amends [ADR-023](./023-shared-record-encryption.md#where-a-device-keeps-the-key).
+Accepted ([#196](https://github.com/atb00ker/rsauth/issues/196)), updated for multiple accounts ([#201](https://github.com/atb00ker/rsauth/issues/201)). Amends [ADR-023](./023-shared-record-encryption.md#where-a-device-keeps-the-key).
 
 ## Context
 
@@ -12,9 +12,9 @@ Browsers kept the data key in memory only, so every reload asked for it again. F
 
 A browser keeps the data key, for every account, until the sign-in ends. There is no option: a person on a shared computer signs out.
 
-- **How it rests.** In IndexedDB, encrypted under a WebCrypto key that cannot be exported, bound to the server's address and the account.
-- **When it goes.** At sign-out, when the server ends the session, at a start without a session, when the key is replaced, and when another account signs in. One entry for each server.
-- **Tabs.** A sign-in has an identity of its own. A tab of a sign-in that ended cannot store the key again, and is told to drop it from memory.
+- **How it rests.** In IndexedDB, encrypted under a WebCrypto key that cannot be exported, bound to the server's address and the account. Each entry is indexed by the pair of the normalized server address and the account id from `GET /auth/me`.
+- **When it goes.** At sign-out, when the server ends that account's session, at a start without that session, or when the key is replaced. Signing in to another account on the same server leaves this one unlocked.
+- **Tabs.** A sign-in has an identity of its own. When it ends, only tabs watching that account on that server are told to drop its key from memory. A tab of a sign-in that ended cannot store the key again.
 
 ## Consequences
 
@@ -28,11 +28,13 @@ A browser keeps the data key, for every account, until the sign-in ends. There i
 - A script that runs in the page can use the key, and can read it, while the person is signed in, as it can while the page is open today. It no longer has to wait until the person unlocks.
 - Whoever copies the disk, or uses the browser profile, may get both keys. A deleted entry can stay on the disk until the browser compacts its storage.
 - A session that ended while the browser was away, or offline, deletes nothing until the application hears of it.
+- The application must keep the account id available for cleanup even after the session ends.
 
 ### Neutral
 
 - The browser has no XChaCha20-Poly1305, and only a WebCrypto key can be kept without being exported, so this one use is AES-256-GCM, with a new key for every value it encrypts ([ADR-018](./018-crypto-baseline.md)).
 - Without usable storage, the key stays in memory, as before.
+- IndexedDB version 2 moves each version 1 entry from its server address to the pair of that address and its stored account id. The sealed value was already bound to both, so it stays unchanged.
 
 ## Alternatives Considered
 

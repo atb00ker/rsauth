@@ -70,17 +70,18 @@ A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes),
 
 ## Stay Unlocked
 
-`@rsauth/vault/kept` keeps the data key across reloads and restarts until the sign-in ends ([ADR-030](../../docs/adr/030-browser-stays-unlocked.md)), in IndexedDB under a WebCrypto key that cannot be exported. Browsers only, in a secure context; without usable storage nothing is kept.
+`@rsauth/vault/kept` keeps the data key across reloads and restarts until the sign-in ends ([ADR-030](../../docs/adr/030-browser-stays-unlocked.md)), in IndexedDB under a WebCrypto key that cannot be exported. Each account on each server has its own entry. This requires a browser in a secure context with usable storage.
 
 ```ts
 import { forgetKept, keepUnlocked } from "@rsauth/vault/kept";
 
-const kept = await keepUnlocked(server, me.id, lock); // once signed in, at every start too
+const account = me.id; // from GET /auth/me, saved with this session
+const kept = await keepUnlocked(server, account, lock); // once signed in, at every start too
 const state = await kept.standing(memory, header, retired); // `standing` with the kept key
-await forgetKept(server); // at sign-out, when the server ends the session, at a start without one
+await forgetKept(server, account); // when this account signs out or its session ends
 ```
 
-The calls and the limits are in the [integration guide](../../docs/integration.md#keep-a-browser-unlocked).
+Keep the account id available for cleanup if the browser starts without that session. In `lock`, drop only this account's key from memory. Other accounts on the same server stay unlocked. The calls and the limits are in the [integration guide](../../docs/integration.md#keep-a-browser-unlocked).
 
 ## Records, Files, and Key Changes
 
