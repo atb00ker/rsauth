@@ -18,6 +18,7 @@ mod auth;
 #[cfg(feature = "auth0")]
 mod auth0;
 mod convert;
+mod device;
 #[cfg(feature = "email")]
 mod email;
 #[cfg(feature = "forward")]
@@ -146,9 +147,10 @@ where
     let sessions = state.auth().session_service().is_some();
     let limited = || middleware::from_fn_with_state(state.clone(), limit);
 
-    let mut public = OpenApiRouter::default().routes(routes!(auth::setup));
+    let (public, signed_in) = device_routes(&state);
+    let mut public = public.routes(routes!(auth::setup));
     let mut pending = OpenApiRouter::default().routes(routes!(auth::me));
-    let mut signed_in = OpenApiRouter::default().routes(routes!(auth::update_me));
+    let mut signed_in = signed_in.routes(routes!(auth::update_me));
     let mut admin = OpenApiRouter::default()
         .routes(routes!(admin::list))
         .routes(routes!(admin::get, admin::update, admin::delete))
@@ -192,6 +194,19 @@ where
         .layer(middleware::from_fn(finish));
     document(router.get_openapi_mut());
     router.with_state(state)
+}
+
+/// Device authorization is opt-in. Only the browser decision admits a signed-in user.
+fn device_routes(state: &AuthState) -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
+    if state.devices().is_err() {
+        return (OpenApiRouter::default(), OpenApiRouter::default());
+    }
+    let public = OpenApiRouter::default()
+        .routes(routes!(device::issue))
+        .routes(routes!(device::poll))
+        .routes(routes!(device::cancel));
+    let signed_in = OpenApiRouter::default().routes(routes!(device::decision));
+    (public, signed_in)
 }
 
 /// Runs the request on a task of its own. A client that hangs up drops only the wait for it, so

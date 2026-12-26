@@ -13,6 +13,7 @@
 
 mod admin;
 mod auth;
+mod device;
 mod email;
 mod envelopes;
 mod error;
@@ -33,6 +34,10 @@ pub use crate::auth::{
     ForwardSetupRequest, MicrosoftSetupRequest, OidcProviderResponse, OidcSessionRequest,
     OidcSetupRequest, SessionResponse, SetupStatusResponse, SignInMethod, SignInResponse, Signups,
     UpdateProfileRequest,
+};
+pub use crate::device::{
+    DeviceCancelRequest, DeviceCodeRequest, DeviceCodeResponse, DeviceDecisionRequest,
+    DeviceErrorResponse, DeviceTokenRequest, DeviceTokenResponse,
 };
 pub use crate::email::{
     EmailConfirmRequest, EmailSetupRequest, EmailStartRequest, EmailStartResponse,

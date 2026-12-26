@@ -13,6 +13,7 @@ mod google;
 mod mfa;
 mod microsoft;
 mod oidc;
+pub(crate) use crate::config::oidc::origin;
 mod okta;
 mod opaque;
 mod signup;
@@ -1121,10 +1122,7 @@ impl AuthConfigBuilder {
                 .methods
                 .iter()
                 .any(|method| !matches!(method, AuthMethod::Microsoft | AuthMethod::Forward));
-        let public_url = config
-            .public_url
-            .as_deref()
-            .map_or(!addressed, oidc::origin);
+        let public_url = config.public_url.as_deref().map_or(!addressed, origin);
         let checks = [
             (PUBLIC_URL, public_url),
             (

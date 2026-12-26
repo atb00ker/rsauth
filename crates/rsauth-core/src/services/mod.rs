@@ -17,6 +17,7 @@
 mod access_tokens;
 mod admin;
 mod auth;
+mod devices;
 #[cfg(feature = "email")]
 mod email;
 #[cfg(test)]
@@ -58,6 +59,7 @@ mod vault;
 pub use crate::services::access_tokens::{AccessTokenService, CreatedAccessToken, NewAccessToken};
 pub use crate::services::admin::AdminService;
 pub use crate::services::auth::AuthService;
+pub use crate::services::devices::{DeviceCode, DeviceService};
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::email::RecoveryService;
 #[cfg(feature = "email")]

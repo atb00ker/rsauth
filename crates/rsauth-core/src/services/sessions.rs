@@ -120,6 +120,24 @@ impl SessionService {
         let Some((session, user)) = self.sessions.find(&hash).await? else {
             return Err(AuthError::Unauthorized);
         };
+        let principal = self.principal(&session, &user)?;
+        let now = self.clock.now();
+        if now.duration_since(session.last_used_at) >= self.config.touch_interval() {
+            let expires_at = self.expiry(session.created_at, now);
+            // A failed touch only delays the slide; the request itself is valid.
+            if let Err(error) = self.sessions.touch(session.id, now, expires_at).await {
+                tracing::warn!(
+                    error = %error,
+                    session_id = %session.id,
+                    "rsauth.session.touch-failed"
+                );
+            }
+        }
+        Ok(principal)
+    }
+
+    /// Apply the same method, assurance and lifetime policy to a session read for a device grant.
+    pub(crate) fn principal(&self, session: &Session, user: &User) -> AuthResult<Principal> {
         // Every sign-in method the session was established with must be enabled (second
         // factors are not sign-in methods). A session whose methods this release does not know
         // (all skipped when read) has none and fails too.
@@ -143,19 +161,8 @@ impl SessionService {
         if !session.is_active(now, self.config.session_max()) || user.is_disabled() {
             return Err(AuthError::Unauthorized);
         }
-        if now.duration_since(session.last_used_at) >= self.config.touch_interval() {
-            let expires_at = self.expiry(session.created_at, now);
-            // A failed touch only delays the slide; the request itself is valid.
-            if let Err(error) = self.sessions.touch(session.id, now, expires_at).await {
-                tracing::warn!(
-                    error = %error,
-                    session_id = %session.id,
-                    "rsauth.session.touch-failed"
-                );
-            }
-        }
         let pending = user.is_pending();
-        let mut principal = Principal::new(user.id, user.username, user.role, session.id)
+        let mut principal = Principal::new(user.id, user.username.clone(), user.role, session.id)
             .assurance(assurance)
             .method(method)
             .pending(pending)
@@ -263,7 +270,7 @@ impl SessionService {
     }
 
     /// The sliding expiry at `now`, capped by the absolute lifetime from `created_at`.
-    fn expiry(&self, created_at: Timestamp, now: Timestamp) -> Timestamp {
+    pub(crate) fn expiry(&self, created_at: Timestamp, now: Timestamp) -> Timestamp {
         (now + self.config.session_ttl()).min(created_at + self.config.session_max())
     }
 }

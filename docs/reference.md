@@ -193,6 +193,8 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/signup` | signup | pending | A pending account's request for approval (`email?`, `note?`); mails the administrators |
 | `POST /auth/signup/review` / `decide` | signup | public with a link token with a signed-in administrator | The decision page: show the request, then approve or reject |
 | `DELETE /auth/email` | email | user | Remove the own address, which then no longer signs in |
+| `POST /auth/device/code`, `/token`, `/cancel` | `device_client` opt-in | public, rate limited | [Start, poll or cancel browser approval](./integration.md#browser-approval-for-a-device) |
+| `POST /auth/device/decision` | `device_client` opt-in | user, rate limited | Approve after recent sign-in and any required step-up, or refuse |
 | `POST /auth/logout` | a method with sessions | user, pending too | Revokes the current session |
 | `GET /auth/sessions` | a method with sessions | user | Own sessions, the current one flagged |
 | `DELETE /auth/sessions/{id}` | a method with sessions | user | Revoke one |

@@ -16,8 +16,8 @@ use crate::repositories::shared::{internal, orphaned};
 /// joined with the user.
 #[derive(Clone, Debug)]
 pub struct SqlxSessionRepository {
-    pool: PgPool,
-    names: Names,
+    pub(crate) pool: PgPool,
+    pub(crate) names: Names,
 }
 
 impl SqlxSessionRepository {
@@ -30,37 +30,12 @@ impl SqlxSessionRepository {
 impl SessionRepository for SqlxSessionRepository {
     /// Fails with `NotFound` when the user no longer exists.
     async fn insert(&self, session: &Session) -> AuthResult<()> {
-        let methods: Vec<&str> = session
-            .methods
-            .iter()
-            .map(rsauth_core::AuthMethod::as_str)
-            .collect();
-        sqlx::query(concat!(
-            "INSERT INTO auth.sessions (created_at, last_used_at, expires_at, id, user_id, ",
-            "token_hash, assurance, ip, user_agent, methods, stepped_up_at) ",
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8::inet, $9, $10, $11)"
-        ))
-        .bind(session.created_at.sql())
-        .bind(session.last_used_at.sql())
-        .bind(session.expires_at.sql())
-        .bind(session.id.as_uuid())
-        .bind(session.user_id.as_uuid())
-        .bind(session.token_hash.as_bytes().as_slice())
-        .bind(session.assurance.as_str())
-        .bind(session.ip.map(|ip| ip.to_string()))
-        .bind(&session.user_agent)
-        .bind(methods)
-        .bind(session.stepped_up_at.sql())
-        .execute(&self.pool)
-        .await
-        .map_err(|error| {
-            if orphaned(&error) {
-                AuthError::not_found("User")
-            } else {
-                AuthError::internal("rsauth.sessions.insert.failed", error)
-            }
-        })?;
-        Ok(())
+        let mut conn = self
+            .pool
+            .acquire()
+            .await
+            .map_err(internal("rsauth.sessions.insert.failed"))?;
+        insert(&mut conn, session, false).await
     }
 
     async fn find(&self, hash: &TokenHash) -> AuthResult<Option<(Session, User)>> {
@@ -161,4 +136,44 @@ impl SessionRepository for SqlxSessionRepository {
         .await
         .map_err(internal("rsauth.sessions.proven.failed"))
     }
+}
+
+/// Device authorization inserts inside the same transaction that consumes the grant.
+pub(crate) async fn insert(
+    conn: &mut sqlx::PgConnection,
+    session: &Session,
+    via_device: bool,
+) -> AuthResult<()> {
+    let methods: Vec<&str> = session
+        .methods
+        .iter()
+        .map(rsauth_core::AuthMethod::as_str)
+        .collect();
+    sqlx::query(concat!(
+        "INSERT INTO auth.sessions (created_at, last_used_at, expires_at, id, user_id, ",
+        "token_hash, assurance, ip, user_agent, methods, stepped_up_at, via_device) ",
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8::inet, $9, $10, $11, $12)"
+    ))
+    .bind(session.created_at.sql())
+    .bind(session.last_used_at.sql())
+    .bind(session.expires_at.sql())
+    .bind(session.id.as_uuid())
+    .bind(session.user_id.as_uuid())
+    .bind(session.token_hash.as_bytes().as_slice())
+    .bind(session.assurance.as_str())
+    .bind(session.ip.map(|ip| ip.to_string()))
+    .bind(&session.user_agent)
+    .bind(methods)
+    .bind(session.stepped_up_at.sql())
+    .bind(via_device)
+    .execute(conn)
+    .await
+    .map_err(|error| {
+        if orphaned(&error) {
+            AuthError::not_found("User")
+        } else {
+            AuthError::internal("rsauth.sessions.insert.failed", error)
+        }
+    })?;
+    Ok(())
 }

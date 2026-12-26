@@ -66,10 +66,11 @@ pub use crate::entities::{code_tag, read_tagged_code};
 pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
 pub use crate::ports::{
-    AccessTokenRepository, Clock, Digest, EmailRepository, IdentityRepository, IdentityVerifier,
-    KeyBoxes, KeyedHasher, Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer,
-    PasskeyRepository, PasskeyVerifier, Ports, Replaced, ReplayRepository, SessionRepository,
-    SharingRepository, SignupRepository, SystemClock, TokenIssuer, UserRepository, VaultRepository,
+    AccessTokenRepository, Clock, DeviceClient, DevicePoll, DeviceRepository, DeviceTiming, Digest,
+    EmailRepository, IdentityRepository, IdentityVerifier, KeyBoxes, KeyedHasher, Mail, Mailer,
+    MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository, PasskeyVerifier,
+    Ports, Replaced, ReplayRepository, SessionRepository, SharingRepository, SignupRepository,
+    SystemClock, TokenIssuer, UserRepository, VaultRepository,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 pub use crate::sealer::{Place, SealedField, Sealer};
@@ -87,11 +88,11 @@ pub use crate::services::PasskeyService;
 pub use crate::services::RecoveryService;
 pub use crate::services::{
     AccessLeft, AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided,
-    Enrollment, GroupInput, Invitee, KdfInput, LoginGuard, MfaProof, MfaService, MfaStep,
-    MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn,
-    OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation, SessionService,
-    SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput, SignupService, Slot,
-    SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
+    DeviceCode, DeviceService, Enrollment, GroupInput, Invitee, KdfInput, LoginGuard, MfaProof,
+    MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange,
+    OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation,
+    SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput,
+    SignupService, Slot, SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};
