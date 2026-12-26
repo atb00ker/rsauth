@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::support::{App, PASSWORD, delete, get, patch, post};
 
-const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+pub(super) const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
 fn enabled() -> AuthConfigBuilder {
     AuthConfig::builder()
@@ -41,17 +41,17 @@ fn decode(text: &str) -> Vec<u8> {
 }
 
 /// The current authenticator code.
-fn code(app: &App, secret: &[u8]) -> String {
+pub(super) fn code(app: &App, secret: &[u8]) -> String {
     let step = totp::step(app.fakes.clock.now());
     totp::format(totp::code(app.fakes.tokens.as_ref(), secret, step))
 }
 
-fn tick(app: &App) {
+pub(super) fn tick(app: &App) {
     app.fakes.clock.advance(SignedDuration::from_secs(30));
 }
 
 /// Enrolls an authenticator for the caller with `token`; returns the secret.
-async fn enroll(app: &App, token: &str) -> Vec<u8> {
+pub(super) async fn enroll(app: &App, token: &str) -> Vec<u8> {
     let reply = app
         .send(post("/auth/mfa/totp/begin").token(token).json(json!({})))
         .await;

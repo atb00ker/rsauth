@@ -12,7 +12,7 @@ What RSAuth covers in detail, a compiled first integration on any framework and 
 - Okta sign-in (`okta`) and Auth0 sign-in (`auth0`): the web or mobile app signs the person in with Okta or Auth0 (authorization code flow with PKCE) and exchanges the ID token once for an RSAuth session, checked like an OpenID Connect token with RS256 fixed. They can run next to `oidc` and next to each other.
 - Provider sign-in never contacts a provider (Microsoft, an OpenID Connect provider, Google, Apple, Okta, Auth0) unless its feature is built and its method is in `AUTH_METHODS`, and even then nothing is fetched before the first token.
 - Passwordless email sign-in: one mail holds a one-time code and a link, either of which signs in once. The mail goes through a `Mailer`: the application's own, or the built-in SMTP mailer of the opt-in `smtp` feature (`rsauth::smtp`, configured with `AUTH_SMTP_*`; see [ADR-013](./adr/013-smtp-mailer.md)).
-- Password recovery by email (`AUTH_PASSWORD_RECOVERY_URL`, with `password` and `email` enabled): a mailed code or link resets the account to an OPAQUE enrollment through `POST /auth/password/forgot` and `/auth/password/reset`, so the server never sees the new password. See [ADR-013](./adr/013-smtp-mailer.md).
+- Password recovery by email (`AUTH_PASSWORD_RECOVERY_URL`, with `password` and `email` enabled): redeem a mailed code or link for an OPAQUE enrollment through `POST /auth/password/forgot` and `/auth/password/reset`. See the [account recovery contract](./account-recovery.md).
 - An end-to-end encryption key vault for every account: clients wrap a data key they made into slots (passphrase, recovery key, security key, password) and the server stores only opaque wraps; a `server` slot, the default, lets the server keep a copy and open the account, and each person can switch to "Only my devices can open it"; applications encrypt their own records, with the client side in `rsauth::vault` (feature `vault`). See [ADR-007](./adr/007-e2ee-vault.md) and [ADR-029](./adr/029-server-vault-slot.md).
 - Username and password sign-in over OPAQUE, the only password protocol: the server never sees the password and stores no password hash; the server side and a Rust client are in `rsauth::opaque` (feature `opaque`, which the default `password` feature turns on), and browsers use `@serenity-kit/opaque`. See [ADR-011](./adr/011-opaque-password-authentication.md).
 - Opaque bearer session tokens, stored only as SHA-256 hashes, so they are revocable immediately and need no signing keys.
@@ -183,7 +183,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 
 | Route | Method | Auth | Purpose |
 | --- | --- | --- | --- |
-| `GET /auth/setup` | any | public | `{ needsSetup, registration, methods, oidc?, google?, apple?, okta?, auth0?, passwordRecovery }` |
+| `GET /auth/setup` | any | public | `{ needsSetup, registration, methods, oidc?, google?, apple?, okta?, auth0?, passwordRecovery, administratorPasswordEnrollment, administratorMfaReset }` |
 | `GET /auth/me` | any | user, pending too | The caller's account (`pending` says whether it waits for approval) |
 | `PATCH /auth/me` | any | user | Change the display name |
 | `GET /admin/users` | any | administrator | List (paged) |
@@ -201,7 +201,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/opaque/register/start`, `/finish` | password | public | Registration (first account with `setupToken`; later ones while registration is open) |
 | `POST /auth/opaque/confirm` | password | user | Confirms the password (after `login/start`) before the first second factor and every sign-in passkey |
 | `POST /auth/opaque/password/start`, `/finish` | password | user | Password change with the current password; revokes other sessions and sign-in passkeys |
-| `POST /auth/opaque/enroll/start`, `/finish` | password | public | Sets a password with an administrator's single-use enrollment token |
+| `POST /auth/opaque/enroll/start`, `/finish` | password | public | Sets a password with a single-use token from self-service recovery or administrator enrollment. Finish returns `200` with `PasswordSetResponse` |
 | `POST /auth/password/forgot`, `/reset` | password and email, recovery URL set | public | Recovery: mails a code and link; `reset` returns an enrollment token for `/auth/opaque/enroll/*` |
 | `POST /admin/users/invite` | password | administrator | Creates an account without a credential; returns an enrollment token |
 | `POST /admin/users/{id}/enroll` | password | administrator | Resets the password to a fresh enrollment token; unlocks, revokes sessions |

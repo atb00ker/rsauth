@@ -365,6 +365,7 @@ pub(crate) async fn enroll_start(
     request_body = OpaqueEnrollFinishRequest,
     responses(
         (status = 200, description = "The password is set; sign in with it", body = DetailsResponse<PasswordSetResponse>),
+        (status = 403, description = "Enrollment would clear the account’s last MFA factor (`FORBIDDEN`)", body = ErrorResponse),
         (status = 400, description = "A malformed record, an unknown, expired, or spent `registration`, or an enrollment spent or replaced meanwhile (`VALIDATION_ERROR` with `field`)", body = ErrorResponse),
         (status = 429, description = "Too many requests from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),

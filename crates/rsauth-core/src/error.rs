@@ -202,6 +202,13 @@ impl AuthError {
     /// What clients see instead of a server error's key and source.
     pub const INTERNAL_MESSAGE: &'static str = "An unexpected error occurred.";
 
+    /// Enrollment would delete the last factor along with the sign-in passkeys.
+    pub fn password_enrollment_would_clear_mfa() -> Self {
+        Self::forbidden(
+            "Password enrollment would remove your last second factor. Use a remaining sign-in method or contact your administrator.",
+        )
+    }
+
     pub fn forbidden(message: impl Into<String>) -> Self {
         Self::Forbidden {
             message: message.into(),

@@ -48,4 +48,12 @@ auth0?: OidcProviderResponse,
  * Password recovery by email is on (`POST /auth/password/forgot` and
  * `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".
  */
-passwordRecovery: boolean, };
+passwordRecovery: boolean, 
+/**
+ * The deployment allows administrator-assisted local password enrollment.
+ */
+administratorPasswordEnrollment: boolean, 
+/**
+ * The deployment explicitly enables administrator reset of another account's MFA.
+ */
+administratorMfaReset: boolean, };

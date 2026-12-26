@@ -427,6 +427,8 @@ impl AuthService {
             okta: self.config.okta().map(OidcProvider::new),
             auth0: self.config.auth0().map(OidcProvider::new),
             password_recovery: self.recovers(),
+            administrator_password_enrollment: self.password(),
+            administrator_mfa_reset: self.administrator_mfa_reset(),
         })
     }
 
@@ -634,6 +636,11 @@ impl AuthService {
             purged += access_tokens.purge().await?;
         }
         Ok(purged)
+    }
+
+    /// Whether administrators may reset another account's factors after step-up.
+    pub fn administrator_mfa_reset(&self) -> bool {
+        self.mfa().is_some_and(|mfa| mfa.config().admin_reset())
     }
 
     /// Whether password sign-in runs (built and enabled).

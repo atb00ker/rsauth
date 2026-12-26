@@ -849,7 +849,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` and
 
 | Route | Method | Auth | Purpose |
 | --- | --- | --- | --- |
-| `GET /auth/setup` | any | public | `{ needsSetup, registration, passwordRecovery, methods, oidc? }` for first-run and sign-in screens; `registration` is `off`, `pending`, or `open`; `oidc` is `{ name, issuer, clientId }` while `oidc` is on; `passwordRecovery` is `true` while password recovery is on (a sign-in screen offers "Forgot password") |
+| `GET /auth/setup` | any | public | Setup, sign-in methods, provider settings, and deployment-wide `passwordRecovery`, `administratorPasswordEnrollment`, and `administratorMfaReset` flags. See the [account recovery contract](../account-recovery.md) |
 | `GET /auth/me` | any | user, pending too | current user (`pending` tells) |
 | `PATCH /auth/me` | any | user | `displayName` |
 | `GET /admin/users` | any | administrator | paginated list |

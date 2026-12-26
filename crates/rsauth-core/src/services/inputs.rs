@@ -63,6 +63,10 @@ pub struct SetupStatus {
     /// Password recovery by email is on (`AUTH_PASSWORD_RECOVERY_URL`), so a sign-in screen
     /// offers "Forgot password".
     pub password_recovery: bool,
+    /// Administrators can issue OPAQUE enrollments while password sign-in is enabled.
+    pub administrator_password_enrollment: bool,
+    /// Administrators can reset another account's MFA when explicitly enabled.
+    pub administrator_mfa_reset: bool,
 }
 
 /// The provider a client signs in with an ID token at (OpenID Connect, Google, Apple, Okta, or

@@ -67,7 +67,7 @@ pub(crate) async fn forgot(
         (status = 200, description = "The account and its enrollment; every session is signed out, and the old password works until the enrollment replaces it", body = DetailsResponse<EnrollmentResponse>),
         (status = 400, description = "Neither or both forms, an invalid address, or a malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Wrong, expired, used, or superseded code or link (`INVALID_CODE`)", body = ErrorResponse),
-        (status = 403, description = "The account is disabled (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 403, description = "The account is disabled or recovery would clear its last MFA factor (`FORBIDDEN`)", body = ErrorResponse),
         (status = 429, description = "Too many requests or failed attempts from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )

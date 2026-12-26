@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use rsauth_core::OpaqueRepository;
 use rsauth_core::{
-    Added, AuthMethod, Ceremony, CeremonyPurpose, MfaChallenge, MfaPurpose, MfaRepository, Passkey,
-    PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, Role, TokenHash, TotpFactor, User,
-    UserId, UserRepository,
+    Added, AuthError, AuthMethod, Ceremony, CeremonyPurpose, MfaChallenge, MfaPurpose,
+    MfaRepository, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, Role,
+    TokenHash, TotpFactor, User, UserId, UserRepository,
 };
 use rsauth_postgres::{
     SqlxMfaRepository, SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxUserRepository,
@@ -489,32 +489,45 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
     let offer = enrollment(alice.id);
     let mailbox = address(&pool, alice.id).await;
     password(&pool, alice.id, record(1, 0)).await;
-    for way in 0..4 {
-        // Odd seeds sign in (`key`).
-        let plant = key(alice.id, 1);
-        keys.add(None, &plant, 10, None).await.expect("adds");
-        let ended = match way {
-            0 => records
-                .save(&caller, &record(1, 0).identifier, record(1, 1), None)
-                .await
-                .expect("saves")
-                .expect("saved"),
-            1 => records.reset(&root, &offer).await.expect("reset"),
-            2 => records.offer(&offer, &mailbox).await.expect("offered"),
-            _ => {
-                records.offer(&offer, &mailbox).await.expect("offered");
-                keys.add(None, &plant, 10, None).await.expect("adds");
-                records
-                    .enroll(alice.id, &offer.token_hash, record(1, 0))
-                    .await
-                    .expect("enrolls")
-                    .expect("enrolled")
-            }
-        };
-        assert_eq!(ended.passkeys, 1, "way {way}");
-        assert!(keys.list(alice.id).await.expect("lists").is_empty());
-        password(&pool, alice.id, record(1, 0)).await;
-    }
+    let plant = key(alice.id, 1);
+    keys.add(None, &plant, 10, None).await.expect("adds");
+    let refused = records.reset(&root, &offer).await;
+    assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
+    let refused = records.offer(&offer, &mailbox).await;
+    assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
+    assert_eq!(keys.list(alice.id).await.expect("lists").len(), 1);
+    assert!(
+        records
+            .enrollment(&offer.token_hash, at(0))
+            .await
+            .expect("reads")
+            .is_none()
+    );
+
+    let changed = records
+        .save(&caller, &record(1, 0).identifier, record(1, 1), None)
+        .await
+        .expect("saves")
+        .expect("saved");
+    assert_eq!(changed.passkeys, 1);
+    assert!(keys.list(alice.id).await.expect("lists").is_empty());
+
+    records.offer(&offer, &mailbox).await.expect("offered");
+    keys.add(None, &plant, 10, None).await.expect("adds");
+    let refused = records
+        .enroll(alice.id, &offer.token_hash, record(1, 2))
+        .await;
+    assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
+    assert!(
+        records
+            .enrollment(&offer.token_hash, at(2))
+            .await
+            .expect("reads")
+            .is_some()
+    );
+    keys.remove(alice.id, plant.id, false)
+        .await
+        .expect("removes");
 
     keys.add(None, &key(alice.id, 1), 10, None)
         .await
@@ -547,9 +560,10 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
             .await
             .expect("stored")
     );
-    records.offer(&offer, &mailbox).await.expect("offered");
+    let refused = records.offer(&offer, &mailbox).await;
+    assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
     assert_eq!(
         mfa.factors(alice.id).await.expect("reads").recovery_codes,
-        0
+        1
     );
 }

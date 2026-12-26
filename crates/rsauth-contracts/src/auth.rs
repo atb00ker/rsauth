@@ -123,6 +123,12 @@ pub struct SetupStatusResponse {
     /// Password recovery by email is on (`POST /auth/password/forgot` and
     /// `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".
     pub password_recovery: bool,
+    /// The deployment allows administrator-assisted local password enrollment.
+    #[serde(default)]
+    pub administrator_password_enrollment: bool,
+    /// The deployment explicitly enables administrator reset of another account's MFA.
+    #[serde(default)]
+    pub administrator_mfa_reset: bool,
 }
 
 /// Who may create an account themselves (`AUTH_REGISTRATION`, `GET /auth/setup`).
@@ -379,6 +385,8 @@ mod tests {
             okta: None,
             auth0: None,
             password_recovery: false,
+            administrator_password_enrollment: true,
+            administrator_mfa_reset: false,
         };
         assert_eq!(
             serde_json::to_value(&status).expect("serializes"),
@@ -387,6 +395,8 @@ mod tests {
                 "registration": "off",
                 "methods": ["microsoft", "password"],
                 "passwordRecovery": false,
+                "administratorPasswordEnrollment": true,
+                "administratorMfaReset": false,
             })
         );
         assert!(
@@ -420,7 +430,9 @@ mod tests {
             apple: None,
             okta: None,
             auth0: None,
-            password_recovery: true,
+            password_recovery: false,
+            administrator_password_enrollment: false,
+            administrator_mfa_reset: false,
         };
         assert_eq!(
             serde_json::to_value(&oidc).expect("serializes")["oidc"],

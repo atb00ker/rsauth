@@ -7,7 +7,9 @@ use axum::http::StatusCode;
 use rsauth_core::testing::SERVER;
 use rsauth_core::testing::{FakeMailer, FakeOpaque};
 use rsauth_core::values::base64;
-use rsauth_core::{AuthConfig, AuthMethod, EmailConfig, Mail, Purpose};
+use rsauth_core::{
+    AuthConfig, AuthConfigBuilder, AuthMethod, EmailConfig, Mail, MfaConfig, Purpose,
+};
 use serde_json::{Value, json};
 
 use crate::support::{App, PASSWORD, Reply, SETUP, get, post};
@@ -16,7 +18,7 @@ const JANE: &str = "jane@example.com";
 const NEW: &str = "a brand new passphrase";
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
-async fn app(recovery: bool) -> App {
+fn config(recovery: bool) -> AuthConfigBuilder {
     let email =
         EmailConfig::builder("https://app.example/auth/email", TEST_SECRET).product("Example");
     let email = if recovery {
@@ -24,12 +26,11 @@ async fn app(recovery: bool) -> App {
     } else {
         email
     };
-    let config = AuthConfig::builder()
+    AuthConfig::builder()
         .public_url(SERVER)
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .opaque_setup(base64::encode(&[5; 128]))
-        .email(email.build().expect("valid"));
-    App::with(config).await
+        .email(email.build().expect("valid"))
 }
 
 /// Registers `root` with OPAQUE and the setup token; returns the session token.
@@ -148,7 +149,7 @@ async fn forgot(app: &App, email: &str) {
 
 #[tokio::test]
 async fn resets_with_the_link_to_an_enrollment_and_signs_out_everywhere() {
-    let app = app(true).await;
+    let app = App::with(config(true)).await;
     let reply = app.send(get("/auth/setup")).await;
     assert_eq!(reply.body["data"]["passwordRecovery"], true);
     let session = root(&app).await;
@@ -167,8 +168,12 @@ async fn resets_with_the_link_to_an_enrollment_and_signs_out_everywhere() {
     // Signed out everywhere; the old password works until the new one is registered.
     let reply = app.send(get("/auth/me").token(&session)).await;
     reply.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
-    assert_eq!(login(&app, PASSWORD).await.status, StatusCode::OK);
+    let interim = login(&app, PASSWORD).await;
+    assert_eq!(interim.status, StatusCode::OK);
+    let interim_token = interim.token();
     enroll(&app, &enrollment, NEW).await;
+    let revoked = app.send(get("/auth/me").token(&interim_token)).await;
+    revoked.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
     assert_eq!(login(&app, NEW).await.status, StatusCode::OK);
     login(&app, PASSWORD)
         .await
@@ -182,7 +187,7 @@ async fn resets_with_the_link_to_an_enrollment_and_signs_out_everywhere() {
 
 #[tokio::test]
 async fn resets_with_the_code_and_answers_alike_for_unknown_addresses() {
-    let app = app(true).await;
+    let app = App::with(config(true)).await;
     root(&app).await;
     let before = app.fakes.mailer.sent().len();
     forgot(&app, "nobody@example.com").await;
@@ -216,7 +221,7 @@ async fn resets_with_the_code_and_answers_alike_for_unknown_addresses() {
 
 #[tokio::test]
 async fn no_routes_while_recovery_is_off() {
-    let app = app(false).await;
+    let app = App::with(config(false)).await;
     let reply = app.send(get("/auth/setup")).await;
     assert_eq!(reply.body["data"]["passwordRecovery"], false);
     for path in ["/auth/password/forgot", "/auth/password/reset"] {
@@ -225,4 +230,37 @@ async fn no_routes_while_recovery_is_off() {
             .await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
     }
+}
+
+#[tokio::test]
+async fn password_recovery_retains_the_existing_second_factor() {
+    let mfa = MfaConfig::builder(crate::mfa::KEY)
+        .build()
+        .expect("MFA config");
+    let app = App::with(config(true).mfa(mfa)).await;
+    let session = root(&app).await;
+    app.confirm(&session, "root").await;
+    let secret = crate::mfa::enroll(&app, &session).await;
+    forgot(&app, JANE).await;
+    let mail = mailed(&app, JANE, Purpose::Recover).await;
+    let token = FakeMailer::token(&mail).expect("token");
+    let answer = app
+        .send(post("/auth/password/reset").json(json!({ "token": token })))
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(answer.body["data"].get("token").is_none());
+    enroll(&app, &answer.body["data"]["enrollment"], NEW).await;
+    let next = login(&app, NEW).await;
+    assert_eq!(next.status, StatusCode::ACCEPTED);
+    assert_eq!(next.body["data"]["status"], "mfa_required");
+    assert_eq!(next.body["data"]["factors"], json!(["totp"]));
+    assert!(next.body["data"].get("token").is_none());
+    crate::mfa::tick(&app);
+    let signed = app
+        .send(post("/auth/mfa/verify").json(json!({
+            "challenge": next.body["data"]["challenge"],
+            "code": crate::mfa::code(&app, &secret),
+        })))
+        .await;
+    assert_eq!(signed.status, StatusCode::OK);
 }

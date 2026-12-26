@@ -35,6 +35,28 @@ impl SqlxOpaqueRepository {
         Self { pool, names }
     }
 
+    /// Checks the factors under the account row lock used by both password and MFA writes.
+    async fn preserve_mfa(
+        conn: &mut PgConnection,
+        user: UserId,
+        key: &'static str,
+    ) -> AuthResult<()> {
+        let clears_mfa: bool = sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM auth.passkeys WHERE user_id = $1 AND sign_in) ",
+            "AND NOT EXISTS (SELECT 1 FROM auth.passkeys WHERE user_id = $1 AND NOT sign_in) ",
+            "AND NOT EXISTS (SELECT 1 FROM auth.totp_factors ",
+            "WHERE user_id = $1 AND confirmed_at IS NOT NULL)"
+        ))
+        .bind(user.as_uuid())
+        .fetch_one(conn)
+        .await
+        .map_err(internal(key))?;
+        if clears_mfa {
+            return Err(AuthError::password_enrollment_would_clear_mfa());
+        }
+        Ok(())
+    }
+
     /// Inserts or replaces the record of `user` on `conn`, keeping `created_at` on a
     /// replacement.
     async fn upsert(
@@ -421,6 +443,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         advisory_lock(&mut tx, KEY).await?;
         SqlxUserRepository::hold(&mut tx, user, KEY).await?;
         admit(&mut tx, caller, KEY).await?;
+        Self::preserve_mfa(&mut tx, user, KEY).await?;
         SqlxUserRepository::forget(&mut tx, user, KEY).await?;
         Self::offer(&mut tx, enrollment, KEY).await?;
         let ended = end_password(&mut tx, user, None, enrollment.created_at, KEY).await?;
@@ -445,6 +468,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         if !verified {
             return Err(AuthError::not_found("User"));
         }
+        Self::preserve_mfa(&mut tx, user, KEY).await?;
         Self::offer(&mut tx, enrollment, KEY).await?;
         let ended = end_password(&mut tx, user, None, enrollment.created_at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
@@ -498,6 +522,7 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         if spent.rows_affected() == 0 {
             return Ok(None);
         }
+        Self::preserve_mfa(&mut tx, user, KEY).await?;
         Self::upsert(&mut tx, user, &record, KEY).await?;
         let ended = end_password(&mut tx, user, None, record.at, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
