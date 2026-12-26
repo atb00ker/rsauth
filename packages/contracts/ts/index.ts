@@ -558,6 +558,10 @@ export const setupStatusResponseSchema = z.object({
   auth0: oidcProviderResponseSchema.optional(),
   /** Password recovery by email is on (`/auth/password/forgot` and `/reset`). */
   passwordRecovery: z.boolean(),
+  /** Administrators can issue local password enrollments on this deployment. */
+  administratorPasswordEnrollment: z.boolean().default(false),
+  /** Administrator MFA reset is explicitly enabled on this deployment. */
+  administratorMfaReset: z.boolean().default(false),
 }) satisfies z.ZodType<SetupStatusResponse>;
 
 export const microsoftSetupRequestSchema = z.object({
@@ -1670,3 +1674,58 @@ export const opaqueRecordsBodySchema = detailsResponseSchema(opaqueRecordsRespon
  */
 export const enrollmentBodySchema = detailsResponseSchema(enrollmentResponseSchema);
 export const passwordSetBodySchema = detailsResponseSchema(passwordSetResponseSchema);
+
+/** Sends JSON to the selected trusted RSAuth API and returns the decoded successful response.
+ * The application supplies transport and maps non-success responses using the RSAuth error schema.
+ */
+export type RecoveryPost = (route: string, body: unknown) => Promise<unknown>;
+
+/** The registration operations of a compatible OPAQUE client (for example Serenity OPAQUE 1.x). */
+export interface PasswordEnrollmentClient {
+  startRegistration(input: { password: string }): {
+    clientRegistrationState: string;
+    registrationRequest: string;
+  };
+  finishRegistration(input: {
+    clientRegistrationState: string;
+    registrationResponse: string;
+    password: string;
+  }): { registrationRecord: string };
+}
+
+/** The same result is returned for every valid address, regardless of eligibility. */
+export async function startPasswordRecovery(post: RecoveryPost, email: string) {
+  const request = emailStartRequestSchema.parse({ email });
+  return emailStartBodySchema.parse(await post(authRoutes.passwordForgot, request)).data;
+}
+
+/** Redeems a previously bound recovery code or a fragment token from a trusted landing page. */
+export async function redeemPasswordRecovery(post: RecoveryPost, proof: PasswordResetRequest) {
+  const request = passwordResetRequestSchema.parse(proof);
+  return enrollmentBodySchema.parse(await post(authRoutes.passwordReset, request)).data;
+}
+
+/** Registers a password locally using either a recovery or an administrator enrollment. */
+export async function enrollPassword(
+  post: RecoveryPost,
+  client: PasswordEnrollmentClient,
+  enrollment: string,
+  password: string
+) {
+  newPasswordSchema.parse(password);
+  const { clientRegistrationState, registrationRequest } = client.startRegistration({ password });
+  const start = opaqueEnrollStartRequestSchema.parse({ enrollment, registrationRequest });
+  const step = opaqueEnrollStartBodySchema.parse(
+    await post(authRoutes.opaqueEnrollStart, start)
+  ).data;
+  const { registrationRecord } = client.finishRegistration({
+    clientRegistrationState,
+    registrationResponse: step.registrationResponse,
+    password,
+  });
+  const finish = opaqueEnrollFinishRequestSchema.parse({
+    registration: step.registration,
+    registrationRecord,
+  });
+  return passwordSetBodySchema.parse(await post(authRoutes.opaqueEnrollFinish, finish)).data;
+}

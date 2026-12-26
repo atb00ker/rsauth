@@ -19,6 +19,8 @@ async fn setup_status_reports_the_first_run() {
             "registration": "off",
             "methods": ["password"],
             "passwordRecovery": false,
+            "administratorPasswordEnrollment": true,
+            "administratorMfaReset": false,
         } })
     );
     app.root().await;

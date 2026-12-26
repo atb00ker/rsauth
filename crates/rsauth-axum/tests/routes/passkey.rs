@@ -303,6 +303,8 @@ async fn an_administrator_resets_second_factors_when_allowed() {
         true,
     ))
     .await;
+    let setup = app.send(get("/auth/setup")).await;
+    assert_eq!(setup.body["data"]["administratorMfaReset"], true);
     let root = app.root().await;
     let alice = app.create(&root, "alice", "user").await;
     let token = app.login("alice").await;

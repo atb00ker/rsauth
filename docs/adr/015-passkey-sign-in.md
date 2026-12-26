@@ -56,7 +56,8 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 
 ### Password Changes and Resets
 
-- A password change, an enrollment, a recovery, and an administrator's reset delete the account's sign-in passkeys in the transaction that ends its sessions, and its recovery codes when no primary factor remains. Somebody who knew the old password, or held a session, may have added one; it would keep signing in, and its second step would lock the owner out. The answers say how many went (`passkeysEnded`). Deleting, rather than only refusing them at sign-in, is why none of them stays behind as a second factor that only its planter can answer.
+- A signed-in password change, a successful enrollment, email recovery, and an administrator's password reset delete the account's sign-in passkeys in the transaction that ends its sessions. Somebody who knew the old password, or held a session, may have added one. The answers say how many went (`passkeysEnded`). On a signed-in password change the same deletion clears recovery codes when no primary factor remains.
+- Email recovery, the administrator's password enrollment offer, and enrollment finish check under the account lock that removing sign-in passkeys does not remove every enrolled factor. If there are sign-in passkeys and neither a confirmed authenticator nor a separate security key, they return `403 FORBIDDEN`. A remaining registered sign-in or the separately enabled administrator reset of second factors can still help the person recover.
 - Authenticators, security keys without `sign_in`, and vault slots stay ([ADR-012](./012-vault-security-keys.md)): a vault slot opens the vault for someone who is signed in and signs nobody in, and the server cannot recover a vault's data key. A slot of a deleted passkey keeps working until it is removed; a registration of the same authenticator makes a new passkey, not a new slot.
 
 ### Vault PRF

@@ -17,6 +17,7 @@ import {
   emailStartRequestSchema,
   emailVerifyRequestSchema,
   enrollmentBodySchema,
+  enrollPassword,
   errorResponseSchema,
   forwardSetupRequestSchema,
   hasRole,
@@ -51,6 +52,7 @@ import {
   passwordResetRequestSchema,
   passwordSetBodySchema,
   recoveryCodesBodySchema,
+  redeemPasswordRecovery,
   restoreServerKeyRequestSchema,
   retryAfterSecs,
   rotateVaultRequestSchema,
@@ -65,6 +67,7 @@ import {
   signupSubmitRequestSchema,
   signupTokenRequestSchema,
   startOverRequestSchema,
+  startPasswordRecovery,
   totpConfirmRequestSchema,
   totpSetupBodySchema,
   type UserRole,
@@ -105,6 +108,8 @@ describe("responses", () => {
       registration: "off",
       methods: ["microsoft", "password"],
       passwordRecovery: false,
+      administratorPasswordEnrollment: true,
+      administratorMfaReset: false,
     };
     assert.deepEqual(setupStatusBodySchema.parse({ data }).data, data);
     const unknown = { ...data, methods: ["microsoft", "saml"] };
@@ -436,7 +441,12 @@ test("password recovery takes a code with its address or the token of a link", (
   const status = { needsSetup: false, registration: "off", methods: ["password"] };
   assert.equal(setupStatusResponseSchema.safeParse(status).success, false);
   const recovery = { ...status, passwordRecovery: true };
-  assert.equal(setupStatusResponseSchema.parse(recovery).passwordRecovery, true);
+  const legacy = setupStatusResponseSchema.parse(recovery);
+  assert.equal(legacy.passwordRecovery, true);
+  assert.equal(legacy.administratorPasswordEnrollment, false);
+  assert.equal(legacy.administratorMfaReset, false);
+  const optedIn = setupStatusResponseSchema.parse({ ...recovery, administratorMfaReset: true });
+  assert.equal(optedIn.administratorMfaReset, true);
 });
 
 test("vault requests refuse plaintext secrets and responses parse", () => {
@@ -1080,4 +1090,71 @@ test("sends a mailed code only to its server, as `rsauth::code_for_server` does"
   assert.equal(await codeForServer("https://other.example", "ABCD-EFGH-E35D"), null);
   assert.equal(await codeForServer(server, "ABCD-EFGH"), null);
   assert.equal(await codeForServer(server, "ABCD-EFGJ-E35D"), null);
+});
+
+test("recovery client completes the typed OPAQUE enrollment without sending the password", async () => {
+  const expiry = "2026-12-09T18:15:34Z";
+  const responses = [
+    { data: { expiresInSecs: 900 } },
+    {
+      data: {
+        user: admin,
+        enrollment: "one-use",
+        expiresAt: expiry,
+        passkeysEnded: 1,
+        contentNeedsKey: true,
+      },
+    },
+    {
+      data: {
+        username: "admin",
+        registration: "state",
+        registrationResponse: "AQID",
+        expiresAt: expiry,
+      },
+    },
+    { data: { passkeysEnded: 0, contentNeedsKey: true } },
+  ];
+  const calls: unknown[] = [];
+  const post = async (route: string, body: unknown) => {
+    calls.push({ route, body });
+    return responses.shift();
+  };
+  const mail = await startPasswordRecovery(post, "jane@example.com");
+  assert.equal(mail.expiresInSecs, 900);
+  await assert.rejects(
+    redeemPasswordRecovery(post, { email: "jane@example.com", token: "both", code: "ABCD-EFGH" })
+  );
+  const proof = await redeemPasswordRecovery(post, { token: "mail" });
+  assert.equal(proof.passkeysEnded, 1);
+  const password = "the new password";
+  const result = await enrollPassword(
+    post,
+    {
+      startRegistration(input) {
+        assert.equal(input.password, password);
+        return { clientRegistrationState: "local", registrationRequest: "AQID" };
+      },
+      finishRegistration(input) {
+        assert.equal(input.password, password);
+        assert.equal(input.clientRegistrationState, "local");
+        return { registrationRecord: "AwIB" };
+      },
+    },
+    proof.enrollment,
+    password
+  );
+  assert.equal(result.contentNeedsKey, true);
+  assert.deepEqual(calls, [
+    { route: authRoutes.passwordForgot, body: { email: "jane@example.com" } },
+    { route: authRoutes.passwordReset, body: { token: "mail" } },
+    {
+      route: authRoutes.opaqueEnrollStart,
+      body: { enrollment: "one-use", registrationRequest: "AQID" },
+    },
+    {
+      route: authRoutes.opaqueEnrollFinish,
+      body: { registration: "state", registrationRecord: "AwIB" },
+    },
+  ]);
 });

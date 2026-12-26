@@ -1074,7 +1074,7 @@ async fn a_session_alone_adds_no_first_factor_and_no_passkey() {
 
 #[cfg(all(feature = "email", feature = "password"))]
 #[tokio::test]
-async fn every_password_reset_ends_sign_in_passkeys() {
+async fn enrollment_cannot_remove_the_last_second_factor() {
     let (harness, passkey, mfa) = started(Harness::with(with_email()).await);
     let admin = harness.root().await;
     let user = harness.create(&admin, "alice", Role::User).await;
@@ -1089,7 +1089,7 @@ async fn every_password_reset_ends_sign_in_passkeys() {
             .expect("mail")
     };
 
-    for (way, name) in ["change", "enrollment", "recovery"].into_iter().enumerate() {
+    for (way, name) in ["change", "enrollment"].into_iter().enumerate() {
         let signed = harness.login("alice", PASSWORD).await.expect("signs in");
         let alice = harness.principal(&signed).await;
         let mut key = SoftKey::new(name);
@@ -1100,62 +1100,52 @@ async fn every_password_reset_ends_sign_in_passkeys() {
             .expect("the passkey signs in");
         // Registering stepped the session up.
         let alice = unconfirmed(&harness, &signed).await;
-        let ended = match way {
-            0 => {
-                let step = harness
-                    .opaque
-                    .change_start(
-                        &alice,
-                        &FakeOpaque::request(),
-                        &FakeOpaque::request(),
-                        &client(),
-                    )
-                    .await
-                    .expect("starts");
-                let access = harness
-                    .opaque
-                    .change_finish(
-                        &alice,
-                        step.token.expose(),
-                        &FakeOpaque::finalization(PASSWORD),
-                        &FakeOpaque::proof(SERVER, PASSWORD),
-                        &FakeOpaque::upload(PASSWORD),
-                        &client(),
-                    )
-                    .await
-                    .expect("changed");
-                access.passkeys_ended
-            }
-            1 => {
-                // An administrator's reset, and the enrollment that follows it.
-                let admin = harness.login("root", PASSWORD).await.expect("signs in");
-                let admin = harness.principal(&admin).await;
-                let enrollment = harness.admin.enroll(&admin, user.id).await.expect("reset");
-                crate::services::fixture::enroll(
-                    &harness.opaque,
-                    enrollment.token.expose(),
-                    PASSWORD,
-                )
+        if way == 1 {
+            // An administrator's reset, and the enrollment that follows it.
+            let admin = harness.login("root", PASSWORD).await.expect("signs in");
+            let admin = harness.principal(&admin).await;
+            let refused = harness.admin.enroll(&admin, user.id).await;
+            assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
+            sign_in(&passkey, &key, 2).await.expect("key stays");
+            assert!(mfa_factors(&harness, user.id).await, "{name}");
+            let recovery = harness.auth.recovery().expect("recovery on");
+            recovery
+                .forgot("alice@example.com", &client())
+                .expect("starts")
+                .send()
                 .await
-                .expect("enrolled");
-                enrollment.access.passkeys_ended
-            }
-            _ => {
-                let recovery = harness.auth.recovery().expect("recovery on");
-                recovery
-                    .forgot("alice@example.com", &client())
-                    .expect("starts")
-                    .send()
-                    .await
-                    .expect("sent");
-                let code = read_code(&mail(&harness).code()[..9]).expect("code");
-                let enrollment = recovery
-                    .reset_code("alice@example.com", &code, &client())
-                    .await
-                    .expect("recovered");
-                enrollment.access.passkeys_ended
-            }
-        };
+                .expect("sent");
+            let code = read_code(&mail(&harness).code()[..9]).expect("code");
+            let refused = recovery
+                .reset_code("alice@example.com", &code, &client())
+                .await;
+            assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
+            sign_in(&passkey, &key, 3).await.expect("key stays");
+            break;
+        }
+        let step = harness
+            .opaque
+            .change_start(
+                &alice,
+                &FakeOpaque::request(),
+                &FakeOpaque::request(),
+                &client(),
+            )
+            .await
+            .expect("starts");
+        let access = harness
+            .opaque
+            .change_finish(
+                &alice,
+                step.token.expose(),
+                &FakeOpaque::finalization(PASSWORD),
+                &FakeOpaque::proof(SERVER, PASSWORD),
+                &FakeOpaque::upload(PASSWORD),
+                &client(),
+            )
+            .await
+            .expect("changed");
+        let ended = access.passkeys_ended;
         assert_eq!(ended, 1, "{name}");
         assert_eq!(mail(&harness).purpose(), Purpose::Security);
         let refused = sign_in(&passkey, &key, 2).await;

@@ -145,7 +145,7 @@ pub trait OpaqueRepository: Send + Sync {
     /// ([`Caller::admit`]), deletes the account's record, stores `enrollment` in place of any
     /// earlier one, and ends the account's access and sign-in passkeys as
     /// [`OpaqueRepository::enroll`] does, at `enrollment.created_at`. `NotFound` when the
-    /// account is missing.
+    /// account is missing. Refuses the reset if it would clear the account's last MFA factor.
     async fn reset(&self, caller: &Caller, enrollment: &OpaqueEnrollment) -> AuthResult<Ended>;
 
     /// A password recovery's enrollment: stores `enrollment` in place of any earlier one and
@@ -153,6 +153,7 @@ pub trait OpaqueRepository: Send + Sync {
     /// the person does not finish locks nobody out. Ends the account's access and sign-in
     /// passkeys in the same transaction, as [`OpaqueRepository::reset`] does. `NotFound` when
     /// `email`, which the recovery was mailed to, is no longer the account's verified address.
+    /// Refuses recovery if removing sign-in passkeys would clear the last MFA factor.
     async fn offer(&self, enrollment: &OpaqueEnrollment, email: &Email) -> AuthResult<Ended>;
 
     /// The account and its enrollment stored under `hash`, if it has not expired at `at`.
@@ -168,7 +169,8 @@ pub trait OpaqueRepository: Send + Sync {
     /// [`User::access_ended_at`] set to `record.at`), in one transaction, together with its
     /// sign-in passkeys (ADR-015, and its recovery codes when no primary factor remains then).
     /// Returns what ended, or `None` (nothing changed) when no such enrollment is left: used,
-    /// expired, or replaced by a newer one.
+    /// expired, or replaced by a newer one. Refuses enrollment if removing sign-in passkeys
+    /// would clear the last MFA factor, including a factor added after the enrollment was issued.
     async fn enroll(
         &self,
         user: UserId,

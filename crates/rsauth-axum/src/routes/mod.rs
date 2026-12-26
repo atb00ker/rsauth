@@ -154,11 +154,7 @@ where
         .routes(routes!(admin::get, admin::update, admin::delete))
         .routes(routes!(admin::approve))
         .routes(routes!(admin::reject));
-    if state
-        .auth()
-        .mfa()
-        .is_some_and(|mfa| mfa.config().admin_reset())
-    {
+    if state.auth().administrator_mfa_reset() {
         admin = admin.routes(routes!(admin::reset_mfa));
     }
     let router = setups(&state);

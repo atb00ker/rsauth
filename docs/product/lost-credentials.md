@@ -7,7 +7,7 @@ A guide for people who use an app built on RSAuth. Apps can link to this page or
 - **Signing in** proves to the app that you are you. You sign in with a password, a passkey, an email link, or an account at another service (such as Microsoft or Google). Many apps also ask for a second step: a code from an authenticator app, a security key, or a one-time recovery code.
 - **Unlocking your private data** is a second lock that some apps offer. When it is on, your data is scrambled on your own device before it is saved, and only your devices can read it. Not even the people who run the app can read it, and that is the point: they also cannot open it for you.
 
-The app can always help you get back in. Only you can unlock your private data.
+You can get back in if you still have a supported way to prove who you are, or if your administrator or sign-in provider can verify you. Once you sign in again, data your app server can open is still available. If you chose to let only your devices open your data, you'll need an existing way to unlock it.
 
 ## Your Ways to Unlock
 
@@ -24,24 +24,28 @@ If you turned on the second lock, you set up one or more ways to unlock it:
 
 | You Lost | Can You Sign In? | Can You Unlock Your Private Data? |
 | --- | --- | --- |
-| Your sign-in password | Yes, after a reset by email or by an administrator, if the app offers it | Yes, with any other way to unlock. Your old password no longer unlocks it, even after the reset |
-| A passkey or security key | Yes, with another sign-in method or recovery code, or after an administrator clears your second steps, if the app offers it | Yes, with any other way to unlock |
+| Your sign-in password | If you can reset it by verified email or with an administrator, and complete any required second step | With another way to unlock. After the reset, the new password does not unlock the old password slot |
+| A passkey or security key | If you have another way to sign in and can complete any required second step | With any other way to unlock |
+| Your authenticator | If you complete the first sign-in step and have a remaining second factor or unused recovery code, or your app's administrator can reset your second steps | Your vault still uses the unlock methods you set up |
+| More than one sign-in credential | If your remaining credentials, verified email, or an approved administrator or provider can satisfy each required sign-in step | With any usable way to unlock |
+| Every way to prove your identity | Only if an administrator or sign-in provider can independently verify you and offers recovery | Your data and its unlock methods stay in place |
 | Your recovery key | Yes, it is not used for signing in | Yes, with any other way to unlock |
 | Your encryption passphrase | Yes, it is not used for signing in | Yes, with any other way to unlock |
-| Every way to unlock | Yes, as above | **No.** Nobody can recover the data, including the people who run the app |
+| Every way to unlock | If you still meet the sign-in requirements above | **No.** Nobody can recover the device-only data, including the people who run the app |
 
 ### You Forgot Your Sign-In Password
 
-- If the app offers "forgot password", it emails you a link or a code, and you choose a new password. Until you finish, your old password keeps working.
-- If not, an administrator of the app can set you up to choose a new password.
-- Either way you sign in again on every device afterwards.
-- If your sign-in password also unlocked your private data, it does not anymore. The reset gives you back your account, not your data. Unlock once with another way (your recovery key, passphrase, or security key), and the app can then link your new password to your data again.
+- If you have a verified email address on the account and the app offers “Forgot password”, ask for a link or code. Using it signs out your devices. Your old password keeps working until you finish choosing a new one.
+- If your app offers administrator-assisted recovery, an administrator can help you choose a new local password after verifying you. If you sign in through an external service, use that service's recovery process.
+- Sign in again with your new password and complete any required second step. If the app says sign-in passkeys were removed, set up replacements in your account settings.
+- If a password reset would remove all your current second factors, the app cannot complete the reset. Try a passkey you can still access or another sign-in method already available for your account. If the app offers administrator help with lost second factors, follow its instructions for verifying your identity.
+- If your sign-in password also unlocked your device-only data, unlock once with another way (your recovery key, passphrase, or security key). Then you can link your new password to your data again.
 
 Changing your password while you still know it is different: the app updates the link to your data at the same time, and nothing else changes. If that step is interrupted (for example, you close the window too early), unlock once with another way and the app fixes it.
 
 ### You Lost a Passkey or Security Key
 
-- **For signing in:** use another sign-in method, or one of your recovery codes for the second step. If you have none left, an administrator may be able to clear your second steps so you can set them up again (only in apps that turn this on). Clearing them does not touch your private data or its ways to unlock.
+- **For signing in:** use another passkey or another sign-in method already available to your account. If you are asked for a second step, use another enrolled factor or one of your saved MFA recovery codes. If you have none left, an administrator may be able to clear your second steps so you can set them up again (only in apps that turn this on). Clearing them leaves your private data and its ways to unlock in place.
 - **For your private data:** use any other way to unlock.
 - A lost security key alone does not open your private data: it still needs its PIN or your fingerprint or face.
 - A passkey saved in a password manager that syncs (such as on your phone's account) may still be on your other devices. Check there first.
@@ -53,7 +57,7 @@ Neither is used for signing in, so your account is fine. Unlock with any other w
 
 ### You Lost Every Way to Unlock
 
-Your private data cannot be recovered by anyone: not by you, not by the app's administrators, not by its developers. You can still sign in and use the app, and you can start over with a new lock, but the old private data stays unreadable.
+Without a working unlock method, no one can recover your device-only data. You can still sign in if you meet the account's sign-in requirements. The old data stays in place and unreadable. Starting over is a separate choice that can delete the old data.
 
 This is the price of data that only you can read, and it is why the steps below matter.
 

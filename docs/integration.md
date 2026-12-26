@@ -1349,26 +1349,44 @@ No email sign-in creates an administrator. While no active administrator exists,
 
 ### Recover a Forgotten Password
 
-With password sign-in on, the same mail setup recovers a forgotten password without an administrator ([ADR-013](./adr/013-smtp-mailer.md)). Recovery is on while `password` and `email` are in `AUTH_METHODS` and `AUTH_PASSWORD_RECOVERY_URL` names the web app's recovery page (`https`, or `http` to the loopback host; no fragment); with the variable set and `password` off, startup fails. `GET /auth/setup` then answers `passwordRecovery: true`, so a sign-in screen can offer "Forgot password" (`SetupStatusResponse.passwordRecovery`).
+With password sign-in on, the same mail setup recovers a forgotten password without an administrator ([ADR-013](./adr/013-smtp-mailer.md)). Recovery is on while `password` and `email` are in `AUTH_METHODS` and `AUTH_PASSWORD_RECOVERY_URL` names the web app's recovery page (`https`, or `http` to the loopback host, with no fragment). With the variable set and a required method off, startup fails. `GET /auth/setup` then answers `passwordRecovery: true`, so a sign-in screen can offer "Forgot password". See the [account recovery contract](./account-recovery.md) for all capabilities, proof requirements, and errors.
 
-1. The person enters their address. `POST authRoutes.passwordForgot` with `{ email }` answers `202` `{ expiresInSecs }` for every address. Only an enabled account with a password whose verified address it is gets a mail with a code (`ABCD-EFGH-JKMN`) and a link (`AUTH_PASSWORD_RECOVERY_URL` with `#token=<token>` appended). Accounts get a verified address through email sign-in or an address change, so recovery does not reach an account without one.
-2. The person redeems the mail. `POST authRoutes.passwordReset` with `{ email, code }` or with `{ token }` (the fragment of the link, read from `location.hash` and removed from the address bar) answers `200` with an `EnrollmentResponse` (`user`, `enrollment`, `expiresAt`). Every session of the account is signed out and its lockout is cleared; the old password keeps working until the new one is registered, so a recovery left unfinished changes nothing. Registering it signs the account out everywhere once more. Second factors stay, so the next sign-in still asks for one. A wrong, expired, used, or superseded code or link answers `401 INVALID_CODE`, and failed attempts count against the client's IP.
-3. The page registers the new password with OPAQUE in the browser, exactly as the enrollment of an invitation ([Invitations and Password Resets](#invitations-and-password-resets)): `POST authRoutes.opaqueEnrollStart` with `{ enrollment, registrationRequest }`, then `POST authRoutes.opaqueEnrollFinish` with `{ registration, registrationRecord }` (`204`). The server never sees the new password. The enrollment works for `AUTH_EMAIL_TTL_MINUTES`; a person who loses it asks for another mail.
+1. The person enters their address. `POST authRoutes.passwordForgot` with `{ email }` answers `202` with `{ data: { expiresInSecs } }` for every well-formed address within the client limit. Show the same message for everyone. Only an eligible account with a password whose verified address it is gets a mail with a code (`ABCD-EFGH-JKMN`) and a link (`AUTH_PASSWORD_RECOVERY_URL` with `#token=<token>` appended).
+2. The person redeems the mail. `POST authRoutes.passwordReset` with `{ email, code }` or `{ token }` answers `200` with an `EnrollmentResponse`. The account's sessions, access tokens, open MFA challenges, and sign-in passkeys end and its lockout clears at redemption. Its old password keeps working until the new one is registered. A wrong, expired, used, or superseded code or link answers `401 INVALID_CODE`, and failed attempts count against the client's IP.
+3. The page registers the new password with OPAQUE in the browser, just as for an [invitation](#invitations-and-password-resets). Call `POST authRoutes.opaqueEnrollStart` with `{ enrollment, registrationRequest }`, then `POST authRoutes.opaqueEnrollFinish` with `{ registration, registrationRecord }`. Finish answers `200` with `PasswordSetResponse`; it ends access once more, and the next sign-in applies the existing MFA policy. The enrollment works for `AUTH_EMAIL_TTL_MINUTES`. A person who loses it asks for another mail.
 
 ```ts
-import { authRoutes, enrollmentBodySchema, passwordResetRequestSchema } from "@rsauth/contracts";
+import * as opaque from "@serenity-kit/opaque";
+import {
+  codeForServer,
+  enrollPassword,
+  redeemPasswordRecovery,
+  startPasswordRecovery,
+  type RecoveryPost,
+} from "@rsauth/contracts";
+import { z } from "zod";
 
-await post(authRoutes.passwordForgot, { email });                 // 202, whatever the address
-// With a typed code: { email, code: await codeForServer(server, typed) }, never the typed text.
-// On the recovery page, from the mailed link:
-const token = new URLSearchParams(location.hash.slice(1)).get("token");
-history.replaceState(null, "", location.pathname);
-const body = passwordResetRequestSchema.parse({ token });         // or { email, code }
-const reset = enrollmentBodySchema.parse(await (await post(authRoutes.passwordReset, body)).json());
-const enrollment = reset.data.enrollment;                         // then the OPAQUE enrollment calls
+// apiFetch from Call the Routes maps errors to ApiError. It posts only to the trusted API.
+const recoveryPost: RecoveryPost = (route, body) =>
+  apiFetch(z.unknown(), route, { method: "POST", body });
+await startPasswordRecovery(recoveryPost, email); // 202 for an eligible or unknown address
+
+// For code entry, `server` is the trusted origin of the API this client calls.
+const code = await codeForServer(server, typed);
+if (code === null) throw new Error("This code does not match this server.");
+const offered = await redeemPasswordRecovery(recoveryPost, { email, code });
+await opaque.ready;
+const effects = await enrollPassword(recoveryPost, opaque.client, offered.enrollment, password);
+// Use offered and effects for the result screen, then return to normal sign-in.
 ```
 
-While the server can open the account, a reset keeps its data: the next device gets the key from the server ([Open It on a New Device](#open-it-on-a-new-device)). For an account that only the person's devices open, the answer carries `contentNeedsKey: true` (`AccessLeft::content_needs_key`): say plainly that the content needs one of their keys, since a reset cannot recover it ([ADR-029](./adr/029-server-vault-slot.md)). A vault password slot reads `stale` from then on until the person unlocks with another slot and replaces it ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)). Without axum, `auth.recovery()` is `Some` while recovery is on: `forgot(&address, &client)?` returns a `Delivery` to spawn after answering, as `EmailService::start` does, and `reset_token(&token, &client).await?` or `reset_code(&address, &code, &client).await?` returns the `Enrollment` to answer as `EnrollmentResponse`.
+For a mailed link, the trusted recovery page reads `token` from `new URLSearchParams(location.hash.slice(1))` and immediately calls `history.replaceState(null, "", location.pathname)`. Hold the token in memory. After the person presses Continue, call `redeemPasswordRecovery(recoveryPost, { token })`. A clean browser can complete this flow without a pre-existing sign-in or recovery state. Keep the token out of caches, logs, analytics, and persistent storage, and send `Referrer-Policy: no-referrer` on the page.
+
+Recovery and enrollment finish return `403 FORBIDDEN` if revoking sign-in passkeys would remove every enrolled MFA factor. Use the existing sign-in or explicitly enabled administrator MFA reset paths described in the [account recovery contract](./account-recovery.md#which-proof-is-needed).
+
+Show `passkeysEnded`, `signInEmail`, and `contentNeedsKey` using the result from both steps. When the server can open the account, normal sign-in gives the new device access to its data ([Open It on a New Device](#open-it-on-a-new-device)). For an account that only the person's devices open, `contentNeedsKey: true` means they need an existing unlock method. Repair a `stale` vault password slot only after unlocking with another slot ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)).
+
+Without axum, `auth.recovery()` is `Some` while recovery is on. `forgot(&address, &client)?` returns a `Delivery` to spawn after answering, as `EmailService::start` does. `reset_token(&token, &client).await?` and `reset_code(&address, &code, &client).await?` return the `Enrollment` to answer as `EnrollmentResponse`.
 
 ### Call It Without axum
 
@@ -2143,12 +2161,12 @@ A password change runs a login and a registration at once: `POST authRoutes.opaq
 
 ### Invitations and Password Resets
 
-The server never sees an OPAQUE password, so administrators do not choose one. `POST authRoutes.inviteUser` with `{ username, displayName, role }` creates an account without a credential (`201`), and `POST authRoutes.enrollUser(id)` resets an account (`200`): it deletes the account's OPAQUE record and any earlier enrollment in one transaction, unlocks the account, and ends its sessions and open challenges. Both need the administrator role (and a recent step-up while `AUTH_MFA` is on) and answer `enrollmentBodySchema`: `{ user, enrollment, expiresAt }`. `enrollment` is a single-use 256-bit token, stored only as its hash, valid for `AUTH_OPAQUE_ENROLL_HOURS` (default 72); a new one replaces the old one. This is the only way an administrator sets a password.
+The person chooses their password on their own device. `POST authRoutes.inviteUser` with `{ username, displayName, role }` creates an account without a credential (`201`). `POST authRoutes.enrollUser(id)` resets an account (`200`): the old OPAQUE record and any earlier enrollment go, the account unlocks, and its sessions, access tokens, open MFA challenges, and sign-in passkeys end. If removing sign-in passkeys would clear all enrolled MFA, the reset returns `403 FORBIDDEN`. Administrator MFA reset is a separate, opt-in action. Both invitation and enrollment require the administrator role and the configured step-up policy and return `enrollmentBodySchema`, including `user`, `enrollment`, and `expiresAt`. The single-use enrollment is valid for `AUTH_OPAQUE_ENROLL_HOURS` (72 by default). A new one replaces an older one. Before issuing one for recovery, verify who is asking through the operator's trusted process and deliver it on a trusted channel.
 
 Show the token once, as a link the administrator hands over on a channel they trust, with the token in the fragment so it never reaches a server log or a `Referer` header: `https://app.example/enroll#<enrollment>`. Do not store it, log it, or put it in a query string. The enrollment page reads `location.hash`, clears it with `history.replaceState`, and registers the person's password:
 
 ```ts
-import { authRoutes, opaqueEnrollStartBodySchema } from "@rsauth/contracts";
+import { authRoutes, opaqueEnrollStartBodySchema, passwordSetBodySchema } from "@rsauth/contracts";
 
 const enrollment = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
@@ -2162,11 +2180,16 @@ const { registrationRecord } = opaque.client.finishRegistration({
   registrationResponse: started.data.registrationResponse,
   password,
 });
-await post(authRoutes.opaqueEnrollFinish, { registration: started.data.registration, registrationRecord });
-// 204: the password is set; sign in with OPAQUE as above.
+const finished = await post(authRoutes.opaqueEnrollFinish, {
+  registration: started.data.registration,
+  registrationRecord,
+});
+// After handling errors, HTTP 200 carries the effects of setting the password.
+const { data: effects } = passwordSetBodySchema.parse(await finished.json());
+// Show the effects and sign in with OPAQUE as above.
 ```
 
-An unknown, expired, spent, or replaced token answers `400 VALIDATION_ERROR` on `enrollment`; the token is spent only by the finish, atomically, so a page reload before the finish still works. Both routes are rate limited like registration.
+Use `enrollPassword` to run the same browser calls through the shared client helper. An unknown, expired, spent, or replaced token answers `400 VALIDATION_ERROR` on `enrollment`. The finish spends it atomically, so a client still holding the token can restart enrollment after an interrupted start. Both routes are rate limited like registration.
 
 ### Rust Clients and Calls Without axum
 

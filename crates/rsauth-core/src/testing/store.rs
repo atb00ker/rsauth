@@ -216,6 +216,19 @@ impl State {
         ended
     }
 
+    /// Password enrollment must keep an existing second factor in place.
+    fn preserve_mfa(&self, user: UserId) -> AuthResult<()> {
+        let keys = || self.passkeys.iter().filter(|key| key.user_id == user);
+        let totp = self
+            .totp
+            .get(&user)
+            .is_some_and(|factor| factor.confirmed_at.is_some());
+        if keys().any(|key| key.sign_in) && !keys().any(|key| !key.sign_in) && !totp {
+            return Err(AuthError::password_enrollment_would_clear_mfa());
+        }
+        Ok(())
+    }
+
     /// Ends what a new password ends: the account's access, and its sign-in passkeys.
     fn end_password(&mut self, user: UserId, keep: Option<SessionId>, at: Timestamp) -> Ended {
         Ended {
@@ -870,6 +883,7 @@ impl OpaqueRepository for MemoryStore {
         state.admit(caller)?;
         let user = enrollment.user_id;
         state.user(user)?;
+        state.preserve_mfa(user)?;
         state.records.remove(&user);
         state.enrollments.insert(user, enrollment.clone());
         Ok(state.end_password(user, None, enrollment.created_at))
@@ -880,6 +894,7 @@ impl OpaqueRepository for MemoryStore {
         if state.user(enrollment.user_id)?.verified_email() != Some(email) {
             return Err(AuthError::not_found("User"));
         }
+        state.preserve_mfa(enrollment.user_id)?;
         state
             .enrollments
             .insert(enrollment.user_id, enrollment.clone());
@@ -915,6 +930,7 @@ impl OpaqueRepository for MemoryStore {
         if !open || !state.users.contains_key(&user) {
             return Ok(None);
         }
+        state.preserve_mfa(user)?;
         state.enrollments.remove(&user);
         let at = record.at;
         let created_at = state

@@ -101,7 +101,7 @@ pub(crate) async fn invite(
         (status = 200, description = "The account and its new enrollment", body = DetailsResponse<EnrollmentResponse>),
         (status = 400, description = "Malformed id (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
-        (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 403, description = "Not an administrator or enrollment would clear the last MFA factor (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
 )]
