@@ -709,6 +709,7 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
         .pool(pool.clone())
         .config(config)
         .webauthn_verifier(Arc::new(FakeKeys))
+        .device_client("example", "/device")
         .build()
         .await
         .expect("built");
@@ -750,6 +751,11 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
     assert_eq!(key["data"]["label"], "Security key");
     assert_eq!(key["data"]["discoverable"], false);
 
+    let (status, grant) = device_form(&router, "code", "client_id=example".to_owned()).await;
+    assert_eq!(status, StatusCode::OK);
+    let decision = json!({"userCode":grant["user_code"],"approve":true});
+    let path = "/api/auth/device/decision";
+
     let (status, step) = login(&router, "root", PASSWORD)
         .await
         .expect("the right password");
@@ -780,6 +786,14 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "a zero counter is allowed: {body}");
     let signed = body["data"]["token"].as_str().expect("token").to_owned();
+
+    // Approval uses the same session that just completed the WebAuthn-only second step.
+    assert_eq!(
+        send(&router, "POST", path, Some(&signed), Some(decision))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
 
     let (status, options) = send(
         &router,
@@ -1339,4 +1353,145 @@ async fn a_new_password_that_fails_halfway_changes_nothing(pool: PgPool) {
     token(&router, "root", NEW).await;
     let (status, _) = send(&router, "GET", "/api/widgets", Some(&other), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// Device endpoints are the only public routes using form bodies instead of JSON.
+async fn device_form(router: &Router, action: &str, body: String) -> (StatusCode, Value) {
+    let request = Request::post(format!("/api/auth/device/{action}"))
+        .extension(ConnectInfo(SocketAddr::from(([198, 51, 100, 4], 40_000))))
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .expect("form");
+    let response = router.clone().oneshot(request).await.expect("infallible");
+    let status = response.status();
+    if status.is_success() {
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn browser_approval_creates_one_revocable_device_session(pool: PgPool) {
+    use rsauth::DeviceAuthorization;
+    use rsauth::contracts::{DeviceCodeResponse, DeviceTokenResponse};
+
+    rsauth::migrate(&pool).await.expect("migrated");
+    let config = config();
+    let ordinary = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config.clone())
+        .build()
+        .await
+        .expect("built");
+    let form = "client_id=example";
+    assert_eq!(
+        device_form(&app(&ordinary), "code", form.to_owned())
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config)
+        .device_client("example", "/app/device")
+        .build()
+        .await
+        .expect("built");
+    let router = app(&auth);
+    let (status, body) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let browser = body["data"]["token"].as_str().expect("session");
+    let (status, body) = device_form(&router, "code", form.to_owned()).await;
+    assert_eq!(status, StatusCode::OK);
+    let grant: DeviceCodeResponse = serde_json::from_value(body).expect("codes");
+    let wrong = "https://other.example";
+    assert!(DeviceAuthorization::new(wrong, "example", "/app/device", grant.clone()).is_err());
+    let mut changed = grant.clone();
+    changed.verification_uri = format!("{wrong}/app/device");
+    assert!(DeviceAuthorization::new(wrong, "example", "/app/device", changed).is_err());
+    let mut client =
+        DeviceAuthorization::new(SERVER, "example", "/app/device", grant).expect("bound");
+    let (page, code) = client.display();
+    assert_eq!(page, format!("{SERVER}/app/device"));
+    let decision = json!({"userCode":code,"approve":true});
+    let path = "/api/auth/device/decision";
+    assert_eq!(
+        send(&router, "POST", path, None, Some(decision.clone()))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(&router, "POST", path, Some(browser), Some(decision.clone()))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&router, "POST", path, Some(browser), Some(decision))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+
+    assert!(client.poll(SERVER, 0).is_none());
+    let wait = client.wait(0).expect("interval");
+    tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+    let request = client.poll(SERVER, wait).expect("poll");
+    let body = format!(
+        "{form}&grant_type={}&device_code={}",
+        request.grant_type, request.device_code
+    );
+    let (a, b) = tokio::join!(
+        device_form(&router, "token", body.clone()),
+        device_form(&router, "token", body.clone())
+    );
+    let (ok, other) = if a.0.is_success() { (a, b) } else { (b, a) };
+    assert_eq!(ok.0, StatusCode::OK);
+    assert_eq!(other.0, StatusCode::BAD_REQUEST);
+    let token: DeviceTokenResponse = serde_json::from_value(ok.1).expect("token response");
+    assert!(!format!("{token:?}").contains(&token.access_token));
+    let signed = client.finish(SERVER, wait, token).expect("authorized");
+    assert!(signed.token != browser);
+    let sessions = auth.sessions().expect("sessions");
+    let device = sessions.verify(&signed.token).await.expect("device");
+    let owner = sessions.verify(browser).await.expect("browser");
+    assert_eq!(device.user_id, owner.user_id);
+    assert_eq!(device.signed_in_at, owner.signed_in_at);
+    assert_eq!(sessions.list(&owner).await.expect("sessions").len(), 2);
+    assert_eq!(
+        device_form(&router, "token", body).await.1["error"],
+        "expired_token"
+    );
+    // A device can use its own session, but only the interactive browser can decide a new grant.
+    let (_, next) = device_form(&router, "code", form.to_owned()).await;
+    let decision = json!({"userCode":next["user_code"],"approve":true});
+    assert_eq!(
+        send(
+            &router,
+            "POST",
+            path,
+            Some(&signed.token),
+            Some(decision.clone())
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(&router, "POST", path, Some(browser), Some(decision))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    sessions.logout(&device).await.expect("revoke");
+    assert!(sessions.verify(&signed.token).await.is_err());
+    assert!(sessions.verify(browser).await.is_ok());
 }

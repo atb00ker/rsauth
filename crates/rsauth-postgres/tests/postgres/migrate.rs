@@ -42,6 +42,7 @@ async fn creates_the_auth_schema_and_tracks_it_there(pool: PgPool) {
         [
             "auth._sqlx_migrations",
             "auth.access_tokens",
+            "auth.device_requests",
             "auth.devices",
             "auth.email_challenges",
             "auth.identities",
@@ -140,7 +141,7 @@ async fn down_migrations_revert_to_an_empty_schema(pool: PgPool) {
     assert_eq!(tables(&pool).await, ["auth._sqlx_migrations"]);
     assert!(applied(&pool, "auth._sqlx_migrations").await.is_empty());
     migrate(&pool).await.expect("migrated again");
-    assert_eq!(tables(&pool).await.len(), 30);
+    assert_eq!(tables(&pool).await.len(), 31);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]

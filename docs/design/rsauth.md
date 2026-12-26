@@ -573,6 +573,13 @@ The OpenID Connect ID tokens already exchanged for a session, shared by every in
 | `ip` | `inet` | null |
 | `user_agent` | `text` | not null, default `''` |
 | `methods` | `text[]` | not null; for example `{password}`, `{oidc}`, or `{email}` |
+| `via_device` | `boolean` | true for sessions issued by device authorization. Only other sessions can decide a grant. |
+
+### `auth.device_requests`
+
+[Browser approval for a device](../integration.md#browser-approval-for-a-device) uses one short-lived row per request. The primary key is the hash of a random 256-bit device code. A separate unique index holds the server-bound hash of the eight-symbol user code (40 random bits). The display includes the four-symbol server tag from [ADR-027](../adr/027-sign-in-bound-to-the-server.md). Each lookup also checks the registered client and verification URI. Expiry is indexed for cleanup on issuance.
+
+Polling advances the next allowed time under a row lock. The browser can make one decision. Refusal is terminal and approval references the browser session with cascading deletion. A successful exchange locks and rechecks the caller, consumes the unexpired approval and inserts a separate session in one transaction. It preserves the browser's sign-in methods, assurance and authentication times. The two sessions may be revoked independently after exchange.
 
 ### `auth.access_tokens`
 

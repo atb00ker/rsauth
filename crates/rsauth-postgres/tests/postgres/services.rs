@@ -318,3 +318,76 @@ async fn unknown_usernames_lock_like_accounts_across_instances(pool: PgPool) {
         assert_eq!(real.retry_after_secs(), missing.retry_after_secs());
     }
 }
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn device_authorization_obeys_cancellation_expiry_refusal_and_poll_interval(pool: PgPool) {
+    use rsauth_core::{DevicePoll, DeviceService};
+    let fakes = Fakes::new();
+    let (auth, _) = services(&pool, &fakes).await;
+    let signed = register(&auth, "Alice").await;
+    let browser = auth.verify(signed.token.expose()).await.expect("verified");
+    let sessions = auth.session_service().expect("sessions");
+    let ports = ports(&pool, &fakes).devices(Arc::new(SqlxSessionRepository::new(
+        pool,
+        crate::support::names(),
+    )));
+    let id = "example";
+    let devices = DeviceService::new(
+        &ports,
+        auth.config(),
+        sessions.clone(),
+        id.to_owned(),
+        "/device",
+    )
+    .expect("device client");
+    let client = client();
+    let grant = devices.issue(id).await.expect("issued");
+    let poll = || devices.poll(id, grant.device_code.expose(), &client);
+    assert!(matches!(poll().await, Ok(DevicePoll::SlowDown)));
+    fakes.clock.advance(SignedDuration::from_secs(10));
+    assert!(matches!(poll().await, Ok(DevicePoll::Pending)));
+    devices
+        .decide(&browser, grant.user_code.expose(), false)
+        .await
+        .expect("refused");
+    assert!(
+        devices
+            .decide(&browser, grant.user_code.expose(), true)
+            .await
+            .is_err()
+    );
+    assert!(matches!(poll().await, Ok(DevicePoll::Denied)));
+
+    let grant = devices.issue(id).await.expect("issued");
+    devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await
+        .expect("approved");
+    devices
+        .cancel(id, grant.device_code.expose())
+        .await
+        .expect("canceled");
+    devices
+        .cancel(id, grant.device_code.expose())
+        .await
+        .expect("idempotent");
+    assert!(matches!(
+        devices.poll(id, grant.device_code.expose(), &client).await,
+        Ok(DevicePoll::Expired)
+    ));
+
+    let grant = devices.issue(id).await.expect("issued");
+    fakes.clock.advance(SignedDuration::from_mins(5));
+    assert!(
+        devices
+            .decide(&browser, grant.user_code.expose(), true)
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        devices.poll(id, grant.device_code.expose(), &client).await,
+        Ok(DevicePoll::Expired)
+    ));
+    assert_eq!(sessions.list(&browser).await.expect("sessions").len(), 1);
+}

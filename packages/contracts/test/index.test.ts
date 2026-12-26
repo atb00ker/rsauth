@@ -14,6 +14,10 @@ import {
   createAccessTokenRequestSchema,
   createdAccessTokenBodySchema,
   createVaultRequestSchema,
+  deviceCodeResponseSchema,
+  deviceDecisionRequestSchema,
+  deviceTokenRequestSchema,
+  deviceTokenResponseSchema,
   emailStartRequestSchema,
   emailVerifyRequestSchema,
   enrollmentBodySchema,
@@ -102,6 +106,36 @@ function issue(result: { success: boolean; error?: { issues: { message: string }
 }
 
 describe("responses", () => {
+  test("device authorization uses OAuth fields except on the authenticated browser decision", async () => {
+    const grant = deviceCodeResponseSchema.parse({
+      verification_uri: "https://auth.example/app/device",
+      user_code: "ABCD-EFGH-E35D",
+      device_code: "client-only",
+      expires_in: 300,
+      interval: 5,
+    });
+    assert.equal(await codeForServer("https://auth.example", grant.user_code), "ABCDEFGH");
+    assert.equal(await codeForServer("https://other.example", grant.user_code), null);
+    const decision = { userCode: grant.user_code, approve: false };
+    assert.deepEqual(deviceDecisionRequestSchema.parse(decision), decision);
+    const request = { client_id: "example", device_code: grant.device_code };
+    assert.equal(deviceTokenRequestSchema.safeParse(request).success, false);
+    deviceTokenRequestSchema.parse({
+      ...request,
+      grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+    });
+    const session = {
+      access_token: "session",
+      token_type: "Bearer",
+      expires_in: 3600,
+      expiresAt: "2026-11-26T19:15:34.353004Z",
+      user: admin,
+    };
+    assert.deepEqual(deviceTokenResponseSchema.parse(session), session);
+    assert.equal(authRoutes.deviceDecision, "/auth/device/decision");
+    assert.equal(authRoutes.deviceCancel, "/auth/device/cancel");
+  });
+
   test("setup status lists the known sign-in methods", () => {
     const data = {
       needsSetup: true,

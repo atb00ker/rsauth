@@ -7,6 +7,7 @@
 
 mod access_tokens;
 mod clock;
+mod devices;
 mod emails;
 mod identities;
 mod keyed;
@@ -28,6 +29,7 @@ use std::sync::Arc;
 
 pub use crate::ports::access_tokens::AccessTokenRepository;
 pub use crate::ports::clock::{Clock, SystemClock};
+pub use crate::ports::devices::{DeviceClient, DevicePoll, DeviceRepository, DeviceTiming};
 pub use crate::ports::emails::EmailRepository;
 pub use crate::ports::identities::{IdentityRepository, IdentityVerifier};
 pub use crate::ports::keyed::KeyedHasher;
@@ -124,6 +126,8 @@ pub struct Ports {
     /// The requests of pending accounts for approval; needed while self-signup is on
     /// (`AUTH_SIGNUP_LINK_URL`, ADR-014), together with [`Ports::mailer`].
     pub signups: Option<Arc<dyn SignupRepository>>,
+    /// Pending authorizations for an opt-in public device client.
+    pub devices: Option<Arc<dyn DeviceRepository>>,
     /// Personal access tokens; needed while they are on (`AUTH_ACCESS_TOKENS`, ADR-022).
     pub access_tokens: Option<Arc<dyn AccessTokenRepository>>,
 }
@@ -166,7 +170,15 @@ impl Ports {
             opaque: None,
             signups: None,
             access_tokens: None,
+            devices: None,
         }
+    }
+
+    /// Short-lived browser approvals for a device client.
+    #[must_use]
+    pub fn devices(mut self, devices: Arc<dyn DeviceRepository>) -> Self {
+        self.devices = Some(devices);
+        self
     }
 
     /// Personal access tokens, while they are on.

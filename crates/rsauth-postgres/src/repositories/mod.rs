@@ -8,6 +8,7 @@
 //! username becomes `AuthError::UsernameTaken`.
 
 mod access_tokens;
+mod devices;
 mod emails;
 mod identities;
 mod mfa;

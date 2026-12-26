@@ -21,6 +21,13 @@ import type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenReque
 import type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 import type { CreateVaultRequest } from "#generated/CreateVaultRequest";
 import type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
+import type { DeviceCancelRequest } from "#generated/DeviceCancelRequest";
+import type { DeviceCodeRequest } from "#generated/DeviceCodeRequest";
+import type { DeviceCodeResponse } from "#generated/DeviceCodeResponse";
+import type { DeviceDecisionRequest } from "#generated/DeviceDecisionRequest";
+import type { DeviceErrorResponse } from "#generated/DeviceErrorResponse";
+import type { DeviceTokenRequest } from "#generated/DeviceTokenRequest";
+import type { DeviceTokenResponse } from "#generated/DeviceTokenResponse";
 import type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
 import type { EmailSetupRequest } from "#generated/EmailSetupRequest";
 import type { EmailStartRequest } from "#generated/EmailStartRequest";
@@ -122,6 +129,13 @@ export type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenRe
 export type { CreateVaultRequest } from "#generated/CreateVaultRequest";
 export type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
 export type { DetailsResponse } from "#generated/DetailsResponse";
+export type { DeviceCancelRequest } from "#generated/DeviceCancelRequest";
+export type { DeviceCodeRequest } from "#generated/DeviceCodeRequest";
+export type { DeviceCodeResponse } from "#generated/DeviceCodeResponse";
+export type { DeviceDecisionRequest } from "#generated/DeviceDecisionRequest";
+export type { DeviceErrorResponse } from "#generated/DeviceErrorResponse";
+export type { DeviceTokenRequest } from "#generated/DeviceTokenRequest";
+export type { DeviceTokenResponse } from "#generated/DeviceTokenResponse";
 export type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
 export type { EmailSetupRequest } from "#generated/EmailSetupRequest";
 export type { EmailStartRequest } from "#generated/EmailStartRequest";
@@ -277,6 +291,10 @@ export const authRoutes = {
   oktaSetup: "/auth/okta/setup",
   auth0Session: "/auth/auth0/session",
   auth0Setup: "/auth/auth0/setup",
+  deviceCode: "/auth/device/code",
+  deviceToken: "/auth/device/token",
+  deviceCancel: "/auth/device/cancel",
+  deviceDecision: "/auth/device/decision",
   emailStart: "/auth/email/start",
   emailVerify: "/auth/email/verify",
   emailChange: "/auth/email/change",
@@ -675,6 +693,44 @@ export const signInResponseSchema = z.object({
   rekey: z.string().optional(),
   device: z.string().optional(),
 }) satisfies z.ZodType<SignInResponse>;
+
+/** Device authorization uses OAuth form fields and unwrapped JSON responses (RFC 8628). */
+export const deviceCodeRequestSchema = z.object({
+  client_id: z.string().min(1).max(128),
+}) satisfies z.ZodType<DeviceCodeRequest>;
+
+export const deviceCodeResponseSchema = z.object({
+  device_code: z.string().min(1),
+  user_code: z.string().min(1),
+  verification_uri: z.url(),
+  expires_in: z.int().positive(),
+  interval: z.int().positive(),
+}) satisfies z.ZodType<DeviceCodeResponse>;
+
+export const deviceDecisionRequestSchema = z.object({
+  userCode: z.string().min(1).max(48),
+  approve: z.boolean(),
+}) satisfies z.ZodType<DeviceDecisionRequest>;
+
+export const deviceCancelRequestSchema = deviceCodeRequestSchema.extend({
+  device_code: z.string().min(1),
+}) satisfies z.ZodType<DeviceCancelRequest>;
+
+export const deviceTokenRequestSchema = deviceCancelRequestSchema.extend({
+  grant_type: z.literal("urn:ietf:params:oauth:grant-type:device_code"),
+}) satisfies z.ZodType<DeviceTokenRequest>;
+
+export const deviceTokenResponseSchema = z.object({
+  access_token: z.string().min(1),
+  token_type: z.literal("Bearer"),
+  expires_in: z.int().positive(),
+  expiresAt: timestamp,
+  user: userResponseSchema,
+}) satisfies z.ZodType<DeviceTokenResponse>;
+
+export const deviceErrorResponseSchema = z.object({
+  error: z.string(),
+}) satisfies z.ZodType<DeviceErrorResponse>;
 
 /** Which second step a sign-in needs. */
 export const mfaStatusSchema = z.enum([

@@ -24,8 +24,9 @@ use rsauth_core::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AccessTokenService, AdminService, AuthError, AuthMethod, AuthResult, AuthService, IpRange,
-    MfaService, RateLimiter, SessionService, SharingService, SignupService, VaultService,
+    AccessTokenService, AdminService, AuthError, AuthMethod, AuthResult, AuthService,
+    DeviceService, IpRange, MfaService, RateLimiter, SessionService, SharingService, SignupService,
+    VaultService,
 };
 
 use crate::guard::Guard;
@@ -36,6 +37,7 @@ use crate::guard::Guard;
 pub struct AuthState {
     auth: Arc<AuthService>,
     admin: Arc<AdminService>,
+    devices: Option<Arc<DeviceService>>,
     limiter: Arc<RateLimiter>,
     proxies: Arc<[IpRange]>,
 }
@@ -58,8 +60,22 @@ impl AuthState {
             auth,
             admin,
             limiter,
+            devices: None,
             proxies,
         }
+    }
+
+    /// Mount device authorization only on explicit opt-in from the application.
+    #[must_use]
+    pub fn with_devices(mut self, devices: Option<Arc<DeviceService>>) -> Self {
+        self.devices = devices;
+        self
+    }
+
+    pub fn devices(&self) -> AuthResult<&DeviceService> {
+        self.devices
+            .as_deref()
+            .ok_or_else(|| AuthError::forbidden("Device authorization is not enabled."))
     }
 
     pub fn auth(&self) -> &AuthService {

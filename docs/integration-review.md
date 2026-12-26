@@ -99,6 +99,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 
 - [ ] Links for enrollment, recovery, and sign-in carry the token in the fragment. The page removes it from the address before it does anything else.
 - [ ] OpenID Connect sign-in checks `state` and `iss`, sends the nonce, and uses each of them once.
+- [ ] With [device authorization](./integration.md#browser-approval-for-a-device), the client checks the configured server, displays only its verification page and tagged user code, stops on cancellation or expiry, and keeps a successful session private. The browser authenticates the person, requires manual code entry and asks for explicit consent.
 - [ ] Session tokens never appear in addresses or logs. Signing out calls the server, then clears the stored token and the account's data.
 - [ ] A browser session in a cookie has `HttpOnly`, `Secure`, and `SameSite`, and changes need a CSRF defense.
 - [ ] The client keeps the `device` token of a password sign-in for each account, also after signing out, and sends it with the next sign-in and password change. Without it, a stranger who knows the username can keep the person locked out.

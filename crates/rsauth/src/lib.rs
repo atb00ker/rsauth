@@ -128,6 +128,10 @@
 #![warn(missing_docs)]
 
 mod builder;
+#[cfg(all(feature = "contracts", feature = "crypto"))]
+mod device;
+#[cfg(all(feature = "contracts", feature = "crypto"))]
+pub use crate::device::DeviceAuthorization;
 mod notices;
 
 pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
@@ -168,12 +172,13 @@ pub use rsauth_core::{
 };
 pub use rsauth_core::{
     APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
-    AuthResult, AuthService, Caller, ClientInfo, ConfigError, DisplayName, Email, EmailBuilder,
-    EmailConfig, ForwardBuilder, ForwardConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, Ignored, IpRange,
-    Lockout, Mail, Mailer, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts,
-    OIDC_ALGORITHMS, OidcBuilder, OidcConfig, OidcProvider, Page, Password, Principal, Purpose,
-    RESPONSE_HEADERS, RateLimiter, Role, Session, SessionId, SessionService, SessionToken,
-    SetupStatus, SignedIn, Signups, User, UserChanges, UserId, Username, bearer, client_ip,
+    AuthResult, AuthService, Caller, ClientInfo, ConfigError, DeviceCode, DevicePoll,
+    DeviceService, DisplayName, Email, EmailBuilder, EmailConfig, ForwardBuilder, ForwardConfig,
+    GOOGLE_ISSUER, GOOGLE_KEYS_URL, Ignored, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder,
+    MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
+    OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS, RateLimiter, Role, Session,
+    SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User, UserChanges,
+    UserId, Username, bearer, client_ip,
 };
 /// Security keys and passkeys as a second factor (ADR-009), while `AUTH_MFA_WEBAUTHN` is on:
 /// the relying party, the options for the browser, the browser's responses
@@ -301,9 +306,10 @@ pub mod ports {
     };
     pub use rsauth_core::{
         AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock,
-        EmailRepository, Identity, IdentityKey, IdentityRepository, IdentityVerifier, KeyedHasher,
-        NewUser, Ports, Provider, RegisterPolicy, ReplayRepository, Reservation, SessionRepository,
-        SignupRepository, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
+        DeviceClient, DeviceRepository, DeviceTiming, EmailRepository, Identity, IdentityKey,
+        IdentityRepository, IdentityVerifier, KeyedHasher, NewUser, Ports, Provider,
+        RegisterPolicy, ReplayRepository, Reservation, SessionRepository, SignupRepository,
+        Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,

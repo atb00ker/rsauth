@@ -28,8 +28,9 @@ use rsauth_core::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AccessTokenService, AdminService, AuthConfig, AuthError, AuthMethod, AuthService, Mailer,
-    MfaService, Ports, RateLimiter, SessionService, SharingService, SignupService, VaultService,
+    AccessTokenService, AdminService, AuthConfig, AuthError, AuthMethod, AuthService,
+    DeviceService, Mailer, MfaService, Ports, RateLimiter, SessionService, SharingService,
+    SignupService, VaultService,
 };
 
 /// Why [`RsAuthBuilder::build`] failed.
@@ -147,6 +148,7 @@ pub enum BuildError {
 pub struct RsAuth {
     auth: Arc<AuthService>,
     admin: Arc<AdminService>,
+    devices: Option<Arc<DeviceService>>,
     limiter: Arc<RateLimiter>,
 }
 
@@ -269,6 +271,11 @@ impl RsAuth {
         self.auth.session_service()
     }
 
+    /// Browser-approved device sign-in, while explicitly enabled.
+    pub fn devices(&self) -> Option<&Arc<DeviceService>> {
+        self.devices.as_ref()
+    }
+
     /// Account administration (administrators only).
     pub fn admin(&self) -> &Arc<AdminService> {
         &self.admin
@@ -306,6 +313,7 @@ impl RsAuth {
     #[cfg(feature = "axum")]
     fn state(&self) -> rsauth_axum::AuthState {
         rsauth_axum::AuthState::new(self.auth.clone(), self.admin.clone(), self.limiter.clone())
+            .with_devices(self.devices.clone())
     }
 }
 
@@ -334,6 +342,7 @@ enum Storage {
 #[derive(Default)]
 pub struct RsAuthBuilder {
     storage: Storage,
+    device_client: Option<(String, String)>,
     config: Option<AuthConfig>,
     mailer: Option<Arc<dyn Mailer>>,
     #[cfg(feature = "microsoft")]
@@ -363,6 +372,14 @@ pub struct RsAuthBuilder {
 }
 
 impl RsAuthBuilder {
+    /// Enable RFC 8628 for this public client. Serve the verification page on the configured
+    /// origin at `path`, for example `/device`. The application owns sign-in and consent there.
+    #[must_use]
+    pub fn device_client(mut self, id: impl Into<String>, path: impl Into<String>) -> Self {
+        self.device_client = Some((id.into(), path.into()));
+        self
+    }
+
     /// Postgres storage on `pool` (the application's pool, or one to a separate database), with
     /// random session tokens and the system clock. `build()` checks
     /// that the `auth` migrations are applied.
@@ -589,9 +606,28 @@ impl RsAuthBuilder {
         check(&ports, &config)?;
         let limiter = RateLimiter::new(ports.clock.clone(), config.rate_limit_per_minute());
         let admin = AdminService::new(ports.clone(), &config);
-        let auth = AuthService::new(ports, config).await?;
+        let auth = AuthService::new(ports.clone(), config).await?;
+        let devices = match self.device_client {
+            Some((id, path)) => {
+                let sessions = auth.session_service().ok_or_else(|| {
+                    AuthError::validation(
+                        "deviceClient",
+                        "Enable a sign-in method that issues sessions.",
+                    )
+                })?;
+                Some(Arc::new(DeviceService::new(
+                    &ports,
+                    auth.config(),
+                    sessions.clone(),
+                    id,
+                    &path,
+                )?))
+            }
+            None => None,
+        };
         Ok(RsAuth {
             auth: Arc::new(auth),
+            devices,
             admin: Arc::new(admin),
             limiter: Arc::new(limiter),
         })
@@ -880,18 +916,20 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 /// set.
 #[cfg(feature = "postgres")]
 fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::Names) -> Ports {
+    let sessions = Arc::new(rsauth_postgres::SqlxSessionRepository::new(
+        pool.clone(),
+        names.clone(),
+    ));
     let ports = Ports::new(
         Arc::new(rsauth_postgres::SqlxUserRepository::new(
             pool.clone(),
             names.clone(),
         )),
-        Arc::new(rsauth_postgres::SqlxSessionRepository::new(
-            pool.clone(),
-            names.clone(),
-        )),
+        sessions.clone(),
         Arc::new(rsauth_crypto::RandomTokens),
         Arc::new(rsauth_core::SystemClock),
-    );
+    )
+    .devices(sessions);
     #[cfg(feature = "email")]
     let ports = if config.enabled(AuthMethod::Email) {
         ports.emails(Arc::new(rsauth_postgres::SqlxEmailRepository::new(
