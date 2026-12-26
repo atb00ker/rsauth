@@ -1,6 +1,6 @@
 // Keeps a browser unlocked across reloads and restarts, until sign-out (ADR-030). The data key is
-// stored in IndexedDB, encrypted under a WebCrypto key that cannot be exported, one entry for each
-// server. A script that runs in the page can still use it while the person is signed in.
+// stored in IndexedDB, encrypted under a WebCrypto key that cannot be exported, one entry per
+// account on each server. A script that runs in the page can still use it while the person is signed in.
 //
 // The application calls `keepUnlocked` once it knows who is signed in, and `forgetKept` at every
 // end of a session: sign-out, a session the server ended, and a start without a session.
@@ -21,7 +21,7 @@ const CHANNEL = "rsauth/vault/kept";
 const LABEL = "rsauth/vault/kept/v1";
 
 /**
- * The stored entry of a server. `signIn` changes whenever a sign-in ends or another begins. `kid`
+ * The stored entry of an account on a server. `signIn` changes whenever a sign-in ends or another begins. `kid`
  * names the last key kept, and `replaced` the ones before it, which are never kept again.
  */
 type Entry = {
@@ -31,6 +31,7 @@ type Entry = {
   replaced?: string[];
   sealed?: SealedKey;
 };
+type Place = [server: string, account: string];
 type SealedKey = { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer };
 
 /** What `KeptKeys.standing` answers: `standing`, with the keys to use when it is `ready`. */
@@ -69,9 +70,27 @@ function serverName(server: string): string {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE);
+    const request = indexedDB.open(DATABASE, 2);
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion === 0) {
+        request.result.createObjectStore(STORE);
+        return;
+      }
+      const upgrade = request.transaction;
+      if (!upgrade) throw new Error("Missing IndexedDB upgrade transaction");
+      const store = upgrade.objectStore(STORE);
+      // Version 1 used the server name alone. The sealed data is already bound to the account.
+      const entries = store.openCursor();
+      entries.onsuccess = () => {
+        const cursor = entries.result;
+        if (!cursor) return;
+        if (typeof cursor.key === "string") {
+          const entry = cursor.value as Entry;
+          store.put(entry, [cursor.key, entry.account]);
+          cursor.delete();
+        }
+        cursor.continue();
+      };
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -81,7 +100,7 @@ function open(): Promise<IDBDatabase> {
 /** Runs `change` in one transaction and resolves once that is committed. */
 async function transaction<T>(
   change: (store: IDBObjectStore, entry: Entry | undefined) => T,
-  server: string
+  place: Place
 ): Promise<T> {
   const database = await open();
   try {
@@ -89,7 +108,7 @@ async function transaction<T>(
       // Strict: a deletion is on the disk when sign-out reports it done.
       const running = database.transaction(STORE, "readwrite", { durability: "strict" });
       const store = running.objectStore(STORE);
-      const request = store.get(server);
+      const request = store.get(place);
       let result: T;
       request.onsuccess = () => {
         result = change(store, request.result as Entry | undefined);
@@ -102,11 +121,11 @@ async function transaction<T>(
   }
 }
 
-/** Tells every tab, this one included, to look at the entry of `server` again. */
-function announce(server: string): void {
+/** Tells every tab, this one included, to check this account again. */
+function announce(place: Place): void {
   if (typeof BroadcastChannel !== "undefined") {
     const channel = new BroadcastChannel(CHANNEL);
-    channel.postMessage(server);
+    channel.postMessage(JSON.stringify(place));
     channel.close();
   }
 }
@@ -131,9 +150,8 @@ async function seal(server: string, account: string, keys: Keys): Promise<Sealed
 
 /**
  * The kept key of `account` (the id from `GET /auth/me`) at `server` (the address the requests go
- * to). Call it once the person is signed in, at every start too. It deletes the key of another
- * account of that server. `onEnd` runs when this sign-in ends, in this tab or another: drop the
- * key from memory there.
+ * to). Call it once the person is signed in, at every start too. `onEnd` runs when this
+ * account signs out, in this tab or another. Drop its key from memory there.
  *
  * Without usable storage (no IndexedDB, or a page that is not a secure context) nothing is kept,
  * and the person unlocks again after a reload.
@@ -144,6 +162,8 @@ export async function keepUnlocked(
   onEnd?: () => void
 ): Promise<KeptKeys> {
   const name = serverName(server);
+  const place: Place = [name, account];
+  const notice = JSON.stringify(place);
   let channel: BroadcastChannel | undefined;
   let signIn: string | undefined;
 
@@ -157,10 +177,10 @@ export async function keepUnlocked(
   if (onEnd !== undefined && typeof BroadcastChannel !== "undefined") {
     channel = new BroadcastChannel(CHANNEL);
     channel.onmessage = async (message: MessageEvent<unknown>) => {
-      if (message.data !== name || signIn === undefined) {
+      if (message.data !== notice || signIn === undefined) {
         return;
       }
-      const stands = await transaction((_, entry) => current(entry), name).catch(() => false);
+      const stands = await transaction((_, entry) => current(entry), place).catch(() => false);
       if (!stands && channel !== undefined) {
         close();
         onEnd();
@@ -169,25 +189,19 @@ export async function keepUnlocked(
   }
 
   try {
-    const began = await transaction((store, entry) => {
-      if (entry?.account === account) {
-        return { signIn: entry.signIn, replaced: false };
-      }
+    signIn = await transaction((store, entry) => {
+      if (entry?.account === account) return entry.signIn;
       const next: Entry = { account, signIn: crypto.randomUUID() };
-      store.put(next, name);
-      return { signIn: next.signIn, replaced: entry !== undefined };
-    }, name);
-    signIn = began.signIn;
-    if (began.replaced) {
-      announce(name);
-    }
+      store.put(next, place);
+      return next.signIn;
+    }, place);
   } catch {
     // No usable storage: nothing is kept.
   }
 
   const load = async (): Promise<Keys | null> => {
     try {
-      const entry = await transaction((_, found) => found, name);
+      const entry = await transaction((_, found) => found, place);
       if (!current(entry) || entry.sealed === undefined) {
         return null;
       }
@@ -210,9 +224,9 @@ export async function keepUnlocked(
         }
         const replaced = entry.replaced ?? [];
         const before = entry.kid === undefined || entry.kid === kid ? [] : [entry.kid];
-        store.put({ ...entry, kid, replaced: [...replaced, ...before], sealed }, name);
+        store.put({ ...entry, kid, replaced: [...replaced, ...before], sealed }, place);
         return true;
-      }, name);
+      }, place);
     } catch {
       return false;
     }
@@ -225,9 +239,9 @@ export async function keepUnlocked(
     await transaction((store, entry) => {
       if (current(entry)) {
         const { sealed: _, ...rest } = entry;
-        store.put(rest, name);
+        store.put(rest, place);
       }
-    }, name);
+    }, place);
   };
 
   return {
@@ -261,17 +275,17 @@ export async function keepUnlocked(
 }
 
 /**
- * Deletes what `server` kept. Call it at sign-out, when the server ends the session (`401`), and at
- * a start without a session. Every tab's `onEnd` runs. It rejects when the storage could not be
+ * Deletes the kept key of `account` at `server`. Call it at sign-out, on a server-ended session
+ * (`401`), and at a start without a session for that account. Its tabs run `onEnd`. It rejects when the storage could not be
  * changed: sign out all the same, and say that the browser may still hold the key.
  */
-export async function forgetKept(server: string): Promise<void> {
+export async function forgetKept(server: string, account: string): Promise<void> {
   if (typeof indexedDB === "undefined") {
     return;
   }
-  const name = serverName(server);
+  const place: Place = [serverName(server), account];
   await transaction((store) => {
-    store.delete(name);
-  }, name);
-  announce(name);
+    store.delete(place);
+  }, place);
+  announce(place);
 }

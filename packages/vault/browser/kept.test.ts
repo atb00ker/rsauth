@@ -83,7 +83,11 @@ function signIn(page: Page, account: string): Promise<string | null> {
 
 /** Signs `account` in and keeps a new key. */
 async function unlocked(page: Page, account = "account-a"): Promise<string> {
-  await signIn(page, account);
+  assert.equal(await signIn(page, account), null);
+  return saveNewKey(page);
+}
+
+function saveNewKey(page: Page): Promise<string> {
   return page.evaluate(async () => {
     const keys = app.generateKeys();
     await app.kept.save(keys);
@@ -91,16 +95,17 @@ async function unlocked(page: Page, account = "account-a"): Promise<string> {
   });
 }
 
-/** The stored entry of the server, read as any script of the page could. */
-function entry(page: Page) {
-  return page.evaluate(async () => {
+/** Read the account's entry, or the old server entry for `null`. */
+function entry(page: Page, account: string | null = "account-a") {
+  return page.evaluate(async (account) => {
     const database = await new Promise<IDBDatabase>((resolve) => {
       const request = indexedDB.open("rsauth");
       request.onsuccess = () => resolve(request.result);
     });
     const found = await new Promise<{ sealed?: { key: CryptoKey; data: ArrayBuffer } } | undefined>(
       (resolve) => {
-        const request = database.transaction("kept").objectStore("kept").get(location.origin);
+        const place = account === null ? location.origin : [location.origin, account];
+        const request = database.transaction("kept").objectStore("kept").get(place);
         request.onsuccess = () => resolve(request.result);
       }
     );
@@ -116,8 +121,32 @@ function entry(page: Page) {
             () => false
           )
         : undefined,
-      text: new TextDecoder().decode(found?.sealed?.data ?? new ArrayBuffer(0)),
+      bytes: Array.from(new Uint8Array(found?.sealed?.data ?? new ArrayBuffer(0))),
     };
+  }, account);
+}
+
+/** Recreate version 1 with a real entry. Its sealed value already included the account binding. */
+async function useVersionOne(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    function result<T>(request: IDBRequest<T>): Promise<T> {
+      return new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    app.kept.close();
+    const database = await result(indexedDB.open("rsauth"));
+    const store = database.transaction("kept").objectStore("kept");
+    const value: unknown = await result(store.get([location.origin, "account-a"]));
+    database.close();
+    await result(indexedDB.deleteDatabase("rsauth"));
+    const legacy = indexedDB.open("rsauth", 1);
+    legacy.onupgradeneeded = () => {
+      legacy.result.createObjectStore("kept").put(value, location.origin);
+    };
+    (await result(legacy)).close();
   });
 }
 
@@ -163,7 +192,8 @@ test("a reload stays unlocked, under a key that cannot be exported", async () =>
   const stored = await entry(page);
   assert.equal(stored.extractable, false);
   assert.equal(stored.exported, false);
-  assert.ok(!stored.text.includes(keys.split(".")[1] ?? keys));
+  const text = new TextDecoder().decode(Uint8Array.from(stored.bytes));
+  assert.ok(!text.includes(keys.split(".")[1] ?? keys));
 });
 
 test("a closed browser stays unlocked", async () => {
@@ -179,7 +209,7 @@ test("sign-out in another tab ends this one, which cannot store the key again", 
   const second = await tab();
   assert.equal(await signIn(second, "account-a"), keys);
 
-  await first.evaluate(() => app.forgetKept(location.origin));
+  await first.evaluate(() => app.forgetKept(location.origin, "account-a"));
   await second.waitForFunction(() => app.ended === 1);
   await first.waitForFunction(() => app.ended === 1);
   assert.equal(await second.evaluate((keys) => app.kept.save(keys), keys), false);
@@ -200,23 +230,62 @@ test("a session that ended elsewhere deletes the key at the next answer", async 
   const next = await tab();
   await next.evaluate(async () => {
     if ((await fetch("/session")).status === 401) {
-      await app.forgetKept(location.origin);
+      await app.forgetKept(location.origin, "account-a");
     }
   });
   assert.equal((await entry(next)).exists, false);
   assert.equal(await signIn(next, "account-a"), null);
 });
 
-test("another account that signs in deletes the key", async () => {
+test("two accounts stay unlocked on one server and sign out independently", async () => {
   const first = await tab();
-  const keys = await unlocked(first);
+  const a = await unlocked(first);
   const second = await tab();
-  assert.equal(await signIn(second, "account-b"), null);
+  const b = await unlocked(second, "account-b");
+  assert.equal(await first.evaluate(() => app.kept.load()), a);
+  await second.reload();
+  await second.waitForFunction(() => "app" in globalThis);
+  assert.equal(await signIn(second, "account-b"), b);
+  assert.equal(await first.evaluate(() => app.ended), 0);
+
+  const another = await tab();
+  assert.equal(await signIn(another, "account-a"), a);
+  await another.evaluate(() => app.forgetKept(location.origin, "account-a"));
   await first.waitForFunction(() => app.ended === 1);
-  assert.equal((await entry(second)).sealed, false);
-  assert.equal(await first.evaluate((keys) => app.kept.save(keys), keys), false);
-  assert.equal(await signIn(first, "account-a"), null);
-  assert.equal(await second.evaluate(() => app.ended), 1);
+  assert.equal((await entry(second)).exists, false);
+  assert.equal(await first.evaluate((keys) => app.kept.save(keys), a), false);
+  assert.equal(await second.evaluate(() => app.kept.load()), b);
+  assert.equal(await second.evaluate(() => app.ended), 0);
+  assert.equal((await entry(second, "account-b")).sealed, true);
+
+  await context.close();
+  context = await launch();
+  const again = await tab();
+  const fresh = await unlocked(again);
+  const remaining = await tab();
+  assert.equal(await signIn(remaining, "account-b"), b);
+  await remaining.evaluate(() => app.forgetKept(location.origin, "account-b"));
+  await remaining.waitForFunction(() => app.ended === 1);
+  assert.equal((await entry(again, "account-b")).exists, false);
+  assert.equal(await again.evaluate(() => app.kept.load()), fresh);
+  assert.equal(await again.evaluate(() => app.ended), 0);
+});
+
+test("opening another account upgrades a version 1 entry without changing its key", async () => {
+  const page = await tab();
+  const old = await unlocked(page);
+  const keys = await saveNewKey(page);
+  await useVersionOne(page);
+  const before = await entry(page, null);
+  assert.equal(before.sealed, true);
+
+  const other = await tab();
+  const b = await unlocked(other, "account-b");
+  assert.equal((await entry(page, null)).exists, false);
+  assert.deepEqual(await entry(page), before);
+  assert.equal(await signIn(page, "account-a"), keys);
+  assert.equal(await page.evaluate((keys) => app.kept.save(keys), old), false);
+  assert.equal(await other.evaluate(() => app.kept.load()), b);
 });
 
 test("a key is kept once the vault takes it, and deleted once it is replaced", async () => {
@@ -261,11 +330,7 @@ test("a tab that still holds a replaced key cannot keep it again", async () => {
   const old = await unlocked(first);
   const second = await tab();
   assert.equal(await signIn(second, "account-a"), old);
-  const fresh = await first.evaluate(async () => {
-    const keys = app.generateKeys();
-    await app.kept.save(keys);
-    return keys;
-  });
+  const fresh = await saveNewKey(first);
   assert.equal(await second.evaluate((old) => app.kept.save(old), old), false);
   assert.equal(await second.evaluate(() => app.kept.load()), fresh);
   await first.evaluate(() => app.kept.drop());
@@ -277,9 +342,9 @@ test("each server has its own entry", async () => {
   const page = await tab();
   const keys = await unlocked(page);
   const left = await page.evaluate(async () => {
-    const other = await app.keepUnlocked("https://other.example/", "account-b");
+    const other = await app.keepUnlocked("https://other.example/", "account-a");
     await other.save(app.generateKeys());
-    await app.forgetKept("HTTPS://other.example");
+    await app.forgetKept("HTTPS://other.example", "account-a");
     return [await other.load(), await app.kept.load()];
   });
   assert.deepEqual(left, [null, keys]);
