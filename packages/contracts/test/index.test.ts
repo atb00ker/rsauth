@@ -65,6 +65,8 @@ import {
   sessionListBodySchema,
   setupStatusBodySchema,
   setupStatusResponseSchema,
+  sharingPeopleRequestSchema,
+  sharingPersonListBodySchema,
   signInBodySchema,
   signupDecisionBodySchema,
   signupReviewBodySchema,
@@ -1191,4 +1193,32 @@ test("recovery client completes the typed OPAQUE enrollment without sending the 
       body: { registration: "state", registrationRecord: "AwIB" },
     },
   ]);
+});
+
+test("batch sharing lookup parses strict requests and public key lists", () => {
+  const account = "0195a2b4-7c1d-7e3f-8a9b-000000000001";
+  const request = { accounts: [account, account] };
+  assert.equal(authRoutes.sharingPeople, "/auth/sharing/people");
+  assert.deepEqual(sharingPeopleRequestSchema.parse(request), request);
+  assert.equal(sharingPeopleRequestSchema.safeParse({ accounts: [] }).success, false);
+  assert.equal(sharingPeopleRequestSchema.safeParse({ accounts: ["invalid"] }).success, false);
+  assert.equal(
+    sharingPeopleRequestSchema.safeParse({ accounts: Array(101).fill(account) }).success,
+    false
+  );
+  assert.equal(sharingPeopleRequestSchema.safeParse({ ...request, proof: "extra" }).success, false);
+  const answer = {
+    items: [
+      {
+        account,
+        publicKey: {
+          scheme: "rsauth/sharing/v1",
+          encryption: Buffer.alloc(1216).toString("base64url"),
+          signing: Buffer.alloc(32).toString("base64url"),
+        },
+      },
+    ],
+    total: 1,
+  };
+  assert.deepEqual(sharingPersonListBodySchema.parse(answer), answer);
 });

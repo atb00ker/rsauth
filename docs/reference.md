@@ -234,6 +234,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/sharing` | vault | user | The caller's sharing key and trust, sealed |
 | `PUT /auth/sharing` | vault | user, proof | Store the next revision of the sharing key |
 | `GET /auth/sharing/people/{id}` | vault | user | Another account's public sharing key |
+| `POST /auth/sharing/people` | vault | user | Public sharing keys for 1 to 100 canonical lowercase, non-nil account UUIDs, sorted and deduplicated. Omits accounts without an active key |
 | `GET /auth/sharing/groups` | vault | user | The caller's groups and invitations |
 | `POST /auth/sharing/groups` | vault | user, proof | Create a group |
 | `GET /auth/sharing/groups/{id}` | vault | member | The group's headers, the caller's grant, and the earlier keys |

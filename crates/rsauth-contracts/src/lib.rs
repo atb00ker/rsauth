@@ -60,7 +60,7 @@ pub use crate::opaque::{
 pub use crate::sharing::{
     DeleteSharingGroupRequest, SaveSharingRequest, SharingGrant, SharingGroupQuery,
     SharingGroupRequest, SharingGroupResponse, SharingHeader, SharingMembership, SharingPastKey,
-    SharingPublicKey, SharingResponse,
+    SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
 };
 pub use crate::signup::{
     SignupDecisionResponse, SignupReviewResponse, SignupSubmitRequest, SignupTokenRequest,

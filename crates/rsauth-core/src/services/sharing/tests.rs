@@ -198,6 +198,114 @@ async fn a_sharing_key_needs_a_vault() {
 }
 
 #[tokio::test]
+async fn people_are_returned_sorted_and_once() {
+    let setup = setup().await;
+    let mut ids = [setup.ann.user_id, setup.bob.user_id];
+    ids.sort();
+    let accounts = [ids[1], ids[0], ids[1]].map(|id| id.to_string());
+    let keys = setup
+        .sharing
+        .people(&setup.ann, &accounts)
+        .await
+        .expect("keys");
+    assert_eq!(keys.into_iter().map(|(id, _)| id).collect::<Vec<_>>(), ids);
+}
+
+#[tokio::test]
+async fn people_without_an_active_key_are_left_out() {
+    let setup = setup().await;
+    setup
+        .harness
+        .admin
+        .update(
+            &setup.ann,
+            setup.bob.user_id,
+            UserChanges::new().disabled(true),
+        )
+        .await
+        .expect("disabled");
+    let accounts =
+        [setup.bob.user_id, UserId::generate(), setup.cy.user_id].map(|id| id.to_string());
+    let keys = setup
+        .sharing
+        .people(&setup.ann, &accounts)
+        .await
+        .expect("keys");
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].0, setup.cy.user_id);
+}
+
+#[tokio::test]
+async fn people_refuses_an_empty_and_a_long_list() {
+    let setup = setup().await;
+    let account = setup.ann.user_id.to_string();
+    let full = vec![account.clone(); MAX_MEMBERS];
+    assert_eq!(
+        setup
+            .sharing
+            .people(&setup.ann, &full)
+            .await
+            .expect("one key")
+            .len(),
+        1
+    );
+    for accounts in [Vec::new(), vec![account; MAX_MEMBERS + 1]] {
+        let error = setup
+            .sharing
+            .people(&setup.ann, &accounts)
+            .await
+            .expect_err("bad length");
+        assert_eq!(field(&error), "accounts");
+        assert_eq!(error.public_message(), "Name 1 to 100 accounts.");
+    }
+}
+
+#[tokio::test]
+async fn a_job_reads_people_only_while_it_may() {
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
+    let ann = harness.root().await;
+    harness.create(&ann, "bob", Role::User).await;
+    let signed = harness.login("bob", PASSWORD).await.expect("signed in");
+    let bob = harness.principal(&signed).await;
+    let vaults = harness.auth.vault();
+    let key_id = Kid::parse(&kid(1), "kid").expect("key id");
+    let sealed = crate::testing::FakeTokens::seal_key(
+        vaults.server_key(),
+        bob.user_id,
+        &crate::AccountKey::new(key_id, [1; 32]),
+    );
+    let mut draft = vault(2).server_key(sealed);
+    draft.slots = vec![SlotInput::server("0195a2b4-7c1d-7e3f-8a9b-000000000003")];
+    vaults.create(&bob, draft).await.expect("vault");
+
+    vaults
+        .open_for_job(bob.user_id, "test people", async |opened| {
+            let sharing = harness.auth.sharing().for_job(opened);
+            let keys = sharing.people(&[bob.user_id, bob.user_id]).await?;
+            assert_eq!(keys.len(), 1);
+            assert_eq!(keys[0].0, bob.user_id);
+            let error = sharing.people(&[]).await.expect_err("empty");
+            assert_eq!(field(&error), "accounts");
+            let error = sharing
+                .people(&vec![bob.user_id; MAX_MEMBERS + 1])
+                .await
+                .expect_err("too many");
+            assert_eq!(field(&error), "accounts");
+            harness
+                .admin
+                .update(&ann, bob.user_id, UserChanges::new().disabled(true))
+                .await?;
+            assert!(matches!(
+                sharing.people(&[bob.user_id]).await,
+                Err(AuthError::Unauthorized)
+            ));
+            Ok::<(), AuthError>(())
+        })
+        .await
+        .expect("initially authorized");
+}
+
+#[tokio::test]
 async fn pending_accounts_and_disabled_people_are_left_out() {
     let setup = setup().await;
     let pending = setup.ann.clone().pending(true);

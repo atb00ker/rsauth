@@ -85,6 +85,8 @@ import type { SharingGroupResponse } from "#generated/SharingGroupResponse";
 import type { SharingHeader } from "#generated/SharingHeader";
 import type { SharingMembership } from "#generated/SharingMembership";
 import type { SharingPastKey } from "#generated/SharingPastKey";
+import type { SharingPeopleRequest } from "#generated/SharingPeopleRequest";
+import type { SharingPerson } from "#generated/SharingPerson";
 import type { SharingPublicKey } from "#generated/SharingPublicKey";
 import type { SharingResponse } from "#generated/SharingResponse";
 import type { SignInMethod } from "#generated/SignInMethod";
@@ -194,6 +196,8 @@ export type { SharingGroupResponse } from "#generated/SharingGroupResponse";
 export type { SharingHeader } from "#generated/SharingHeader";
 export type { SharingMembership } from "#generated/SharingMembership";
 export type { SharingPastKey } from "#generated/SharingPastKey";
+export type { SharingPeopleRequest } from "#generated/SharingPeopleRequest";
+export type { SharingPerson } from "#generated/SharingPerson";
 export type { SharingPublicKey } from "#generated/SharingPublicKey";
 export type { SharingResponse } from "#generated/SharingResponse";
 export type { SignInMethod } from "#generated/SignInMethod";
@@ -312,6 +316,7 @@ export const authRoutes = {
   startOver: "/auth/vault/start-over",
   vaultSlotUsed: (id: string) => `/auth/vault/slots/${encodeURIComponent(id)}/used`,
   sharing: "/auth/sharing",
+  sharingPeople: "/auth/sharing/people",
   sharingPerson: (id: string) => `/auth/sharing/people/${encodeURIComponent(id)}`,
   sharingGroups: "/auth/sharing/groups",
   sharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}`,
@@ -1592,6 +1597,15 @@ export const deleteSharingGroupRequestSchema = z.strictObject({
   proof: base64url,
 }) satisfies z.ZodType<DeleteSharingGroupRequest>;
 
+export const sharingPeopleRequestSchema = z.strictObject({
+  accounts: z.array(z.uuid()).min(1).max(100),
+}) satisfies z.ZodType<SharingPeopleRequest>;
+
+export const sharingPersonSchema = z.object({
+  account: z.uuid(),
+  publicKey: sharingPublicKeySchema,
+}) satisfies z.ZodType<SharingPerson>;
+
 export const sharingMembershipSchema = z.object({
   id: z.string(),
   kid: z.string(),
@@ -1681,6 +1695,8 @@ export const vaultServerBodySchema = detailsResponseSchema(vaultServerResponseSc
 export const openVaultBodySchema = detailsResponseSchema(openVaultResponseSchema);
 /** `GET` and `PUT /auth/sharing` */
 export const sharingBodySchema = detailsResponseSchema(sharingResponseSchema);
+/** `POST /auth/sharing/people` */
+export const sharingPersonListBodySchema = listResponseSchema(sharingPersonSchema);
 /** `GET /auth/sharing/people/{id}` */
 export const sharingPersonBodySchema = detailsResponseSchema(sharingPublicKeySchema);
 /** `GET /auth/sharing/groups` */
