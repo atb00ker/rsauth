@@ -132,6 +132,51 @@ impl SharingRepository for SqlxSharingRepository {
         pages::read(&self.pool, user, since, limit).await
     }
 
+    async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+        const FAILED: &str = "rsauth.sharing.due.failed";
+        // Sample before selecting managers so concurrent writes remain visible on the next scan.
+        let position = sqlx::query_scalar("SELECT position FROM auth.sharing_clock")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(internal(FAILED))?;
+        let managers: Vec<Uuid> = sqlx::query_scalar(
+            "WITH changed AS (
+                 SELECT id FROM auth.sharing_groups WHERE position > $1
+             ), candidates AS (
+                 SELECT id FROM changed
+                 UNION
+                 SELECT child.id FROM changed
+                     JOIN auth.sharing_groups AS child ON child.parent_id = changed.id
+             ), due AS (
+                 SELECT DISTINCT COALESCE(g.parent_id, g.id) AS id
+                 FROM candidates
+                 JOIN auth.sharing_groups AS g ON g.id = candidates.id
+                 JOIN auth.sharing_headers AS h ON h.group_id = g.id AND h.epoch = g.epoch
+                 CROSS JOIN LATERAL jsonb_to_recordset(h.header::jsonb -> 'members')
+                     AS listed (account uuid, signing text, inherited boolean)
+                 LEFT JOIN auth.sharing_members AS seat
+                     ON seat.group_id = g.id AND seat.user_id = listed.account
+                 LEFT JOIN auth.sharing_keys AS key ON key.user_id = listed.account
+                 WHERE NOT COALESCE(listed.inherited, false)
+                     AND (seat.user_id IS NULL OR key.signing <> listed.signing)
+             ), chosen AS (
+                 SELECT DISTINCT ON (due.id) boss.user_id FROM due
+                 JOIN auth.sharing_members AS boss
+                     ON boss.group_id = due.id AND boss.manager AND boss.accepted
+                 JOIN auth.vault_slots AS slot ON slot.user_id = boss.user_id AND slot.kind = 'server'
+                 JOIN auth.users AS users ON users.id = boss.user_id
+                     AND users.pending_since IS NULL
+                 ORDER BY due.id, users.disabled_at IS NOT NULL, boss.user_id
+             )
+             SELECT DISTINCT user_id FROM chosen ORDER BY user_id",
+        )
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal(FAILED))?;
+        Ok((position, managers.into_iter().map(UserId::from).collect()))
+    }
+
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
         let row: Option<KeyRow> = sqlx::query_as(
             "SELECT user_id, revision, kid, scheme, encryption, signing, sealed, trust, \

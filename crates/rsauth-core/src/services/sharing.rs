@@ -244,6 +244,14 @@ impl SharingService {
         self.page_for(principal.user_id, since).await
     }
 
+    /// Reads the scan position and manager candidates for a server job that renews outdated groups.
+    pub async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+        if since < 0 {
+            return Err(AuthError::validation("since", "Must be zero or greater."));
+        }
+        self.sharing.due(since).await
+    }
+
     async fn page_for(&self, user: UserId, since: Since) -> AuthResult<GroupPage> {
         for (field, position) in [
             ("since", Some(since.since)),

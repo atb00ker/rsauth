@@ -7,6 +7,8 @@
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
 mod device_browser;
+#[cfg(all(feature = "password", feature = "vault-os"))]
+mod sharing_renewal;
 #[cfg(feature = "vault-os")]
 mod sharing_transaction;
 
