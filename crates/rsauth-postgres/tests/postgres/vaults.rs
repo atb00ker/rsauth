@@ -1,6 +1,8 @@
 //! `SqlxVaultRepository`: vaults round-trip with every kind of slot, writes are guarded by the
 //! epoch (one of two concurrent saves wins), and an account's deletion takes its vault along.
 
+mod transfer;
+
 use std::sync::Arc;
 
 use rsauth_core::{

@@ -293,6 +293,10 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         "/api/auth/sharing/changes",
         "/api/auth/sharing",
         "/api/auth/vault/rotate",
+        "/api/auth/vault/transfer",
+        "/api/auth/vault/transfer/approve",
+        "/api/auth/vault/transfer/collect",
+        "/api/auth/vault/transfer/offer",
         "/api/admin/opaque/records",
         "/api/widgets",
     ] {
@@ -312,6 +316,10 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         "rsauth.SharingChanged",
         "rsauth.SharingPerson",
         "rsauth.UpdateUserRequest",
+        "rsauth.ApproveVaultTransferRequest",
+        "rsauth.VaultTransferOffer",
+        "rsauth.VaultTransferRequest",
+        "rsauth.VaultTransferResponse",
     ] {
         assert!(
             schemas.contains_key(name),
@@ -339,7 +347,7 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         .flat_map(|(_, item)| item.as_object().expect("path item").values())
         .map(|operation| operation["operationId"].as_str().expect("operation id"))
         .collect();
-    assert_eq!(operations.len(), 48);
+    assert_eq!(operations.len(), 52);
     for retired in [
         "rsauth_sharing_person",
         "rsauth_sharing_group_create",
@@ -356,6 +364,16 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
     assert_eq!(changes["operationId"], "rsauth_sharing_changes");
     assert_eq!(changes["security"], json!([{ "bearerAuth": [] }]));
     assert!(changes["responses"]["413"].is_object());
+    for (path, status) in [
+        ("/api/auth/vault/transfer", "204"),
+        ("/api/auth/vault/transfer/offer", "200"),
+        ("/api/auth/vault/transfer/approve", "204"),
+        ("/api/auth/vault/transfer/collect", "200"),
+    ] {
+        let transfer = &json["paths"][path]["post"];
+        assert_eq!(transfer["security"], json!([{ "bearerAuth": [] }]));
+        assert!(transfer["responses"][status].is_object());
+    }
     let unique: std::collections::BTreeSet<&str> = operations.iter().copied().collect();
     assert_eq!(unique.len(), operations.len(), "{operations:?}");
     assert!(

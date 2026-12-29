@@ -68,6 +68,16 @@ For an account that only the person's devices open, `open(header, slotId, secret
 
 A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes), about half a second in Node and longer on phones. It blocks the thread, so run `passphraseSlot` and `open` with a passphrase in a worker or after the input handler returns. Passphrases are NFC-normalized before use, so the same words typed on another platform still unlock.
 
+## Confirm a New Device
+
+For Only My Devices, a person can confirm a new device on one that is already open. Both must be signed in to the same account at the same server. Use a separate `TransferContext` on each device with the actual server origin, the signed-in account ID, the latest header and retired keys, and this device's own memory. Use `null` for the memory on a first visit.
+
+1. On the new device, create `const transfer = new VaultTransfer(context)`. Send `transfer.request()` to the server. Display `transfer.qr()` as a QR code using a local renderer. The text is secret. Never put it in a URL, a log, storage or a network request.
+2. On the open device, scan the new device's display locally. Use only `transferRequestId(scanned)` to fetch the request from the current server. After the person confirms, send `approveTransfer(context, keys, request, scanned)` to the server. This body includes the vault proof.
+3. On the new device, wait for the sealed response. Call `transfer.finish(context, sealed)` once with current local state. Store the returned `memory` and give the returned `keys` to `kept.standing`. Call `transfer.free()` in a `finally` block, including on cancellation.
+
+The request lasts five minutes. If it expires, start again. When no open device is available, use an existing recovery method. See [ADR-032](../../docs/adr/032-device-vault-transfer.md).
+
 ## Stay Unlocked
 
 `@rsauth/vault/kept` keeps the data key across reloads and restarts until the sign-in ends ([ADR-030](../../docs/adr/030-browser-stays-unlocked.md)), in IndexedDB under a WebCrypto key that cannot be exported. Each account on each server has its own entry. This requires a browser in a secure context with usable storage.

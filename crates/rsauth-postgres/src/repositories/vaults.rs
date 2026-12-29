@@ -6,13 +6,15 @@
 //! `rsauth.vaults.decode.failed` instead of being skipped, since a later save replaces the whole
 //! slot set and would delete it.
 
+mod transfer;
+
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced,
     RetiredKey, RetiredWrap, RpId, Salt, Scheme, Seal, ServerCopy, SharingKey, SlotId, SlotKind,
     StartedOver, StoredVault, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
-    Verifier, Wrap,
+    VaultTransferOp, VaultTransferReply, VaultTransferSession, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -432,6 +434,14 @@ async fn write_copy(
 
 #[async_trait]
 impl VaultRepository for SqlxVaultRepository {
+    async fn relay_transfer(
+        &self,
+        session: VaultTransferSession<'_>,
+        operation: VaultTransferOp<'_>,
+    ) -> AuthResult<VaultTransferReply> {
+        transfer::relay(&self.pool, session, operation).await
+    }
+
     async fn find(&self, user: UserId) -> AuthResult<Option<Vault>> {
         // Both reads in one transaction, so the header and the slots come from one snapshot.
         let key = "rsauth.vaults.find.failed";

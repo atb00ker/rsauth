@@ -1879,6 +1879,16 @@ The server sees the collections that records belong to, their nesting and member
 
 Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on starting over (ask the person to sign in again).
 
+### Open a New Device From an Unlocked Device
+
+For an **Only My Devices** vault, two different full sessions of the same account can transfer the key after a QR scan. Set `AUTH_PUBLIC_URL` to the origin both devices use and run the PostgreSQL migrations. A session issued to a device client or a provider token without an RSAuth session cannot use this flow. Keep the vault's recovery key as the way to open when no trusted device remains.
+
+1. On the new device, read the current vault, retired keys, and local memory. Give the client the configured origin and signed-in account ID. In the browser, create a `VaultTransfer` from `@rsauth/vault`. In Rust, call `VaultTransfer::begin`. Send its public request to `authRoutes.vaultTransfer`, then show the QR code locally.
+2. On an already unlocked device, scan the code locally and use `transferRequestId` (`transfer_request_id` in Rust) to find the public offer with `authRoutes.vaultTransferOffer`. Ask the person to confirm that they are opening the device in front of them. Pass the scanned value and the offer to `approveTransfer` (`approve_transfer` in Rust). Send the request ID, vault proof and sealed response to `authRoutes.approveVaultTransfer`. Keep the QR value out of requests, logs, and analytics.
+3. On the new device, poll `authRoutes.collectVaultTransfer` every three seconds. A null `sealed` response means the approval is pending. Give the sealed response to the original transfer handle along with a freshly read vault and the local memory. Persist the returned memory and keep the key through the app's usual unlock path.
+
+An offer lasts up to five minutes and allows five approval attempts. Ending either participating session withdraws its pending transfer. After an expired, interrupted, or completed offer, start a new QR when the relay is ready. If a vault changed, refresh it on both devices before trying again. If there is no unlocked device, offer the existing recovery-key slot. Read the design and trust conditions in [ADR-032](./adr/032-device-vault-transfer.md).
+
 ### Keep a Browser Unlocked
 
 A browser keeps the data key until the sign-in ends, so that a reload asks nothing ([ADR-030](./adr/030-browser-stays-unlocked.md)). `@rsauth/vault/kept` stores it in IndexedDB, encrypted under a WebCrypto key that cannot be exported. Each account on a server has its own entry. Add no option for it.

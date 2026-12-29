@@ -16,6 +16,7 @@
 import { z } from "zod";
 import type { AccessTokenResponse } from "#generated/AccessTokenResponse";
 import type { AccessTokenScope } from "#generated/AccessTokenScope";
+import type { ApproveVaultTransferRequest } from "#generated/ApproveVaultTransferRequest";
 import type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
 import type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
 import type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
@@ -120,6 +121,9 @@ import type { VaultServerResponse } from "#generated/VaultServerResponse";
 import type { VaultSlotKind } from "#generated/VaultSlotKind";
 import type { VaultSlotRequest } from "#generated/VaultSlotRequest";
 import type { VaultSlotResponse } from "#generated/VaultSlotResponse";
+import type { VaultTransferOffer } from "#generated/VaultTransferOffer";
+import type { VaultTransferRequest } from "#generated/VaultTransferRequest";
+import type { VaultTransferResponse } from "#generated/VaultTransferResponse";
 import type { WebAuthnAuthentication } from "#generated/WebAuthnAuthentication";
 import type { WebAuthnBeginRequest } from "#generated/WebAuthnBeginRequest";
 import type { WebAuthnCreationOptions } from "#generated/WebAuthnCreationOptions";
@@ -132,6 +136,7 @@ import type { WebAuthnVerifyRequest } from "#generated/WebAuthnVerifyRequest";
 
 export type { AccessTokenResponse } from "#generated/AccessTokenResponse";
 export type { AccessTokenScope } from "#generated/AccessTokenScope";
+export type { ApproveVaultTransferRequest } from "#generated/ApproveVaultTransferRequest";
 export type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
 export type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
 export type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
@@ -238,6 +243,9 @@ export type { VaultServerResponse } from "#generated/VaultServerResponse";
 export type { VaultSlotKind } from "#generated/VaultSlotKind";
 export type { VaultSlotRequest } from "#generated/VaultSlotRequest";
 export type { VaultSlotResponse } from "#generated/VaultSlotResponse";
+export type { VaultTransferOffer } from "#generated/VaultTransferOffer";
+export type { VaultTransferRequest } from "#generated/VaultTransferRequest";
+export type { VaultTransferResponse } from "#generated/VaultTransferResponse";
 export type { WebAuthnAssertionResponse } from "#generated/WebAuthnAssertionResponse";
 export type { WebAuthnAttestationResponse } from "#generated/WebAuthnAttestationResponse";
 export type { WebAuthnAuthentication } from "#generated/WebAuthnAuthentication";
@@ -327,6 +335,10 @@ export const authRoutes = {
   vaultRetired: "/auth/vault/retired",
   vaultServer: "/auth/vault/server",
   openVault: "/auth/vault/open",
+  vaultTransfer: "/auth/vault/transfer",
+  vaultTransferOffer: "/auth/vault/transfer/offer",
+  approveVaultTransfer: "/auth/vault/transfer/approve",
+  collectVaultTransfer: "/auth/vault/transfer/collect",
   startOver: "/auth/vault/start-over",
   vaultSlotUsed: (id: string) => `/auth/vault/slots/${encodeURIComponent(id)}/used`,
   sharing: "/auth/sharing",
@@ -1573,6 +1585,31 @@ export const openVaultResponseSchema = z.object({
   sealed: z.string(),
 }) satisfies z.ZodType<OpenVaultResponse>;
 
+const vaultTransferId = z.uuidv4().refine((id) => id === id.toLowerCase(), "Use a lowercase UUID.");
+
+export const vaultTransferRequestSchema = z.strictObject({
+  requestId: vaultTransferId,
+}) satisfies z.ZodType<VaultTransferRequest>;
+
+/** Public portion of the native offer. The QR confirmation stays on the devices. */
+export const vaultTransferOfferSchema = vaultTransferRequestSchema.extend({
+  recipientPublic: sharingPublicKeySchema,
+  account: z.uuid(),
+  origin: z.string().min(1),
+  kid: base64url,
+  epoch: z.number().int().min(1),
+  expiresAt: z.number().int(),
+}) satisfies z.ZodType<VaultTransferOffer>;
+
+export const approveVaultTransferRequestSchema = vaultTransferRequestSchema.extend({
+  proof: base64url,
+  sealed: base64url.length(1644),
+}) satisfies z.ZodType<ApproveVaultTransferRequest>;
+
+export const vaultTransferResponseSchema = z.object({
+  sealed: z.string().nullable(),
+}) satisfies z.ZodType<VaultTransferResponse>;
+
 /** `POST /auth/vault/start-over`: the key id the person saw before they confirmed */
 export const startOverRequestSchema = z.strictObject({
   kid: base64url,
@@ -1762,6 +1799,10 @@ export const vaultRetiredListBodySchema = listResponseSchema(vaultRetiredKeyResp
 export const vaultServerBodySchema = detailsResponseSchema(vaultServerResponseSchema);
 /** `POST /auth/vault/open` */
 export const openVaultBodySchema = detailsResponseSchema(openVaultResponseSchema);
+/** `POST /auth/vault/transfer/offer` */
+export const vaultTransferOfferBodySchema = detailsResponseSchema(vaultTransferOfferSchema);
+/** `POST /auth/vault/transfer/collect` */
+export const vaultTransferBodySchema = detailsResponseSchema(vaultTransferResponseSchema);
 /** `GET` and `PUT /auth/sharing` */
 export const sharingBodySchema = detailsResponseSchema(sharingResponseSchema);
 /** `POST /auth/sharing/changes` */

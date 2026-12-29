@@ -44,6 +44,7 @@ pub mod retired;
 pub mod ring;
 pub mod server;
 pub mod slot;
+pub mod transfer;
 pub mod trust;
 
 #[cfg(test)]
@@ -83,6 +84,9 @@ pub use crate::ring::{
 };
 pub use crate::server::{DeviceKey, Repair, ServerKey, hand_over};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};
+pub use crate::transfer::{
+    TransferContext, TransferRequest, VaultTransfer, approve_transfer, transfer_request_id,
+};
 pub use crate::trust::{Familiarity, Trust};
 
 /// A source of cryptographically secure random bytes: the operating system ([`OsRandom`], feature

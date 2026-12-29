@@ -29,6 +29,15 @@ pub struct Session {
 }
 
 impl Session {
+    /// The session's primary method if all its sign-in methods are still enabled.
+    pub fn enabled_method(methods: &[AuthMethod], enabled: &[AuthMethod]) -> Option<AuthMethod> {
+        let method = methods.iter().copied().find(|method| !method.is_factor())?;
+        methods
+            .iter()
+            .all(|method| method.is_factor() || enabled.contains(method))
+            .then_some(method)
+    }
+
     /// Whether the session still verifies at `now`: before its sliding expiry and before the
     /// absolute limit `max` after creation (which also catches a lowered limit).
     pub fn is_active(&self, now: Timestamp, max: jiff::SignedDuration) -> bool {

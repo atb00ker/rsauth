@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { before, describe, test } from "node:test";
 import {
+  approveTransfer,
   change,
   check,
   createVault,
@@ -43,6 +44,8 @@ import {
   sealFile,
   sealValue,
   standing,
+  transferRequestId,
+  VaultTransfer,
 } from "@rsauth/vault";
 
 type Vectors = {
@@ -498,4 +501,42 @@ describe("records and files", () => {
       (error) => isVaultError(error, "OtherKey")
     );
   });
+});
+
+test("the open device confirms a transfer into a new account session", () => {
+  const keys = generateKeys();
+  const slot = recoverySlot(keys, newSlotId(), "Recovery", newRecoveryKey());
+  const header = closedVault(keys, [slot], 42);
+  const local = {
+    origin: "https://vault.example",
+    account: ACCOUNT,
+    memory: null,
+    header,
+    retired: [],
+  };
+  const state = standing(keys, null, header);
+  assert.equal(state.standing, "ready");
+  const openDevice = { ...local, memory: state.memory };
+  const transfer = new VaultTransfer(local);
+  try {
+    const offer = transfer.request();
+    assert.equal(offer.requestId, transferRequestId(transfer.qr()));
+    assert.equal(offer.epoch, 42);
+    assert.throws(
+      () => approveTransfer(openDevice, keys, offer, ""),
+      (error) => isVaultError(error, "Invalid")
+    );
+    const approval = approveTransfer(openDevice, keys, offer, transfer.qr());
+    assert.equal(approval.requestId, offer.requestId);
+    assert.equal(approval.proof, header.sharing.proof);
+    const opened = transfer.finish(local, approval.sealed);
+    assert.equal(opened.keys, keys);
+    assert.deepEqual(opened.memory, state.memory);
+    assert.throws(
+      () => transfer.finish(local, approval.sealed),
+      (error) => isVaultError(error, "Invalid")
+    );
+  } finally {
+    transfer.free();
+  }
 });

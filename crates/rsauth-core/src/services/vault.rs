@@ -15,6 +15,7 @@
 
 #[cfg(test)]
 mod tests;
+mod transfer;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -590,6 +591,9 @@ pub struct VaultService {
     recent: SignedDuration,
     /// The step-up check of vault writes while `AUTH_MFA` is on.
     step: StepUp,
+    transfer_origin: String,
+    session_max: SignedDuration,
+    transfer_methods: Vec<AuthMethod>,
 }
 
 name_only_debug!(VaultService);
@@ -620,6 +624,9 @@ impl VaultService {
             clock: ports.clock.clone(),
             recent: config.recent_sign_in(),
             step: StepUp::new(ports, config),
+            transfer_origin: config.public_url().to_owned(),
+            session_max: config.session_max(),
+            transfer_methods: config.methods().to_vec(),
         })
     }
 

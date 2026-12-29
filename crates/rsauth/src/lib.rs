@@ -233,7 +233,7 @@ pub use rsauth_core::{
 pub use rsauth_core::{
     AccountKey, JobVault, KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput,
     SlotKind, StartedOver, Successor, Vault, VaultChange, VaultScheme, VaultService, VaultStatus,
-    admit,
+    VaultTransferOffer, admit,
 };
 /// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()`, its
 /// inputs, and what it returns. An application's server asks
@@ -411,9 +411,10 @@ pub mod vault {
         Access, Change, Changes, Closing, Current, DataKey, DeviceKey, Envelope, FILE_CHUNK_BYTES,
         FILE_HEADER_BYTES, FileOpener, FileSealer, Header, KdfParams, Keys, Kid, Memory, NewVault,
         RECORD_ALGORITHM, RECORD_PADDING, Random, RecoveryKey, Repair, RetiredKey, Rotation,
-        SCHEME, SEALED_CHUNK_BYTES, Secret, Slot, SlotKind, Standing, State, VAULT_SCHEME,
-        VaultError, check_rp_id, encoding, frame, new_id, new_prf_salt, password, prf, sealed_size,
-        standing, unlock,
+        SCHEME, SEALED_CHUNK_BYTES, Secret, Slot, SlotKind, Standing, State, TransferContext,
+        TransferRequest, VAULT_SCHEME, VaultError, VaultTransfer, approve_transfer, check_rp_id,
+        encoding, frame, new_id, new_prf_salt, password, prf, sealed_size, standing,
+        transfer_request_id, unlock,
     };
 
     pub use rsauth_vault::{

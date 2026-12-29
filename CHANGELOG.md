@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Open an Only My Devices vault on a newly signed-in device by scanning its QR code from an already unlocked device ([#197](https://github.com/atb00ker/rsauth/issues/197)). Run `rsauth::migrate` before starting the application. The [integration guide](./docs/integration.md#open-a-new-device-from-an-unlocked-device) covers the confirmation and recovery-key fallback.
+
 - Use `RsAuth::check_job_on` to hold an authorized vault job’s account and key checks through a caller-owned PostgreSQL transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)). It returns the checked status and retired envelopes in the current key lineage.
 
 - Run `RsAuth::renew_shared_groups` from a server job to renew groups after departures and sharing-key changes ([#237](https://github.com/atb00ker/rsauth/issues/237)). It requires the `postgres` and `vault-os` features. Custom sharing repositories implement `SharingRepository::due` to select eligible managers and return the scan position.

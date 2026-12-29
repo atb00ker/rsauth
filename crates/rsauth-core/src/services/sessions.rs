@@ -138,19 +138,8 @@ impl SessionService {
 
     /// Apply the same method, assurance and lifetime policy to a session read for a device grant.
     pub(crate) fn principal(&self, session: &Session, user: &User) -> AuthResult<Principal> {
-        // Every sign-in method the session was established with must be enabled (second
-        // factors are not sign-in methods). A session whose methods this release does not know
-        // (all skipped when read) has none and fails too.
-        let Some(&method) = session.methods.iter().find(|method| !method.is_factor()) else {
-            return Err(AuthError::Unauthorized);
-        };
-        if !session
-            .methods
-            .iter()
-            .all(|method| method.is_factor() || self.config.enabled(*method))
-        {
-            return Err(AuthError::Unauthorized);
-        }
+        let method = Session::enabled_method(&session.methods, self.config.methods())
+            .ok_or(AuthError::Unauthorized)?;
         // A second factor counts only while two-factor authentication is on.
         let assurance = if self.config.mfa().is_some() {
             session.assurance

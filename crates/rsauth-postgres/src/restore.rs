@@ -27,6 +27,7 @@ pub async fn end_restored_access(
     let mut unfinished = 0;
     for statement in [
         "DELETE FROM auth.device_requests",
+        "DELETE FROM auth.vault_transfers",
         // Keep delivery history for the per-mailbox and per-account rate limits.
         "UPDATE auth.email_challenges SET consumed_at = transaction_timestamp() WHERE consumed_at IS NULL",
         "DELETE FROM auth.mfa_challenges",

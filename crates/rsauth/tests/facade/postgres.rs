@@ -13,6 +13,8 @@ mod sharing_renewal;
 mod sharing_transaction;
 #[cfg(feature = "vault-os")]
 mod vault_job_transaction;
+#[cfg(all(feature = "password", feature = "vault-os"))]
+mod vault_transfer;
 
 use rsauth_core::testing::SERVER;
 use std::net::SocketAddr;
