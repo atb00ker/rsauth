@@ -31,6 +31,10 @@ rsauth-webauthn = { path = "crates/rsauth-webauthn" }
 # applications are not forced into features they do not need.
 argon2 = { version = "0.6.0", default-features = false }
 async-trait = "0.1.89"
+# Token and authenticator signature checks (`rsauth-microsoft`, `rsauth-oidc`, `rsauth-webauthn`):
+# RSA, ECDSA, Ed25519, and ML-DSA (FIPS 204, RFC 9964). The same library as the TLS of the key
+# fetches, so those builds compile one C library; ring has no ML-DSA.
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 axum = "0.8.9"
 base64 = "0.23.1"
 chacha20poly1305 = { version = "0.11.0", default-features = false }
@@ -62,7 +66,8 @@ lettre = { version = "0.11.26", default-features = false }
 # hyper, hyper-util, hyper-rustls, rustls, and the root certificates serve only the provider key
 # fetches (`rsauth-https`, shared by `rsauth-microsoft` and `rsauth-oidc`). Their TLS runs on rustls's aws-lc-rs provider with
 # `prefer-post-quantum` (hybrid X25519MLKEM768 key exchange first), which builds aws-lc-sys (a C
-# compiler, and cmake on some targets); ring has no ML-KEM.
+# compiler, and cmake on some targets); ring has no ML-KEM. The signature checks use the same
+# library.
 hyper = { version = "1.13.0", default-features = false }
 hyper-rustls = { version = "0.27.10", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
@@ -72,8 +77,6 @@ hyper-util = { version = "0.1.21", default-features = false }
 opaque-ke = { version = "4.0.1", default-features = false, features = ["ristretto255"] }
 rand_core = { version = "0.6.4", default-features = false }
 sha2-legacy = { package = "sha2", version = "0.10.9", default-features = false }
-# Token and authenticator signature checks (`rsauth-microsoft`, `rsauth-oidc`, `rsauth-webauthn`).
-ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false }
 rustls-native-certs = "0.8.5"
 # Tests only: the local TLS server of the post-quantum key exchange tests and its certificate.

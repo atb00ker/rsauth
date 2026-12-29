@@ -1,6 +1,6 @@
-//! `WebAuthnVerifier`: the `PasskeyVerifier` port on the parsers of this crate and ring.
+//! `WebAuthnVerifier`: the `PasskeyVerifier` port on the parsers of this crate and aws-lc-rs.
 
-use ring::digest::{SHA256, digest};
+use aws_lc_rs::digest::{SHA256, digest};
 use rsauth_core::{
     Assertion, Attestation, Expectation, NewCredential, PasskeyVerifier, Rejection, Verified,
 };

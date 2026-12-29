@@ -10,10 +10,10 @@ repository.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+# RSA PKCS#1 v1.5 SHA-256 signature checks (RS256), the only algorithm Entra ID signs with.
+aws-lc-rs = { workspace = true }
 base64 = { workspace = true }
 jiff = { workspace = true }
-# RSA PKCS#1 v1.5 SHA-256 signature checks (RS256), the only algorithm accepted.
-ring = { workspace = true }
 rsauth-core = { workspace = true }
 # The HTTPS fetch (hyper and rustls on aws-lc-rs, hybrid post-quantum key exchange first).
 rsauth-https = { workspace = true }
@@ -23,6 +23,8 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+# `ring-io` reads the modulus and exponent of the test RSA key for its key set entry.
+aws-lc-rs = { workspace = true, features = ["ring-io"] }
 # `test-util` pauses time for the key cache tests; `net` and `io-util` serve the local TLS server.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 

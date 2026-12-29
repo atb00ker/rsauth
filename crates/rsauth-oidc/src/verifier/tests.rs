@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::fixture::{
-    CLIENT, LocalProvider, NONCE, SUBJECT, claims, discovery, ec_jwk, es256, jwks, rs256, rsa_jwk,
-    rsa_public_der, signed,
+    CLIENT, LocalProvider, NONCE, SUBJECT, claims, discovery, ec_jwk, es256, jwks, ml_dsa_jwk,
+    ml_dsa_token, rs256, rsa_jwk, rsa_public_der, signed,
 };
 
 fn config(issuer: &str) -> OidcConfig {
@@ -277,8 +277,8 @@ async fn refuses_unsigned_and_confused_tokens() {
         rsa_public_der(),
         serde_json::to_vec(&rsa_jwk("rsa-1")).expect("json"),
     ] {
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &secret);
-        let tag = ring::hmac::sign(&key, message.as_bytes());
+        let key = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, &secret);
+        let tag = aws_lc_rs::hmac::sign(&key, message.as_bytes());
         let token = format!("{message}.{}", URL_SAFE_NO_PAD.encode(tag.as_ref()));
         refused(&verifier, &token, now).await;
     }
@@ -296,6 +296,57 @@ async fn refuses_unsigned_and_confused_tokens() {
     );
     parts[1] = &forged;
     refused(&verifier, &parts.join("."), now).await;
+}
+
+#[tokio::test]
+async fn accepts_ml_dsa_tokens_when_configured_beside_classical_ones() {
+    let algorithms = ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"];
+    let mut keys = vec![rsa_jwk("rsa-1")];
+    keys.extend(algorithms.map(|alg| ml_dsa_jwk(alg, alg)));
+    let provider = LocalProvider::start(jwks(&keys)).await;
+    let now = now();
+    let claims = claims(&provider.issuer, now);
+    // Not accepted by default.
+    refused(
+        &verifier(&provider),
+        &ml_dsa_token("ML-DSA-44", "ML-DSA-44", &claims),
+        now,
+    )
+    .await;
+    let config = OidcConfig::builder(provider.issuer.clone(), CLIENT)
+        .algorithms(
+            ["RS256"]
+                .iter()
+                .chain(&algorithms)
+                .map(|&a| a.to_owned())
+                .collect(),
+        )
+        .build()
+        .expect("valid");
+    let verifier =
+        OidcVerifier::with_source(&config, Arc::new(HttpsDocuments::new().expect("client")));
+    verifier
+        .verify(&rs256("rsa-1", &claims), at(now))
+        .await
+        .expect("RS256");
+    for alg in algorithms {
+        let token = ml_dsa_token(alg, alg, &claims);
+        let identity = verifier.verify(&token, at(now)).await.expect(alg);
+        assert_eq!(identity.key.subject, SUBJECT);
+        // Changed claims under the same signature.
+        let parts: Vec<&str> = token.split('.').collect();
+        let mut other = claims.clone();
+        other["sub"] = "someone-else".into();
+        let forged = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&other).expect("json"));
+        refused(&verifier, &[parts[0], &forged, parts[2]].join("."), now).await;
+    }
+    // A key of one parameter set does not verify under another's name.
+    refused(
+        &verifier,
+        &ml_dsa_token("ML-DSA-65", "ML-DSA-44", &claims),
+        now,
+    )
+    .await;
 }
 
 #[tokio::test]

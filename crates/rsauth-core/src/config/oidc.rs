@@ -54,10 +54,22 @@ pub(crate) struct Names {
     pub(crate) max_age: &'static str,
 }
 
-/// The signature algorithms an ID token may use, by their JOSE names. HMAC (`HS*`) and `none`
-/// are never accepted: an HMAC key would be the client secret, and a public client has none.
-pub const OIDC_ALGORITHMS: [&str; 9] = [
-    "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA",
+/// The signature algorithms an ID token may use, by their JOSE names; the ML-DSA ones are those
+/// of RFC 9964 (FIPS 204). HMAC (`HS*`) and `none` are never accepted: an HMAC key would be the
+/// client secret, and a public client has none.
+pub const OIDC_ALGORITHMS: [&str; 12] = [
+    "RS256",
+    "RS384",
+    "RS512",
+    "PS256",
+    "PS384",
+    "PS512",
+    "ES256",
+    "ES384",
+    "EdDSA",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87",
 ];
 /// The algorithms accepted by default: what common providers sign ID tokens with.
 const DEFAULT_ALGORITHMS: [&str; 2] = ["RS256", "ES256"];

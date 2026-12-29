@@ -311,8 +311,9 @@ pub mod ports {
     /// Seals display names for storage (ADR-020), for custom storage that wants the same.
     pub use rsauth_core::Names;
     pub use rsauth_core::{
-        ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Expectation, NewCredential,
-        PasskeyChallenge, PasskeyRepository, PasskeyVerifier, RS256, Rejection, Removal, Verified,
+        ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Expectation, ML_DSA_44,
+        ML_DSA_65, ML_DSA_87, NewCredential, PasskeyChallenge, PasskeyRepository, PasskeyVerifier,
+        RS256, Rejection, Removal, Verified,
     };
     pub use rsauth_core::{
         AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock,

@@ -14,14 +14,14 @@ The forces:
 - **Hybrid, not pure.** During the transition the key exchange should combine a classical and a post-quantum algorithm, so a flaw in either alone does not break the session. `X25519MLKEM768` (X25519 plus ML-KEM-768, FIPS 203) is the hybrid that browsers, CDNs, OpenSSL 3.5, Go, and rustls offer.
 - **ring has no ML-KEM.** rustls offers ML-KEM only through its `aws-lc-rs` provider (or an external provider crate).
 - **A library must not set process-wide state.** An application may link rustls with ring for its own TLS (the RustInit template's sqlx setup does). If the library installed a default provider, or relied on one, an application with both providers compiled in could panic or silently change behavior.
-- **Signatures are a different problem.** RSA, ECDSA, and Ed25519 token and authenticator signatures are checked live, when the token arrives; a recording does not help an attacker later. They move when providers and authenticators ship ML-DSA.
+- **Signatures are a different problem.** RSA, ECDSA, and Ed25519 token and authenticator signatures are checked live, when the token arrives; a recording does not help an attacker later. They move when ML-DSA is standard for tokens and authenticators.
 
 ## Decision
 
 - **The two fetches use rustls's aws-lc-rs provider with the `prefer-post-quantum` feature.** The provider then lists `X25519MLKEM768` first, followed by `X25519`, `P-256`, and `P-384`, so the client sends the hybrid key share in its first hello and still talks to servers without it (no extra round trip for either). TLS 1.2 stays allowed for servers that have nothing newer; it has no post-quantum key exchange.
 - **Hybrid only, on request.** `AUTH_TLS_HYBRID_ONLY=true` keeps `X25519MLKEM768` and TLS 1.3 alone, so a provider without the hybrid group fails the handshake instead of being reached classically. It is off by default because Microsoft Entra ID and many OpenID Connect providers do not offer the group yet; a self-hosted provider behind a proxy that does (Caddy 2.10 and later, nginx on OpenSSL 3.5 and later) can turn it on today. Any other value than `true` or `false` stops startup (`rsauth.config.invalid AUTH_TLS_HYBRID_ONLY`). [ADR-018](./018-crypto-baseline.md) (follow-up 6) plans the default.
 - **The provider is passed explicitly.** Each client configuration is built with `ClientConfig::builder_with_provider`; the library never installs a process-wide provider and never calls the builders that read one. hyper-rustls gets the finished configuration and turns on no provider feature of its own.
-- **Signature checks stay on ring.** The token verifiers and `rsauth-webauthn` keep `ring` for RSA, ECDSA, and Ed25519. Moving them to aws-lc-rs would be mostly a rename but brings no security gain, would split the verifiers from `rsauth-webauthn`, and widens a transport change into the code that decides who signs in. They move together when ML-DSA arrives.
+- **Signature checks.** This decision left the token verifiers and `rsauth-webauthn` on `ring`, to move together when ML-DSA arrived. They have moved: all of them check signatures with aws-lc-rs, which also verifies ML-DSA ([RFC 9964](https://datatracker.ietf.org/doc/rfc9964/), [ADR-018](./018-crypto-baseline.md)).
 - **Inbound TLS is the operator's.** The library terminates no TLS. The integration guide asks the reverse proxy to offer `X25519MLKEM768` and recommends sqlx's `tls-rustls-aws-lc-rs` backend, which stays the application's choice.
 - **Tested against a local server.** Each crate's tests start a rustls server on aws-lc-rs that offers only `X25519MLKEM768`, and one that lists classical groups first (rustls servers follow the client's order), and assert that the fetch negotiates `X25519MLKEM768`.
 
@@ -36,7 +36,7 @@ The forces:
 ### Negative
 
 - Applications with the `microsoft` or `oidc` feature compile AWS-LC, a C library: their build machines and images need a C compiler, and `cmake` on some targets. A clean build takes a few seconds more (about 10 seconds on four cores here).
-- Two crypto libraries in those builds (aws-lc-rs for TLS, ring for signatures and WebAuthn) until the signature checks move.
+- Builds with `webauthn` or `passkey` compile AWS-LC too, for the signature checks.
 - An application whose rustls has both providers and that calls `ClientConfig::builder()` or `ServerConfig::builder()` itself must install a provider at startup (rustls panics otherwise). This was already the case with the opposite provider mix.
 
 ### Neutral
@@ -53,7 +53,7 @@ The forces:
 | aws-lc-rs without `prefer-post-quantum` | rustls then lists the hybrid group last: servers that support it still need a retry or pick `X25519` |
 | Pure ML-KEM (`MLKEM768`) | Many servers do not offer it, and hybrid keeps classical security if ML-KEM falls |
 | Install aws-lc-rs as the process default | A library must not decide this for the application; it panics or changes behavior in applications that install their own |
-| Move signature checks to aws-lc-rs now | No security gain for live checks; better done with `rsauth-webauthn` and ML-DSA support in one step |
+| Move signature checks to aws-lc-rs in this decision | No security gain for live checks; better done with `rsauth-webauthn` and ML-DSA support in one step |
 
 ## References
 

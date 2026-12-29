@@ -20,8 +20,8 @@ WebAuthn needs CBOR and COSE parsing, attestation formats, and signature checks 
 
 ### The Adapter Crate
 
-- `rsauth-webauthn` implements the core port `PasskeyVerifier` with checks written for it on `ring` (SHA-256, ECDSA P-256, Ed25519, RSA) and `serde_json`: a strict CBOR reader (definite lengths, no tags or floats, bounded depth and size, unique keys), COSE keys, authenticator data, client data, and the attestation formats `none` and `packed`. No OpenSSL, no IO, no other new crate. It must not depend on database, HTTP, or other adapter crates (`pnpm boundaries`).
-- Algorithms: ES256 (`-7`), EdDSA (`-8`), and RS256 (`-257`, keys of at least 2048 bits), offered in that order.
+- `rsauth-webauthn` implements the core port `PasskeyVerifier` with checks written for it on `aws-lc-rs` (SHA-256, ECDSA P-256, Ed25519, RSA, ML-DSA) and `serde_json`: a strict CBOR reader (definite lengths, no tags or floats, bounded depth and size, unique keys), COSE keys, authenticator data, client data, and the attestation formats `none` and `packed`. No OpenSSL, no IO, no other new crate. It must not depend on database, HTTP, or other adapter crates (`pnpm boundaries`).
+- Algorithms: ES256 (`-7`), EdDSA (`-8`), RS256 (`-257`, keys of at least 2048 bits), and ML-DSA-44, -65, and -87 (`-48`, `-49`, `-50`, [RFC 9964](https://datatracker.ietf.org/doc/rfc9964/)), offered in that order. ML-DSA comes last because a pure post-quantum algorithm is not preferred during the transition ([ADR-018](./018-crypto-baseline.md), rule 4).
 - **Attestation is not trusted.** The options ask for `attestation: "none"`. A `packed` statement is checked for consistency (self attestation with the credential's own key, or an `x5c` leaf whose key signs), but the certificate chain is never checked against trust anchors: RSAuth takes no decision on which authenticator models are acceptable. Other formats are refused.
 
 ### What Is Checked

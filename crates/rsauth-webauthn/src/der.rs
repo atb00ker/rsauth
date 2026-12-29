@@ -2,7 +2,7 @@
 //! for `packed` attestation with `x5c`. The certificate itself is not validated: RSAuth checks
 //! no chain and takes no decision on the authenticator model.
 
-use crate::cose::PublicKey;
+use crate::cose::{MlDsa, PublicKey};
 
 const SEQUENCE: u8 = 0x30;
 const INTEGER: u8 = 0x02;
@@ -18,6 +18,10 @@ const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 const RSA_KEY: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 /// 1.3.101.112, an Ed25519 key.
 const ED25519_KEY: &[u8] = &[0x2b, 0x65, 0x70];
+/// 2.16.840.1.101.3.4.3.17 to .19, ML-DSA-44, -65, and -87 keys (RFC 9881).
+const ML_DSA_44_KEY: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11];
+const ML_DSA_65_KEY: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
+const ML_DSA_87_KEY: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13];
 
 /// One tag-length-value element at the start of `bytes`: its tag, its content, and the rest.
 fn element(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
@@ -49,8 +53,8 @@ fn expect(bytes: &[u8], expected: u8) -> Option<(&[u8], &[u8])> {
     (tag == expected).then_some((content, rest))
 }
 
-/// The subject public key of a DER certificate, when it is a P-256, RSA, or Ed25519 key; for
-/// RSA, the modulus and exponent are read from the `RSAPublicKey`.
+/// The subject public key of a DER certificate, when it is a P-256, RSA, Ed25519, or ML-DSA
+/// key; for RSA, the modulus and exponent are read from the `RSAPublicKey`.
 pub(crate) fn subject_key(certificate: &[u8]) -> Option<PublicKey> {
     let (certificate, _) = expect(certificate, SEQUENCE)?;
     let (tbs, _) = expect(certificate, SEQUENCE)?;
@@ -79,6 +83,9 @@ pub(crate) fn subject_key(certificate: &[u8]) -> Option<PublicKey> {
                 .then(|| PublicKey::Es256(key.to_vec()))
         }
         ED25519_KEY => (key.len() == 32).then(|| PublicKey::EdDsa(key.to_vec())),
+        ML_DSA_44_KEY => MlDsa::Dsa44.key(key),
+        ML_DSA_65_KEY => MlDsa::Dsa65.key(key),
+        ML_DSA_87_KEY => MlDsa::Dsa87.key(key),
         RSA_KEY => {
             let (rsa, _) = expect(key, SEQUENCE)?;
             let (n, rest) = expect(rsa, INTEGER)?;

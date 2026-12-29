@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde_json::json;
 
 use super::*;
-use crate::fixture::{discovery, ec_jwk, jwks, rsa_jwk};
+use crate::fixture::{discovery, ec_jwk, jwks, ml_dsa_jwk, rsa_jwk};
 
 const ISSUER: &str = "https://auth.example.com";
 const MINUTE: Duration = Duration::from_secs(60);
@@ -191,4 +191,51 @@ async fn a_slow_or_oversized_source_fails() {
         .await
         .expect_err("too large");
     assert_eq!(error.code(), "INTERNAL_ERROR");
+}
+
+/// The JWS examples of RFC 9964, appendix A.1: each public JWK and the signature it verifies.
+#[test]
+fn verifies_the_ml_dsa_examples_of_rfc_9964() {
+    let examples: serde_json::Value =
+        serde_json::from_str(include_str!("rfc9964.json")).expect("json");
+    let examples = examples.as_array().expect("array");
+    assert_eq!(examples.len(), 3);
+    for example in examples {
+        let jwk = &example["jwk"];
+        let (kid, alg) = (
+            jwk["kid"].as_str().expect("kid"),
+            jwk["alg"].as_str().expect("alg"),
+        );
+        let parsed = parse(&jwks(std::slice::from_ref(jwk))).expect("usable");
+        let key = &parsed[kid];
+        let token = example["jws"].as_str().expect("jws");
+        let (message, signature) = token.rsplit_once('.').expect("compact");
+        let mut signature = URL_SAFE_NO_PAD.decode(signature).expect("base64url");
+        assert!(key.verify(alg, message.as_bytes(), &signature), "{alg}");
+        assert!(!key.verify("EdDSA", message.as_bytes(), &signature));
+        signature[0] ^= 1;
+        assert!(!key.verify(alg, message.as_bytes(), &signature), "{alg}");
+    }
+}
+
+#[test]
+fn refuses_ml_dsa_entries_of_the_wrong_shape() {
+    let good = ml_dsa_jwk("good", "ML-DSA-44");
+    let variant = |kid: &str, member: &str, value: serde_json::Value| {
+        let mut entry = good.clone();
+        entry["kid"] = kid.into();
+        entry[member] = value;
+        entry
+    };
+    let entries = [
+        good.clone(),
+        variant("no-alg", "alg", serde_json::Value::Null),
+        variant("other-set", "alg", "ML-DSA-65".into()),
+        variant("unknown-alg", "alg", "SLH-DSA-SHA2-128s".into()),
+        variant("no-pub", "pub", serde_json::Value::Null),
+        variant("short", "pub", "AAAA".into()),
+    ];
+    let parsed = parse(&jwks(&entries)).expect("usable keys");
+    let ids: Vec<&String> = parsed.keys().collect();
+    assert_eq!(ids, ["good"]);
 }

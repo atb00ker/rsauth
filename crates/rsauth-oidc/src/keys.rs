@@ -7,13 +7,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, ML_DSA_44, ML_DSA_65, ML_DSA_87,
+    PqdsaVerificationAlgorithm, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_2048_8192_SHA384,
+    RSA_PKCS1_2048_8192_SHA512, RSA_PSS_2048_8192_SHA256, RSA_PSS_2048_8192_SHA384,
+    RSA_PSS_2048_8192_SHA512, RsaPublicKeyComponents, UnparsedPublicKey,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::signature::{
-    ECDSA_P256_SHA256_FIXED, ECDSA_P384_SHA384_FIXED, ED25519, RSA_PKCS1_2048_8192_SHA256,
-    RSA_PKCS1_2048_8192_SHA384, RSA_PKCS1_2048_8192_SHA512, RSA_PSS_2048_8192_SHA256,
-    RSA_PSS_2048_8192_SHA384, RSA_PSS_2048_8192_SHA512, RsaPublicKeyComponents, UnparsedPublicKey,
-};
 use rsauth_core::{AuthError, AuthResult, BoxError};
 use rsauth_https::{KeyCache, KeyLoader};
 use serde::Deserialize;
@@ -44,6 +45,44 @@ enum Kind {
     P384(Vec<u8>),
     /// An Ed25519 public key.
     Ed25519(Vec<u8>),
+    /// An ML-DSA public key (RFC 9964 `AKP`), bound to its parameter set.
+    MlDsa(MlDsa, Vec<u8>),
+}
+
+/// The ML-DSA parameter sets of FIPS 204 under their JOSE names (RFC 9964).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MlDsa {
+    Dsa44,
+    Dsa65,
+    Dsa87,
+}
+
+impl MlDsa {
+    fn named(alg: &str) -> Option<Self> {
+        match alg {
+            "ML-DSA-44" => Some(Self::Dsa44),
+            "ML-DSA-65" => Some(Self::Dsa65),
+            "ML-DSA-87" => Some(Self::Dsa87),
+            _ => None,
+        }
+    }
+
+    fn algorithm(self) -> &'static PqdsaVerificationAlgorithm {
+        match self {
+            Self::Dsa44 => &ML_DSA_44,
+            Self::Dsa65 => &ML_DSA_65,
+            Self::Dsa87 => &ML_DSA_87,
+        }
+    }
+
+    /// The length of a raw public key (FIPS 204, table 2).
+    fn public_len(self) -> usize {
+        match self {
+            Self::Dsa44 => 1312,
+            Self::Dsa65 => 1952,
+            Self::Dsa87 => 2592,
+        }
+    }
 }
 
 impl Key {
@@ -78,6 +117,11 @@ impl Key {
             (Kind::Ed25519(public), "EdDSA") => UnparsedPublicKey::new(&ED25519, public)
                 .verify(message, signature)
                 .is_ok(),
+            (Kind::MlDsa(set, public), _) if MlDsa::named(alg) == Some(*set) => {
+                UnparsedPublicKey::new(set.algorithm(), public)
+                    .verify(message, signature)
+                    .is_ok()
+            }
             _ => false,
         }
     }
@@ -96,6 +140,8 @@ struct Jwk {
     e: Option<String>,
     x: Option<String>,
     y: Option<String>,
+    #[serde(rename = "pub")]
+    public: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -143,6 +189,16 @@ fn key(jwk: &Jwk) -> Option<Key> {
                 return None;
             }
             Kind::Ed25519(x)
+        }
+        // RFC 9964: `alg` is required and names the parameter set; `pub` is the raw public key
+        // of exactly that set's length (an encoded `SubjectPublicKeyInfo` is refused).
+        ("AKP", _) => {
+            let set = MlDsa::named(jwk.alg.as_deref()?)?;
+            let public = bytes(jwk.public.as_ref())?;
+            if public.len() != set.public_len() {
+                return None;
+            }
+            Kind::MlDsa(set, public)
         }
         _ => return None,
     };

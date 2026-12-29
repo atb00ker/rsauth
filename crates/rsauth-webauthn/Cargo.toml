@@ -1,6 +1,6 @@
 [package]
 name = "rsauth-webauthn"
-description = "RSAuth WebAuthn adapter: registration and assertion checks of security keys and passkeys on ring, without OpenSSL."
+description = "RSAuth WebAuthn adapter: registration and assertion checks of security keys and passkeys on aws-lc-rs, without OpenSSL."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# SHA-256 and the ES256, EdDSA, and RS256 signature checks (ring is already in the stack through
-# rustls). CBOR, COSE keys, and the attestation certificate's key are read by this crate's own
-# small parsers, so no other crypto or parsing crate comes in.
-ring = { workspace = true }
+# SHA-256 and the ES256, EdDSA, RS256, and ML-DSA signature checks (aws-lc-rs, the library of the
+# key fetches' TLS; building it needs a C compiler). CBOR, COSE keys, and the attestation
+# certificate's key are read by this crate's own small parsers, so no other crypto or parsing
+# crate comes in.
+aws-lc-rs = { workspace = true }
 rsauth-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
