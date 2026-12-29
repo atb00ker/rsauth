@@ -33,6 +33,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - [Account recovery contract](./docs/account-recovery.md) ([#203](https://github.com/atb00ker/rsauth/issues/203)). `GET /auth/setup` advertises deployment-level `administratorPasswordEnrollment` and `administratorMfaReset` alongside `passwordRecovery`. `@rsauth/contracts` exports `startPasswordRecovery`, `redeemPasswordRecovery`, and `enrollPassword`. Take the server, Rust client, and contracts from the same verified ref.
 - A browser stays unlocked until sign-out ([ADR-030](./docs/adr/030-browser-stays-unlocked.md), [#196](https://github.com/atb00ker/rsauth/issues/196)). `@rsauth/vault/kept` keeps each account's data key in IndexedDB under a WebCrypto key that cannot be exported. Web clients call `keepUnlocked` once signed in, read the vault through `kept.standing`, and call `forgetKept` when the sign-in ends ([integration guide](./docs/integration.md#keep-a-browser-unlocked)).
 
+- `rsauth::end_restored_access` invalidates sessions, access tokens, password links and unfinished authentication after a PostgreSQL restore. Applications can include their cleanup in the same transaction.
+
 ### Changed
 
 - Group changes share a core validator for vault proof, ownership, parent and membership rules, and the resulting writes ([#226](https://github.com/atb00ker/rsauth/issues/226)). Inviting a former member before they ask to rejoin returns `LEFT_GROUP` (400). Custom sharing repositories return `AuthError::LeftGroup` for this case.

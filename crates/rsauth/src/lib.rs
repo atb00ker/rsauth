@@ -264,7 +264,9 @@ pub use rsauth_axum::{
 #[cfg(feature = "postgres")]
 pub use rsauth_postgres::{Resealed, SealedColumn, reseal};
 #[cfg(feature = "migrate")]
-pub use rsauth_postgres::{SchemaStatus, migrate, schema_status};
+pub use rsauth_postgres::{
+    RestoredAccess, SchemaStatus, end_restored_access, migrate, schema_status,
+};
 
 /// The sealer of `application`'s own values, with the default cipher.
 ///

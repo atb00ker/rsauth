@@ -243,6 +243,12 @@ fn example(auth: &RsAuth, owner: UserId, row: i64, token: &[u8]) -> Result<(), A
 
 3. Remove `AUTH_ENCRYPTION_KEY_PREVIOUS` once every application that uses the key reports nothing remaining. `unreadable` values opened under neither key and were left alone; the log names their table and column.
 
+### After Restoring a Database Backup
+
+Before restarting the application, run `rsauth::end_restored_access(&mut transaction)` on the restored PostgreSQL database with the `migrate` feature. Run application-specific restore cleanup in the same transaction and commit before letting clients connect. The operation ends sessions, personal access tokens, password enrollment links and unfinished authentication. It expires signup approval links and keeps pending signup details for review. It reports how many entries it invalidated, and a second run is safe.
+
+A backup can contain accounts, password or MFA registrations, or permissions that have since changed. Review those separately before opening the service.
+
 ## 5. Call the Services
 
 Build the library once at startup and keep it in the application state; it is cheap to clone.
@@ -1910,7 +1916,7 @@ Use `ring.chores(caller, &trust)` to find bounded renewals for the groups the de
 
 ### After Restoring a Backup
 
-After restoring PostgreSQL and before restarting the application, run:
+After restoring PostgreSQL, first [end restored access](#after-restoring-a-database-backup). For applications using sharing, also run this before restarting the application:
 
 ```sql
 UPDATE auth.sharing_clock SET history = gen_random_uuid();
