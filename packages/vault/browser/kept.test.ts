@@ -349,3 +349,41 @@ test("each server has its own entry", async () => {
   });
   assert.deepEqual(left, [null, keys]);
 });
+
+test("a transferred key stays unlocked with its checked epoch", async () => {
+  const page = await tab();
+  const account = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
+  assert.equal(await signIn(page, account), null);
+  const result = await page.evaluate(async (account) => {
+    const keys = app.generateKeys();
+    const header = app.header(keys, 42);
+    const current = app.standing(keys, null, header);
+    if (current.standing !== "ready") {
+      throw new Error("Expected an unlocked device.");
+    }
+    const local = { origin: location.origin, account, header, memory: null, retired: [] };
+    const transfer = new app.VaultTransfer(local);
+    try {
+      const offer = transfer.request();
+      const approval = app.approveTransfer(
+        { ...local, memory: current.memory },
+        keys,
+        offer,
+        transfer.qr()
+      );
+      const opened = transfer.finish(local, approval.sealed);
+      const state = await app.kept.standing(opened.memory, header, [], opened.keys);
+      return {
+        ready: state.standing,
+        epoch: opened.memory.epoch,
+        saved: (await app.kept.load()) === keys,
+      };
+    } finally {
+      transfer.free();
+    }
+  }, account);
+  assert.deepEqual(result, { ready: "ready", epoch: 42, saved: true });
+  await page.reload();
+  await page.waitForFunction(() => "app" in globalThis);
+  assert.ok(await signIn(page, account));
+});

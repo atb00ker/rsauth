@@ -721,6 +721,70 @@ export function memoryPlace(server: string, username: string): string {
   return wasm.memoryPlace(server, username);
 }
 
+/** Each device uses its own connection origin, signed-in account and remembered vault. */
+export type TransferContext = {
+  origin: string;
+  account: string;
+  header: Header;
+  memory: Memory;
+  retired: RetiredKey[];
+};
+
+/** The public offer. Never include the QR text in a request. */
+export type TransferRequest = {
+  requestId: string;
+  recipientPublic: PublicKey;
+  account: string;
+  origin: string;
+  kid: string;
+  epoch: number;
+  /** Unix seconds. */
+  expiresAt: number;
+};
+
+/** A five-minute request for an Only My Devices account. Keep it in memory on the new device. */
+export class VaultTransfer {
+  readonly #inner: InstanceType<typeof wasm.VaultTransfer>;
+
+  constructor(device: TransferContext) {
+    this.#inner = new wasm.VaultTransfer(device);
+  }
+
+  request(): TransferRequest {
+    return this.#inner.request();
+  }
+
+  /** Render as a QR code locally. This text is secret. */
+  qr(): string {
+    return this.#inner.qr();
+  }
+
+  /** Consumes the approval once. Store the returned memory before syncing. */
+  finish(device: TransferContext, sealed: string): { keys: Keys; memory: NonNullable<Memory> } {
+    return this.#inner.finish(device, sealed);
+  }
+
+  /** Release the handle after finishing or cancelling the request. */
+  free(): void {
+    this.#inner.free();
+  }
+}
+
+/** Look up the public offer on the open device's own server using only this ID. */
+export function transferRequestId(scanned: string): string {
+  return wasm.transferRequestId(scanned);
+}
+
+/** Confirm a scan on the open device. The result holds a vault proof, so keep it out of logs. */
+export function approveTransfer(
+  device: TransferContext,
+  keys: Keys,
+  request: TransferRequest,
+  scanned: string
+): { requestId: string; proof: string; sealed: string } {
+  return wasm.approveTransfer(device, keys, request, scanned);
+}
+
 /**
  * A key pair for one `POST /auth/vault/open`: send `publicKey()` as `deviceKey`, then `open` the
  * answer. `free()` it after.

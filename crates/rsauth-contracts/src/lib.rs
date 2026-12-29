@@ -24,6 +24,7 @@ mod signup;
 mod tokens;
 mod user;
 mod vault;
+mod vault_transfer;
 mod webauthn;
 
 pub use crate::admin::{
@@ -76,6 +77,9 @@ pub use crate::vault::{
     RestoreServerKeyRequest, RotateVaultRequest, StartOverRequest, VaultKdf, VaultNextResponse,
     VaultOwnSlot, VaultResponse, VaultRetiredKeyResponse, VaultServerResponse, VaultSlotKind,
     VaultSlotRequest, VaultSlotResponse,
+};
+pub use crate::vault_transfer::{
+    ApproveVaultTransferRequest, VaultTransferOffer, VaultTransferRequest, VaultTransferResponse,
 };
 pub use crate::webauthn::{
     PUBLIC_KEY, PasskeyBeginResponse, PasskeyFinishRequest, PasskeyRenameRequest, PasskeyResponse,

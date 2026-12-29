@@ -70,7 +70,8 @@ pub use crate::ports::{
     EmailRepository, IdentityRepository, IdentityVerifier, KeyBoxes, KeyedHasher, Mail, Mailer,
     MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository, PasskeyVerifier,
     Ports, Replaced, ReplayRepository, SessionRepository, SharingRepository, SignupRepository,
-    SystemClock, TokenIssuer, UserRepository, VaultRepository,
+    SystemClock, TokenIssuer, UserRepository, VaultRepository, VaultTransferOffer, VaultTransferOp,
+    VaultTransferReply, VaultTransferSession,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 pub use crate::sealer::{Place, SealedField, Sealer};

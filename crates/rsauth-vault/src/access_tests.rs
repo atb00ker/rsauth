@@ -3,6 +3,8 @@
 //! [`World`] is everything the server stores, so a lying server here has what a real one has: the
 //! data key and the sharing key of every account it could ever open.
 
+mod transfer;
+
 use serde_json::json;
 
 use crate::sharing_tests::{ALICE, BOB, GROUP, HISTORY, Person, Server, people, person, share};

@@ -7,6 +7,8 @@
 //! an application can tell a wrong secret from a forged vault. Randomness comes from
 //! `crypto.getRandomValues`.
 
+pub mod transfer;
+
 use js_sys::Error;
 use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{

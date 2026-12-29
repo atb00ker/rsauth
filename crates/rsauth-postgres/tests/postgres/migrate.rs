@@ -76,6 +76,7 @@ async fn creates_the_auth_schema_and_tracks_it_there(pool: PgPool) {
             "auth.vault_retired_keys",
             "auth.vault_server_keys",
             "auth.vault_slots",
+            "auth.vault_transfers",
             "auth.vaults",
             "auth.webauthn_challenges",
         ]

@@ -41,3 +41,4 @@ To add a new ADR:
 - [029 - Every Account Encrypted, and a Server Slot for Accounts the Server Can Open](./029-server-vault-slot.md)
 - [030 - A Browser Stays Unlocked Until Sign-Out](./030-browser-stays-unlocked.md)
 - [031 - Own Keys and Slots for Everything That Can Be Shared](./031-own-keys-and-slots.md)
+- [032 - Confirm a Vault Transfer on an Open Device](./032-device-vault-transfer.md)
