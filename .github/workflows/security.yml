@@ -56,6 +56,32 @@ jobs:
       - name: Audit production dependencies
         run: pnpm audit --prod
 
+  # Include development dependencies from the JavaScript lockfile. Cargo Deny covers RustSec.
+  osv:
+    name: npm lockfile advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan pnpm lockfile with OSV-Scanner
+        env:
+          OSV_SCANNER_VERSION: 2.8.1
+          OSV_SCANNER_SHA256: 57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
+          OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ runner.temp }}/osv-db
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64" \
+            --output osv-scanner
+          printf '%s  osv-scanner\n' "$OSV_SCANNER_SHA256" | sha256sum --check
+          chmod u+x osv-scanner
+          ./osv-scanner scan source --offline --download-offline-databases \
+            --lockfile="$GITHUB_WORKSPACE/pnpm-lock.yaml"
+
   workflows:
     name: Workflows
     runs-on: ubuntu-latest

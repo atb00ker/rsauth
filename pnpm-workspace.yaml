@@ -11,6 +11,10 @@ catalog:
   typescript: ~7.1.2
   zod: ^4.6.7
 
+# Markdownlint's math parser still requests KaTeX 0.16. Remove when it allows a fixed version.
+overrides:
+  "micromark-extension-math>katex": 0.18.2
+
 # New versions do not wait before 1.0.0, see docs/dependency-updates.md.
 # Without the zero, pnpm 11 and later wait a day.
 minimumReleaseAge: 0
