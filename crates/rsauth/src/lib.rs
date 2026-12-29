@@ -229,6 +229,16 @@ pub use rsauth_core::{
     SlotKind, StartedOver, Successor, Vault, VaultChange, VaultScheme, VaultService, VaultStatus,
     admit,
 };
+/// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()`, its
+/// inputs, and what it returns. An application's server asks
+/// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
+/// and [`Membership::status`].
+pub use rsauth_core::{
+    Changed, ChangesInput, Group, GroupAccess, GroupChangeInput, GroupChanges, GroupId, GroupInput,
+    GroupItem, GroupMember, GroupPage, GroupPerson, JobSharing, MAX_GROUPS, MAX_MEMBERS,
+    Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey,
+    SharingService, SignedHeader, Since,
+};
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
 /// application's own values and display names under it. [`sealer`] makes one.
@@ -237,15 +247,6 @@ pub use rsauth_core::{EncryptionConfig, Place, SealedField, Sealer};
 /// its configuration, the sign-in outcome with a second step, and what it returns.
 pub use rsauth_core::{
     FactorKind, MfaBuilder, MfaConfig, MfaProof, MfaService, MfaStep, MfaSummary, SignIn, TotpSetup,
-};
-/// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()`, its
-/// inputs, and what it returns. An application's server asks
-/// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
-/// and [`Membership::status`].
-pub use rsauth_core::{
-    Group, GroupAccess, GroupId, GroupInput, GroupItem, GroupMember, GroupPage, GroupPerson,
-    JobSharing, MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME,
-    SharingInput, SharingKey, SharingService, SignedHeader, Since,
 };
 
 #[cfg(feature = "axum")]

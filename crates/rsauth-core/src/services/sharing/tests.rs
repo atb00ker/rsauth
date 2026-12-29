@@ -1,3 +1,5 @@
+mod batch;
+
 use crate::testing::SERVER;
 use serde_json::json;
 

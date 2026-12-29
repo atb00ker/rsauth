@@ -27,6 +27,7 @@ pub use crate::repositories::{
     SqlxAccessTokenRepository, SqlxEmailRepository, SqlxIdentityRepository, SqlxMfaRepository,
     SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxReplayRepository, SqlxSessionRepository,
     SqlxSharingRepository, SqlxSignupRepository, SqlxUserRepository, SqlxVaultRepository,
+    change_groups,
 };
 pub use crate::reseal::{Resealed, SealedColumn, reseal};
 pub use crate::schema::{SchemaStatus, schema_status};

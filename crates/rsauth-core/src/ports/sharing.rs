@@ -4,9 +4,11 @@
 use async_trait::async_trait;
 
 use crate::entities::{
-    Group, GroupItem, GroupPage, GroupUpdate, Membership, PublicKey, SharingKey, Since, VaultStatus,
+    Changed, Group, GroupItem, GroupPage, GroupUpdate, Membership, PublicKey, SharingKey, Since,
+    VaultStatus,
 };
 use crate::error::{AuthError, AuthResult};
+use crate::services::GroupChanges;
 use crate::values::{GroupId, UserId};
 
 /// Storage for sharing keys (`auth.sharing_keys`) and groups (`auth.sharing_groups` with their
@@ -22,6 +24,9 @@ pub trait SharingRepository: Send + Sync {
 
     /// The public keys of those of `users` who have one and whose account is active.
     async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>>;
+
+    /// Checks and saves a whole batch under the repository's write lock.
+    async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed>;
 
     /// Reads up to `limit` groups, including any ties at the last change number, in one snapshot.
     /// Returns a validation error for a nonpositive limit.

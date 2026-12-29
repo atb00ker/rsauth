@@ -5,16 +5,17 @@ mod pages;
 
 use async_trait::async_trait;
 use rsauth_core::{
-    AuthError, AuthResult, EncryptionKey, Group, GroupId, GroupItem, GroupMember, GroupPage,
-    GroupUpdate, Kid, MAX_GROUPS, Membership, PastKey, PublicKey, RetiredWrap, SealedIdentity,
-    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Since, Update,
-    UserId, VaultStatus,
+    AuthError, AuthResult, Changed, EncryptionKey, Group, GroupChanges, GroupId, GroupItem,
+    GroupMember, GroupPage, GroupUpdate, Kid, MAX_GROUPS, Membership, PastKey, PublicKey,
+    RetiredWrap, SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature,
+    SignedHeader, SigningKey, Since, Update, UserId, VaultStatus,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::groups::{
-    groups_of, key_changed, lock_account, lock_groups, lock_people, stamp, tick, write,
+    groups_of, key_changed, legacy_write, lock_account, lock_groups, lock_manager, lock_people,
+    save_group_changes, stamp, tick, write,
 };
 use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, orphaned};
@@ -104,7 +105,7 @@ impl SqlxSharingRepository {
             return Ok(false);
         }
         let id = update.id.as_uuid();
-        if !lock_groups(&mut tx, &[id], key).await?.contains(&id) {
+        if !legacy_write(&mut tx, id, key).await? {
             return Ok(false);
         }
         if let Some((user, vault)) = job {
@@ -185,24 +186,6 @@ async fn clear_gone(
         .execute(conn)
         .await
         .map_err(internal(key))?;
-    Ok(())
-}
-
-/// Serialize managed-group creates and prevent an account change during a job write.
-async fn lock_manager(conn: &mut PgConnection, user: UserId, key: &'static str) -> AuthResult<()> {
-    let account: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
-         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(user.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal(key))?;
-    match account {
-        Some((false, false)) => (),
-        Some((false, true)) => return Err(AuthError::AccountPending),
-        _ => return Err(AuthError::Unauthorized),
-    }
     Ok(())
 }
 
@@ -354,13 +337,14 @@ async fn read(
     id: GroupId,
     key: &'static str,
 ) -> AuthResult<Option<Group>> {
-    let found: Option<(String, i64)> =
-        sqlx::query_as("SELECT kid, epoch FROM auth.sharing_groups WHERE id = $1")
-            .bind(id.as_uuid())
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(internal(key))?;
-    let Some((kid, epoch)) = found else {
+    let found: Option<(String, i64, Option<Uuid>)> = sqlx::query_as(
+        "SELECT kid, epoch, parent_id FROM auth.sharing_groups WHERE id = $1 AND owner_id IS NULL",
+    )
+    .bind(id.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    let Some((kid, epoch, parent)) = found else {
         return Ok(None);
     };
     let members: Vec<(Uuid, bool, bool)> = sqlx::query_as(
@@ -383,6 +367,7 @@ async fn read(
         .try_into()?;
     let group = Group {
         id,
+        parent: parent.map(GroupId::from),
         epoch,
         kid: Kid::parse(&kid, "kid").map_err(decode)?,
         header,
@@ -503,6 +488,10 @@ async fn write_members(
 
 #[async_trait]
 impl SharingRepository for SqlxSharingRepository {
+    async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed> {
+        save_group_changes(&self.pool, changes).await
+    }
+
     async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>> {
         if limit <= 0 {
             return Err(AuthError::validation("limit", "Must be greater than zero."));
@@ -810,12 +799,8 @@ impl SharingRepository for SqlxSharingRepository {
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
         write(&mut tx, key).await?;
         let id = id.as_uuid();
-        let locked = lock_groups(&mut tx, &[id], key).await?;
-        if !locked.contains(&id) {
+        if !legacy_write(&mut tx, id, key).await? {
             return Ok(false);
-        }
-        if locked.len() > 1 {
-            return Err(AuthError::SharingConflict);
         }
         let position = tick(&mut tx, key).await?;
         sqlx::query(
