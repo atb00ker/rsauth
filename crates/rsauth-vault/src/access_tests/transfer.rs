@@ -1,7 +1,7 @@
 use crate::access_tests::{ALICE, open_personal, opened, recovery_slot, stream};
 use crate::{
-    Access, Header, Keys, Memory, TransferContext, TransferRequest, VaultError, VaultTransfer,
-    approve_transfer, standing, transfer_request_id,
+    Access, Header, Identity, Keys, Memory, TransferContext, TransferRequest, VaultError,
+    VaultTransfer, approve_transfer, standing, transfer_request_id,
 };
 
 const NOW: i64 = 1_800_000_000;
@@ -172,4 +172,50 @@ fn uses_the_signed_in_server_origin() {
         ..account.new_device()
     };
     assert!(VaultTransfer::begin(&mut stream(80), local).is_err());
+}
+
+#[test]
+fn a_swapped_recipient_gets_no_key() {
+    let account = Account::new();
+    let transfer = account.request();
+    let mut request = transfer.request().clone();
+    request.recipient_public = Identity::generate(&mut stream(90), ALICE).unwrap().public();
+    assert_eq!(
+        approve_transfer(
+            &mut stream(180),
+            account.open_device(),
+            &account.keys,
+            &request,
+            &transfer.qr(),
+        ),
+        Err(VaultError::Damaged)
+    );
+}
+
+#[test]
+fn a_reply_made_without_the_scan_is_refused() {
+    let account = Account::new();
+    // The server shows the new device a vault that it made up, and answers for it. It can
+    // compute everything in the QR code except the secret.
+    let keys = Keys::generate(&mut stream(2));
+    let header = keys.header(vec![recovery_slot(&keys, 50)], 42).unwrap();
+    let memory = Memory::of(&header);
+    let shown = TransferContext {
+        header: &header,
+        ..account.new_device()
+    };
+    let transfer = VaultTransfer::begin(&mut stream(80), shown).unwrap();
+    let qr = transfer.qr();
+    let (public, secret) = qr.rsplit_once('.').unwrap();
+    let guess = format!("{public}.{}", "A".repeat(secret.len()));
+    let server = TransferContext {
+        memory: &memory,
+        ..shown
+    };
+    let forged =
+        approve_transfer(&mut stream(180), server, &keys, transfer.request(), &guess).unwrap();
+    assert!(matches!(
+        transfer.finish(shown, &forged),
+        Err(VaultError::Damaged)
+    ));
 }
