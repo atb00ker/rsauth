@@ -6,16 +6,19 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
     DeleteSharingGroupRequest, DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest,
-    SharingGroupQuery, SharingGroupRequest, SharingGroupResponse, SharingHeader, SharingMembership,
-    SharingPastKey, SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
+    SharingGroup, SharingGroupQuery, SharingGroupRequest, SharingGroupsQuery, SharingHeader,
+    SharingMember, SharingOwnSlot, SharingPage, SharingPastKey, SharingPeopleRequest,
+    SharingPerson, SharingPublicKey, SharingResponse,
 };
-use rsauth_core::{GroupId, GroupInput, GroupView, PublicKey, SharingInput, SharingKey, UserId};
+use rsauth_core::{
+    GroupId, GroupInput, GroupItem, PublicKey, SharingInput, SharingKey, Since, UserId,
+};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
 use crate::state::AuthState;
 
-type Group = Json<DetailsResponse<SharingGroupResponse>>;
+type Group = Json<DetailsResponse<SharingGroup>>;
 
 fn to_public(key: PublicKey) -> SharingPublicKey {
     SharingPublicKey {
@@ -59,7 +62,7 @@ pub(crate) fn sharing_input(body: SaveSharingRequest) -> SharingInput {
     )
 }
 
-fn to_group(view: GroupView) -> Group {
+fn to_group(view: GroupItem) -> SharingGroup {
     let headers = view.headers.into_iter().map(|header| SharingHeader {
         header: header.header,
         signature: header.signature.as_str().to_owned(),
@@ -69,20 +72,29 @@ fn to_group(view: GroupView) -> Group {
         next_kid: past.next_kid.as_str().to_owned(),
         wrap: past.wrap.as_str().to_owned(),
     });
-    let members = view.group.members.iter();
-    Json(DetailsResponse {
-        data: SharingGroupResponse {
-            headers: headers.collect(),
-            grant: view.grant.as_str().to_owned(),
-            past: past.collect(),
-            members: members.map(|member| member.user_id.to_string()).collect(),
-            open_to_server: view
-                .open_to_server
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-        },
-    })
+    SharingGroup {
+        id: view.id.to_string(),
+        own: view.own.map(|own| SharingOwnSlot {
+            kid: own.kid.to_string(),
+            sealed: own.sealed.to_string(),
+            parent: own.parent.map(|id| id.to_string()),
+        }),
+        headers: headers.collect(),
+        grant: view.grant.map(|grant| grant.to_string()),
+        slot: view.slot.map(|slot| slot.to_string()),
+        past: past.collect(),
+        accepted: view.accepted,
+        members: view
+            .members
+            .into_iter()
+            .map(|member| SharingMember {
+                account: member.account.to_string(),
+                accepted: member.accepted,
+                open: member.open,
+                signing: member.signing.to_string(),
+            })
+            .collect(),
+    }
 }
 
 /// The caller's own sharing key, sealed.
@@ -190,34 +202,42 @@ pub(crate) async fn people(
     Ok(Json(ListResponse { items, total }))
 }
 
-/// The caller's groups and invitations.
+/// Groups that changed for the caller and groups they lost, in one page.
 #[utoipa::path(
     get,
     path = "/auth/sharing/groups",
     operation_id = "rsauth_sharing_groups",
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
+    params(SharingGroupsQuery),
     responses(
-        (status = 200, description = "The groups, by id", body = ListResponse<SharingMembership>),
+        (status = 200, description = "The page of group changes", body = DetailsResponse<SharingPage>),
+        (status = 400, description = "Invalid position (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 404, description = "The caller has no vault (`VAULT_MISSING`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn groups(
     State(state): State<AuthState>,
     user: AuthUser,
-) -> Result<Json<ListResponse<SharingMembership>>, HttpError> {
-    let groups = state.sharing().groups(&user).await?;
-    let total = groups.len() as u64;
-    let items = groups.into_iter().map(|membership| SharingMembership {
-        id: membership.group.to_string(),
-        kid: membership.kid.as_str().to_owned(),
-        epoch: membership.epoch,
-        manager: membership.manager,
-        accepted: membership.accepted,
-    });
-    Ok(Json(ListResponse {
-        items: items.collect(),
-        total,
+    QueryParams(query): QueryParams<SharingGroupsQuery>,
+) -> Result<Json<DetailsResponse<SharingPage>>, HttpError> {
+    let since = Since {
+        since: query.since.unwrap_or_default(),
+        after: query.after,
+        seen: query.seen,
+    };
+    let page = state.sharing().page(&user, since).await?;
+    Ok(Json(DetailsResponse {
+        data: SharingPage {
+            history: page.history.to_string(),
+            kid: page.kid.to_string(),
+            position: page.position,
+            revision: page.revision,
+            more: page.more,
+            groups: page.groups.into_iter().map(to_group).collect(),
+            gone: page.gone.into_iter().map(|id| id.to_string()).collect(),
+        },
     }))
 }
 
@@ -230,7 +250,7 @@ pub(crate) async fn groups(
     security(("bearerAuth" = [])),
     request_body = SharingGroupRequest,
     responses(
-        (status = 201, description = "Created", body = DetailsResponse<SharingGroupResponse>),
+        (status = 201, description = "Created", body = DetailsResponse<SharingGroup>),
         (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "Wrong proof (`PROOF_INVALID`)", body = ErrorResponse),
@@ -243,7 +263,12 @@ pub(crate) async fn create(
     JsonBody(body): JsonBody<SharingGroupRequest>,
 ) -> Result<(StatusCode, Group), HttpError> {
     let view = state.sharing().create(&user, to_input(body)).await?;
-    Ok((StatusCode::CREATED, to_group(view)))
+    Ok((
+        StatusCode::CREATED,
+        Json(DetailsResponse {
+            data: to_group(view),
+        }),
+    ))
 }
 
 /// A group the caller is in or invited to: its headers, the caller's grant, and the earlier keys.
@@ -255,7 +280,8 @@ pub(crate) async fn create(
     security(("bearerAuth" = [])),
     params(("id" = uuid::Uuid, Path, description = "The group's id"), SharingGroupQuery),
     responses(
-        (status = 200, description = "The group", body = DetailsResponse<SharingGroupResponse>),
+        (status = 200, description = "The group", body = DetailsResponse<SharingGroup>),
+        (status = 400, description = "Invalid epoch (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
     )
@@ -268,7 +294,9 @@ pub(crate) async fn group(
 ) -> Result<Group, HttpError> {
     let sharing = state.sharing();
     let view = sharing.group(&user, GroupId::from(id), query.from).await?;
-    Ok(to_group(view))
+    Ok(Json(DetailsResponse {
+        data: to_group(view),
+    }))
 }
 
 /// Replaces the members or the key of a group, as one of its managers. A member who is gone
@@ -282,7 +310,7 @@ pub(crate) async fn group(
     params(("id" = uuid::Uuid, Path, description = "The group's id")),
     request_body = SharingGroupRequest,
     responses(
-        (status = 200, description = "Changed; the headers start at the new one", body = DetailsResponse<SharingGroupResponse>),
+        (status = 200, description = "Changed; the headers start at the new one", body = DetailsResponse<SharingGroup>),
         (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The caller does not manage the group (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
@@ -300,7 +328,9 @@ pub(crate) async fn change(
     let view = sharing
         .change(&user, GroupId::from(id), to_input(body))
         .await?;
-    Ok(to_group(view))
+    Ok(Json(DetailsResponse {
+        data: to_group(view),
+    }))
 }
 
 /// Deletes a group, as one of its managers. Nobody can open its records afterwards, unless their

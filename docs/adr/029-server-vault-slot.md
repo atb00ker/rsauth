@@ -52,7 +52,7 @@ A person who lost every way to unlock confirms the key id they saw, after a rece
 
 ### Sharing
 
-While the account is open to the server, keys of other people and their changes are accepted without a question, since the server could open the content anyway. Once it is closed, the person sees which keys nobody compared and every change. Applications learn which group members the server can open, from the stored slots (`openToServer`), and show it only to members whose own account is closed. It is not signed: a server that lies can hide it.
+While the account is open to the server, keys of other people and their changes are accepted without a question, since the server could open the content anyway. Once it is closed, the person sees which keys nobody compared and every change. Applications learn which group members the server can open, from the stored slots (`members[].open` in the group response), and show it only to members whose own account is closed. It is not signed: a server that lies can hide it.
 
 ## Consequences
 

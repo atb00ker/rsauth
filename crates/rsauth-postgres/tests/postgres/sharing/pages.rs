@@ -29,7 +29,7 @@ async fn read_page(
 #[ignore = "needs Postgres (set DATABASE_URL)"]
 async fn a_page_holds_what_changed_after_a_number(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
-    let sharing = SqlxSharingRepository::new(pool);
+    let sharing = SqlxSharingRepository::new(pool.clone());
     let initial = read_page(&sharing, ann, Since::default(), 2).await;
     let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
     assert!(sharing.create_group(&first).await.expect("created"));
@@ -60,6 +60,16 @@ async fn a_page_holds_what_changed_after_a_number(pool: PgPool) {
     let unchanged = read_page(&sharing, ann, future, 2).await;
     assert_eq!(unchanged.position, page.position);
     assert!(unchanged.groups.is_empty());
+    let history: Uuid = sqlx::query_scalar(
+        "UPDATE auth.sharing_clock SET history = gen_random_uuid() RETURNING history",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("reset history");
+    let restored = read_page(&sharing, ann, Since::default(), 2).await;
+    assert_ne!(history, page.history);
+    assert_eq!(restored.history, history);
+    assert_eq!(restored.groups, page.groups);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -354,6 +364,7 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
     assert_eq!(invited.groups[1].id, direct.id);
     assert_eq!(invited.groups[1].grant, Some(grant(3)));
     assert_eq!(invited.groups[1].slot, None);
+    assert_eq!(sharing.view(child.id, bob, None).await.expect("read"), None);
     assert!(sharing.accept(parent.id, bob).await.expect("accepted"));
     let accepted = read_page(
         &sharing,
@@ -379,6 +390,14 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
     );
     assert_eq!(inner.grant, None);
     assert_eq!(inner.headers, [child.header]);
+    assert_eq!(
+        sharing
+            .view(child.id, bob, None)
+            .await
+            .expect("read")
+            .as_ref(),
+        Some(inner)
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -408,6 +427,11 @@ async fn a_private_group_shows_only_to_its_owner(pool: PgPool) {
     assert_eq!(slot.sealed.as_str(), own);
     assert!(private.headers.is_empty() && private.members.is_empty());
     assert_eq!(private.grant, None);
+    assert_eq!(
+        sharing.view(id(), ann, None).await.expect("read").as_ref(),
+        Some(private)
+    );
+    assert_eq!(sharing.view(id(), bob, None).await.expect("read"), None);
     assert!(
         read_page(&sharing, bob, Since::default(), 2)
             .await

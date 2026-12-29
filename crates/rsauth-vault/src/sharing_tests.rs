@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::encoding::{decode, encode};
-use crate::group::{GroupHeader, GroupState, PastKey, SignedHeader};
+use crate::group::{GroupHeader, GroupState, PastKey, Person as GroupPerson, SignedHeader};
 use crate::tests::stream;
 use crate::{
     Access, Caller, Familiarity, Group, GroupChange, Identity, Keys, PublicKey, SaveSharing, Seat,
@@ -97,7 +97,7 @@ pub(crate) struct Server {
     pub(crate) headers: Vec<SignedHeader>,
     grants: Vec<(String, String)>,
     past: Vec<PastKey>,
-    members: Vec<String>,
+    members: Vec<GroupPerson>,
 }
 
 impl Server {
@@ -113,7 +113,16 @@ impl Server {
             });
             self.grants.clear();
         }
-        self.members = header.members.into_iter().map(|one| one.account).collect();
+        self.members = header
+            .members
+            .into_iter()
+            .map(|one| GroupPerson {
+                account: one.account,
+                accepted: true,
+                open: false,
+                signing: one.signing,
+            })
+            .collect();
         for grant in &change.grants {
             self.grants
                 .push((grant.account.clone(), grant.sealed.clone()));
@@ -128,10 +137,9 @@ impl Server {
         let grant = self.grants.iter().rev().find(|(name, _)| name == account);
         GroupState {
             headers: self.headers[from - 1..].to_vec(),
-            grant: grant.map(|(_, sealed)| sealed.clone()).unwrap_or_default(),
+            grant: grant.map(|(_, sealed)| sealed.clone()),
             past: self.past.clone(),
             members: self.members.clone(),
-            open_to_server: Vec::new(),
         }
     }
 }
@@ -292,7 +300,7 @@ fn a_removed_member_cannot_read_what_comes_after() {
 #[test]
 fn whoever_left_is_replaced_by_a_new_key() {
     let mut shared = shared();
-    shared.server.members.retain(|account| account != BOB);
+    shared.server.members.retain(|member| member.account != BOB);
     let state = shared.server.state(ALICE, 1);
     shared.group = shared.alice.open(&state).expect("opened");
     assert_eq!(shared.group.departed(), [BOB]);
@@ -650,6 +658,14 @@ fn an_exported_group_goes_on() {
     let again = Group::import(serde_json::from_str(&text).expect("json")).expect("imported");
     assert_eq!(again.header(), shared.group.header());
     assert_eq!(again.keys().kid(), shared.group.keys().kid());
+}
+
+#[test]
+fn a_group_without_a_grant_cannot_be_opened() {
+    let mut shared = shared();
+    let mut state = shared.server.state(BOB, 1);
+    state.grant = None;
+    assert_eq!(shared.bob.open(&state).unwrap_err(), VaultError::Unproven);
 }
 
 /// Fixed inputs and every sharing format they produce (`sharing-vectors.json`), which the

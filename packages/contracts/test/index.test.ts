@@ -65,6 +65,7 @@ import {
   sessionListBodySchema,
   setupStatusBodySchema,
   setupStatusResponseSchema,
+  sharingPageBodySchema,
   sharingPeopleRequestSchema,
   sharingPersonListBodySchema,
   signInBodySchema,
@@ -1221,4 +1222,40 @@ test("batch sharing lookup parses strict requests and public key lists", () => {
     total: 1,
   };
   assert.deepEqual(sharingPersonListBodySchema.parse(answer), answer);
+});
+
+test("a sharing page parses shared and private groups and rejects unknown own-slot fields", () => {
+  const parent = "0195a2b4-7c1d-7e3f-8a9b-000000000221";
+  const account = "0195a2b4-7c1d-7e3f-8a9b-000000000222";
+  const shared = {
+    id: parent,
+    headers: [{ header: "{}", signature: "c2ln" }],
+    grant: "Z3JhbnQ",
+    past: [],
+    accepted: true,
+    members: [{ account, open: false, accepted: true, signing: "a2V5" }],
+  };
+  const privateGroup = {
+    id: "0195a2b4-7c1d-7e3f-8a9b-000000000223",
+    own: { kid: "a2lk", sealed: "c2VhbGVk", parent },
+    headers: [],
+    past: [],
+    accepted: true,
+    members: [],
+  };
+  const data = {
+    history: "0195a2b4-7c1d-7e3f-8a9b-000000000224",
+    kid: "a2lk",
+    position: 11,
+    revision: 1,
+    more: false,
+    gone: [],
+  };
+  const page = { data: { ...data, groups: [shared, privateGroup] } };
+  assert.deepEqual(sharingPageBodySchema.parse(page), page);
+  const unknown = { ...privateGroup, own: { ...privateGroup.own, secret: "unexpected" } };
+  assert.equal(
+    sharingPageBodySchema.safeParse({ data: { ...data, groups: [unknown] } }).success,
+    false
+  );
 });

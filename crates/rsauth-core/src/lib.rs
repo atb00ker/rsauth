@@ -59,9 +59,9 @@ pub use crate::entities::{
     admit,
 };
 pub use crate::entities::{
-    Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate, GroupView,
-    MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey,
-    SignedHeader, Since, Update,
+    Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate, MAX_GROUPS,
+    MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader,
+    Since, Update,
 };
 pub use crate::entities::{code_tag, read_tagged_code};
 pub use crate::error::{AuthError, AuthResult, BoxError};

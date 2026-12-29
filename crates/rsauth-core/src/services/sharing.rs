@@ -4,7 +4,7 @@
 //! replaced.
 //!
 //! Who may open an account is not decided here: an account that the server can open shares like any
-//! other, and [`GroupView::open_to_server`] names the members it can open (ADR-029).
+//! other, and [`crate::GroupPerson::open`] marks the members it can open (ADR-029).
 
 #[cfg(test)]
 mod tests;
@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    Group, GroupMember, GroupPage, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership,
+    Group, GroupItem, GroupMember, GroupPage, GroupUpdate, MAX_GROUPS, MAX_MEMBERS, Membership,
     PastKey, Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, Update,
 };
 use crate::error::{AuthError, AuthResult};
@@ -362,13 +362,6 @@ impl SharingService {
             .ok_or(AuthError::not_found("Sharing key"))
     }
 
-    /// The caller's groups and invitations.
-    pub async fn groups(&self, principal: &Principal) -> AuthResult<Vec<Membership>> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        self.sharing.memberships(principal.user_id).await
-    }
-
     /// A page of groups that changed for the caller, including groups they lost.
     pub async fn page(&self, principal: &Principal, since: Since) -> AuthResult<GroupPage> {
         principal.require_sign_in()?;
@@ -392,15 +385,14 @@ impl SharingService {
             .ok_or(AuthError::VaultMissing)
     }
 
-    /// What the caller's device needs to open a group, with the headers from epoch `from` on, by
-    /// default from the one that added the caller. `NotFound` for anybody who is neither in it
-    /// nor invited.
+    /// A group visible to the caller, with all past keys and the headers from epoch `from` on.
+    /// The caller can read groups they own, were invited to, or can access through a parent.
     pub async fn group(
         &self,
         principal: &Principal,
         id: GroupId,
         from: Option<i64>,
-    ) -> AuthResult<GroupView> {
+    ) -> AuthResult<GroupItem> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.view_for(principal.user_id, id, from).await
@@ -411,7 +403,10 @@ impl SharingService {
         user: UserId,
         id: GroupId,
         from: Option<i64>,
-    ) -> AuthResult<GroupView> {
+    ) -> AuthResult<GroupItem> {
+        if from.is_some_and(|epoch| epoch < 0) {
+            return Err(AuthError::validation("from", "Must be zero or greater."));
+        }
         self.sharing
             .view(id, user, from)
             .await?
@@ -421,7 +416,7 @@ impl SharingService {
     /// Creates a group with the caller as a manager and invites the others, proven with the
     /// caller's vault data key (`ProofInvalid`). `SharingConflict` when the id is taken;
     /// `Validation` when a member has no sharing key or the parts do not fit together.
-    pub async fn create(&self, principal: &Principal, input: GroupInput) -> AuthResult<GroupView> {
+    pub async fn create(&self, principal: &Principal, input: GroupInput) -> AuthResult<GroupItem> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.vault.proven(principal, &input.proof).await?;
@@ -433,7 +428,7 @@ impl SharingService {
         user: UserId,
         input: GroupInput,
         job: Option<&JobVault>,
-    ) -> AuthResult<GroupView> {
+    ) -> AuthResult<GroupItem> {
         let header = parse(&input.header)?;
         if header.epoch != 1 {
             return Err(AuthError::validation("header", "A new group has epoch 1."));
@@ -486,7 +481,7 @@ impl SharingService {
         principal: &Principal,
         id: GroupId,
         input: GroupInput,
-    ) -> AuthResult<GroupView> {
+    ) -> AuthResult<GroupItem> {
         principal.require_sign_in()?;
         approved(principal)?;
         let current = self.managed(principal.user_id, id).await?;
@@ -501,7 +496,7 @@ impl SharingService {
         current: Group,
         input: GroupInput,
         job: Option<&JobVault>,
-    ) -> AuthResult<GroupView> {
+    ) -> AuthResult<GroupItem> {
         let id = current.id;
         let header = parse(&input.header)?;
         if header.id != id {
@@ -762,13 +757,6 @@ impl JobSharing<'_> {
         Ok(keys)
     }
 
-    pub async fn groups(&self) -> AuthResult<Vec<Membership>> {
-        self.check().await?;
-        let groups = self.service.sharing.memberships(self.job.user()).await?;
-        self.check().await?;
-        Ok(groups)
-    }
-
     /// A page of the job account's changes, while the job remains eligible.
     pub async fn page(&self, since: Since) -> AuthResult<GroupPage> {
         self.check().await?;
@@ -777,14 +765,14 @@ impl JobSharing<'_> {
         Ok(page)
     }
 
-    pub async fn group(&self, id: GroupId, from: Option<i64>) -> AuthResult<GroupView> {
+    pub async fn group(&self, id: GroupId, from: Option<i64>) -> AuthResult<GroupItem> {
         self.check().await?;
         let group = self.service.view_for(self.job.user(), id, from).await?;
         self.check().await?;
         Ok(group)
     }
 
-    pub async fn create(&self, input: GroupInput) -> AuthResult<GroupView> {
+    pub async fn create(&self, input: GroupInput) -> AuthResult<GroupItem> {
         self.service
             .vault
             .check_job(self.job, Some(&input.proof))
@@ -794,7 +782,7 @@ impl JobSharing<'_> {
             .await
     }
 
-    pub async fn change(&self, id: GroupId, input: GroupInput) -> AuthResult<GroupView> {
+    pub async fn change(&self, id: GroupId, input: GroupInput) -> AuthResult<GroupItem> {
         self.service
             .vault
             .check_job(self.job, Some(&input.proof))

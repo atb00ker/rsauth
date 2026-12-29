@@ -164,17 +164,27 @@ async fn groups_round_trip(pool: PgPool) {
     let view = sharing.view(id(), bob, None).await.expect("read");
     let view = view.expect("member");
     assert_eq!(view.headers.len(), 1, "since bob joined");
-    assert_eq!(view.grant, grant(2));
-    assert_eq!(view.group.header, second.header);
+    assert_eq!(view.grant, Some(grant(2)));
+    assert_eq!(
+        view.headers.as_slice(),
+        std::slice::from_ref(&second.header)
+    );
     let view = sharing.view(id(), ann, Some(1)).await.expect("read");
     let view = view.expect("member");
     assert_eq!(view.headers, [first.header, second.header.clone()]);
-    assert_eq!(view.grant, grant(1), "kept");
+    assert_eq!(view.grant, Some(grant(1)), "kept");
     let view = sharing.view(id(), ann, Some(3)).await.expect("read");
     let view = view.expect("member");
     assert!(view.headers.is_empty(), "nothing newer");
-    assert_eq!(view.group.header, second.header);
-    assert_eq!(sharing.group(id()).await.expect("read"), Some(view.group));
+    assert_eq!(
+        sharing
+            .group(id())
+            .await
+            .expect("read")
+            .expect("group")
+            .header,
+        second.header
+    );
 
     let mut third = update(3, 11, vec![(ann, true, Update::Renew(grant(3)))]);
     third.past = Some(past(10, 11));
@@ -182,9 +192,13 @@ async fn groups_round_trip(pool: PgPool) {
     let place = sharing.membership(id(), bob).await.expect("read");
     assert_eq!(place, None);
     assert!(sharing.memberships(bob).await.expect("read").is_empty());
-    let view = sharing.view(id(), ann, None).await.expect("read");
+    let view = sharing.view(id(), ann, Some(99)).await.expect("read");
     let view = view.expect("member");
-    assert_eq!((view.grant, view.past), (grant(3), vec![past(10, 11)]));
+    assert!(view.headers.is_empty());
+    assert_eq!(
+        (view.grant, view.past),
+        (Some(grant(3)), vec![past(10, 11)])
+    );
     let place = sharing.membership(id(), ann).await.expect("read");
     let place = place.expect("member");
     assert_eq!(
@@ -1178,7 +1192,12 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
             .expect("created")
     );
     let view = sharing.view(id(), ann, None).await.expect("read");
-    assert_eq!(view.expect("member").open_to_server, []);
+    assert!(
+        view.expect("member")
+            .members
+            .iter()
+            .all(|member| !member.open)
+    );
     sqlx::query(
         "INSERT INTO auth.vault_slots (created_at, updated_at, id, user_id, kind, scheme) \
          VALUES (now(), now(), $1, $1, 'server', 'rsauth/v1')",
@@ -1188,7 +1207,15 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     .await
     .expect("a server slot");
     let view = sharing.view(id(), ann, None).await.expect("read");
-    assert_eq!(view.expect("member").open_to_server, [bob]);
+    assert_eq!(
+        view.expect("member")
+            .members
+            .iter()
+            .filter(|member| member.open)
+            .map(|member| member.account)
+            .collect::<Vec<_>>(),
+        [bob]
+    );
 
     // A refused deletion keeps the group.
     let vault = VaultRepository::find(vaults.as_ref(), ann).await;

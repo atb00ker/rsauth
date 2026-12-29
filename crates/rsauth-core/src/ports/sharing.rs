@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 
 use crate::entities::{
-    Group, GroupPage, GroupUpdate, GroupView, Membership, PublicKey, SharingKey, Since, VaultStatus,
+    Group, GroupItem, GroupPage, GroupUpdate, Membership, PublicKey, SharingKey, Since, VaultStatus,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::values::{GroupId, UserId};
@@ -36,14 +36,14 @@ pub trait SharingRepository: Send + Sync {
 
     async fn group(&self, id: GroupId) -> AuthResult<Option<Group>>;
 
-    /// A group for one of its members, `None` for anybody else: the headers from epoch `from` on,
-    /// by default from the one that added the member. Read from one snapshot.
+    /// A group visible to its owner or members, including accepted members of its parent.
+    /// Returns all past keys and the headers from `from`, in one snapshot.
     async fn view(
         &self,
         id: GroupId,
         user: UserId,
         from: Option<i64>,
-    ) -> AuthResult<Option<GroupView>>;
+    ) -> AuthResult<Option<GroupItem>>;
 
     /// Stores a new group; `false` (and nothing stored) when the id is taken or a member has no
     /// sharing key.

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Ended,
     Factors, Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate,
-    GroupView, IdentityKey, Lockout, MAX_DEVICES, Membership, MfaChallenge, NewRecord, NewUser,
+    IdentityKey, Lockout, MAX_DEVICES, Membership, MfaChallenge, NewRecord, NewUser,
     OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, Passkey, PasskeyChallenge,
     PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation, RetiredKey, ServerCopy,
     Session, SharingKey, SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor,
@@ -1602,7 +1602,23 @@ impl State {
         };
         let groups = visible
             .into_iter()
-            .map(|(_, id, access)| self.page_group(id, user, since, access))
+            .map(|(_, id, access)| {
+                let known = since.seen.and_then(|seen| {
+                    self.groups[&id]
+                        .headers
+                        .iter()
+                        .rfind(|(_, position, _)| *position <= seen)
+                        .map(|row| row.0)
+                });
+                let first = since.first_header(&access, known);
+                self.group_item(
+                    id,
+                    user,
+                    first,
+                    since.past_after(access.began),
+                    access.through,
+                )
+            })
             .collect();
         let gone = self
             .gone
@@ -1622,12 +1638,13 @@ impl State {
         })
     }
 
-    fn page_group(
+    fn group_item(
         &self,
         id: GroupId,
         user: UserId,
-        since: Since,
-        access: GroupAccess,
+        first: i64,
+        past_after: i64,
+        through: bool,
     ) -> GroupItem {
         let group = &self.groups[&id];
         let own = group.own.as_ref().map(|sealed| OwnSlot {
@@ -1639,14 +1656,6 @@ impl State {
         let (headers, members) = if own.is_some() {
             (Vec::new(), Vec::new())
         } else {
-            let known = since.seen.and_then(|seen| {
-                group
-                    .headers
-                    .iter()
-                    .rfind(|(_, position, _)| *position <= seen)
-                    .map(|row| row.0)
-            });
-            let first = since.first_header(&access, known);
             let headers = group
                 .headers
                 .iter()
@@ -1671,17 +1680,16 @@ impl State {
                 .collect();
             (headers, members)
         };
-        let after = since.past_after(access.began);
         GroupItem {
             id,
             own,
             headers,
             grant: seat.map(|member| member.grant.clone()),
-            slot: group.slot.clone().filter(|_| access.through),
+            slot: group.slot.clone().filter(|_| through),
             past: group
                 .past
                 .iter()
-                .filter(|(number, _)| *number > after)
+                .filter(|(number, _)| *number > past_after)
                 .map(|(_, past)| past.clone())
                 .collect(),
             accepted: seat.is_none_or(|member| member.accepted),
@@ -1868,31 +1876,21 @@ impl SharingRepository for MemoryStore {
         id: GroupId,
         user: UserId,
         from: Option<i64>,
-    ) -> AuthResult<Option<GroupView>> {
+    ) -> AuthResult<Option<GroupItem>> {
         let state = self.open()?;
-        let Some(group) = state.groups.get(&id) else {
+        let Some((_, access)) = state.access(id, user) else {
             return Ok(None);
         };
-        let Some(member) = group.members.get(&user) else {
-            return Ok(None);
-        };
-        let from = from.unwrap_or(member.joined);
-        let headers = group.headers.iter().filter(|(epoch, ..)| *epoch >= from);
-        Ok(Some(GroupView {
-            group: group.entity(id),
-            headers: headers.map(|(.., header)| header.clone()).collect(),
-            grant: member.grant.clone(),
-            past: group.past.iter().map(|(_, past)| past.clone()).collect(),
-            open_to_server: group
-                .members
-                .keys()
-                .filter(|user| {
-                    let vault = state.vaults.get(user);
-                    vault.is_some_and(Vault::server_can_open)
-                })
-                .copied()
-                .collect(),
-        }))
+        let first = from.unwrap_or_else(|| {
+            Since::first_view_header(access.joined, access.through, access.epoch)
+        });
+        Ok(Some(state.group_item(
+            id,
+            user,
+            first,
+            i64::MIN,
+            access.through,
+        )))
     }
 
     async fn create_group(&self, update: &GroupUpdate) -> AuthResult<bool> {

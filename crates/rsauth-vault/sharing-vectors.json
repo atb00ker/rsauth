@@ -42,7 +42,20 @@
         "signature": "nG1mNqs-4m0R_U_UwVjezFbQa9IX12Nz60i9zYNBNIu8hVdjt76qoBDJN1kwuVCAbAdQDa8fB7fPfKCUu8I0BQ"
       }
     ],
-    "members": ["0195a2b4-7c1d-7e3f-8a9b-00000000000a", "0195a2b4-7c1d-7e3f-8a9b-00000000000c"],
+    "members": [
+      {
+        "accepted": true,
+        "account": "0195a2b4-7c1d-7e3f-8a9b-00000000000a",
+        "open": false,
+        "signing": "i02ZrQPd2nLe4K_lHIYicfC52UI61tk4m4nVRVDVh8U"
+      },
+      {
+        "accepted": true,
+        "account": "0195a2b4-7c1d-7e3f-8a9b-00000000000c",
+        "open": false,
+        "signing": "G_l3vSC9Ond6g130SKpAcWmN4GpT5nSBViE6ZgeL1Ho"
+      }
+    ],
     "past": [
       {
         "kid": "AwQFBgcICQoLDA0ODxAREg",

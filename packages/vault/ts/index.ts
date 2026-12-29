@@ -974,18 +974,12 @@ export type GroupChange = {
   wrap?: string;
 };
 
-/** `GET /auth/sharing/groups/{id}` (`data`). */
+/** The part of a group response that `openGroup` reads. */
 export type GroupState = {
   headers: { header: string; signature: string }[];
-  grant: string;
+  grant?: string;
   past: { kid: string; nextKid: string; wrap: string }[];
-  members: string[];
-  /**
-   * The members whose account the server can open, as the server says. Not signed: show it only to
-   * a person whose account only their devices open, since the group is closed to the server only
-   * while this is empty.
-   */
-  openToServer?: string[];
+  members: { account: string; accepted: boolean; open: boolean; signing: string }[];
 };
 
 /** An opened group. A secret: `keys` seals and opens what the group shares. */

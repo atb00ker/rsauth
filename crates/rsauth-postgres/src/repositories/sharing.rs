@@ -5,10 +5,10 @@ mod pages;
 
 use async_trait::async_trait;
 use rsauth_core::{
-    AuthError, AuthResult, EncryptionKey, Group, GroupId, GroupMember, GroupPage, GroupUpdate,
-    GroupView, Kid, MAX_GROUPS, Membership, PastKey, PublicKey, RetiredWrap, SealedGrant,
-    SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader,
-    SigningKey, Since, Update, UserId, VaultStatus,
+    AuthError, AuthResult, EncryptionKey, Group, GroupId, GroupItem, GroupMember, GroupPage,
+    GroupUpdate, Kid, MAX_GROUPS, Membership, PastKey, PublicKey, RetiredWrap, SealedIdentity,
+    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Since, Update,
+    UserId, VaultStatus,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -271,7 +271,6 @@ struct MembershipRow {
 
 #[derive(sqlx::FromRow)]
 struct HeaderRow {
-    epoch: i64,
     header: String,
     signature: String,
 }
@@ -349,14 +348,12 @@ impl TryFrom<PastRow> for PastKey {
     }
 }
 
-/// The group with its members and its headers from `from` on (always with the last one), read on
-/// the transaction of `conn`.
+/// The group and its current header and memberships from one snapshot.
 async fn read(
     conn: &mut PgConnection,
     id: GroupId,
-    from: i64,
     key: &'static str,
-) -> AuthResult<Option<(Group, Vec<SignedHeader>)>> {
+) -> AuthResult<Option<Group>> {
     let found: Option<(String, i64)> =
         sqlx::query_as("SELECT kid, epoch FROM auth.sharing_groups WHERE id = $1")
             .bind(id.as_uuid())
@@ -373,26 +370,17 @@ async fn read(
     .fetch_all(&mut *conn)
     .await
     .map_err(internal(key))?;
-    let rows: Vec<HeaderRow> = sqlx::query_as(
-        "SELECT epoch, header, signature FROM auth.sharing_headers \
-         WHERE group_id = $1 AND epoch >= $2 ORDER BY epoch",
+    let row: Option<HeaderRow> = sqlx::query_as(
+        "SELECT header, signature FROM auth.sharing_headers WHERE group_id = $1 AND epoch = $2",
     )
     .bind(id.as_uuid())
-    .bind(from.min(epoch))
-    .fetch_all(&mut *conn)
+    .bind(epoch)
+    .fetch_optional(&mut *conn)
     .await
     .map_err(internal(key))?;
-    let mut headers = Vec::with_capacity(rows.len());
-    let mut last = None;
-    for row in rows {
-        let asked = row.epoch >= from;
-        let header = SignedHeader::try_from(row)?;
-        last = Some(header.clone());
-        if asked {
-            headers.push(header);
-        }
-    }
-    let header = last.ok_or_else(|| AuthError::internal(key, "the group has no header"))?;
+    let header = row
+        .ok_or_else(|| AuthError::internal(key, "the group has no header"))?
+        .try_into()?;
     let group = Group {
         id,
         epoch,
@@ -407,7 +395,7 @@ async fn read(
             })
             .collect(),
     };
-    Ok(Some((group, headers)))
+    Ok(Some(group))
 }
 
 /// Stores the header of `update`, and the key it replaces, on `conn`.
@@ -634,9 +622,9 @@ impl SharingRepository for SqlxSharingRepository {
             .execute(&mut *tx)
             .await
             .map_err(internal(key))?;
-        let found = read(&mut tx, id, i64::MAX, key).await?;
+        let found = read(&mut tx, id, key).await?;
         tx.commit().await.map_err(internal(key))?;
-        Ok(found.map(|(group, _)| group))
+        Ok(found)
     }
 
     async fn view(
@@ -644,56 +632,8 @@ impl SharingRepository for SqlxSharingRepository {
         id: GroupId,
         user: UserId,
         from: Option<i64>,
-    ) -> AuthResult<Option<GroupView>> {
-        let key = "rsauth.sharing.view.failed";
-        let mut tx = self.pool.begin().await.map_err(internal(key))?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *tx)
-            .await
-            .map_err(internal(key))?;
-        let member: Option<(i64, String)> = sqlx::query_as(
-            "SELECT joined_epoch, sealed FROM auth.sharing_members \
-             WHERE group_id = $1 AND user_id = $2",
-        )
-        .bind(id.as_uuid())
-        .bind(user.as_uuid())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(internal(key))?;
-        let Some((joined, sealed)) = member else {
-            return Ok(None);
-        };
-        let Some((group, headers)) = read(&mut tx, id, from.unwrap_or(joined), key).await? else {
-            return Ok(None);
-        };
-        let past: Vec<PastRow> = sqlx::query_as(
-            "SELECT kid, next_kid, wrap FROM auth.sharing_past_keys \
-             WHERE group_id = $1 ORDER BY position",
-        )
-        .bind(id.as_uuid())
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(internal(key))?;
-        let open_to_server: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT members.user_id FROM auth.sharing_members AS members \
-             JOIN auth.vault_slots AS slots ON slots.user_id = members.user_id \
-             WHERE members.group_id = $1 AND slots.kind = 'server' ORDER BY members.user_id",
-        )
-        .bind(id.as_uuid())
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(internal(key))?;
-        tx.commit().await.map_err(internal(key))?;
-        Ok(Some(GroupView {
-            group,
-            open_to_server: open_to_server.into_iter().map(UserId::from).collect(),
-            headers,
-            grant: SealedGrant::parse(&sealed, "sealed").map_err(decode)?,
-            past: past
-                .into_iter()
-                .map(PastKey::try_from)
-                .collect::<AuthResult<_>>()?,
-        }))
+    ) -> AuthResult<Option<GroupItem>> {
+        pages::view(&self.pool, id, user, from).await
     }
 
     async fn create_group(&self, group: &GroupUpdate) -> AuthResult<bool> {

@@ -1775,6 +1775,10 @@ Both bodies hold the vault's proof, as `DELETE /auth/sharing/groups/{id}` does i
 
 `409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read.
 
+**Read group changes.** `GET /auth/sharing/groups` returns `data: { history, kid, position, revision, more, groups, gone }`. Start with `since=0`. Keep `since` fixed through a round, pass the preceding page's `position` as `after` while `more` is true, and keep the final position for the next round. Accounts that only their devices can open can send `seen`, the latest change position through which they know the signed headers. Omit it while the server can open the account. Drop local entries listed in `gone`. If the account key `kid` changed, unlock again before applying the page. If the stored trust `revision` changed, read `GET /auth/sharing` before restarting the round.
+
+Each entry in `groups` has the same form as the response from `GET`, `POST`, and `PUT` for one group. Read the group's key id, epoch, and managers from its signed headers. A single-group read returns all previous keys and accepts `from=0` for the whole header chain. Without `from`, direct members get headers starting at the epoch when they joined, and a member through the parent starts at the newest header. The TypeScript response schemas are `sharingPageBodySchema` and `sharingGroupBodySchema`.
+
 **Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None`. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`. The only accepted manager of a standalone group must make somebody else a manager before leaving, even when nobody else remains.
 
 **Open the group.** Ask for the headers from the last epoch the account checked:
@@ -1792,7 +1796,7 @@ let envelope = group.keys().seal_value(&mut OsRandom, "my-app/record/v1", "task"
 - Seal the collection's name under the group key, with the collection's id as the record id, and show the people from `group.header().members`. The server says which group belongs to a collection, and a wrong one is noticed only this way.
 - A record under an earlier key of the group opens with `group.key(&envelope.kid)?`. Seal it again when it is next written.
 - While `group.departed()` is not empty, somebody left or deleted their account, and while `group.needs_renewal(&identity)?` is true a manager's sharing key replaced one the server had. A manager's device changes the group (with `renew`), which replaces the key.
-- `state.open_to_server` lists the members whose account the server can open, from their vaults. Show it only to a person whose own account only their devices open: the group is closed to the server only while it is empty. It is not signed, so a server that lies can hide a member.
+- `state.members` marks the accounts the server can open with `open: true`. Show this information to a person whose own account only their devices open. The field is unsigned, so a server that lies can hide a member.
 
 **On the application's server**, store the group's id with the collection, and check each request:
 
@@ -1812,12 +1816,22 @@ admit(Some(&place.status()), record.kid.as_deref())?; // refuses plaintext and e
 After a device was stolen:
 
 1. End its session, so that it cannot store anything more.
-2. Open every group of `GET /auth/sharing/groups`, so that `trust` knows them all. A group that the old sharing key signed and `trust` does not know is refused after the next step.
+2. Read all pages of `GET /auth/sharing/groups` from `since=0` and open every shared group so that `trust` knows them all. A group that the old sharing key signed and `trust` does not know is refused after the next step.
 3. Replace the sharing key (`trust.replace`) and rotate the vault with it, with a new passphrase and recovery key: a dishonest server can still show the old vault to a device without the new data key. While the server can open the account, a rotation is enough: the thief's device asks the server, and the session ended.
 4. Change every group the account manages with the new key. Members of other groups accept it again.
 5. Ask the person to compare the codes of the people they share with again: the thief could change the accepted keys until the rotation.
 
 In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `uncompared`, `createGroup`, `openGroup`, `changeGroup`, `needsRenewal`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
+
+### After Restoring a Backup
+
+After restoring PostgreSQL and before restarting the application, run:
+
+```sql
+UPDATE auth.sharing_clock SET history = gen_random_uuid();
+```
+
+When devices receive the new `history`, they read their groups again from the start.
 
 ### Web Clients
 
