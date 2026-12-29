@@ -4,8 +4,9 @@
 use async_trait::async_trait;
 use rsauth_core::{
     AuthError, AuthResult, EncryptionKey, Group, GroupId, GroupMember, GroupUpdate, GroupView, Kid,
-    Membership, PastKey, PublicKey, RetiredWrap, SealedGrant, SealedIdentity, SealedTrust,
-    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Update, UserId,
+    MAX_GROUPS, Membership, PastKey, PublicKey, RetiredWrap, SealedGrant, SealedIdentity,
+    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Update,
+    UserId, VaultStatus,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -23,6 +24,179 @@ impl SqlxSharingRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+impl SqlxSharingRepository {
+    async fn insert_group(
+        &self,
+        group: &GroupUpdate,
+        manager: Option<(UserId, Option<&VaultStatus>)>,
+    ) -> AuthResult<bool> {
+        let key = "rsauth.sharing.create.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(key))?;
+        if manager.is_some() {
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .execute(&mut *tx)
+                .await
+                .map_err(internal(key))?;
+        }
+        let created = sqlx::query(
+            "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, id, kid) \
+             VALUES ($1, $1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(group.at.sql())
+        .bind(group.epoch)
+        .bind(group.id.as_uuid())
+        .bind(group.kid.as_str())
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(key))?
+        .rows_affected();
+        if created == 0 {
+            return Ok(false);
+        }
+        if let Some((user, vault)) = manager {
+            if let Some(vault) = vault {
+                check_job(&mut tx, user, vault, key).await?;
+            } else {
+                lock_manager(&mut tx, user, key).await?;
+            }
+            let managed: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM auth.sharing_members WHERE user_id = $1 AND manager AND accepted",
+            )
+            .bind(user.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal(key))?;
+            if usize::try_from(managed).unwrap_or(usize::MAX) >= MAX_GROUPS {
+                return Err(AuthError::validation(
+                    "header",
+                    format!("You manage {MAX_GROUPS} groups already."),
+                ));
+            }
+        }
+        if !write_members(&mut tx, group, key).await? {
+            return Ok(false);
+        }
+        insert_header(&mut tx, group, key).await?;
+        tx.commit().await.map_err(internal(key))?;
+        Ok(true)
+    }
+
+    async fn update_group(
+        &self,
+        update: &GroupUpdate,
+        job: Option<(UserId, &VaultStatus)>,
+    ) -> AuthResult<bool> {
+        let key = "rsauth.sharing.change.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(key))?;
+        if job.is_some() {
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .execute(&mut *tx)
+                .await
+                .map_err(internal(key))?;
+        }
+        // The guarded update locks the group, so concurrent changes run one after the other and
+        // the later one sees the moved epoch.
+        let updated = sqlx::query(
+            "UPDATE auth.sharing_groups SET epoch = $2, kid = $3, updated_at = $4 \
+             WHERE id = $1 AND epoch = $2 - 1 AND NOT EXISTS \
+             (SELECT 1 FROM auth.sharing_past_keys WHERE group_id = $1 AND kid = $3)",
+        )
+        .bind(update.id.as_uuid())
+        .bind(update.epoch)
+        .bind(update.kid.as_str())
+        .bind(update.at.sql())
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(key))?
+        .rows_affected();
+        if updated == 0 {
+            return Ok(false);
+        }
+        if let Some((user, vault)) = job {
+            check_job(&mut tx, user, vault, key).await?;
+            let manages: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM auth.sharing_members
+                WHERE group_id = $1 AND user_id = $2 AND manager AND accepted)",
+            )
+            .bind(update.id.as_uuid())
+            .bind(user.as_uuid())
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(internal(key))?;
+            if !manages {
+                return Err(AuthError::forbidden(AuthError::FORBIDDEN));
+            }
+        }
+        let members: Vec<Uuid> = update
+            .members
+            .iter()
+            .map(|(member, _)| member.user_id.as_uuid())
+            .collect();
+        sqlx::query("DELETE FROM auth.sharing_members WHERE group_id = $1 AND user_id <> ALL($2)")
+            .bind(update.id.as_uuid())
+            .bind(members)
+            .execute(&mut *tx)
+            .await
+            .map_err(internal(key))?;
+        if !write_members(&mut tx, update, key).await? {
+            return Ok(false);
+        }
+        insert_header(&mut tx, update, key).await?;
+        tx.commit().await.map_err(internal(key))?;
+        Ok(true)
+    }
+}
+
+/// Serialize managed-group creates and prevent an account change during a job write.
+async fn lock_manager(conn: &mut PgConnection, user: UserId, key: &'static str) -> AuthResult<()> {
+    let account: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
+         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    match account {
+        Some((false, false)) => (),
+        Some((false, true)) => return Err(AuthError::AccountPending),
+        _ => return Err(AuthError::Unauthorized),
+    }
+    Ok(())
+}
+
+/// Lock the actor and vault until the group write commits. A vault rotation or removal
+/// of server access takes the same vault row lock.
+async fn check_job(
+    conn: &mut PgConnection,
+    user: UserId,
+    expected: &VaultStatus,
+    key: &'static str,
+) -> AuthResult<()> {
+    lock_manager(conn, user, key).await?;
+    let vault: Option<(String, i64)> =
+        sqlx::query_as("SELECT kid, epoch FROM auth.vaults WHERE user_id = $1 FOR NO KEY UPDATE")
+            .bind(user.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(internal(key))?;
+    let (kid, epoch) = vault.ok_or(AuthError::VaultMissing)?;
+    let server_slot: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM auth.vault_slots WHERE user_id = $1 AND kind = 'server')",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    if !server_slot {
+        return Err(AuthError::VaultClosed);
+    }
+    if kid != expected.kid.as_str() || epoch != expected.epoch {
+        return Err(AuthError::VaultConflict);
+    }
+    Ok(())
 }
 
 #[derive(sqlx::FromRow)]
@@ -455,66 +629,33 @@ impl SharingRepository for SqlxSharingRepository {
     }
 
     async fn create_group(&self, group: &GroupUpdate) -> AuthResult<bool> {
-        let key = "rsauth.sharing.create.failed";
-        let mut tx = self.pool.begin().await.map_err(internal(key))?;
-        let created = sqlx::query(
-            "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, id, kid) \
-             VALUES ($1, $1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(group.at.sql())
-        .bind(group.epoch)
-        .bind(group.id.as_uuid())
-        .bind(group.kid.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(internal(key))?
-        .rows_affected();
-        if created == 0 || !write_members(&mut tx, group, key).await? {
-            return Ok(false);
-        }
-        insert_header(&mut tx, group, key).await?;
-        tx.commit().await.map_err(internal(key))?;
-        Ok(true)
+        self.insert_group(group, None).await
+    }
+
+    async fn create_managed_group(&self, group: &GroupUpdate, manager: UserId) -> AuthResult<bool> {
+        self.insert_group(group, Some((manager, None))).await
     }
 
     async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool> {
-        let key = "rsauth.sharing.change.failed";
-        let mut tx = self.pool.begin().await.map_err(internal(key))?;
-        // The guarded update locks the group, so concurrent changes run one after the other and
-        // the later one sees the moved epoch.
-        let updated = sqlx::query(
-            "UPDATE auth.sharing_groups SET epoch = $2, kid = $3, updated_at = $4 \
-             WHERE id = $1 AND epoch = $2 - 1 AND NOT EXISTS \
-             (SELECT 1 FROM auth.sharing_past_keys WHERE group_id = $1 AND kid = $3)",
-        )
-        .bind(update.id.as_uuid())
-        .bind(update.epoch)
-        .bind(update.kid.as_str())
-        .bind(update.at.sql())
-        .execute(&mut *tx)
-        .await
-        .map_err(internal(key))?
-        .rows_affected();
-        if updated == 0 {
-            return Ok(false);
-        }
-        let members: Vec<Uuid> = update
-            .members
-            .iter()
-            .map(|(member, _)| member.user_id.as_uuid())
-            .collect();
-        sqlx::query("DELETE FROM auth.sharing_members WHERE group_id = $1 AND user_id <> ALL($2)")
-            .bind(update.id.as_uuid())
-            .bind(members)
-            .execute(&mut *tx)
-            .await
-            .map_err(internal(key))?;
-        if !write_members(&mut tx, update, key).await? {
-            return Ok(false);
-        }
-        insert_header(&mut tx, update, key).await?;
-        tx.commit().await.map_err(internal(key))?;
-        Ok(true)
+        self.update_group(update, None).await
+    }
+
+    async fn create_job_group(
+        &self,
+        group: &GroupUpdate,
+        user: UserId,
+        vault: &VaultStatus,
+    ) -> AuthResult<bool> {
+        self.insert_group(group, Some((user, Some(vault)))).await
+    }
+
+    async fn change_job_group(
+        &self,
+        group: &GroupUpdate,
+        user: UserId,
+        vault: &VaultStatus,
+    ) -> AuthResult<bool> {
+        self.update_group(group, Some((user, vault))).await
     }
 
     async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool> {

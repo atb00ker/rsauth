@@ -29,7 +29,8 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{
-    Clock, Digest, OpaqueRepository, Ports, Replaced, SharingRepository, VaultRepository,
+    Clock, Digest, OpaqueRepository, Ports, Replaced, SharingRepository, UserRepository,
+    VaultRepository,
 };
 use crate::services::setups::Setups;
 use crate::services::sharing::SharingInput;
@@ -513,8 +514,38 @@ impl Passwords {
     }
 }
 
+/// An opened server-readable account, scoped to one server job.
+#[derive(Debug)]
+pub struct JobVault {
+    service: Arc<()>,
+    user: UserId,
+    key: AccountKey,
+    status: VaultStatus,
+    reason: &'static str,
+}
+
+impl JobVault {
+    pub fn user(&self) -> UserId {
+        self.user
+    }
+
+    pub fn key(&self) -> &AccountKey {
+        &self.key
+    }
+
+    pub(crate) fn status(&self) -> &VaultStatus {
+        &self.status
+    }
+
+    pub(crate) fn reason(&self) -> &'static str {
+        self.reason
+    }
+}
+
 /// The server side of the accounts' encryption vaults (ADR-007, ADR-029).
 pub struct VaultService {
+    job_scope: Arc<()>,
+    users: Arc<dyn UserRepository>,
     vaults: Arc<dyn VaultRepository>,
     keys: VaultKeys,
     digest: Arc<dyn Digest>,
@@ -546,6 +577,8 @@ impl VaultService {
             ));
         };
         Ok(Self {
+            job_scope: Arc::new(()),
+            users: ports.users.clone(),
             vaults,
             keys,
             digest,
@@ -879,6 +912,68 @@ impl VaultService {
         job(key).await
     }
 
+    /// Opens an active account for a job that may also share. The borrowed capability and
+    /// its key are valid only inside the callback. Use a fixed reason without personal data.
+    pub async fn open_for_job<T, E>(
+        &self,
+        user: UserId,
+        reason: &'static str,
+        job: impl AsyncFnOnce(&JobVault) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<AuthError>,
+    {
+        self.active_job_account(user).await?;
+        let status = self.status(user).await?.ok_or(AuthError::VaultMissing)?;
+        let key = self.unlock(user).await?;
+        let access = JobVault {
+            service: self.job_scope.clone(),
+            user,
+            key,
+            status,
+            reason,
+        };
+        self.check_job(&access, None).await?;
+        tracing::info!(user_id = %user, reason, "rsauth.vault.opened-for-job");
+        job(&access).await
+    }
+
+    async fn active_job_account(&self, user: UserId) -> AuthResult<()> {
+        let user = self.users.get(user).await?.ok_or(AuthError::Unauthorized)?;
+        if user.is_disabled() {
+            return Err(AuthError::Unauthorized);
+        }
+        if user.is_pending() {
+            return Err(AuthError::AccountPending);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn check_job(&self, job: &JobVault, proof: Option<&str>) -> AuthResult<()> {
+        if !Arc::ptr_eq(&self.job_scope, &job.service) {
+            return Err(AuthError::Unauthorized);
+        }
+        self.active_job_account(job.user).await?;
+        let vault = self
+            .vaults
+            .find(job.user)
+            .await?
+            .ok_or(AuthError::VaultMissing)?;
+        if !vault.server_can_open() {
+            return Err(AuthError::VaultClosed);
+        }
+        if vault.kid != job.status.kid
+            || vault.epoch != job.status.epoch
+            || job.key.kid() != &job.status.kid
+        {
+            return Err(AuthError::VaultConflict);
+        }
+        if let Some(proof) = proof {
+            self.check_proof(&vault, &Proof::parse(proof, "proof")?)?;
+        }
+        Ok(())
+    }
+
     async fn unlock(&self, user: UserId) -> AuthResult<AccountKey> {
         let Some(copy) = self.vaults.server_copy(user).await? else {
             return Err(match self.vaults.status(user).await? {
@@ -1000,11 +1095,16 @@ impl VaultService {
             .find(principal.user_id)
             .await?
             .ok_or(AuthError::VaultMissing)?;
-        if !self.proves(&vault.verifier, &proof) {
-            tracing::warn!(user_id = %principal.user_id, "rsauth.vault.proof-invalid");
+        self.check_proof(&vault, &proof)?;
+        Ok(vault)
+    }
+
+    fn check_proof(&self, vault: &Vault, proof: &Proof) -> AuthResult<()> {
+        if !self.proves(&vault.verifier, proof) {
+            tracing::warn!(user_id = %vault.user_id, "rsauth.vault.proof-invalid");
             return Err(AuthError::ProofInvalid);
         }
-        Ok(vault)
+        Ok(())
     }
 
     /// Whether `SHA-256(proof)` is the verifier, compared in constant time.

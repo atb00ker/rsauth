@@ -1413,6 +1413,88 @@ impl ReplayRepository for MemoryStore {
     }
 }
 
+impl State {
+    fn check_sharing_job(&self, user: UserId, expected: &VaultStatus) -> AuthResult<()> {
+        let account = self.users.get(&user).ok_or(AuthError::Unauthorized)?;
+        if account.is_disabled() {
+            return Err(AuthError::Unauthorized);
+        }
+        if account.is_pending() {
+            return Err(AuthError::AccountPending);
+        }
+        let vault = self.vaults.get(&user).ok_or(AuthError::VaultMissing)?;
+        if !vault.server_can_open() {
+            return Err(AuthError::VaultClosed);
+        }
+        if vault.status() != *expected {
+            return Err(AuthError::VaultConflict);
+        }
+        Ok(())
+    }
+
+    fn check_managed_limit(&self, user: UserId) -> AuthResult<()> {
+        let managed = self.groups.values().filter(|group| {
+            group
+                .members
+                .get(&user)
+                .is_some_and(|(manager, accepted, ..)| *manager && *accepted)
+        });
+        if managed.count() >= crate::MAX_GROUPS {
+            return Err(AuthError::validation(
+                "header",
+                format!("You manage {} groups already.", crate::MAX_GROUPS),
+            ));
+        }
+        Ok(())
+    }
+
+    fn insert_group(&mut self, update: &GroupUpdate) -> AuthResult<bool> {
+        let mut members = update.members.iter();
+        if self.groups.contains_key(&update.id)
+            || !members.all(|(member, _)| self.sharing.contains_key(&member.user_id))
+        {
+            return Ok(false);
+        }
+        let mut group = StoredGroup {
+            epoch: 0,
+            kid: update.kid.clone(),
+            headers: Vec::new(),
+            members: BTreeMap::new(),
+            past: Vec::new(),
+            left: BTreeSet::new(),
+        };
+        group.apply(update);
+        self.groups.insert(update.id, group);
+        Ok(true)
+    }
+
+    fn update_group(&mut self, update: &GroupUpdate) -> AuthResult<bool> {
+        let Self {
+            groups, sharing, ..
+        } = self;
+        let Some(group) = groups.get_mut(&update.id) else {
+            return Ok(false);
+        };
+        let as_expected = update.members.iter().all(|(member, change)| {
+            let inside = group.members.contains_key(&member.user_id);
+            let added = matches!(change, Update::Add(_));
+            inside != added && sharing.contains_key(&member.user_id)
+        });
+        let invited_again = update.members.iter().any(|(member, change)| {
+            matches!(change, Update::Add(_)) && group.left.contains(&member.user_id)
+        });
+        let reused = group.past.iter().any(|past| past.kid == update.kid);
+        if group.epoch + 1 != update.epoch || !as_expected || reused {
+            return Ok(false);
+        }
+        if invited_again {
+            return Err(AuthError::validation("header", AuthError::LEFT_GROUP));
+        }
+        group.apply(update);
+        Ok(true)
+    }
+}
+
 #[async_trait]
 impl SharingRepository for MemoryStore {
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
@@ -1494,51 +1576,52 @@ impl SharingRepository for MemoryStore {
     }
 
     async fn create_group(&self, update: &GroupUpdate) -> AuthResult<bool> {
+        self.open()?.insert_group(update)
+    }
+
+    async fn create_managed_group(
+        &self,
+        update: &GroupUpdate,
+        manager: UserId,
+    ) -> AuthResult<bool> {
         let mut state = self.open()?;
-        let mut members = update.members.iter();
-        if state.groups.contains_key(&update.id)
-            || !members.all(|(member, _)| state.sharing.contains_key(&member.user_id))
-        {
-            return Ok(false);
-        }
-        let mut group = StoredGroup {
-            epoch: 0,
-            kid: update.kid.clone(),
-            headers: Vec::new(),
-            members: BTreeMap::new(),
-            past: Vec::new(),
-            left: BTreeSet::new(),
-        };
-        group.apply(update);
-        state.groups.insert(update.id, group);
-        Ok(true)
+        state.check_managed_limit(manager)?;
+        state.insert_group(update)
     }
 
     async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool> {
+        self.open()?.update_group(update)
+    }
+
+    async fn create_job_group(
+        &self,
+        update: &GroupUpdate,
+        user: UserId,
+        vault: &VaultStatus,
+    ) -> AuthResult<bool> {
         let mut state = self.open()?;
-        let State {
-            groups, sharing, ..
-        } = &mut *state;
-        let Some(group) = groups.get_mut(&update.id) else {
-            return Ok(false);
-        };
-        let as_expected = update.members.iter().all(|(member, change)| {
-            let inside = group.members.contains_key(&member.user_id);
-            let added = matches!(change, Update::Add(_));
-            inside != added && sharing.contains_key(&member.user_id)
-        });
-        let invited_again = update.members.iter().any(|(member, change)| {
-            matches!(change, Update::Add(_)) && group.left.contains(&member.user_id)
-        });
-        let reused = group.past.iter().any(|past| past.kid == update.kid);
-        if group.epoch + 1 != update.epoch || !as_expected || reused {
-            return Ok(false);
+        state.check_sharing_job(user, vault)?;
+        state.check_managed_limit(user)?;
+        state.insert_group(update)
+    }
+
+    async fn change_job_group(
+        &self,
+        update: &GroupUpdate,
+        user: UserId,
+        vault: &VaultStatus,
+    ) -> AuthResult<bool> {
+        let mut state = self.open()?;
+        state.check_sharing_job(user, vault)?;
+        let managed = state
+            .groups
+            .get(&update.id)
+            .and_then(|group| group.members.get(&user))
+            .is_some_and(|(manager, accepted, ..)| *manager && *accepted);
+        if !managed {
+            return Err(AuthError::forbidden(AuthError::FORBIDDEN));
         }
-        if invited_again {
-            return Err(AuthError::validation("header", AuthError::LEFT_GROUP));
-        }
-        group.apply(update);
-        Ok(true)
+        state.update_group(update)
     }
 
     async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool> {

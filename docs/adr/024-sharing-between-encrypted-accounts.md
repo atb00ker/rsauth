@@ -56,6 +56,8 @@ An application links each shared collection to a group id. Its server asks who i
 
 Every account is encrypted ([ADR-029](./029-server-vault-slot.md)), so every group is. A group is closed to the server only while every member's account is.
 
+A server job can create or change groups for a server-readable account after opening the vault with `VaultService::open_for_job`. The borrowed capability selects the actor. It cannot replace their sharing key, accept an invitation, leave, rejoin, or delete on their behalf. The same group and proof checks apply as for the signed-in methods. Group writes recheck the account's eligibility and exact vault key and epoch in the same transaction. The application authorizes the work before opening the vault and saves the group before its records. See [Share From a Server Job](../integration.md#share-from-a-server-job).
+
 ### A value for one account
 
 `PublicKey::seal` encrypts a value that only one account can open, for a server that receives data on a person's behalf, such as an incoming message. It does not prove who sent it.

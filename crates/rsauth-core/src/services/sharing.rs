@@ -24,7 +24,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, SharingRepository};
 use crate::services::stepup::StepUp;
-use crate::services::vault::{VaultService, approved};
+use crate::services::vault::{JobVault, VaultService, approved};
 use crate::values::{
     EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedTrust, Signature,
     SigningKey, SlotId, UserId,
@@ -277,8 +277,12 @@ impl SharingService {
     pub async fn get(&self, principal: &Principal) -> AuthResult<SharingKey> {
         principal.require_sign_in()?;
         approved(principal)?;
+        self.key_for(principal.user_id).await
+    }
+
+    async fn key_for(&self, user: UserId) -> AuthResult<SharingKey> {
         self.sharing
-            .find(principal.user_id)
+            .find(user)
             .await?
             .ok_or(AuthError::VaultMissing)
     }
@@ -321,6 +325,10 @@ impl SharingService {
     pub async fn person(&self, principal: &Principal, user: UserId) -> AuthResult<PublicKey> {
         principal.require_sign_in()?;
         approved(principal)?;
+        self.public_for(user).await
+    }
+
+    async fn public_for(&self, user: UserId) -> AuthResult<PublicKey> {
         let mut found = self.sharing.public_keys(&[user]).await?;
         found
             .pop()
@@ -346,8 +354,17 @@ impl SharingService {
     ) -> AuthResult<GroupView> {
         principal.require_sign_in()?;
         approved(principal)?;
+        self.view_for(principal.user_id, id, from).await
+    }
+
+    async fn view_for(
+        &self,
+        user: UserId,
+        id: GroupId,
+        from: Option<i64>,
+    ) -> AuthResult<GroupView> {
         self.sharing
-            .view(id, principal.user_id, from)
+            .view(id, user, from)
             .await?
             .ok_or(AuthError::not_found("Group"))
     }
@@ -359,11 +376,20 @@ impl SharingService {
         principal.require_sign_in()?;
         approved(principal)?;
         self.vault.proven(principal, &input.proof).await?;
+        self.create_for(principal.user_id, input, None).await
+    }
+
+    async fn create_for(
+        &self,
+        user: UserId,
+        input: GroupInput,
+        job: Option<&JobVault>,
+    ) -> AuthResult<GroupView> {
         let header = parse(&input.header)?;
         if header.epoch != 1 {
             return Err(AuthError::validation("header", "A new group has epoch 1."));
         }
-        let groups = self.sharing.memberships(principal.user_id).await?;
+        let groups = self.sharing.memberships(user).await?;
         let managed = groups
             .iter()
             .filter(|group| group.manager && group.accepted);
@@ -379,17 +405,26 @@ impl SharingService {
                 "A new group has no past key.",
             ));
         }
-        let update = self.update(principal, header, &input, None).await?;
-        if !self.sharing.create_group(&update).await? {
+        let update = self.update(user, header, &input, None).await?;
+        let created = match job {
+            Some(job) => {
+                self.sharing
+                    .create_job_group(&update, user, job.status())
+                    .await?
+            }
+            None => self.sharing.create_managed_group(&update, user).await?,
+        };
+        if !created {
             return Err(AuthError::SharingConflict);
         }
-        tracing::info!(
-            user_id = %principal.user_id,
-            group_id = %update.id,
-            members = update.members.len(),
-            "rsauth.sharing.group-created"
-        );
-        self.group(principal, update.id, Some(1)).await
+        if let Some(job) = job {
+            tracing::info!(user_id = %user, group_id = %update.id, reason = job.reason(),
+                "rsauth.sharing.job-group-created");
+        } else {
+            tracing::info!(user_id = %user, group_id = %update.id, members = update.members.len(),
+                "rsauth.sharing.group-created");
+        }
+        self.view_for(user, update.id, Some(1)).await
     }
 
     /// Replaces the members or the key of a group. Only a manager may (`Forbidden`), and only on
@@ -405,8 +440,20 @@ impl SharingService {
     ) -> AuthResult<GroupView> {
         principal.require_sign_in()?;
         approved(principal)?;
-        let current = self.managed(principal, id).await?;
+        let current = self.managed(principal.user_id, id).await?;
         self.vault.proven(principal, &input.proof).await?;
+        self.change_for(principal.user_id, current, input, None)
+            .await
+    }
+
+    async fn change_for(
+        &self,
+        user: UserId,
+        current: Group,
+        input: GroupInput,
+        job: Option<&JobVault>,
+    ) -> AuthResult<GroupView> {
+        let id = current.id;
         let header = parse(&input.header)?;
         if header.id != id {
             return Err(AuthError::validation(
@@ -417,20 +464,26 @@ impl SharingService {
         if header.epoch != next(current.epoch)? {
             return Err(AuthError::SharingConflict);
         }
-        let update = self
-            .update(principal, header, &input, Some(&current))
-            .await?;
-        if !self.sharing.change_group(&update).await? {
+        let update = self.update(user, header, &input, Some(&current)).await?;
+        let changed = match job {
+            Some(job) => {
+                self.sharing
+                    .change_job_group(&update, user, job.status())
+                    .await?
+            }
+            None => self.sharing.change_group(&update).await?,
+        };
+        if !changed {
             return Err(AuthError::SharingConflict);
         }
-        tracing::info!(
-            user_id = %principal.user_id,
-            group_id = %id,
-            members = update.members.len(),
-            renewed = update.past.is_some(),
-            "rsauth.sharing.group-changed"
-        );
-        self.group(principal, id, Some(update.epoch)).await
+        if let Some(job) = job {
+            tracing::info!(user_id = %user, group_id = %id, reason = job.reason(),
+                "rsauth.sharing.job-group-changed");
+        } else {
+            tracing::info!(user_id = %user, group_id = %id, members = update.members.len(),
+                renewed = update.past.is_some(), "rsauth.sharing.group-changed");
+        }
+        self.view_for(user, id, Some(update.epoch)).await
     }
 
     /// Accepts the invitation to a group: from then on the caller is a member. `NotFound` when there is no invitation or membership.
@@ -476,7 +529,7 @@ impl SharingService {
     pub async fn delete(&self, principal: &Principal, id: GroupId, proof: &str) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;
-        self.managed(principal, id).await?;
+        self.managed(principal.user_id, id).await?;
         self.vault.proven(principal, proof).await?;
         self.sharing.delete_group(id).await?;
         tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-deleted");
@@ -484,13 +537,13 @@ impl SharingService {
     }
 
     /// The group, when the caller is a manager of it.
-    async fn managed(&self, principal: &Principal, id: GroupId) -> AuthResult<Group> {
+    async fn managed(&self, user: UserId, id: GroupId) -> AuthResult<Group> {
         let group = self
             .sharing
             .group(id)
             .await?
             .ok_or(AuthError::not_found("Group"))?;
-        match group.member(principal.user_id) {
+        match group.member(user) {
             None => Err(AuthError::not_found("Group")),
             Some(member) if !(member.manager && member.accepted) => {
                 Err(AuthError::forbidden(AuthError::FORBIDDEN))
@@ -502,15 +555,15 @@ impl SharingService {
     /// What `header` and `input` do to `current`, or the new group they make.
     async fn update(
         &self,
-        principal: &Principal,
+        actor: UserId,
         header: Parsed,
         input: &GroupInput,
         current: Option<&Group>,
     ) -> AuthResult<GroupUpdate> {
-        if header.signer != principal.user_id {
+        if header.signer != actor {
             return Err(AuthError::validation("header", "Sign the header yourself."));
         }
-        if header.members.get(&principal.user_id) != Some(&true) {
+        if header.members.get(&actor) != Some(&true) {
             return Err(AuthError::validation(
                 "header",
                 "You have to stay in the group as a manager.",
@@ -528,7 +581,7 @@ impl SharingService {
             let stored = current.and_then(|group| group.member(user_id));
             let inside = stored.is_some();
             // The signer consents by signing; everybody else is invited.
-            let accepted = stored.map_or(user_id == principal.user_id, |member| member.accepted);
+            let accepted = stored.map_or(user_id == actor, |member| member.accepted);
             let grant = grants.remove(&user_id);
             let update = match (inside, fresh, grant) {
                 (false, _, Some(grant)) => {
@@ -613,6 +666,75 @@ impl SharingService {
             next_kid: header.kid.clone(),
             wrap: RetiredWrap::parse(wrap, "wrap")?,
         }))
+    }
+}
+
+/// Sharing operations authorized by a borrowed server job vault.
+#[derive(Debug)]
+pub struct JobSharing<'a> {
+    service: &'a SharingService,
+    job: &'a JobVault,
+}
+
+impl SharingService {
+    /// Binds sharing to the account opened by the server job.
+    pub fn for_job<'a>(&'a self, job: &'a JobVault) -> JobSharing<'a> {
+        JobSharing { service: self, job }
+    }
+}
+
+impl JobSharing<'_> {
+    async fn check(&self) -> AuthResult<()> {
+        self.service.vault.check_job(self.job, None).await
+    }
+
+    pub async fn get(&self) -> AuthResult<SharingKey> {
+        self.check().await?;
+        let key = self.service.key_for(self.job.user()).await?;
+        self.check().await?;
+        Ok(key)
+    }
+
+    pub async fn person(&self, user: UserId) -> AuthResult<PublicKey> {
+        self.check().await?;
+        let key = self.service.public_for(user).await?;
+        self.check().await?;
+        Ok(key)
+    }
+
+    pub async fn groups(&self) -> AuthResult<Vec<Membership>> {
+        self.check().await?;
+        let groups = self.service.sharing.memberships(self.job.user()).await?;
+        self.check().await?;
+        Ok(groups)
+    }
+
+    pub async fn group(&self, id: GroupId, from: Option<i64>) -> AuthResult<GroupView> {
+        self.check().await?;
+        let group = self.service.view_for(self.job.user(), id, from).await?;
+        self.check().await?;
+        Ok(group)
+    }
+
+    pub async fn create(&self, input: GroupInput) -> AuthResult<GroupView> {
+        self.service
+            .vault
+            .check_job(self.job, Some(&input.proof))
+            .await?;
+        self.service
+            .create_for(self.job.user(), input, Some(self.job))
+            .await
+    }
+
+    pub async fn change(&self, id: GroupId, input: GroupInput) -> AuthResult<GroupView> {
+        self.service
+            .vault
+            .check_job(self.job, Some(&input.proof))
+            .await?;
+        let current = self.service.managed(self.job.user(), id).await?;
+        self.service
+            .change_for(self.job.user(), current, input, Some(self.job))
+            .await
     }
 }
 

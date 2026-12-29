@@ -10,6 +10,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- [Server jobs can share encrypted records](./docs/integration.md#share-from-a-server-job) ([#207](https://github.com/atb00ker/rsauth/issues/207)). `VaultService::open_for_job` and `SharingService::for_job` allow one active account with a server-readable vault to create or change managed groups without an online device. The existing `open_for` key callback is unchanged.
 - [Browser approval for device clients](./docs/integration.md#browser-approval-for-a-device) with an opt-in RFC 8628 exchange, a Rust client helper and TypeScript contracts.
 - [Account recovery contract](./docs/account-recovery.md) ([#203](https://github.com/atb00ker/rsauth/issues/203)). `GET /auth/setup` advertises deployment-level `administratorPasswordEnrollment` and `administratorMfaReset` alongside `passwordRecovery`. `@rsauth/contracts` exports `startPasswordRecovery`, `redeemPasswordRecovery`, and `enrollPassword`. Take the server, Rust client, and contracts from the same verified ref.
 - A browser stays unlocked until sign-out ([ADR-030](./docs/adr/030-browser-stays-unlocked.md), [#196](https://github.com/atb00ker/rsauth/issues/196)). `@rsauth/vault/kept` keeps each account's data key in IndexedDB under a WebCrypto key that cannot be exported. Web clients call `keepUnlocked` once signed in, read the vault through `kept.standing`, and call `forgetKept` when the sign-in ends ([integration guide](./docs/integration.md#keep-a-browser-unlocked)).

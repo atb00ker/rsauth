@@ -3,8 +3,10 @@
 
 use async_trait::async_trait;
 
-use crate::entities::{Group, GroupUpdate, GroupView, Membership, PublicKey, SharingKey};
-use crate::error::AuthResult;
+use crate::entities::{
+    Group, GroupUpdate, GroupView, Membership, PublicKey, SharingKey, VaultStatus,
+};
+use crate::error::{AuthError, AuthResult};
 use crate::values::{GroupId, UserId};
 
 /// Storage for sharing keys (`auth.sharing_keys`) and groups (`auth.sharing_groups` with their
@@ -42,6 +44,16 @@ pub trait SharingRepository: Send + Sync {
     /// sharing key.
     async fn create_group(&self, group: &GroupUpdate) -> AuthResult<bool>;
 
+    /// Creates a group for the validated manager and serializes the manager's group limit
+    /// with other creates when supported by the adapter.
+    async fn create_managed_group(
+        &self,
+        group: &GroupUpdate,
+        _manager: UserId,
+    ) -> AuthResult<bool> {
+        self.create_group(group).await
+    }
+
     /// Applies `update` in one step while the group is at the epoch before it and everybody it
     /// adds or keeps is outside or inside the group as it says; `false` (and nothing changed)
     /// otherwise. `Add` stores the member as `accepted` says, and is refused with a validation
@@ -49,6 +61,32 @@ pub trait SharingRepository: Send + Sync {
     /// who left the group and has not asked to rejoin. `Renew` and `Keep` leave `accepted` as
     /// stored.
     async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool>;
+
+    /// Creates a group only while the job's account and vault remain eligible, checked
+    /// in the same transaction as the write. Custom ports without this support fail closed.
+    async fn create_job_group(
+        &self,
+        _group: &GroupUpdate,
+        _user: UserId,
+        _vault: &VaultStatus,
+    ) -> AuthResult<bool> {
+        Err(AuthError::forbidden(
+            "This repository does not support server sharing jobs.",
+        ))
+    }
+
+    /// Changes a group with the same transactional checks and verifies that the job
+    /// still manages the group when the change runs.
+    async fn change_job_group(
+        &self,
+        _group: &GroupUpdate,
+        _user: UserId,
+        _vault: &VaultStatus,
+    ) -> AuthResult<bool> {
+        Err(AuthError::forbidden(
+            "This repository does not support server sharing jobs.",
+        ))
+    }
 
     /// Accepts the invitation of `user`; `false` when they are neither invited nor a member.
     async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool>;

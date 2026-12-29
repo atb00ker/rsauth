@@ -239,6 +239,144 @@ async fn one_of_two_concurrent_changes_wins(pool: PgPool) {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let owner = vaults.status(ann).await.expect("read").expect("vault");
+    let guest = vaults.status(bob).await.expect("read").expect("vault");
+    for account in [ann, bob] {
+        sqlx::query(
+            "INSERT INTO auth.vault_slots (created_at, updated_at, id, user_id, kind, scheme)
+                     VALUES (now(), now(), gen_random_uuid(), $1, 'server', 'rsauth/v1')",
+        )
+        .bind(account.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("server slot");
+    }
+    let first = update(
+        1,
+        10,
+        vec![
+            (ann, true, Update::Add(grant(1))),
+            (bob, false, Update::Add(grant(2))),
+        ],
+    );
+    assert!(
+        sharing
+            .create_job_group(&first, ann, &owner)
+            .await
+            .expect("created")
+    );
+    let next = update(
+        2,
+        10,
+        vec![(ann, true, Update::Keep), (bob, false, Update::Keep)],
+    );
+    let refused = sharing.change_job_group(&next, bob, &guest).await;
+    assert!(
+        matches!(refused, Err(AuthError::Forbidden { .. })),
+        "{refused:?}"
+    );
+    let (first, second) = tokio::join!(
+        sharing.change_job_group(&next, ann, &owner),
+        sharing.change_job_group(&next, ann, &owner)
+    );
+    assert_ne!(first.expect("decided"), second.expect("decided"));
+    let saved = sharing.group(id()).await.expect("read").expect("group");
+    assert_eq!(saved.epoch, 2);
+
+    // Keep the vault row locked until the job's group update has started. After closure
+    // commits, the job must see it inside the same transaction and roll back its update.
+    let mut close = pool.begin().await.expect("close transaction");
+    sqlx::query("UPDATE auth.vaults SET epoch = epoch + 1 WHERE user_id = $1")
+        .bind(ann.as_uuid())
+        .execute(&mut *close)
+        .await
+        .expect("hold vault");
+    sqlx::query("DELETE FROM auth.vault_slots WHERE user_id = $1 AND kind = 'server'")
+        .bind(ann.as_uuid())
+        .execute(&mut *close)
+        .await
+        .expect("close server access");
+    let final_update = update(
+        3,
+        10,
+        vec![(ann, true, Update::Keep), (bob, false, Update::Keep)],
+    );
+    let running = sharing.change_job_group(&final_update, ann, &owner);
+    tokio::pin!(running);
+    tokio::select! {
+        result = &mut running => panic!("write returned before the vault check: {result:?}"),
+        () = tokio::time::sleep(std::time::Duration::from_millis(100)) => {}
+    }
+    close.commit().await.expect("closed");
+    assert!(matches!(running.await, Err(AuthError::VaultClosed)));
+    assert_eq!(sharing.group(id()).await.expect("read"), Some(saved));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let owner = SqlxVaultRepository::new(pool.clone())
+        .status(ann)
+        .await
+        .expect("read")
+        .expect("vault");
+    sqlx::query(
+        "INSERT INTO auth.vault_slots (created_at, updated_at, id, user_id, kind, scheme)
+                 VALUES (now(), now(), gen_random_uuid(), $1, 'server', 'rsauth/v1')",
+    )
+    .bind(ann.as_uuid())
+    .execute(&pool)
+    .await
+    .expect("server slot");
+    let limit = i32::try_from(rsauth_core::MAX_GROUPS).expect("group limit");
+    sqlx::query(
+        "WITH groups AS (
+             INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, id, kid)
+             SELECT now(), now(), 1, gen_random_uuid(), $2 FROM generate_series(1, $3)
+             RETURNING id
+         )
+         INSERT INTO auth.sharing_members (joined_at, joined_epoch, group_id, user_id,
+                                           manager, accepted, sealed)
+         SELECT now(), 1, id, $1, true, true, $4 FROM groups",
+    )
+    .bind(ann.as_uuid())
+    .bind(kid(10).as_str())
+    .bind(limit - 1)
+    .bind(grant(1).as_str())
+    .execute(&pool)
+    .await
+    .expect("one managed group short of the limit");
+
+    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+    let mut second = first.clone();
+    second.id = GroupId::from(Uuid::from_u128(2));
+    let (signed_in, job) = tokio::join!(
+        sharing.create_managed_group(&first, ann),
+        sharing.create_job_group(&second, ann, &owner),
+    );
+    let outcomes = (signed_in, job);
+    assert!(
+        matches!(
+            outcomes,
+            (Ok(true), Err(AuthError::Validation { .. }))
+                | (Err(AuthError::Validation { .. }), Ok(true))
+        ),
+        "{outcomes:?}"
+    );
+    assert_eq!(
+        sharing.memberships(ann).await.expect("memberships").len(),
+        rsauth_core::MAX_GROUPS
+    );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
 async fn managers_do_not_leave_a_group_behind(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
