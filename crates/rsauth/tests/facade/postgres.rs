@@ -478,6 +478,85 @@ async fn recreates_a_schema_from_an_earlier_commit(pool: PgPool) {
     assert_eq!(body["data"]["user"]["displayName"], "root");
 }
 
+/// A restored session, personal access token and unused account link all stop working.
+#[cfg(feature = "password")]
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn ends_all_three_restored_credentials(pool: PgPool) {
+    use rsauth::{AuthError, Invitee, NewAccessToken};
+
+    rsauth::migrate(&pool).await.expect("migrated");
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP)
+        .opaque_setup(generate_setup())
+        .encryption(encryption())
+        .access_tokens(true)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let (status, body) = register(&app(&auth), "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let session = body["data"]["token"].as_str().expect("session");
+    let caller = auth
+        .service()
+        .verify(session)
+        .await
+        .expect("active session");
+    let tokens = auth.access_tokens().expect("enabled tokens");
+    let token = tokens
+        .create(
+            &caller,
+            NewAccessToken::new("Restore check", vec![Scope::Read], 1),
+        )
+        .await
+        .expect("created access token");
+    tokens
+        .verify(token.token.expose(), Scope::Read)
+        .await
+        .expect("usable token");
+    let invitee = Invitee::new("invitee", "Invitee", Role::User).expect("valid invitee");
+    let invite = auth
+        .admin()
+        .invite(&caller, invitee)
+        .await
+        .expect("invited");
+    let (_, request) = Registration::start(PASSWORD).expect("registration request");
+    let opaque = auth.opaque().expect("passwords");
+    opaque
+        .enroll_start(invite.token.expose(), &request)
+        .await
+        .expect("active link");
+
+    let mut transaction = pool.begin().await.expect("transaction");
+    let ended = rsauth::end_restored_access(&mut transaction)
+        .await
+        .expect("restore cleanup");
+    assert_eq!(
+        (ended.sessions, ended.access_tokens, ended.account_links),
+        (1, 1, 1)
+    );
+    transaction.commit().await.expect("committed");
+
+    assert!(matches!(
+        auth.service().verify(session).await,
+        Err(AuthError::Unauthorized)
+    ));
+    assert!(matches!(
+        tokens.verify(token.token.expose(), Scope::Read).await,
+        Err(AuthError::Unauthorized)
+    ));
+    assert!(matches!(
+        opaque.enroll_start(invite.token.expose(), &request).await,
+        Err(AuthError::Validation { .. })
+    ));
+}
+
 /// Personal access tokens on Postgres (ADR-022): created from a session, admitted only by a
 /// scoped route, refused after revocation and while the account is disabled.
 #[sqlx::test(migrations = false)]
