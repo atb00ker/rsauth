@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::error::VaultError;
 use crate::group::{Caller, Member};
 use crate::memory::Access;
-use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_GROUPS};
+use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_PLAN_GROUPS};
 use crate::ring::{HeldGroup, KeyRing, Operation, People, Place};
 use crate::trust::Trust;
 
@@ -122,7 +122,7 @@ impl KeyRing {
                     .iter()
                     .map(|(_, child)| child.members().len())
                     .sum::<usize>();
-            if !found.is_empty() && (groups > MAX_GROUPS || grants > MAX_CHORE_GRANTS) {
+            if !found.is_empty() && (groups > MAX_PLAN_GROUPS || grants > MAX_CHORE_GRANTS) {
                 break;
             }
             selected.insert(id);

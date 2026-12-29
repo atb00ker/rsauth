@@ -246,7 +246,7 @@ impl KeyRing {
         for id in round.gone {
             self.drop_group(&id);
         }
-        self.open_groups(caller, trust, round.groups.into_values(), false);
+        self.refresh_groups(caller, trust, round.groups.into_values(), false);
         self.history = round.history;
         self.position = round.after.unwrap_or(self.position);
         if caller.access == Access::OnlyMyDevices {
@@ -289,7 +289,7 @@ impl KeyRing {
                 None => self.drop_group(&id),
             }
         }
-        Ok(self.open_groups(caller, trust, groups, true))
+        Ok(self.refresh_groups(caller, trust, groups, true))
     }
 
     pub fn group(&self, id: &str) -> Option<&HeldGroup> {

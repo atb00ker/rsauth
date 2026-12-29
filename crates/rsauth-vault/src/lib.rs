@@ -16,7 +16,7 @@
 //! Applications encrypt their records with
 //! [`Keys::seal_value`] and their files with [`Keys::file_sealer`] under labels of their own, and
 //! ask [`standing`] on every read of the vault whether they may send anything (ADR-023). To share
-//! records, accounts have an [`Identity`] and form a [`Group`] with a key of its own (ADR-024).
+//! records, accounts have an [`Identity`] and share a collection under its own key through [`KeyRing`] (ADR-024).
 //! [`prf`] builds the WebAuthn options of security key slots and reads their PRF output from the
 //! browser's credential (ADR-012). [`password`]
 //! derives the key of a password slot from OPAQUE's export key (ADR-016).
@@ -60,8 +60,8 @@ pub use crate::file::{
     FILE_CHUNK_BYTES, FILE_HEADER_BYTES, FileOpener, FileSealer, SEALED_CHUNK_BYTES, sealed_size,
 };
 pub use crate::group::{
-    Caller, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport, GroupHeader, GroupState,
-    MAX_MEMBERS, Member, Parent, PastKey, Person, Seat, SignedHeader,
+    Caller, GROUP_SCHEME, Grant, GroupHeader, GroupState, MAX_MEMBERS, Member, Parent, PastKey,
+    Person, SignedHeader,
 };
 pub use crate::group_slots::{OwnKey, OwnSlot, open_parent_slot, seal_parent_slot};
 pub use crate::identity::{

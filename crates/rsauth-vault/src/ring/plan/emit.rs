@@ -4,8 +4,8 @@ use crate::Random;
 use crate::encoding::encode;
 use crate::error::VaultError;
 use crate::group::{
-    Caller, GROUP_SCHEME, GroupHeader, MAX_MEMBERS, Member, Parent, PastKey, Person, Seat,
-    SignedHeader, check, grant,
+    Caller, GROUP_SCHEME, GrantRecipient, GroupHeader, MAX_MEMBERS, Member, Parent, PastKey,
+    Person, SignedHeader, check, grant,
 };
 use crate::group_slots::{OwnKey, OwnSlot, seal_parent_slot};
 use crate::identity::PublicKey;
@@ -117,9 +117,8 @@ impl<'a> Emitter<'a> {
         let head = old.and_then(HeldGroup::header);
         let parent = self.parent(want, after)?;
         let above = parent.and_then(|(_, group)| group.header());
-        let (members, seats) = self.members(id, want, head, above)?;
-        let grant_members: Vec<_> = members.iter().filter(|member| !member.inherited).collect();
-        edit.grants = grant(source, keys, id, &seats, &grant_members)?;
+        let (members, grants) = self.members(id, want, head, above)?;
+        edit.grants = grant(source, keys, id, &grants)?;
         let named_parent = parent.map(|(id, group)| Parent {
             group: id.to_owned(),
             kid: group.keys.kid().to_string(),
@@ -174,7 +173,9 @@ impl<'a> Emitter<'a> {
                         before.is_none_or(|person| person.open)
                     },
                     signing: if member.account == actor
-                        || seats.iter().any(|seat| seat.account == member.account)
+                        || grants
+                            .iter()
+                            .any(|recipient| recipient.account == member.account)
                     {
                         member.signing.clone()
                     } else {
@@ -219,7 +220,7 @@ impl<'a> Emitter<'a> {
         want: &Want,
         before: Option<&GroupHeader>,
         parent: Option<&GroupHeader>,
-    ) -> Result<(Vec<Member>, Vec<Seat>), VaultError> {
+    ) -> Result<(Vec<Member>, Vec<GrantRecipient>), VaultError> {
         let mut members = BTreeMap::<_, Member>::new();
         if let Some(parent) = parent {
             for manager in parent.managers() {
@@ -229,7 +230,7 @@ impl<'a> Emitter<'a> {
             }
         }
 
-        let mut seats = Vec::new();
+        let mut grants = Vec::new();
         let recipients = self
             .ring
             .grant_recipients(id, want)
@@ -246,9 +247,8 @@ impl<'a> Emitter<'a> {
                     manager: want.managers.contains(account),
                     inherited: false,
                 };
-                seats.push(Seat {
+                grants.push(GrantRecipient {
                     account: account.clone(),
-                    manager: member.manager,
                     key: key.clone(),
                 });
                 member
@@ -281,7 +281,7 @@ impl<'a> Emitter<'a> {
         {
             return Err(VaultError::invalid("the caller must remain a manager"));
         }
-        Ok((members.into_values().collect(), seats))
+        Ok((members.into_values().collect(), grants))
     }
 
     fn public_key(&self, account: &str, listed: Option<&Member>) -> Result<&PublicKey, VaultError> {

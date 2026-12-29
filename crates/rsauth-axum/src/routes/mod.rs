@@ -116,10 +116,9 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `/auth/vault/retired`, `POST /auth/vault/rotate`, `GET` and `PUT /auth/vault/server`,
 ///   `POST /auth/vault/open`, `POST /auth/vault/start-over`, and
 ///   `POST /auth/vault/slots/{id}/used`.
-/// - Sharing between encrypted accounts (signed in): `GET` and
-///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `POST /auth/sharing/people`,
-///   `GET` and `POST /auth/sharing/groups`,
-///   `GET`, `PUT`, and `DELETE /auth/sharing/groups/{id}`, and
+/// - Sharing between encrypted accounts (signed in): `GET` and `PUT /auth/sharing`,
+///   `POST /auth/sharing/people`, `GET /auth/sharing/groups` and `/auth/sharing/groups/{id}`,
+///   `POST /auth/sharing/changes`, and
 ///   `POST /auth/sharing/groups/{id}/accept`, `/leave`, and `/rejoin`.
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
 ///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
@@ -417,10 +416,9 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(vault::open))
         .routes(routes!(vault::start_over))
         .routes(routes!(vault::used))
-        .routes(routes!(sharing::person))
         .routes(routes!(sharing::people))
-        .routes(routes!(sharing::groups, sharing::create))
-        .routes(routes!(sharing::group, sharing::change, sharing::delete))
+        .routes(routes!(sharing::groups))
+        .routes(routes!(sharing::group))
         .routes(routes!(sharing::accept))
         .routes(routes!(sharing::leave))
         .routes(routes!(sharing::rejoin))

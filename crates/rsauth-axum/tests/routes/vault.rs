@@ -561,6 +561,7 @@ async fn reads_public_sharing_keys_in_one_request() {
 #[tokio::test]
 async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
     const LIST: &str = "/auth/sharing/groups";
+    const CHANGES: &str = "/auth/sharing/changes";
     const ID: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000221";
 
     let (app, ann) = vault_app().await;
@@ -576,32 +577,41 @@ async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
         assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
     }
     let ann_id = account(&app, &ann).await.to_string();
-    let mut members = vec![
-        json!({"account": ann_id, "manager": true}),
-        json!({"account": bob_id, "manager": false}),
-    ];
+    let mut members = [(&ann_id, true), (&bob_id, false)].map(|(id, manager)| {
+        json!({
+            "account": id,
+            "manager": manager,
+            "inherited": false,
+            "fingerprint": encode(&[5; 32]),
+            "signing": encode(&[1; 32]),
+        })
+    });
     members.sort_by(|left, right| left["account"].as_str().cmp(&right["account"].as_str()));
     let text = json!({
         "scheme": "rsauth/group/v1",
         "group": ID,
         "epoch": 1,
         "kid": encode(&[2; 16]),
+        "check": encode(&[4; 32]),
         "signer": ann_id,
         "members": members,
     })
     .to_string();
     let created = app
-        .send(post(LIST).token(&ann).json(json!({
-            "header": text,
-            "signature": encode(&[1; 64]),
+        .send(post(CHANGES).token(&ann).json(json!({
             "proof": proof(1),
-            "grants": [
-                {"account": ann_id, "sealed": encode(&[1; 1193])},
-                {"account": bob_id, "sealed": encode(&[2; 1193])},
-            ],
+            "groups": [{
+                "id": ID,
+                "new": true,
+                "headers": [{"header": text, "signature": encode(&[1; 64])}],
+                "grants": [
+                    {"account": ann_id, "sealed": encode(&[1; 1193])},
+                    {"account": bob_id, "sealed": encode(&[2; 1193])},
+                ],
+            }],
         })))
         .await;
-    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
 
     let page = app.send(get(LIST).token(&bob)).await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
@@ -616,6 +626,8 @@ async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
     assert!(group.get("manager").is_none());
     assert_eq!(page["more"], false);
     assert_eq!(page["gone"], json!([]));
+    assert_eq!(page["position"], created.body["data"]["position"]);
+    assert_eq!(page["history"], created.body["data"]["history"]);
     let marker = page["position"].as_i64().expect("position");
 
     let path = format!("{LIST}/{ID}");
@@ -624,7 +636,9 @@ async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
     assert_eq!(&one.body["data"], group);
     let owner = app.send(get(&path).token(&ann)).await;
     assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
-    assert_eq!(owner.body, created.body);
+    assert_eq!(owner.body["data"]["id"], ID);
+    assert_eq!(owner.body["data"]["accepted"], true);
+    assert_eq!(owner.body["data"]["grant"], encode(&[1; 1193]));
 
     let round = format!("{LIST}?since={marker}");
     let empty = app.send(get(&round).token(&bob)).await;

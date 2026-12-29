@@ -59,9 +59,8 @@ pub use crate::entities::{
     admit,
 };
 pub use crate::entities::{
-    Changed, Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate,
-    MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey,
-    SignedHeader, Since, Update,
+    Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, MAX_MEMBERS, Membership, OwnSlot,
+    PastKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since,
 };
 pub use crate::entities::{code_tag, read_tagged_code};
 pub use crate::error::{AuthError, AuthResult, BoxError};
@@ -89,13 +88,13 @@ pub use crate::services::PasskeyService;
 pub use crate::services::RecoveryService;
 pub use crate::services::{
     AccessLeft, AccessTokenService, AdminService, AuthService, ChangesInput, CreatedAccessToken,
-    Decided, DeviceCode, DeviceService, Enrollment, GroupChangeInput, GroupChanges, GroupInput,
-    GroupRow, GroupWrites, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MemberRow,
-    MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider,
-    OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review,
-    Rotation, SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn,
-    SignupInput, SignupService, Slot, SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup,
-    UserChanges, VaultChange, VaultService,
+    Decided, DeviceCode, DeviceService, Enrollment, GroupChangeInput, GroupChanges, GroupRow,
+    GroupWrites, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MemberRow, MfaProof,
+    MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange,
+    OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation,
+    SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput,
+    SignupService, Slot, SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup, UserChanges,
+    VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};

@@ -49,7 +49,7 @@ impl Head {
 }
 
 #[derive(Deserialize)]
-struct Header<Entry, Parent> {
+struct Header {
     scheme: String,
     group: String,
     epoch: i64,
@@ -75,7 +75,7 @@ struct SubmittedHeader {
     members: Vec<Entry>,
 }
 
-impl From<SubmittedHeader> for Header<Entry, Parent> {
+impl From<SubmittedHeader> for Header {
     fn from(header: SubmittedHeader) -> Self {
         Self {
             scheme: header.scheme,
@@ -87,14 +87,6 @@ impl From<SubmittedHeader> for Header<Entry, Parent> {
             members: header.members,
         }
     }
-}
-
-#[derive(Deserialize)]
-struct LegacyEntry {
-    account: String,
-    manager: bool,
-    #[serde(default)]
-    inherited: bool,
 }
 
 #[derive(Deserialize)]
@@ -112,14 +104,6 @@ struct Entry {
 struct Parent {
     group: String,
     kid: String,
-}
-
-pub(in crate::services::sharing) struct LegacyHeader {
-    pub(in crate::services::sharing) id: GroupId,
-    pub(in crate::services::sharing) epoch: i64,
-    pub(in crate::services::sharing) kid: Kid,
-    pub(in crate::services::sharing) signer: UserId,
-    pub(in crate::services::sharing) members: BTreeMap<UserId, bool>,
 }
 
 pub(in crate::services::sharing) fn account(text: &str, field: &str) -> AuthResult<UserId> {
@@ -144,51 +128,12 @@ fn check_scheme(scheme: &str) -> AuthResult<()> {
     Ok(())
 }
 
-fn parse_members<Entry, Member>(
-    entries: Vec<Entry>,
-    parse: impl Fn(Entry) -> AuthResult<(UserId, Member)>,
-) -> AuthResult<BTreeMap<UserId, Member>> {
-    if entries.len() > MAX_MEMBERS {
-        return Err(header_error(format!(
-            "A group has at most {MAX_MEMBERS} members."
-        )));
-    }
-    let mut members = BTreeMap::new();
-    for entry in entries {
-        let (user, member) = parse(entry)?;
-        if members.insert(user, member).is_some() {
-            return Err(header_error("A member is listed twice."));
-        }
-    }
-    Ok(members)
-}
-
-pub(in crate::services::sharing) fn parse_legacy(text: &str) -> AuthResult<LegacyHeader> {
-    let header = read_header::<Header<LegacyEntry, serde::de::IgnoredAny>>(text)?;
-    check_scheme(&header.scheme)?;
-    if header.parent.is_some() || header.members.iter().any(|entry| entry.inherited) {
-        return Err(header_error(
-            "A group inside another one is saved with POST /auth/sharing/changes.",
-        ));
-    }
-    let members = parse_members(header.members, |entry| {
-        Ok((account(&entry.account, "header")?, entry.manager))
-    })?;
-    Ok(LegacyHeader {
-        id: GroupId::parse(&header.group, "header")?,
-        epoch: header.epoch,
-        kid: Kid::parse(&header.kid, "header")?,
-        signer: account(&header.signer, "header")?,
-        members,
-    })
-}
-
 impl Head {
     pub(super) fn parse(text: &str) -> AuthResult<Self> {
         Self::from_wire(read_header(text)?)
     }
 
-    fn from_wire(header: Header<Entry, Parent>) -> AuthResult<Self> {
+    fn from_wire(header: Header) -> AuthResult<Self> {
         check_scheme(&header.scheme)?;
         let parent = header
             .parent
@@ -199,20 +144,27 @@ impl Head {
                 ))
             })
             .transpose()?;
-        let members = parse_members(header.members, |entry| {
+        if header.members.len() > MAX_MEMBERS {
+            return Err(header_error(format!(
+                "A group has at most {MAX_MEMBERS} members."
+            )));
+        }
+        let mut members = BTreeMap::new();
+        for entry in header.members {
             if entry.inherited && (parent.is_none() || !entry.manager) {
                 return Err(header_error("Only managers of a parent can be inherited."));
             }
-            Ok((
-                account(&entry.account, "header")?,
-                Listed {
-                    manager: entry.manager,
-                    inherited: entry.inherited,
-                    fingerprint: entry.fingerprint,
-                    signing: entry.signing,
-                },
-            ))
-        })?;
+            let user = account(&entry.account, "header")?;
+            let listed = Listed {
+                manager: entry.manager,
+                inherited: entry.inherited,
+                fingerprint: entry.fingerprint,
+                signing: entry.signing,
+            };
+            if members.insert(user, listed).is_some() {
+                return Err(header_error("A member is listed twice."));
+            }
+        }
         Ok(Self {
             id: GroupId::parse(&header.group, "header")?,
             epoch: header.epoch,

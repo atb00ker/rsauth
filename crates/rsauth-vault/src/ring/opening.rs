@@ -24,7 +24,7 @@ impl From<VaultError> for Stop {
 }
 
 impl KeyRing {
-    pub(super) fn open_groups(
+    pub(super) fn refresh_groups(
         &mut self,
         caller: Caller<'_>,
         trust: &mut Trust,

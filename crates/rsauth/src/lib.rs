@@ -238,10 +238,9 @@ pub use rsauth_core::{
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
-    Changed, ChangesInput, Group, GroupAccess, GroupChangeInput, GroupChanges, GroupId, GroupInput,
-    GroupItem, GroupMember, GroupPage, GroupPerson, JobSharing, MAX_GROUPS, MAX_MEMBERS,
-    Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey,
-    SharingService, SignedHeader, Since,
+    Changed, ChangesInput, GroupAccess, GroupChangeInput, GroupChanges, GroupId, GroupItem,
+    GroupPage, GroupPerson, JobSharing, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey,
+    SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader, Since,
 };
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
@@ -323,8 +322,8 @@ pub mod ports {
         Salt, Scheme, Seal, ServerCopy, SlotId, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
-        EncryptionKey, GroupUpdate, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot,
-        SealedTrust, SharingRepository, Signature, SigningKey, Update,
+        EncryptionKey, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust,
+        SharingRepository, Signature, SigningKey,
     };
     pub use rsauth_core::{
         Ended, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository,
@@ -414,11 +413,10 @@ pub mod vault {
     };
 
     pub use rsauth_vault::{
-        BOX_ALGORITHM, Caller, Changed, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange,
-        GroupEdit, GroupExport, GroupHeader, GroupPage, GroupState, HeldGroup, Identity, KeyRing,
-        MAX_MEMBERS, Member, Operation, OwnSlot, Parent, PastKey, People, Person, Plan, Planned,
-        PublicKey, ReplacedKey, Round, SHARING_SCHEME, SaveSharing, SealedTrust, Seat, Sharing,
-        SharingChanges, SignedHeader, Trust,
+        BOX_ALGORITHM, Caller, Changed, Familiarity, GROUP_SCHEME, Grant, GroupEdit, GroupHeader,
+        GroupPage, GroupState, HeldGroup, Identity, KeyRing, MAX_MEMBERS, Member, Operation,
+        OwnSlot, Parent, PastKey, People, Person, Plan, Planned, PublicKey, ReplacedKey, Round,
+        SHARING_SCHEME, SaveSharing, SealedTrust, Sharing, SharingChanges, SignedHeader, Trust,
     };
 
     #[cfg(feature = "vault-os")]

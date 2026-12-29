@@ -197,40 +197,9 @@ if (count > 0) {
 
 ## Sharing
 
-Accounts share records under the key of a group ([ADR-024](../../docs/adr/024-sharing-between-encrypted-accounts.md)). Every account has a sharing key from its first vault. Functions never change what they are given: they return the new `trust`, which goes back to the server with `saveSharing`. `access` is the account's setting (`"server"` with a server slot, else `"only_my_devices"`): key codes and acceptance are asked only for `"only_my_devices"`, so nothing asks the person anything while the server can open the account.
+Every account gets a sharing key with its first vault. Open it with the current vault key using `openSharing`. Use `sealFor` and `openFor` for values addressed to one account. When only the person's devices can open the account, ask the person to compare the recipient's key code before accepting an unfamiliar key. Use `POST /auth/sharing/people` to look up that key and `saveSharing` to persist any change to trust.
 
-```ts
-import {
-  acceptKey, createGroup, familiarity, keyCode, newSlotId, openGroup, openSharing, publicKey,
-  saveSharing, sealValue,
-} from "@rsauth/vault";
-
-// GET /auth/sharing, opened with the current keys.
-let { identity, trust } = openSharing(sharing, keys, account, seenRevision, access); // seenRevision: 0 for none
-
-// `key`: GET /auth/sharing/people/{id}. Accept it only when the person said so.
-if (access === "only_my_devices" && familiarity(trust, person, key) !== "verified") {
-  show(keyCode(person, key));
-  trust = acceptKey(trust, person, key, compared);
-}
-const made = createGroup(identity, keys, trust, access, newSlotId(), [
-  { account, key: publicKey(identity), manager: true },
-  { account: person, key, manager: false },
-]);
-// POST /auth/sharing/groups with made.change, then:
-trust = made.trust;
-await put("/auth/sharing", saveSharing(identity, keys, trust, revision));
-
-// The other person, after accepting the manager's key:
-const { group } = openGroup(identity, trust, id, state, access); // GET /auth/sharing/groups/{id}
-const envelope = sealValue(group.keys, "my-app/record/v1", "task", taskId, task);
-```
-
-`createGroup` and `changeGroup` take the account's own keys, whose proof the server asks for. `openSharing` takes the current keys only, never a retired one. `rotate` and `onlyMyDevices` carry the sharing state over to the new keys. A group's unsigned `members[].open` flags say which accounts the server can open. `needsRenewal` tells a manager that a member switched to "Only my devices" and the group key must be renewed (`changeGroup(..., true)`).
-
-For sharing, fetch a page through `GET /auth/sharing/groups` and pass a shared group entry's state to `openGroup`. The same state is available from `GET /auth/sharing/groups/{id}`, which also returns all past keys. A group without a direct grant cannot be opened with `openGroup`. See [sharing encrypted data](../../docs/integration.md#sharing-encrypted-data).
-
-`Untrusted` and `KeyChanged` errors carry the account they are about (`errorAccount(error)`). The steps, and what the application's server checks, are in the [integration guide](../../docs/integration.md#sharing-encrypted-data).
+Applications that share collections use the native `rsauth-vault` key ring in their own WebAssembly module. The [integration guide](../../docs/integration.md#sharing-encrypted-data) covers synchronization, group changes and record admission.
 
 ## The Sign-In Password
 

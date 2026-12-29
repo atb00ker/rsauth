@@ -1,20 +1,21 @@
 use std::collections::BTreeMap;
 
 use crate::group::{GroupHeader, GroupState, PastKey, SignedHeader};
-use crate::sharing_tests::{ALICE, BOB, GROUP, OTHER, Person, Server, person, seat};
+use crate::sharing_tests::{
+    ALICE, BOB, GROUP, HISTORY, OTHER, Person, Server, people, person, share,
+};
 use crate::tests::stream;
 use crate::{
-    Access, Caller, Changed, Group, GroupPage, Identity, KeyRing, Keys, Operation, OwnKey, OwnSlot,
-    Parent, Planned, Round, VaultError, seal_parent_slot,
+    Access, Caller, Changed, GroupPage, Identity, KeyRing, Keys, Operation, OwnKey, OwnSlot,
+    Planned, Round, VaultError,
 };
 
-const HISTORY: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000e1";
 const BACKUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000e2";
 
 struct Shared {
     alice: Person,
     bob: Person,
-    group: Group,
+    writer: KeyRing,
     server: Server,
     account: Keys,
 }
@@ -25,17 +26,30 @@ impl Shared {
         let mut bob = person(BOB, 2);
         alice.accept(&bob);
         bob.accept(&alice);
-        let seats = [seat(&alice, true), seat(&bob, false)];
-        let (group, made) = alice.create(3, GROUP, &seats).unwrap();
+        let account = Keys::generate(&mut stream(200));
+        let mut writer = alice.ring();
+        let request = alice
+            .plan(
+                &mut writer,
+                &account,
+                3,
+                &share(GROUP, vec![BOB.to_owned()]),
+                &people([&bob]),
+            )
+            .unwrap();
         let mut server = Server::default();
-        server.take(&made);
+        server.take_edit(&request.groups[0]);
         Self {
             alice,
             bob,
-            group,
+            writer,
             server,
-            account: Keys::generate(&mut stream(200)),
+            account,
         }
+    }
+
+    fn keys(&self) -> &Keys {
+        self.writer.group(GROUP).unwrap().keys()
     }
 
     fn state(&self) -> GroupState {
@@ -43,10 +57,19 @@ impl Shared {
     }
 
     fn renew(&mut self) -> GroupState {
-        let seats = [seat(&self.alice, true), seat(&self.bob, false)];
-        let (group, change) = self.alice.change(8, &self.group, &seats, true).unwrap();
-        self.group = group;
-        self.server.take(&change);
+        let request = self
+            .alice
+            .plan(
+                &mut self.writer,
+                &self.account,
+                8,
+                &[Operation::Renew {
+                    group: GROUP.to_owned(),
+                }],
+                &people([&self.bob]),
+            )
+            .unwrap();
+        self.server.take_edit(&request.groups[0]);
         self.state()
     }
 }
@@ -135,31 +158,29 @@ fn resign(state: &mut GroupState, signer: &Identity, update: impl FnOnce(&mut Gr
 }
 
 fn child(shared: &mut Shared, direct: bool) -> GroupState {
-    let mut seats = vec![seat(&shared.alice, true)];
+    let mut operations = vec![Operation::Create {
+        group: OTHER.to_owned(),
+        parent: Some(GROUP.to_owned()),
+    }];
     if direct {
-        seats.push(seat(&shared.bob, false));
+        operations.push(Operation::Add {
+            group: OTHER.to_owned(),
+            people: vec![BOB.to_owned()],
+        });
     }
-    let (keys, created) = shared.alice.create(7, OTHER, &seats).unwrap();
-    let mut server = Server::default();
-    server.take(&created);
-    let mut child = server.state(BOB, 1);
-    let parent = Parent {
-        group: GROUP.to_owned(),
-        kid: shared.group.keys().kid().to_string(),
-    };
-    resign(&mut child, &shared.alice.identity, |header| {
-        header.parent = Some(parent);
-        header.members[0].inherited = true;
-    });
-    child.slot = Some(
-        seal_parent_slot(
-            &mut stream(14),
-            (GROUP, shared.group.keys()),
-            (OTHER, keys.keys()),
+    let request = shared
+        .alice
+        .plan(
+            &mut shared.writer,
+            &shared.account,
+            7,
+            &operations,
+            &people([&shared.bob]),
         )
-        .unwrap(),
-    );
-    child
+        .unwrap();
+    let mut server = Server::default();
+    server.take_edit(request.groups.iter().find(|edit| edit.id == OTHER).unwrap());
+    server.state(BOB, 1)
 }
 
 #[test]
@@ -185,13 +206,7 @@ fn a_group_that_was_shared_is_never_private_again() {
     let state = shared.state();
     let mut ring = KeyRing::new();
     assert!(read(&mut ring, &mut shared.bob, &shared.account, 1, vec![state]).is_empty());
-    let group = private(
-        &shared.account,
-        GROUP,
-        shared.group.keys(),
-        &shared.account,
-        None,
-    );
+    let group = private(&shared.account, GROUP, shared.keys(), &shared.account, None);
     read(
         &mut ring,
         &mut shared.bob,
@@ -213,13 +228,7 @@ fn a_group_that_was_shared_is_never_private_again() {
 fn a_first_share_comes_from_the_own_key() {
     let mut shared = Shared::new();
     let mut ring = KeyRing::new();
-    let own = private(
-        &shared.account,
-        GROUP,
-        shared.group.keys(),
-        &shared.account,
-        None,
-    );
+    let own = private(&shared.account, GROUP, shared.keys(), &shared.account, None);
     let mut reader = person(ALICE, 1);
     read(&mut ring, &mut reader, &shared.account, 1, vec![own]);
     let first = shared.server.state(ALICE, 1);
@@ -242,20 +251,23 @@ fn a_first_share_comes_from_the_own_key() {
     );
     assert_eq!(ring.group(GROUP).unwrap().header().unwrap().epoch, 1);
 
-    let own = private(
-        &shared.account,
-        GROUP,
-        shared.group.keys(),
-        &shared.account,
-        None,
-    );
+    let own = private(&shared.account, GROUP, shared.keys(), &shared.account, None);
     let mut ring = KeyRing::new();
     let mut reader = person(ALICE, 1);
     read(&mut ring, &mut reader, &shared.account, 1, vec![own]);
-    let seats = [seat(&shared.bob, true)];
-    let (_, signed) = shared.bob.create(15, GROUP, &seats).unwrap();
+    let mut writer = shared.bob.ring();
+    let request = shared
+        .bob
+        .plan(
+            &mut writer,
+            &shared.account,
+            15,
+            &share(GROUP, Vec::new()),
+            &BTreeMap::new(),
+        )
+        .unwrap();
     let mut server = Server::default();
-    server.take(&signed);
+    server.take_edit(&request.groups[0]);
     let problems = retry(
         &mut ring,
         &mut reader,
@@ -826,7 +838,7 @@ fn a_retained_waiting_parent_requires_a_grant_and_checks_a_supplied_slot() {
 #[test]
 fn a_partial_page_preserves_the_past_keys_already_held() {
     let mut shared = Shared::new();
-    let original = shared.group.keys().kid().to_string();
+    let original = shared.keys().kid().to_string();
     let renewed = shared.renew();
     let mut ring = KeyRing::new();
     read(
@@ -969,13 +981,16 @@ fn closing_the_account_remembers_every_shared_group() {
     );
     assert_eq!(closed.group(OTHER).unwrap().parent(), Some(GROUP));
     assert!(closed.group(GROUP).is_some());
-    assert!(
-        shared
-            .bob
-            .trust
-            .changed(closed.group(GROUP).unwrap().header().unwrap())
-            .is_empty()
-    );
+    let manager = closed
+        .group(GROUP)
+        .unwrap()
+        .header()
+        .unwrap()
+        .manager(ALICE)
+        .unwrap();
+    let pin = shared.bob.trust.pin(ALICE).unwrap();
+    assert_eq!(pin.signing, manager.signing);
+    assert_eq!(pin.fingerprint, manager.fingerprint);
 
     shared.bob.access = Access::OnlyMyDevices;
     let mut other_device = KeyRing::new();
@@ -1050,7 +1065,7 @@ fn a_ring_survives_being_stored() {
     let mut shared = Shared::new();
     let mut ring = KeyRing::new();
     let inner = child(&mut shared, false);
-    let initial = shared.group.keys().kid().to_string();
+    let initial = shared.keys().kid().to_string();
     let keys = Keys::generate(&mut stream(15));
     let own = private(&shared.account, BACKUP, &keys, &shared.account, None);
     let mut waiting = shared.state();
@@ -1100,7 +1115,7 @@ fn before_rotation() -> (Shared, KeyRing, String) {
     let mut ring = KeyRing::new();
     let state = shared.state();
     read(&mut ring, &mut shared.bob, &shared.account, 1, vec![state]);
-    let initial = shared.group.keys().kid().to_string();
+    let initial = shared.keys().kid().to_string();
     (shared, ring, initial)
 }
 

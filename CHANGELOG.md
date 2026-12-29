@@ -35,6 +35,14 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+Group changes now go through the native key ring and the batch API ([#235](https://github.com/atb00ker/rsauth/issues/235)). Applications that share collections in a browser use `rsauth-vault` in their own WebAssembly module.
+
+| Old | New |
+| --- | --- |
+| Single-group create, update and delete routes and methods | `POST /auth/sharing/changes` or `SharingService::change_groups` |
+| Single-account public-key lookup | `POST /auth/sharing/people` or `SharingService::people` |
+| Direct group open, change and key functions | `KeyRing` and `HeldGroup` in `rsauth-vault` |
+
 - Group changes share a core validator for vault proof, ownership, parent and membership rules, and the resulting writes ([#226](https://github.com/atb00ker/rsauth/issues/226)). Inviting a former member before they ask to rejoin returns `LEFT_GROUP` (400). Custom sharing repositories return `AuthError::LeftGroup` for this case.
 - **Breaking for existing shared group histories** ([#225](https://github.com/atb00ker/rsauth/issues/225)). The vault now requires `inherited` on every member of a signed group header and understands optional parent references and new own and parent slots. Rewriting an existing signed header would invalidate its signature. Deployments with existing shared groups need a transition for those histories before upgrading. Single-group APIs continue to accept top-level groups and refuse nested headers.
 - [Attachment file keys](./docs/integration.md#encrypt-records) ([#220](https://github.com/atb00ker/rsauth/issues/220)). New files can carry independent keys inside their sealed records so that a group change only re-seals the record. Existing file formats and APIs continue to work.

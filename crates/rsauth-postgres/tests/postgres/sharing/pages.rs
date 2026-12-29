@@ -1,11 +1,9 @@
-use rsauth_core::{
-    GroupId, GroupPage, Role, SealedParentSlot, SharingRepository, Since, Update, UserId,
-};
+use rsauth_core::{GroupId, GroupPage, Role, SealedParentSlot, SharingRepository, Since, UserId};
 use rsauth_postgres::SqlxSharingRepository;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::sharing::{encode, grant, id, key, kid, past, people, update};
+use crate::sharing::{batch, grant, id, key, kid, past, people, update, write};
 use crate::support::create;
 
 fn next_id(offset: u128) -> GroupId {
@@ -31,8 +29,8 @@ async fn a_page_holds_what_changed_after_a_number(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let initial = read_page(&sharing, ann, Since::default(), 2).await;
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&first).await.expect("created"));
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
     let since = Since {
         since: initial.position,
         ..Since::default()
@@ -45,7 +43,7 @@ async fn a_page_holds_what_changed_after_a_number(pool: PgPool) {
     assert_eq!(page.groups.len(), 1);
     let group = &page.groups[0];
     assert_eq!(group.id, first.id);
-    assert_eq!(group.headers, [first.header]);
+    assert_eq!(group.headers, [first.header(ann)]);
     assert_eq!(group.grant, Some(grant(1)));
     assert_eq!(group.members.len(), 1);
     assert!(group.accepted && group.members[0].accepted);
@@ -78,9 +76,9 @@ async fn pages_end_between_two_changes(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool);
     for offset in [2, 0, 1] {
-        let mut group = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+        let mut group = update(1, 10, vec![(ann, true, Some(grant(1)))]);
         group.id = next_id(offset);
-        assert!(sharing.create_group(&group).await.expect("created"));
+        write(&sharing, &group).await.expect("created");
     }
     let initial = read_page(&sharing, ann, Since::default(), 10).await;
     assert!(
@@ -101,16 +99,16 @@ async fn pages_end_between_two_changes(pool: PgPool) {
     assert!(!terminal.more);
     assert_eq!(terminal.revision, 2);
 
-    let mut group = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+    let mut group = update(1, 10, vec![(ann, true, Some(grant(1)))]);
     group.id = next_id(3);
-    assert!(sharing.create_group(&group).await.expect("another change"));
-    let mut gone = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+    write(&sharing, &group).await.expect("another change");
+    let mut gone = update(1, 10, vec![(ann, true, Some(grant(1)))]);
     gone.id = next_id(4);
-    assert!(sharing.create_group(&gone).await.expect("another change"));
-    assert!(sharing.delete_group(gone.id).await.expect("deleted"));
-    let mut unseen = update(1, 10, vec![(bob, true, Update::Add(grant(2)))]);
+    write(&sharing, &gone).await.expect("another change");
+    assert!(sharing.remove(&[gone.id]).await.expect("deleted") == 1);
+    let mut unseen = update(1, 10, vec![(bob, true, Some(grant(2)))]);
     unseen.id = next_id(5);
-    assert!(sharing.create_group(&unseen).await.expect("another change"));
+    write(&sharing, &unseen).await.expect("another change");
     let first = read_page(&sharing, ann, since, 2).await;
     assert_eq!(first.groups, terminal.groups);
     assert!(first.more);
@@ -143,37 +141,27 @@ async fn pages_end_between_two_changes(pool: PgPool) {
 async fn a_new_member_gets_all_past_keys_on_the_second_page_too(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool);
-    let one = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&one).await.expect("created"));
-    let mut two = update(2, 11, vec![(ann, true, Update::Renew(grant(2)))]);
+    let one = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &one).await.expect("created");
+    let mut two = update(2, 11, vec![(ann, true, Some(grant(2)))]);
     two.past = Some(past(10, 11));
-    assert!(sharing.change_group(&two).await.expect("rotated"));
+    write(&sharing, &two).await.expect("rotated");
     let marker = read_page(&sharing, bob, Since::default(), 10)
         .await
         .position;
 
-    let mut other = update(1, 10, vec![(bob, true, Update::Add(grant(1)))]);
+    let mut other = update(1, 10, vec![(bob, true, Some(grant(1)))]);
     other.id = next_id(1);
-    assert!(sharing.create_group(&other).await.expect("created"));
-    let three = update(
-        3,
-        11,
-        vec![
-            (ann, true, Update::Keep),
-            (bob, false, Update::Add(grant(3))),
-        ],
-    );
-    assert!(sharing.change_group(&three).await.expect("invited"));
+    write(&sharing, &other).await.expect("created");
+    let three = update(3, 11, vec![(ann, true, None), (bob, false, Some(grant(3)))]);
+    write(&sharing, &three).await.expect("invited");
     let mut four = update(
         4,
         12,
-        vec![
-            (ann, true, Update::Renew(grant(4))),
-            (bob, false, Update::Renew(grant(5))),
-        ],
+        vec![(ann, true, Some(grant(4))), (bob, false, Some(grant(5)))],
     );
     four.past = Some(past(11, 12));
-    assert!(sharing.change_group(&four).await.expect("rotated"));
+    write(&sharing, &four).await.expect("rotated");
     let since = Since {
         since: marker,
         ..Since::default()
@@ -202,15 +190,15 @@ async fn a_new_member_gets_all_past_keys_on_the_second_page_too(pool: PgPool) {
 async fn a_known_group_gets_only_new_headers(pool: PgPool) {
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool);
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&first).await.expect("created"));
-    let second = update(2, 10, vec![(ann, true, Update::Keep)]);
-    assert!(sharing.change_group(&second).await.expect("changed"));
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
+    let second = update(2, 10, vec![(ann, true, None)]);
+    write(&sharing, &second).await.expect("changed");
     let mark = read_page(&sharing, ann, Since::default(), 10)
         .await
         .position;
-    let third = update(3, 10, vec![(ann, true, Update::Keep)]);
-    assert!(sharing.change_group(&third).await.expect("changed"));
+    let third = update(3, 10, vec![(ann, true, None)]);
+    write(&sharing, &third).await.expect("changed");
     let since = Since {
         since: mark,
         seen: Some(mark),
@@ -219,7 +207,7 @@ async fn a_known_group_gets_only_new_headers(pool: PgPool) {
     let page = read_page(&sharing, ann, since, 10).await;
     assert_eq!(
         page.groups[0].headers,
-        [second.header, third.header.clone()]
+        [second.header(ann), third.header(ann)]
     );
     let open = read_page(
         &sharing,
@@ -231,7 +219,7 @@ async fn a_known_group_gets_only_new_headers(pool: PgPool) {
         10,
     )
     .await;
-    assert_eq!(open.groups[0].headers, [third.header]);
+    assert_eq!(open.groups[0].headers, [third.header(ann)]);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -239,13 +227,13 @@ async fn a_known_group_gets_only_new_headers(pool: PgPool) {
 async fn a_page_refuses_a_missing_current_header(pool: PgPool) {
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&first).await.expect("created"));
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
     let mark = read_page(&sharing, ann, Since::default(), 10)
         .await
         .position;
-    let second = update(2, 10, vec![(ann, true, Update::Keep)]);
-    assert!(sharing.change_group(&second).await.expect("changed"));
+    let second = update(2, 10, vec![(ann, true, None)]);
+    write(&sharing, &second).await.expect("changed");
     sqlx::query("DELETE FROM auth.sharing_headers WHERE group_id = $1 AND epoch = 2")
         .bind(second.id.as_uuid())
         .execute(&pool)
@@ -292,12 +280,9 @@ async fn a_lost_group_is_named_once(pool: PgPool) {
     let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    assert!(sharing.create_group(&first).await.expect("created"));
+    write(&sharing, &first).await.expect("created");
     let mark = read_page(&sharing, bob, Since::default(), 10)
         .await
         .position;
@@ -330,42 +315,56 @@ async fn a_lost_group_is_named_once(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
 async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
+    use rsauth_core::testing::sharing_batches::{member, shared};
+
     let (ann, bob) = people(&pool).await;
-    let sharing = SqlxSharingRepository::new(pool.clone());
-    let mut parent = update(
-        1,
-        10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+    let sharing = SqlxSharingRepository::new(pool);
+    let parent = id();
+    let child = next_id(1);
+    let direct = next_id(2);
+    let root = shared(
+        parent,
+        true,
+        ann,
+        (1, 10),
+        None,
+        vec![member(ann, true, false), member(bob, false, false)],
+        &[ann, bob],
     );
-    parent.members[1].0.accepted = false;
-    assert!(sharing.create_group(&parent).await.expect("created"));
-    let mut child = update(1, 11, vec![]);
-    child.id = next_id(1);
-    assert!(sharing.create_group(&child).await.expect("created"));
-    let mut direct = update(1, 12, vec![(bob, false, Update::Add(grant(3)))]);
-    direct.id = next_id(2);
-    assert!(sharing.create_group(&direct).await.expect("created"));
-    let slot = encode(&[8; 73]);
-    sqlx::query("UPDATE auth.sharing_groups SET parent_id = $1, slot = $2 WHERE id = ANY($3)")
-        .bind(parent.id.as_uuid())
-        .bind(&slot)
-        .bind([child.id.as_uuid(), direct.id.as_uuid()])
-        .execute(&pool)
+    let inner = shared(
+        child,
+        true,
+        ann,
+        (1, 11),
+        Some((parent, 10)),
+        vec![member(ann, true, true)],
+        &[],
+    );
+    let own_reader = shared(
+        direct,
+        true,
+        ann,
+        (1, 12),
+        Some((parent, 10)),
+        vec![member(ann, true, true), member(bob, false, false)],
+        &[bob],
+    );
+    let slot = inner.slot.clone().unwrap();
+    let grant = own_reader.grants[0].1.clone();
+    let header = inner.headers[0].0.clone();
+    batch::save(&sharing, ann, vec![root, inner, own_reader])
         .await
-        .expect("placed inside parent");
+        .unwrap();
 
     let invited = read_page(&sharing, bob, Since::default(), 2).await;
     assert_eq!(invited.groups.len(), 2);
-    assert_eq!(invited.groups[0].id, parent.id);
+    assert_eq!(invited.groups[0].id, parent);
     assert!(!invited.groups[0].accepted);
-    assert_eq!(invited.groups[1].id, direct.id);
-    assert_eq!(invited.groups[1].grant, Some(grant(3)));
+    assert_eq!(invited.groups[1].id, direct);
+    assert_eq!(invited.groups[1].grant.as_ref().unwrap().as_str(), grant);
     assert_eq!(invited.groups[1].slot, None);
-    assert_eq!(sharing.view(child.id, bob, None).await.expect("read"), None);
-    assert!(sharing.accept(parent.id, bob).await.expect("accepted"));
+    assert_eq!(sharing.view(child, bob, None).await.expect("read"), None);
+    assert!(sharing.accept(parent, bob).await.expect("accepted"));
     let accepted = read_page(
         &sharing,
         bob,
@@ -381,7 +380,7 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
     let inner = accepted
         .groups
         .iter()
-        .find(|item| item.id == child.id)
+        .find(|item| item.id == child)
         .expect("inner group");
     assert!(inner.accepted);
     assert_eq!(
@@ -389,13 +388,9 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
         Some(slot.as_str())
     );
     assert_eq!(inner.grant, None);
-    assert_eq!(inner.headers, [child.header]);
+    assert_eq!(inner.headers[0].header, header);
     assert_eq!(
-        sharing
-            .view(child.id, bob, None)
-            .await
-            .expect("read")
-            .as_ref(),
+        sharing.view(child, bob, None).await.expect("read").as_ref(),
         Some(inner)
     );
 }
@@ -405,19 +400,9 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
 async fn a_private_group_shows_only_to_its_owner(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let position: i64 = sqlx::query_scalar(
-        "UPDATE auth.sharing_clock SET position = position + 1 RETURNING position",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("position");
-    let own = encode(&[7; 105]);
-    sqlx::query(
-        "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, position, placed, id, owner_id, kid, own)
-         VALUES (now(), now(), 0, $1, $1, $2, $3, $4, $5)"
-    )
-    .bind(position).bind(id().as_uuid()).bind(ann.as_uuid()).bind(kid(10).as_str()).bind(&own)
-    .execute(&pool).await.expect("private group");
+    let private = rsauth_core::testing::sharing_batches::private(id(), true, None);
+    let own = private.own.as_ref().unwrap().1.clone();
+    batch::save(&sharing, ann, vec![private]).await.unwrap();
     let owner = read_page(&sharing, ann, Since::default(), 2).await;
     assert_eq!(owner.groups.len(), 1);
     let private = &owner.groups[0];
