@@ -272,20 +272,54 @@ CREATE TABLE auth.sharing_keys (
   trust      text        NOT NULL
 );
 
--- Groups of accounts that share a key. epoch guards every change; kid names the current key.
+-- The number of the last change of any group, and a random id for the past of this database.
+CREATE TABLE auth.sharing_clock (
+  position bigint  NOT NULL CHECK (position >= 0),
+  history  uuid    NOT NULL,
+  id       boolean PRIMARY KEY CHECK (id)
+);
+INSERT INTO auth.sharing_clock (position, history, id) VALUES (0, gen_random_uuid(), true);
+
+-- Groups. epoch 0 is a private group: only owner_id has its key, sealed in own. A shared group has
+-- headers. parent_id is the group it lies in, slot its key under the parent's key.
 CREATE TABLE auth.sharing_groups (
   created_at timestamptz NOT NULL,
   updated_at timestamptz NOT NULL,
-  epoch      bigint      NOT NULL CHECK (epoch >= 1),
+  epoch      bigint      NOT NULL CHECK (epoch >= 0),
+  position   bigint      NOT NULL CHECK (position >= 1),
+  placed     bigint      NOT NULL CHECK (placed >= 1),
   id         uuid        PRIMARY KEY,
-  kid        text        NOT NULL
+  parent_id  uuid        REFERENCES auth.sharing_groups (id) ON DELETE SET NULL,
+  owner_id   uuid        REFERENCES auth.sharing_keys (user_id) ON DELETE CASCADE,
+  kid        text        NOT NULL,
+  own        text,
+  slot       text,
+  CONSTRAINT sharing_groups_parent_check CHECK (parent_id <> id),
+  CONSTRAINT sharing_groups_private_check
+    CHECK ((epoch = 0) = (owner_id IS NOT NULL) AND (owner_id IS NULL) = (own IS NULL)),
+  CONSTRAINT sharing_groups_slot_check CHECK (slot IS NULL OR epoch > 0)
 );
+CREATE INDEX sharing_groups_owner_id_idx ON auth.sharing_groups (owner_id, position)
+  WHERE owner_id IS NOT NULL;
+CREATE INDEX sharing_groups_parent_id_idx ON auth.sharing_groups (parent_id, position)
+  WHERE parent_id IS NOT NULL;
+
+-- Who could see a group and cannot any more, so that their devices drop it. No reference to the
+-- group, which may be gone itself.
+CREATE TABLE auth.sharing_gone (
+  position bigint NOT NULL CHECK (position >= 1),
+  user_id  uuid   NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  group_id uuid   NOT NULL,
+  PRIMARY KEY (user_id, group_id)
+);
+CREATE INDEX sharing_gone_position_idx ON auth.sharing_gone (user_id, position);
 
 -- Every header of a group, as a manager signed it: clients check that each one follows the one
 -- before it.
 CREATE TABLE auth.sharing_headers (
   created_at timestamptz NOT NULL,
   epoch      bigint      NOT NULL CHECK (epoch >= 1),
+  position   bigint      NOT NULL CHECK (position >= 1),
   group_id   uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
   header     text        NOT NULL,
   signature  text        NOT NULL,
@@ -297,6 +331,7 @@ CREATE TABLE auth.sharing_headers (
 CREATE TABLE auth.sharing_members (
   joined_at    timestamptz NOT NULL,
   joined_epoch bigint      NOT NULL CHECK (joined_epoch >= 1),
+  position     bigint      NOT NULL CHECK (position >= 1),
   group_id     uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
   user_id      uuid        NOT NULL REFERENCES auth.sharing_keys (user_id) ON DELETE CASCADE,
   manager      boolean     NOT NULL,
@@ -317,10 +352,10 @@ CREATE TABLE auth.sharing_departures (
 
 CREATE INDEX sharing_departures_user_id_idx ON auth.sharing_departures (user_id);
 
--- The earlier keys of a group, each wrapped under the one that replaced it.
+-- The earlier keys of a group, wrapped under their successors, in the order in which they were replaced.
 CREATE TABLE auth.sharing_past_keys (
   retired_at timestamptz NOT NULL,
-  epoch      bigint      NOT NULL CHECK (epoch >= 1),
+  position   bigint      NOT NULL CHECK (position >= 1),
   group_id   uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
   kid        text        NOT NULL,
   next_kid   text        NOT NULL,

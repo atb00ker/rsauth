@@ -1775,7 +1775,7 @@ Both bodies hold the vault's proof, as `DELETE /auth/sharing/groups/{id}` does i
 
 `409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read.
 
-**Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None`. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`.
+**Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None`. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`. The only accepted manager of a standalone group must make somebody else a manager before leaving, even when nobody else remains.
 
 **Open the group.** Ask for the headers from the last epoch the account checked:
 

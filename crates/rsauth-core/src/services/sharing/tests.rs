@@ -481,8 +481,17 @@ async fn after_somebody_leaves_the_next_change_needs_a_new_key() {
     assert_eq!(field(&error), "header");
     let renewed = input(header(2, 11, ann, &alone), &[ann]).wrap(past());
     setup.change(ann, renewed).await.expect("renewed");
-    setup.sharing.leave(ann, id()).await.expect("the last one");
-    assert!(!setup.sharing.remove(id()).await.expect("gone already"));
+    assert!(matches!(
+        setup.sharing.leave(ann, id()).await,
+        Err(AuthError::LastManager)
+    ));
+    assert!(
+        setup
+            .sharing
+            .remove(id())
+            .await
+            .expect("server removed the group")
+    );
 }
 
 /// Starting over ends every membership, and a group nobody else is in goes with it.

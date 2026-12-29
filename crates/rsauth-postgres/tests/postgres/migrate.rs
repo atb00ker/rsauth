@@ -1,9 +1,14 @@
 //! `migrate`: the `auth` schema, its own history table, idempotence, and coexistence with an
 //! application's migrations; `schema_status` before and after.
 
+use std::error::Error;
+
+use rsauth_core::Role;
 use rsauth_postgres::{MIGRATOR, SchemaStatus, migrate, schema_status};
-use sqlx::migrate::{Migration, MigrationType, Migrator};
+use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 use sqlx::{PgPool, SqlSafeStr};
+
+use crate::support::create;
 
 /// Every table outside the system schemas, as `schema.table`.
 async fn tables(pool: &PgPool) -> Vec<String> {
@@ -57,7 +62,9 @@ async fn creates_the_auth_schema_and_tracks_it_there(pool: PgPool) {
             "auth.passkeys",
             "auth.recovery_codes",
             "auth.sessions",
+            "auth.sharing_clock",
             "auth.sharing_departures",
+            "auth.sharing_gone",
             "auth.sharing_groups",
             "auth.sharing_headers",
             "auth.sharing_keys",
@@ -137,11 +144,12 @@ async fn application_migrations_run_afterwards_without_collision(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn down_migrations_revert_to_an_empty_schema(pool: PgPool) {
     migrate(&pool).await.expect("migrated");
+    let before = tables(&pool).await;
     MIGRATOR.undo(&pool, 0).await.expect("reverted");
     assert_eq!(tables(&pool).await, ["auth._sqlx_migrations"]);
     assert!(applied(&pool, "auth._sqlx_migrations").await.is_empty());
     migrate(&pool).await.expect("migrated again");
-    assert_eq!(tables(&pool).await.len(), 31);
+    assert_eq!(tables(&pool).await, before);
 }
 
 #[sqlx::test(migrator = "MIGRATOR")]
@@ -216,14 +224,42 @@ async fn schema_status_follows_the_history_table(pool: PgPool) {
         .expect_err("an older version refuses to migrate a newer schema");
     assert_eq!(schema_status(&pool).await.expect("status"), newer);
 
-    // An applied file that no longer matches, and one whose run failed.
+    sqlx::query("DELETE FROM auth._sqlx_migrations WHERE version = $1")
+        .bind(99_990_101_000_000_i64)
+        .execute(&pool)
+        .await
+        .expect("remove the newer migration fixture");
+    let account = create(&pool, "checksum_sentinel", Role::User).await;
+    let record = || {
+        sqlx::query_as::<_, (String, Vec<u8>)>(
+            "SELECT username, display_name FROM auth.users WHERE id = $1",
+        )
+        .bind(account.id.as_uuid())
+        .fetch_one(&pool)
+    };
+    let before = record().await.expect("data before checking the schema");
+
     let first = embedded()[0];
     sqlx::query("UPDATE auth._sqlx_migrations SET checksum = '\\x01' WHERE version = $1")
         .bind(first)
         .execute(&pool)
         .await
         .expect("changed a checksum");
-    assert_eq!(schema_status(&pool).await.expect("status").changed, [first]);
+    let mismatch = schema_status(&pool).await.expect("status");
+    assert_eq!(mismatch.changed, [first]);
+    let error = migrate(&pool)
+        .await
+        .expect_err("refuses the changed baseline");
+    assert!(matches!(
+        error.source().and_then(|source| source.downcast_ref::<MigrateError>()),
+        Some(MigrateError::VersionMismatch(version)) if *version == first
+    ));
+    assert_eq!(schema_status(&pool).await.expect("status"), mismatch);
+    assert_eq!(
+        record().await.expect("data after refused migration"),
+        before
+    );
+
     sqlx::query("UPDATE auth._sqlx_migrations SET success = false WHERE version = $1")
         .bind(first)
         .execute(&pool)

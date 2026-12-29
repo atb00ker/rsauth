@@ -140,8 +140,8 @@ pub enum AuthError {
     #[error("Encrypted data still needs this key. Delete the data before you start over.")]
     VaultInUse,
 
-    /// The last manager of a group cannot leave the others behind. Maps to 422.
-    #[error("Make somebody else a manager first, or delete the group.")]
+    /// The last accepted manager of a standalone group cannot leave. Maps to 422.
+    #[error("Make somebody else a manager first.")]
     LastManager,
 
     /// The first factor was right and the account has a second factor, but the call cannot

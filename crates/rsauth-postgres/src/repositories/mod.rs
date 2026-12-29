@@ -10,6 +10,7 @@
 mod access_tokens;
 mod devices;
 mod emails;
+mod groups;
 mod identities;
 mod mfa;
 mod opaque;

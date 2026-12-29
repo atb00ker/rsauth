@@ -1645,14 +1645,14 @@ impl SharingRepository for MemoryStore {
         let Some(&(manager, accepted, ..)) = stored.members.get(&user) else {
             return Ok(false);
         };
-        if stored.members.len() == 1 {
-            state.groups.remove(&group);
-            return Ok(true);
-        }
         let mut others = stored.members.iter().filter(|(id, _)| **id != user);
         if manager && accepted && !others.any(|(_, (manager, accepted, ..))| *manager && *accepted)
         {
             return Err(AuthError::LastManager);
+        }
+        if stored.members.len() == 1 {
+            state.groups.remove(&group);
+            return Ok(true);
         }
         stored.members.remove(&user);
         stored.left.insert(user);

@@ -17,6 +17,7 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::repositories::groups::{lock_memberships, lock_person, write};
 use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, orphaned};
 
@@ -414,6 +415,9 @@ impl VaultRepository for SqlxVaultRepository {
     ) -> AuthResult<bool> {
         let key = "rsauth.vaults.save.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
+        if replaced.is_some() {
+            lock_person(&mut tx, vault.user_id.as_uuid(), key).await?;
+        }
         // The guarded update locks the vault row, so concurrent saves run one after the other
         // and the later one sees the moved epoch.
         let updated = sqlx::query(
@@ -464,16 +468,9 @@ impl VaultRepository for SqlxVaultRepository {
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
         const KEY: &str = "rsauth.vaults.delete.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        // The locks keep two last members who start over at once from leaving an empty group. They
-        // come before the vault's, as in a change of a group.
-        sqlx::query(
-            "SELECT 1 FROM auth.sharing_groups WHERE id IN \
-             (SELECT group_id FROM auth.sharing_members WHERE user_id = $1) ORDER BY id FOR UPDATE",
-        )
-        .bind(retired.user_id.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .map_err(internal(KEY))?;
+        write(&mut tx, KEY).await?;
+        lock_person(&mut tx, retired.user_id.as_uuid(), KEY).await?;
+        lock_memberships(&mut tx, retired.user_id.as_uuid(), KEY).await?;
         sqlx::query(
             "DELETE FROM auth.sharing_groups WHERE id IN \
              (SELECT group_id FROM auth.sharing_members GROUP BY group_id \

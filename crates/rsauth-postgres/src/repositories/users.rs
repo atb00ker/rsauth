@@ -11,6 +11,7 @@ use rsauth_core::{
 };
 use sqlx::{PgConnection, PgPool};
 
+use crate::repositories::groups::{lock_memberships, lock_person, write};
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
 use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{
@@ -220,10 +221,34 @@ impl SqlxUserRepository {
     /// approval.
     async fn remove(&self, caller: Option<&Caller>, id: UserId, pending: bool) -> AuthResult<bool> {
         const KEY: &str = "rsauth.users.delete.failed";
-        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        advisory_lock(&mut tx, KEY).await?;
-        let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
-            return Ok(false);
+        let account = id.as_uuid();
+        let (mut tx, user) = loop {
+            let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+            write(&mut tx, KEY).await?;
+            advisory_lock(&mut tx, KEY).await?;
+            let has_key = lock_person(&mut tx, account, KEY).await?;
+            if has_key {
+                lock_memberships(&mut tx, account, KEY).await?;
+            }
+            let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
+                return Ok(false);
+            };
+            if !has_key {
+                // A vault can acquire its first sharing key while we wait for the user lock.
+                // Restart to lock that key and its groups before the user.
+                let appeared: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM auth.sharing_keys WHERE user_id = $1)",
+                )
+                .bind(account)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(internal(KEY))?;
+                if appeared {
+                    tx.rollback().await.map_err(internal(KEY))?;
+                    continue;
+                }
+            }
+            break (tx, user);
         };
         if let Some(caller) = caller {
             admit(&mut tx, caller, KEY).await?;
