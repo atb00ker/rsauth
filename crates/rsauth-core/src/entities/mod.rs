@@ -46,9 +46,10 @@ pub use crate::entities::passkey::{
 pub use crate::entities::principal::{Access, Caller, Principal};
 pub use crate::entities::session::Session;
 pub use crate::entities::sharing::{
-    Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate, MAX_CHANGES,
-    MAX_GROUPS, MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_MEMBERS, MAX_PRIVATE_GROUPS, Membership,
-    OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, Update,
+    Changed, Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate,
+    MAX_CHANGES, MAX_GROUPS, MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_MEMBERS,
+    MAX_PRIVATE_GROUPS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey,
+    SignedHeader, Since, Update,
 };
 pub use crate::entities::signup::{MAX_NOTE_CHARS, SignupRequest, Verdict};
 pub use crate::entities::user::{Admission, NewUser, RegisterPolicy, User, UserPatch};

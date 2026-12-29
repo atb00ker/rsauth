@@ -22,6 +22,7 @@ mod clock;
 mod keys;
 mod mailer;
 mod opaque;
+pub mod sharing_batches;
 mod store;
 mod tokens;
 mod verifier;

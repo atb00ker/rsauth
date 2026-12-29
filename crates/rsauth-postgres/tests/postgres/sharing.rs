@@ -2,6 +2,7 @@
 //! and the epoch (one of two concurrent changes wins), and what an account shares goes with its
 //! vault.
 
+mod batch;
 mod pages;
 
 use std::sync::Arc;
@@ -654,7 +655,14 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
     create_sharing_vault(&pool, cy, 3).await;
     let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
     let mut tasks = JoinSet::new();
+    batch::prepare_overlap(&sharing, ann).await;
     let until = Instant::now() + Duration::from_secs(2);
+    for reverse in [false, true] {
+        let sharing = sharing.clone();
+        tasks.spawn(async move {
+            batch::move_private_groups_while_writing(&sharing, ann, until, reverse).await;
+        });
+    }
     for task in 0..6 {
         let sharing = sharing.clone();
         let member = if task < 4 { cy } else { bob };
@@ -755,14 +763,7 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
     tokio::time::timeout(Duration::from_secs(15), tasks.join_all())
         .await
         .expect("no stalled writes");
-    let wrongly_gone: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM auth.sharing_gone AS gone
-         JOIN auth.sharing_members AS m USING (group_id, user_id))",
-    )
-    .fetch_one(&pool)
-    .await
-    .expect("check visible groups");
-    assert!(!wrongly_gone);
+    batch::no_visible_gone(&pool).await;
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

@@ -26,6 +26,7 @@ mod vaults;
 
 pub use crate::repositories::access_tokens::SqlxAccessTokenRepository;
 pub use crate::repositories::emails::SqlxEmailRepository;
+pub use crate::repositories::groups::change_groups;
 pub use crate::repositories::identities::SqlxIdentityRepository;
 pub use crate::repositories::mfa::SqlxMfaRepository;
 pub use crate::repositories::opaque::SqlxOpaqueRepository;

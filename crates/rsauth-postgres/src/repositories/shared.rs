@@ -32,6 +32,16 @@ pub(crate) fn orphaned(error: &sqlx::Error) -> bool {
         .is_some_and(sqlx::error::DatabaseError::is_foreign_key_violation)
 }
 
+pub(crate) fn retry(error: &sqlx::Error) -> bool {
+    matches!(
+        error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .as_deref(),
+        Some("40P01" | "40001")
+    )
+}
+
 /// Takes the advisory lock until the transaction on `conn` ends. Every caller takes it before
 /// any row lock, so lock order is the same everywhere and transactions cannot deadlock on it.
 pub(crate) async fn advisory_lock(conn: &mut PgConnection, key: &'static str) -> AuthResult<()> {

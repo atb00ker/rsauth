@@ -1,6 +1,12 @@
 //! Lock sharing writes in order and issue one commit-ordered position per change.
 
-use rsauth_core::{AuthResult, PublicKey};
+mod batch;
+mod batch_writes;
+
+pub use crate::repositories::groups::batch::change_groups;
+pub(super) use crate::repositories::groups::batch::save as save_group_changes;
+
+use rsauth_core::{AuthError, AuthResult, PublicKey, UserId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -26,8 +32,9 @@ pub(super) async fn lock_groups(
     .fetch_all(&mut *conn)
     .await
     .map_err(internal(key))?;
-    let inner: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM auth.sharing_groups WHERE (id = ANY($1) OR parent_id = ANY($1)) AND id <> ALL($2)
+    let inner: Vec<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, parent_id IS NULL FROM auth.sharing_groups
+         WHERE (id = ANY($1) OR parent_id = ANY($1)) AND id <> ALL($2)
          ORDER BY id FOR UPDATE",
     )
     .bind(ids)
@@ -35,7 +42,11 @@ pub(super) async fn lock_groups(
     .fetch_all(&mut *conn)
     .await
     .map_err(internal(key))?;
-    locked.extend(inner);
+    // A row that became a root while waiting must be locked in the first pass on retry.
+    if inner.iter().any(|(_, root)| *root) {
+        return Err(AuthError::SharingConflict);
+    }
+    locked.extend(inner.into_iter().map(|(id, _)| id));
     Ok(locked)
 }
 
@@ -44,14 +55,21 @@ pub(super) async fn lock_people(
     users: &[Uuid],
     key: &'static str,
 ) -> AuthResult<usize> {
-    let rows: Vec<Uuid> = sqlx::query_scalar(
+    Ok(locked_people(conn, users, key).await?.len())
+}
+
+async fn locked_people(
+    conn: &mut PgConnection,
+    users: &[Uuid],
+    key: &'static str,
+) -> AuthResult<Vec<Uuid>> {
+    sqlx::query_scalar(
         "SELECT user_id FROM auth.sharing_keys WHERE user_id = ANY($1) ORDER BY user_id FOR KEY SHARE",
     )
     .bind(users)
     .fetch_all(conn)
     .await
-    .map_err(internal(key))?;
-    Ok(rows.len())
+    .map_err(internal(key))
 }
 
 /// Account changes take an exclusive lock on the sharing key before the group, user or vault
@@ -134,4 +152,53 @@ pub(super) async fn tick(conn: &mut PgConnection, key: &'static str) -> AuthResu
         .fetch_one(conn)
         .await
         .map_err(internal(key))
+}
+
+/// Serialize managed-group creates and prevent an account change during a job write.
+pub(super) async fn lock_manager(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<()> {
+    let account: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
+         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    match account {
+        Some((false, false)) => (),
+        Some((false, true)) => return Err(AuthError::AccountPending),
+        _ => return Err(AuthError::Unauthorized),
+    }
+    Ok(())
+}
+
+pub(super) async fn legacy_write(
+    conn: &mut PgConnection,
+    id: Uuid,
+    key: &'static str,
+) -> AuthResult<bool> {
+    let locked = lock_groups(conn, &[id], key).await?;
+    if !locked.contains(&id) {
+        return Ok(false);
+    }
+    if locked.len() != 1 {
+        return Err(AuthError::SharingConflict);
+    }
+    let standalone: bool = sqlx::query_scalar(
+        "SELECT g.parent_id IS NULL AND g.owner_id IS NULL AND NOT EXISTS (
+             SELECT 1 FROM auth.sharing_groups AS child WHERE child.parent_id = g.id
+         ) FROM auth.sharing_groups AS g WHERE g.id = $1",
+    )
+    .bind(id)
+    .fetch_one(conn)
+    .await
+    .map_err(internal(key))?;
+    if !standalone {
+        return Err(AuthError::SharingConflict);
+    }
+    Ok(true)
 }

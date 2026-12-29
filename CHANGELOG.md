@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Save a batch of sharing changes atomically with `SharingService::change_groups` or `JobSharing::change_groups` ([#227](https://github.com/atb00ker/rsauth/issues/227)). A custom `SharingRepository` implements `change_groups`. Single-group writes now require a standalone shared group without children.
+
 - `SharingService::page` and `JobSharing::page` read a snapshot of visible group changes and lost access ([#223](https://github.com/atb00ker/rsauth/issues/223)). Applications with a custom `SharingRepository` implement the new `page` method.
 
 - [ADR-031](./docs/adr/031-own-keys-and-slots.md) records the planned redesign for private and shared collection keys. No integration changes are needed for this documentation update.

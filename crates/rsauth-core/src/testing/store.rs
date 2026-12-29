@@ -3,6 +3,8 @@
 //! last-administrator guard, cascading deletes, atomic lockout steps for accounts and for
 //! usernames without one, and identity links with first-run setup).
 
+mod group_batches;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -12,9 +14,9 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::entities::{
-    AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Ended,
-    Factors, Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate,
-    IdentityKey, Lockout, MAX_DEVICES, Membership, MfaChallenge, NewRecord, NewUser,
+    AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
+    Changed, Ended, Factors, Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson,
+    GroupUpdate, IdentityKey, Lockout, MAX_DEVICES, Membership, MfaChallenge, NewRecord, NewUser,
     OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, Passkey, PasskeyChallenge,
     PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation, RetiredKey, ServerCopy,
     Session, SharingKey, SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor,
@@ -26,6 +28,7 @@ use crate::ports::{
     PasskeyRepository, Replaced, ReplayRepository, SessionRepository, SharingRepository,
     SignupRepository, UserRepository, VaultRepository,
 };
+use crate::services::GroupChanges;
 use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, GroupId, Kid, Page, PasskeyId, Role,
     SealedGrant, SealedOwnSlot, SealedParentSlot, SessionId, SlotId, TokenHash, UserId, Username,
@@ -120,6 +123,7 @@ impl StoredGroup {
         let members = self.members.iter();
         Group {
             id,
+            parent: self.parent,
             epoch: self.epoch,
             kid: self.kid.clone(),
             header: self.headers.last().expect("a group has a header").2.clone(),
@@ -1761,7 +1765,23 @@ impl State {
         Ok(true)
     }
 
+    fn legacy_write(&self, id: GroupId) -> AuthResult<bool> {
+        let Some(group) = self.groups.get(&id) else {
+            return Ok(false);
+        };
+        if group.owner.is_some()
+            || group.parent.is_some()
+            || self.groups.values().any(|child| child.parent == Some(id))
+        {
+            return Err(AuthError::SharingConflict);
+        }
+        Ok(true)
+    }
+
     fn update_group(&mut self, update: &GroupUpdate) -> AuthResult<bool> {
+        if !self.legacy_write(update.id)? {
+            return Ok(false);
+        }
         let Self {
             groups,
             sharing,
@@ -1811,6 +1831,10 @@ impl State {
 
 #[async_trait]
 impl SharingRepository for MemoryStore {
+    async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed> {
+        self.open()?.change_groups(changes)
+    }
+
     async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>> {
         if limit <= 0 {
             return Err(AuthError::validation("limit", "Must be greater than zero."));
@@ -1868,7 +1892,12 @@ impl SharingRepository for MemoryStore {
     }
 
     async fn group(&self, id: GroupId) -> AuthResult<Option<Group>> {
-        Ok(self.open()?.groups.get(&id).map(|group| group.entity(id)))
+        Ok(self
+            .open()?
+            .groups
+            .get(&id)
+            .filter(|group| group.owner.is_none())
+            .map(|group| group.entity(id)))
     }
 
     async fn view(
@@ -2019,8 +2048,8 @@ impl SharingRepository for MemoryStore {
 
     async fn delete_group(&self, id: GroupId) -> AuthResult<bool> {
         let mut state = self.open()?;
-        if state.groups.values().any(|group| group.parent == Some(id)) {
-            return Err(AuthError::SharingConflict);
+        if !state.legacy_write(id)? {
+            return Ok(false);
         }
         let Some(group) = state.groups.remove(&id) else {
             return Ok(false);

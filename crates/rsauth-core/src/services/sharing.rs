@@ -6,6 +6,7 @@
 //! Who may open an account is not decided here: an account that the server can open shares like any
 //! other, and [`crate::GroupPerson::open`] marks the members it can open (ADR-029).
 
+mod batches;
 mod changes;
 
 pub use crate::services::sharing::changes::{
@@ -27,7 +28,7 @@ use crate::entities::{
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{Clock, Ports, SharingRepository};
+use crate::ports::{Clock, Digest, Ports, SharingRepository};
 use crate::services::sharing::changes::header::{LegacyHeader, account, parse_legacy as parse};
 use crate::services::stepup::StepUp;
 use crate::services::vault::{JobVault, VaultService, approved};
@@ -175,6 +176,7 @@ pub struct SharingService {
     sharing: Arc<dyn SharingRepository>,
     vault: Arc<VaultService>,
     clock: Arc<dyn Clock>,
+    digest: Arc<dyn Digest>,
     step: StepUp,
 }
 
@@ -186,16 +188,17 @@ impl SharingService {
         config: &AuthConfig,
         vault: Arc<VaultService>,
     ) -> AuthResult<Self> {
-        let sharing = ports.sharing.clone().ok_or_else(|| {
-            AuthError::internal(
+        let (Some(sharing), Some(digest)) = (ports.sharing.clone(), ports.digest.clone()) else {
+            return Err(AuthError::internal(
                 "rsauth.sharing.ports-missing",
-                "sharing needs Ports::sharing",
-            )
-        })?;
+                "sharing needs Ports::sharing and Ports::digest",
+            ));
+        };
         Ok(Self {
             sharing,
             vault,
             clock: ports.clock.clone(),
+            digest,
             step: StepUp::new(ports, config),
         })
     }
@@ -531,6 +534,7 @@ impl SharingService {
             Some(member) if !(member.manager && member.accepted) => {
                 Err(AuthError::forbidden(AuthError::FORBIDDEN))
             }
+            Some(_) if group.parent.is_some() => Err(AuthError::SharingConflict),
             Some(_) => Ok(group),
         }
     }

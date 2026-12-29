@@ -138,6 +138,14 @@ pub struct GroupPage {
     pub gone: Vec<GroupId>,
 }
 
+/// The committed position and any new trust revision of a group batch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Changed {
+    pub history: Uuid,
+    pub position: i64,
+    pub revision: Option<i64>,
+}
+
 /// The material this caller can see for a group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GroupItem {
@@ -187,6 +195,7 @@ pub struct GroupMember {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Group {
     pub id: GroupId,
+    pub parent: Option<GroupId>,
     pub epoch: i64,
     pub kid: Kid,
     /// The last header.
