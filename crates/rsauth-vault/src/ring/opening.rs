@@ -43,7 +43,11 @@ impl KeyRing {
             if self.waiting.contains_key(&state.id) && !retry {
                 continue;
             }
-            match self.open(caller, trust, &state) {
+            let result = self.open(caller, trust, &state).and_then(|held| {
+                held.check_mark()?;
+                Ok(held)
+            });
+            match result {
                 Ok(held) => {
                     if caller.access == Access::OnlyMyDevices
                         && let Place::Shared { header, digest, .. } = &held.place
@@ -86,6 +90,7 @@ impl KeyRing {
             return Ok(HeldGroup {
                 keys: own.keys,
                 past: merged_past(old, &state.past),
+                mark: old.and_then(|group| group.mark.clone()),
                 place: Place::Private {
                     origin: own.origin,
                     parent: own.parent,
@@ -156,6 +161,7 @@ impl KeyRing {
         Ok(HeldGroup {
             keys,
             past: merged_past(old, &state.past),
+            mark: old.and_then(|group| group.mark.clone()),
             place,
         })
     }

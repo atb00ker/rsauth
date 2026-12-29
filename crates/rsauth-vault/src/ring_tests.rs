@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use crate::group::{GroupHeader, GroupState, SignedHeader};
+use crate::group::{GroupHeader, GroupState, PastKey, SignedHeader};
 use crate::sharing_tests::{ALICE, BOB, GROUP, OTHER, Person, Server, person, seat};
 use crate::tests::stream;
 use crate::{
-    Access, Caller, Group, GroupPage, Identity, KeyRing, Keys, OwnKey, OwnSlot, Parent, Round,
-    VaultError, seal_parent_slot,
+    Access, Caller, Changed, Group, GroupPage, Identity, KeyRing, Keys, Operation, OwnKey, OwnSlot,
+    Parent, Planned, Round, VaultError, seal_parent_slot,
 };
 
 const HISTORY: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000e1";
@@ -676,6 +676,22 @@ fn another_history_is_restored() {
 }
 
 #[test]
+fn an_invalid_history_is_refused_before_it_can_be_saved() {
+    let shared = Shared::new();
+    let mut round = KeyRing::new().begin(shared.bob.access, &shared.bob.trust);
+    let mut bad = page(&shared.account, 1, Vec::new());
+    bad.history = "not-a-uuid".to_owned();
+    assert!(matches!(
+        round.add(&shared.account, bad),
+        Err(VaultError::Invalid(_))
+    ));
+    assert_eq!(
+        round.add(&shared.account, page(&shared.account, 1, Vec::new())),
+        Ok(false)
+    );
+}
+
+#[test]
 fn a_lower_position_is_restored() {
     let mut shared = Shared::new();
     let mut ring = KeyRing::new();
@@ -1011,4 +1027,325 @@ fn the_other_device_reads_again_after_the_account_was_closed() {
     assert!(closed.group(GROUP).is_some());
     assert!(read(&mut other, &mut shared.bob, &shared.account, 8, vec![state]).is_empty());
     assert!(other.group(GROUP).is_some());
+}
+
+#[test]
+fn a_sealed_ring_opens_only_with_its_account_and_key() {
+    let keys = Keys::generate(&mut stream(10));
+    let other = Keys::generate(&mut stream(11));
+    let sealed = KeyRing::new().seal(&mut stream(12), &keys, ALICE).unwrap();
+    assert!(KeyRing::unseal(&keys, ALICE, &sealed).is_ok());
+    assert_eq!(
+        KeyRing::unseal(&other, ALICE, &sealed).unwrap_err(),
+        VaultError::OtherKey
+    );
+    assert_eq!(
+        KeyRing::unseal(&keys, BOB, &sealed).unwrap_err(),
+        VaultError::Damaged
+    );
+}
+
+#[test]
+fn a_ring_survives_being_stored() {
+    let mut shared = Shared::new();
+    let mut ring = KeyRing::new();
+    let inner = child(&mut shared, false);
+    let initial = shared.group.keys().kid().to_string();
+    let keys = Keys::generate(&mut stream(15));
+    let own = private(&shared.account, BACKUP, &keys, &shared.account, None);
+    let mut waiting = shared.state();
+    waiting.id = HISTORY.to_owned();
+    waiting.headers.clear();
+    waiting.grant = None;
+    let state = shared.state();
+    let asks = read(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        1,
+        vec![state, inner, own, waiting],
+    );
+    assert_eq!(asks.len(), 1);
+    let renewed = shared.renew();
+    read(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        2,
+        vec![renewed],
+    );
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    let sealed = ring.seal(&mut stream(16), &shared.account, BOB).unwrap();
+    let mut opened = KeyRing::unseal(&shared.account, BOB, &sealed).unwrap();
+    assert_eq!(
+        opened.seal(&mut stream(16), &shared.account, BOB).unwrap(),
+        sealed
+    );
+    assert_eq!(opened.group(BACKUP).unwrap().keys().export(), keys.export());
+    assert!(opened.group(BACKUP).unwrap().header().is_none());
+    assert!(opened.group(GROUP).unwrap().header().is_some());
+    assert_eq!(opened.group(OTHER).unwrap().parent(), Some(GROUP));
+    assert_eq!(
+        opened.admit(GROUP, &initial).unwrap_err(),
+        VaultError::OtherKey
+    );
+    assert_eq!(
+        read(&mut opened, &mut shared.bob, &shared.account, 2, vec![]),
+        asks
+    );
+}
+
+fn before_rotation() -> (Shared, KeyRing, String) {
+    let mut shared = Shared::new();
+    let mut ring = KeyRing::new();
+    let state = shared.state();
+    read(&mut ring, &mut shared.bob, &shared.account, 1, vec![state]);
+    let initial = shared.group.keys().kid().to_string();
+    (shared, ring, initial)
+}
+
+fn renew_in_ring(shared: &mut Shared, ring: &mut KeyRing) {
+    let state = shared.renew();
+    read(ring, &mut shared.bob, &shared.account, 2, vec![state]);
+}
+
+#[test]
+fn a_record_before_the_mark_is_refused() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    renew_in_ring(&mut shared, &mut ring);
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    assert_eq!(
+        ring.admit(GROUP, &initial).unwrap_err(),
+        VaultError::OtherKey
+    );
+}
+
+#[test]
+fn a_record_under_the_key_of_the_mark_is_taken() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    renew_in_ring(&mut shared, &mut ring);
+    assert!(ring.admit(GROUP, &initial).is_ok());
+}
+
+#[test]
+fn a_key_replaced_during_the_round_is_not_the_mark() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    let before = ring.before_records();
+    renew_in_ring(&mut shared, &mut ring);
+    ring.after_records(&before, &[GROUP.to_owned()]);
+    assert!(ring.admit(GROUP, &initial).is_ok());
+}
+
+#[test]
+fn a_group_that_comes_back_has_no_mark() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    renew_in_ring(&mut shared, &mut ring);
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    assert_eq!(
+        ring.admit(GROUP, &initial).unwrap_err(),
+        VaultError::OtherKey
+    );
+    retry(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        vec![(GROUP, None)],
+    );
+    assert!(ring.group(GROUP).is_none());
+    let state = shared.state();
+    let problems = retry(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        vec![(GROUP, Some(state))],
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(ring.admit(GROUP, &initial).is_ok());
+}
+
+#[test]
+fn a_mark_never_goes_back() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    let older = ring.before_records();
+    renew_in_ring(&mut shared, &mut ring);
+    let newer = ring.before_records();
+    ring.after_records(&newer, &[GROUP.to_owned()]);
+    ring.after_records(&older, &[GROUP.to_owned()]);
+    assert_eq!(
+        ring.admit(GROUP, &initial).unwrap_err(),
+        VaultError::OtherKey
+    );
+}
+
+#[test]
+fn a_committed_plan_preserves_the_record_mark() {
+    let mut shared = Shared::new();
+    let mut ring = KeyRing::new();
+    let first = shared.server.state(ALICE, 1);
+    read(
+        &mut ring,
+        &mut shared.alice,
+        &shared.account,
+        1,
+        vec![first],
+    );
+    let older = ring.group(GROUP).unwrap().keys().kid().to_string();
+    shared.renew();
+    let current = shared.server.state(ALICE, 1);
+    read(
+        &mut ring,
+        &mut shared.alice,
+        &shared.account,
+        2,
+        vec![current],
+    );
+    let mark = ring.group(GROUP).unwrap().keys().kid().to_string();
+
+    let caller = Caller {
+        identity: &shared.alice.identity,
+        keys: &shared.account,
+        access: shared.alice.access,
+    };
+    let operations = [Operation::Renew {
+        group: GROUP.to_owned(),
+    }];
+    let people = BTreeMap::from([(BOB.to_owned(), Some(shared.bob.public()))]);
+    let Planned::Ready(plan) = ring
+        .plan(
+            &mut stream(22),
+            caller,
+            (&shared.alice.trust, 1),
+            &operations,
+            &people,
+        )
+        .unwrap()
+    else {
+        panic!("a new group key was expected");
+    };
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    let answer = Changed {
+        history: HISTORY.to_owned(),
+        position: 3,
+        revision: Some(2),
+    };
+    ring.done(&mut shared.alice.trust, *plan, &answer);
+
+    assert_eq!(ring.admit(GROUP, &older).unwrap_err(), VaultError::OtherKey);
+    assert!(ring.admit(GROUP, &mark).is_ok());
+    assert!(ring.group(GROUP).unwrap().key(&older).is_ok());
+}
+
+#[test]
+fn a_collection_that_is_read_again_opens_with_every_key() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    renew_in_ring(&mut shared, &mut ring);
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    let held = ring.group(GROUP).unwrap();
+    assert_eq!(held.key(&initial).unwrap().kid().to_string(), initial);
+    let current = held.keys().kid().to_string();
+    assert_eq!(held.key(&current).unwrap().kid().to_string(), current);
+}
+
+#[test]
+fn a_large_private_ring_fits_device_storage() {
+    let mut shared = Shared::new();
+    let mut source = stream(18);
+    let mut ring = KeyRing::new();
+    let states = (0..20_000)
+        .map(|index| {
+            let id = format!("0195a2b4-7c1d-7e3f-8a9b-{index:012x}");
+            let key = Keys::generate(&mut source);
+            let own = OwnKey {
+                keys: key,
+                origin: *shared.account.kid(),
+                parent: None,
+            };
+            let mut nonce = |bytes: &mut [u8]| {
+                bytes.fill(0);
+                bytes[..4].copy_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
+            };
+            GroupState {
+                own: Some(OwnSlot::seal(&mut nonce, &shared.account, &id, &own).unwrap()),
+                id,
+                headers: Vec::new(),
+                grant: None,
+                slot: None,
+                past: Vec::new(),
+                accepted: true,
+                members: Vec::new(),
+            }
+        })
+        .collect();
+    assert!(read(&mut ring, &mut shared.bob, &shared.account, 1, states).is_empty());
+    assert_eq!(ring.groups().count(), 20_000);
+    let text = ring.seal(&mut source, &shared.account, BOB).unwrap();
+    assert!(
+        text.len() < 8_000_000,
+        "20,000 sealed private groups use {} bytes",
+        text.len()
+    );
+}
+
+#[test]
+fn a_waiting_group_keeps_its_record_mark() {
+    let (mut shared, mut ring, initial) = before_rotation();
+    renew_in_ring(&mut shared, &mut ring);
+    let before = ring.before_records();
+    let mut waiting = shared.state();
+    waiting.headers.clear();
+    let asks = read(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        3,
+        vec![waiting],
+    );
+    assert_eq!(asks.len(), 1);
+    assert!(!ring.before_records().contains_key(GROUP));
+    ring.after_records(&before, &[GROUP.to_owned()]);
+    assert!(ring.admit(GROUP, &initial).is_ok());
+}
+
+#[test]
+fn a_private_group_refuses_records_before_its_mark() {
+    let mut shared = Shared::new();
+    let mut ring = KeyRing::new();
+    let first = Keys::generate(&mut stream(20));
+    let current = Keys::generate(&mut stream(21));
+    let account = &shared.account;
+    let initial = private(account, GROUP, &first, account, None);
+    assert!(
+        read(
+            &mut ring,
+            &mut shared.bob,
+            account,
+            1,
+            vec![initial.clone()]
+        )
+        .is_empty()
+    );
+    let mut state = private(account, GROUP, &current, account, None);
+    let old = first.kid().to_string();
+    state.past.push(PastKey {
+        kid: old.clone(),
+        next_kid: current.kid().to_string(),
+        wrap: current.wrap_past(&mut stream(22), &first).unwrap(),
+    });
+    assert!(read(&mut ring, &mut shared.bob, account, 2, vec![state]).is_empty());
+    ring.after_records(&ring.before_records(), &[GROUP.to_owned()]);
+    assert_eq!(ring.admit(GROUP, &old).unwrap_err(), VaultError::OtherKey);
+
+    let sealed = ring.seal(&mut stream(23), account, BOB).unwrap();
+    let mut ring = KeyRing::unseal(account, BOB, &sealed).unwrap();
+    assert_eq!(
+        read(&mut ring, &mut shared.bob, account, 3, vec![initial]),
+        [(GROUP.to_owned(), 0)]
+    );
+    assert_eq!(ring.admit(GROUP, &old).unwrap_err(), VaultError::OtherKey);
+    assert_eq!(ring.group(GROUP).unwrap().keys().kid(), current.kid());
+    assert_eq!(
+        ring.group(GROUP).unwrap().key(&old).unwrap().export(),
+        first.export()
+    );
 }

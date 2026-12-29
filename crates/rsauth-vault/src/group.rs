@@ -328,7 +328,7 @@ impl Group {
     /// The group key with id `kid`, the current one or an earlier one, for a record that was not
     /// encrypted again since. [`VaultError::OtherKey`] when the group never had it.
     pub fn key(&self, kid: &str) -> Result<Keys, VaultError> {
-        group_key(&self.keys, &self.past, kid)
+        group_key(&self.keys, &self.past, kid, None)
     }
 
     pub fn export(&self) -> GroupExport {
@@ -554,13 +554,20 @@ pub(crate) fn grant(
     Ok(grants)
 }
 
-pub(crate) fn group_key(current: &Keys, past: &[PastKey], kid: &str) -> Result<Keys, VaultError> {
+pub(crate) fn group_key(
+    current: &Keys,
+    past: &[PastKey],
+    kid: &str,
+    mark: Option<&str>,
+) -> Result<Keys, VaultError> {
     let mut keys = current.clone();
-    // Every step goes back by one key, so there are at most as many as past keys.
     for _ in 0..=past.len() {
         let current = keys.kid().to_string();
         if current == kid {
             return Ok(keys);
+        }
+        if mark == Some(current.as_str()) {
+            return Err(VaultError::OtherKey);
         }
         let past = past.iter().find(|past| past.next_kid == current);
         let past = past.ok_or(VaultError::OtherKey)?;

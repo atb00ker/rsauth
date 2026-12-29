@@ -116,8 +116,9 @@ impl KeyRing {
         for id in plan.request.delete {
             self.drop_group(&id);
         }
-        for (id, group) in plan.groups {
+        for (id, mut group) in plan.groups {
             self.waiting.remove(&id);
+            group.mark = self.groups.get_mut(&id).and_then(|held| held.mark.take());
             self.groups.insert(id, group);
         }
         if let Some(next) = plan.trust {

@@ -6,8 +6,9 @@ use crate::encoding::{decode, encode};
 use crate::group::{GroupHeader, GroupState, PastKey, Person as GroupPerson, SignedHeader};
 use crate::tests::stream;
 use crate::{
-    Access, Caller, Familiarity, Group, GroupChange, Identity, Keys, OwnKey, OwnSlot, Parent,
-    PublicKey, SaveSharing, Seat, Sharing, Trust, VaultError, open_parent_slot, seal_parent_slot,
+    Access, Caller, Familiarity, Group, GroupChange, GroupPage, Identity, KeyRing, Keys, OwnKey,
+    OwnSlot, Parent, PublicKey, SaveSharing, Seat, Sharing, Trust, VaultError, open_parent_slot,
+    seal_parent_slot,
 };
 
 pub(crate) const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
@@ -968,6 +969,38 @@ fn matches_the_sharing_vectors() {
     nested.members[0].inherited = true;
     let nested_header = SignedHeader::new(&nested, &shared.alice.identity).expect("signed");
     let state = shared.server.state(CAROL, 2);
+    let mut ring = KeyRing::new();
+    let mut ring_trust = carol.trust.clone();
+    let mut round = ring.begin(carol.access, &ring_trust);
+    round
+        .add(
+            &keys,
+            GroupPage {
+                history: "0195a2b4-7c1d-7e3f-8a9b-0000000000e1".to_owned(),
+                kid: keys.kid().to_string(),
+                position: 2,
+                revision: 1,
+                groups: vec![state.clone()],
+                more: false,
+                gone: Vec::new(),
+            },
+        )
+        .expect("group page");
+    let caller = Caller {
+        identity: &carol.identity,
+        keys: &keys,
+        access: carol.access,
+    };
+    assert!(
+        ring.apply(caller, &mut ring_trust, round)
+            .expect("applied")
+            .is_empty()
+    );
+    let before = ring.before_records();
+    ring.after_records(&before, &[GROUP.to_owned()]);
+    let sealed_ring = ring
+        .seal(&mut stream(28), &keys, CAROL)
+        .expect("sealed ring");
     let actual = json!({
         "comment": "rsauth-vault sharing test vectors (ADR-024 and ADR-031). Random bytes come from a counter stream.",
         "account": CAROL,
@@ -983,6 +1016,7 @@ fn matches_the_sharing_vectors() {
             "trust": body.trust,
         },
         "group": GROUP,
+        "ring": sealed_ring,
         "parent": OTHER,
         "parentSeed": parent_seed,
         "ownSlot": own_slot,
@@ -1012,6 +1046,17 @@ fn matches_the_sharing_vectors() {
     let expected: Value =
         serde_json::from_str(&std::fs::read_to_string(path).expect("vectors")).expect("json");
     assert_eq!(actual, expected);
+    let ring = KeyRing::unseal(&keys, CAROL, expected["ring"].as_str().expect("ring"))
+        .expect("opened ring");
+    let current = shared.group.keys();
+    let opened = ring
+        .admit(GROUP, &current.kid().to_string())
+        .expect("current key");
+    assert_eq!(opened.export(), current.export());
+    assert_eq!(
+        ring.admit(GROUP, &first.kid().to_string()).unwrap_err(),
+        VaultError::OtherKey
+    );
     let parent_id = expected["parent"].as_str().expect("parent id");
     for (field, parent) in [("ownSlot", None), ("nestedOwnSlot", Some(parent_id))] {
         let slot: OwnSlot = serde_json::from_value(expected[field].clone()).expect("own slot");

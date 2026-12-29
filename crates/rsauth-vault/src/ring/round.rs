@@ -103,6 +103,7 @@ impl Round {
         {
             return Err(VaultError::Restored);
         }
+        check_id(&page.history)?;
         if page.more && page.position == from {
             return Err(VaultError::Seal);
         }

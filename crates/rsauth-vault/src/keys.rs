@@ -200,7 +200,13 @@ impl Keys {
 
     /// `kid.key` in base64url, for the device's secret store.
     pub fn export(&self) -> Zeroizing<String> {
-        Zeroizing::new(format!("{}.{}", self.kid, encode(self.key.bytes())))
+        let kid = self.kid.to_string();
+        let key = Zeroizing::new(encode(self.key.bytes()));
+        let mut text = Zeroizing::new(String::with_capacity(kid.len() + 1 + key.len()));
+        text.push_str(&kid);
+        text.push('.');
+        text.push_str(&key);
+        text
     }
 
     /// Reads what [`Keys::export`] wrote.
