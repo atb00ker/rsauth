@@ -1151,7 +1151,7 @@ async fn invitations_are_accepted_and_leaving_is_remembered(pool: PgPool) {
     );
     again.members[1].0.accepted = false;
     let error = sharing.change_group(&again).await;
-    assert!(matches!(error, Err(AuthError::Validation { .. })));
+    assert!(matches!(error, Err(AuthError::LeftGroup)));
     let kept = sharing.group(id()).await.expect("read").expect("kept");
     assert_eq!(kept.epoch, 1);
     assert!(sharing.rejoin(id(), bob).await.expect("asked"));

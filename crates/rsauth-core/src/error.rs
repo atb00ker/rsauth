@@ -120,6 +120,10 @@ pub enum AuthError {
     #[error("This was changed on another device. Reload it and try again.")]
     SharingConflict,
 
+    /// A former group member must ask to rejoin before they can be invited again. Maps to 400.
+    #[error("Somebody left this group and has to ask to rejoin it.")]
+    LeftGroup,
+
     /// Only the person's own devices can open the account (ADR-029): the server holds no copy of its
     /// key. Maps to 409.
     #[error(
@@ -193,8 +197,6 @@ pub enum AuthError {
 impl AuthError {
     /// The message every service uses when a role check fails.
     pub const FORBIDDEN: &'static str = "You do not have permission to do this.";
-    /// The message when a manager invites somebody who left the group.
-    pub const LEFT_GROUP: &str = "Somebody left this group and has to ask to rejoin it.";
 
     /// The message when a personal access token lacks the scope a route needs (ADR-022).
     pub const SCOPE_MISSING: &'static str = "This access token does not allow this.";
@@ -270,6 +272,7 @@ impl AuthError {
             Self::ProofInvalid => "PROOF_INVALID",
             Self::LastSlot => "LAST_SLOT",
             Self::SharingConflict => "SHARING_CONFLICT",
+            Self::LeftGroup => "LEFT_GROUP",
             Self::VaultClosed => "VAULT_CLOSED",
             Self::ServerKeyLost => "SERVER_KEY_LOST",
             Self::VaultInUse => "VAULT_IN_USE",
@@ -313,7 +316,7 @@ impl AuthError {
             | Self::AccountPending
             | Self::MethodDisabled { .. }
             | Self::ProofInvalid => 403,
-            Self::Validation { .. } => 400,
+            Self::Validation { .. } | Self::LeftGroup => 400,
             Self::NotFound { .. } | Self::VaultMissing => 404,
             Self::UsernameTaken
             | Self::UserInUse
@@ -389,6 +392,7 @@ mod tests {
             (AuthError::ProofInvalid, "PROOF_INVALID"),
             (AuthError::LastSlot, "LAST_SLOT"),
             (AuthError::SharingConflict, "SHARING_CONFLICT"),
+            (AuthError::LeftGroup, "LEFT_GROUP"),
             (AuthError::VaultClosed, "VAULT_CLOSED"),
             (AuthError::ServerKeyLost, "SERVER_KEY_LOST"),
             (AuthError::VaultInUse, "VAULT_IN_USE"),
@@ -530,6 +534,7 @@ mod tests {
             (AuthError::ProofInvalid, 403),
             (AuthError::LastSlot, 422),
             (AuthError::SharingConflict, 409),
+            (AuthError::LeftGroup, 400),
             (AuthError::VaultClosed, 409),
             (AuthError::ServerKeyLost, 409),
             (AuthError::VaultInUse, 409),

@@ -1785,7 +1785,7 @@ impl State {
             return Ok(false);
         }
         if invited_again {
-            return Err(AuthError::validation("header", AuthError::LEFT_GROUP));
+            return Err(AuthError::LeftGroup);
         }
         *position += 1;
         let before: Vec<_> = group.members.keys().copied().collect();

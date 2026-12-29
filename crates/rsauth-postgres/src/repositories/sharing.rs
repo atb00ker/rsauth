@@ -456,7 +456,7 @@ async fn write_members(
             .await
             .map_err(internal(key))?;
             if left {
-                return Err(AuthError::validation("header", AuthError::LEFT_GROUP));
+                return Err(AuthError::LeftGroup);
             }
         }
         let (query, sealed) = match change {

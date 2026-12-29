@@ -6,6 +6,12 @@
 //! Who may open an account is not decided here: an account that the server can open shares like any
 //! other, and [`crate::GroupPerson::open`] marks the members it can open (ADR-029).
 
+mod changes;
+
+pub use crate::services::sharing::changes::{
+    ChangesInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, MemberRow, StoredGroup,
+    StoredGroups, StoredVault,
+};
 #[cfg(test)]
 mod tests;
 
@@ -13,7 +19,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use serde::Deserialize;
 
 use crate::config::AuthConfig;
 use crate::entities::{
@@ -23,17 +28,14 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, SharingRepository};
+use crate::services::sharing::changes::header::{LegacyHeader, account, parse_legacy as parse};
 use crate::services::stepup::StepUp;
 use crate::services::vault::{JobVault, VaultService, approved};
 use crate::values::{
     EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedTrust, Signature,
-    SigningKey, SlotId, UserId,
+    SigningKey, UserId,
 };
 
-/// The scheme of the group headers this version knows.
-const GROUP_SCHEME: &str = "rsauth/group/v1";
-/// The longest header text, enough for [`MAX_MEMBERS`].
-const HEADER_CHARS: usize = 64 * 1024;
 const GROUPS_IN_A_PAGE: i64 = 500;
 
 /// An account's sharing key as the client sends it.
@@ -166,76 +168,6 @@ impl std::fmt::Debug for GroupInput {
             .field("proof", &"***")
             .finish_non_exhaustive()
     }
-}
-
-/// The parts of a header the server acts on. The rest (`check`, `previous`, the members' keys) is
-/// for clients.
-#[derive(Deserialize)]
-struct Header {
-    scheme: String,
-    group: String,
-    epoch: i64,
-    kid: String,
-    parent: Option<serde::de::IgnoredAny>,
-    signer: String,
-    members: Vec<Entry>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    account: String,
-    manager: bool,
-    #[serde(default)]
-    inherited: bool,
-}
-
-/// A checked header.
-struct Parsed {
-    id: GroupId,
-    epoch: i64,
-    kid: Kid,
-    signer: UserId,
-    members: BTreeMap<UserId, bool>,
-}
-
-fn account(text: &str, field: &str) -> AuthResult<UserId> {
-    SlotId::parse(text, field).map(|id| UserId::from(id.as_uuid()))
-}
-
-fn parse(text: &str) -> AuthResult<Parsed> {
-    let refused = |message: &str| AuthError::validation("header", message);
-    if text.len() > HEADER_CHARS {
-        return Err(refused("The header is too long."));
-    }
-    let header: Header =
-        serde_json::from_str(text).map_err(|_| refused("Must be a group header as JSON."))?;
-    if header.scheme != GROUP_SCHEME {
-        return Err(refused("The header must be rsauth/group/v1."));
-    }
-    if header.parent.is_some() || header.members.iter().any(|entry| entry.inherited) {
-        return Err(refused(
-            "A group inside another one is saved with POST /auth/sharing/changes.",
-        ));
-    }
-    let mut members = BTreeMap::new();
-    for entry in &header.members {
-        let user = account(&entry.account, "header")?;
-        if members.insert(user, entry.manager).is_some() {
-            return Err(refused("A member is listed twice."));
-        }
-    }
-    if members.len() > MAX_MEMBERS {
-        return Err(refused(&format!(
-            "A group has at most {MAX_MEMBERS} members."
-        )));
-    }
-    Ok(Parsed {
-        id: GroupId::parse(&header.group, "header")?,
-        epoch: header.epoch,
-        kid: Kid::parse(&header.kid, "header")?,
-        signer: account(&header.signer, "header")?,
-        members,
-    })
 }
 
 /// Sharing keys and groups of encrypted accounts (ADR-024).
@@ -607,7 +539,7 @@ impl SharingService {
     async fn update(
         &self,
         actor: UserId,
-        header: Parsed,
+        header: LegacyHeader,
         input: &GroupInput,
         current: Option<&Group>,
     ) -> AuthResult<GroupUpdate> {
@@ -689,7 +621,7 @@ impl SharingService {
     async fn past(
         &self,
         current: &Group,
-        header: &Parsed,
+        header: &LegacyHeader,
         input: &GroupInput,
     ) -> AuthResult<Option<PastKey>> {
         if header.kid == current.kid {
