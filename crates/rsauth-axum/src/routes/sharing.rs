@@ -311,7 +311,7 @@ pub(crate) async fn group(
     request_body = SharingGroupRequest,
     responses(
         (status = 200, description = "Changed; the headers start at the new one", body = DetailsResponse<SharingGroup>),
-        (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "Invalid value (`VALIDATION_ERROR`) or a former member has not asked to rejoin (`LEFT_GROUP`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The caller does not manage the group (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),

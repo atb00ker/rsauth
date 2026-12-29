@@ -88,12 +88,14 @@ pub use crate::services::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::RecoveryService;
 pub use crate::services::{
-    AccessLeft, AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided,
-    DeviceCode, DeviceService, Enrollment, GroupInput, Invitee, JobSharing, JobVault, KdfInput,
-    LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice,
-    OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts,
-    Review, Rotation, SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn,
-    SignupInput, SignupService, Slot, SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
+    AccessLeft, AccessTokenService, AdminService, AuthService, ChangesInput, CreatedAccessToken,
+    Decided, DeviceCode, DeviceService, Enrollment, GroupChangeInput, GroupChanges, GroupInput,
+    GroupRow, GroupWrites, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MemberRow,
+    MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider,
+    OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review,
+    Rotation, SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn,
+    SignupInput, SignupService, Slot, SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup,
+    UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};

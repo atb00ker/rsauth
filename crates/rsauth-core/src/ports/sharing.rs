@@ -61,10 +61,9 @@ pub trait SharingRepository: Send + Sync {
 
     /// Applies `update` in one step while the group is at the epoch before it and everybody it
     /// adds or keeps is outside or inside the group as it says; `false` (and nothing changed)
-    /// otherwise. `Add` stores the member as `accepted` says, and is refused with a validation
-    /// error on `header` ([`AuthError::LEFT_GROUP`](crate::AuthError::LEFT_GROUP)) for somebody
-    /// who left the group and has not asked to rejoin. `Renew` and `Keep` leave `accepted` as
-    /// stored.
+    /// otherwise. `Add` stores the member as `accepted` says and fails with
+    /// [`AuthError::LeftGroup`](crate::AuthError::LeftGroup) if the account left and has not asked
+    /// to rejoin. `Renew` and `Keep` leave `accepted` as stored.
     async fn change_group(&self, update: &GroupUpdate) -> AuthResult<bool>;
 
     /// Creates a group only while the job's account and vault remain eligible, checked

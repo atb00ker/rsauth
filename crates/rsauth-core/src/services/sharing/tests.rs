@@ -5,6 +5,7 @@ use super::*;
 use crate::ports::Digest;
 use crate::services::UserChanges;
 use crate::services::fixture::{Harness, PASSWORD};
+use crate::services::sharing::changes::header::GROUP_SCHEME;
 use crate::services::{NewVault, Rotation, SlotInput};
 use crate::testing::Fakes;
 use crate::values::Role;
@@ -660,7 +661,7 @@ async fn nobody_is_invited_again_after_leaving_until_they_ask() {
     let both = [(ann, true), (bob, false)];
     let again = || input(header(2, 11, ann, &both), &[ann, bob]).wrap(past());
     let error = setup.change(ann, again()).await.expect_err("left");
-    assert_eq!(field(&error), "header");
+    assert!(matches!(error, AuthError::LeftGroup));
 
     setup.sharing.rejoin(bob, id()).await.expect("asked");
     setup.change(ann, again()).await.expect("invited");

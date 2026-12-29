@@ -467,6 +467,7 @@ While `AUTH_MFA` is on, the second step has a lockout of its own (`auth.mfa_fail
 | `LastSlot` (the change would remove the last key slot) | 422 | `LAST_SLOT` |
 | `SharingMissing` (the account has no sharing key) | 404 | `SHARING_MISSING` |
 | `SharingConflict` (the sharing key or group changed since the client read it, or a group id or key id was used before) | 409 | `SHARING_CONFLICT` |
+| `LeftGroup` (a former member has to ask to rejoin before another invitation) | 400 | `LEFT_GROUP` |
 | `VaultClosed` (only the person's devices can open the account) | 409 | `VAULT_CLOSED` |
 | `ServerKeyLost` (the server cannot open its copy of the key, for example after losing `AUTH_ENCRYPTION_KEY`) | 409 | `SERVER_KEY_LOST` |
 | `VaultInUse` (the person cannot start over while the application's records reference the vault without `ON DELETE CASCADE`) | 409 | `VAULT_IN_USE` |
@@ -930,7 +931,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` and
 | `GET /auth/sharing/groups` | vault | user | `since`, `after`, `seen`; one page of group changes and lost access; `VALIDATION_ERROR`, `VAULT_MISSING` |
 | `POST /auth/sharing/groups` | vault | user, proof | `header`, `signature`, `proof`, `grants`; `201` with the group; `SHARING_CONFLICT` |
 | `GET /auth/sharing/groups/{id}` | vault | group owner, member, or accepted member of its parent | One `SharingGroup` with all past keys and headers from `?from=<epoch>`; `404` outside those groups |
-| `PUT /auth/sharing/groups/{id}` | vault | manager, proof | `header`, `signature`, `proof`, `grants`, `wrap` (with a new key); returns the group; `SHARING_CONFLICT` |
+| `PUT /auth/sharing/groups/{id}` | vault | manager, proof | `header`, `signature`, `proof`, `grants`, `wrap` (with a new key); returns the group; `SHARING_CONFLICT`, `LEFT_GROUP` |
 | `DELETE /auth/sharing/groups/{id}` | vault | manager, proof | `proof`; `204` |
 | `POST /auth/sharing/groups/{id}/accept` | vault | invited | `204`; `404` without an invitation |
 | `POST /auth/sharing/groups/{id}/leave` | vault | member or invited | `204`, also declines an invitation; `LAST_MANAGER` |
@@ -1090,6 +1091,40 @@ Every account is encrypted in one format ([ADR-007](../adr/007-e2ee-vault.md), [
 - **Security keys.** A `security_key` slot stores its credential's relying party id (`rpId`, required and sealed). The server verifies no WebAuthn ceremony for the vault: `rsauth_vault::prf` builds the creation and request options (PRF salt per slot, user verification required), reads the PRF output, and extends the second factor's options so one touch signs in and unlocks, dropping any PRF input the server set ([ADR-012](../adr/012-vault-security-keys.md)). The client refuses a header whose slots carry optional fields of another kind (`Seal`). WebAuthn finish bodies that carry PRF results answer `VALIDATION_ERROR` (`check_prf`), so a client that leaks the output fails in development.
 - **Password slots** ([ADR-016](../adr/016-vault-password-slots.md)). The key is HKDF-SHA256 of the OPAQUE export key with the slot's `salt` (info `rsauth/vault/kek/password/v1`); only the client derives it. Against a server compromise (the database and `AUTH_OPAQUE_SETUP`, or the previous setup during a rotation) a password slot is only as strong as the sign-in password: offline guessing then costs one Argon2id run per guess. The kind exists only while password sign-in is enabled too (`VALIDATION_ERROR` on `kind` otherwise; the vault service holds `Ports::opaque_records` and the suite and server key of `Ports::opaque` only then, and a sealed-port test keeps the OPAQUE ports untouched otherwise). The server binds each new wrap to the SHA-256 (`Digest`) of the account's record credential identifier (`OpaqueRepository::identifier`, a record of another suite or `AUTH_OPAQUE_SETUP` counting as none) and answers `stale: true` on every read once the record changed (a change without the rewrap, an enrollment, a recovery reset), the account has none, or password sign-in is off. After a change the client rewraps the slot in one `PATCH`; the unwrap fails with `VaultError::StalePassword` for a stale slot.
 - Logs: `rsauth.vault.created`, `rsauth.vault.changed`, `rsauth.vault.rotated`, `rsauth.vault.started-over`, `rsauth.vault.opened-for-device`, `rsauth.vault.opened-for-job` (with its reason), `rsauth.vault.server-key-restored`, `rsauth.vault.reauth-required`, `rsauth.vault.proof-invalid`; infrastructure keys `rsauth.vault.ports-missing`, `rsauth.vault.epoch-overflow`, `rsauth.vault.kind-unknown`, and `rsauth.vaults.*` in storage. Proofs, wraps, and keys are never logged.
+
+### Group Change Validation
+
+The group change validator prepares writes from a parsed batch and one stored snapshot. The server reads authorization fields in the signed text. Devices verify signatures and sealed values. Submitted headers must use the vault's JSON fields, member ordering and signer rules so devices can read every saved header. A stale snapshot yields `SHARING_CONFLICT` and the device reads the latest state before planning another change.
+
+| Rule | Check | Error |
+| --- | --- | --- |
+| 1 | Change or delete 1 to 2,000 distinct group ids. | `VALIDATION_ERROR` |
+| 2 | Supply an own slot or signed headers. A private group has no grants or parent slot. No group can be its own parent. | `VALIDATION_ERROR` |
+| 3 | Supply one or two headers with the request's group and signer, at most 100 distinct members in account order, and inherited entries only for managers in an inner group. Each header lists its signer as a manager. Two headers must agree on their key and parent and have consecutive epochs. | `VALIDATION_ERROR` |
+| 4 | The last standalone header lists the caller as manager. Grant recipients are distinct. | `VALIDATION_ERROR` |
+| 5 | The proof matches the current vault. A job also needs the same open server vault it started with. | `PROOF_INVALID`, `VAULT_MISSING`, `VAULT_CLOSED`, `VAULT_CONFLICT` |
+| 6 | `new` agrees with whether the group exists. | `SHARING_CONFLICT` |
+| 7 | The caller owns the group or has accepted a manager's place in the group that governs it. | `FORBIDDEN` for readers, `ENTITY_NOT_FOUND` for other accounts |
+| 8 | The parent exists after the batch. Groups have at most two levels. | `SHARING_CONFLICT` |
+| 9 | A new group or move into a parent requires the caller to manage the parent or create it in the same batch. | `FORBIDDEN` |
+| 10 | A shared group stays shared. A private group can only sit inside a private group of the same owner. | `SHARING_CONFLICT` |
+| 11 | A changed private key must wrap the stored key. A retired key cannot come back. | `SHARING_CONFLICT` |
+| 12 | Headers continue the stored epoch, starting at 1 for a new group or first share. | `SHARING_CONFLICT` |
+| 13 | An inner group's final header names the parent's current key and matches its managers and their keys. Everyone listed in the parent's current header still belongs to it. | `SHARING_CONFLICT` |
+| 14 | A group that loses readers or leaves a shared parent changes keys. Past readers include invitees and people from the stored group and parent headers. | `SHARING_CONFLICT` |
+| 15 | A shared group wraps the stored key exactly when replacing it. The next key must never have been retired for that group. | `SHARING_CONFLICT` |
+| 16 | Grants are for new own members, or all own members when the key changes. | `SHARING_CONFLICT` |
+| 17 | A former member must ask to rejoin before they can be invited again. | `LEFT_GROUP` |
+| 18 | A parent slot is required when the group first has a parent or changes its group key or signed parent entry. | `SHARING_CONFLICT` |
+| 19 | A first share, new key or change in manager accounts or keys requires all remaining children to follow. When an already shared parent gets a new key, the remaining children change keys too. | `SHARING_CONFLICT` |
+| 20 | Delete only empty private groups that belong to the caller. | `SHARING_CONFLICT`, `ENTITY_NOT_FOUND` for another owner's private group |
+| 21 | Each new member has an active account with a sharing key. | `VALIDATION_ERROR` |
+| 22 | A batch cannot increase a count past 20,000 owned groups, 20,000 managed groups or 1,000 children in one group. | `VALIDATION_ERROR` |
+| 23 | A trust update carries the current stored revision. | `SHARING_CONFLICT` |
+
+Deleting a parent can clear a child's stored parent id while preserving its last signed header. Its own members keep their place. Any later change to that child requires a new key.
+
+The write plan preserves existing memberships and grants where applicable and accepts the caller's own place. The gone list tracks visibility through own invitations and accepted parent memberships, including affected children.
 
 ## OPAQUE Password Authentication
 

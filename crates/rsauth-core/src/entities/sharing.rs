@@ -17,6 +17,14 @@ pub const SHARING_SCHEME: &str = "rsauth/sharing/v1";
 pub const MAX_MEMBERS: usize = 100;
 /// The most groups one account manages when it makes another.
 pub const MAX_GROUPS: usize = 1000;
+/// The most group changes and deletions in a single request.
+pub const MAX_CHANGES: usize = 2_000;
+/// The most private groups one account can create.
+pub const MAX_PRIVATE_GROUPS: usize = 20_000;
+/// The most groups one account can manage through accepted memberships.
+pub const MAX_MANAGED_GROUPS: usize = 20_000;
+/// The most direct children of one group.
+pub const MAX_GROUPS_INSIDE: usize = 1_000;
 
 /// What other accounts need to encrypt for an account and to check its signatures.
 #[derive(Clone, Debug, Eq, PartialEq)]
