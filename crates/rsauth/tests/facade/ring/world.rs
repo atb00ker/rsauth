@@ -31,7 +31,7 @@ const ACCESS: [Access; 4] = [
 pub(super) struct Seeded(u64);
 
 impl Seeded {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(seed)
     }
 

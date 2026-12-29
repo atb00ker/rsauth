@@ -5,6 +5,7 @@ mod regressions;
 pub(crate) mod renewal;
 mod rotation;
 mod sizes;
+mod sync;
 mod world;
 
 use rsauth::vault::{
