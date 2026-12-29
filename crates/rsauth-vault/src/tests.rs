@@ -1349,6 +1349,49 @@ fn files_open_whole_and_by_chunk() {
 }
 
 #[test]
+fn a_file_with_its_own_key_survives_a_new_group_key() {
+    let mut random = stream(24);
+    let previous_group = Keys::generate(&mut random);
+    let current_group = Keys::generate(&mut random);
+    let file_keys = Keys::generate(&mut random);
+    let file_id = "attachment-1";
+    let bytes = b"The file stays where it was uploaded.";
+    let sealed_file = file_keys
+        .seal_file(&mut random, FILE_LABEL, file_id, bytes)
+        .expect("seal file");
+    let record = json!({
+        "name": "note.txt",
+        "size": bytes.len(),
+        "key": file_keys.export().to_string(),
+    });
+
+    let previous = previous_group
+        .seal_value(&mut random, RECORD_LABEL, "attachments", file_id, &record)
+        .expect("seal original attachment");
+    let opened: Value = previous_group
+        .open_value(RECORD_LABEL, "attachments", file_id, &previous)
+        .expect("open original attachment");
+    let current = current_group
+        .seal_value(&mut random, RECORD_LABEL, "attachments", file_id, &opened)
+        .expect("seal attachment under current group key");
+
+    assert_eq!(
+        previous_group.open_value::<Value>(RECORD_LABEL, "attachments", file_id, &current),
+        Err(VaultError::OtherKey)
+    );
+    let reopened: Value = current_group
+        .open_value(RECORD_LABEL, "attachments", file_id, &current)
+        .expect("open attachment under current group key");
+    assert_eq!(reopened, record);
+    let stored_key = reopened["key"].as_str().expect("stored file key");
+    let opened_file = Keys::import(stored_key)
+        .expect("import file key")
+        .open_file(FILE_LABEL, file_id, &sealed_file)
+        .expect("open original file");
+    assert_eq!(opened_file.as_slice(), bytes);
+}
+
+#[test]
 fn changed_files_do_not_open() {
     let mut random = stream(23);
     let keys = keys();

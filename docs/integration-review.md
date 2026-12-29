@@ -87,6 +87,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 
 - [ ] Every write calls `rsauth::admit` in the same step that stores the record, also imports, tools, and jobs.
 - [ ] Records reference `auth.vaults (user_id)` with `ON DELETE CASCADE`, so that they go when the person starts over. Content kept elsewhere, such as files, is deleted from `VaultService::started_over`.
+- [ ] Each file has an independent random key stored only inside its sealed attachment record.
 - [ ] Clients make the vault and the sharing key at the first sign-in without a question. While the server can open the account, nothing asks or warns: no passphrase, recovery key, code comparison, or rollback dialog.
 - [ ] Every read of the vault asks `standing`, with the device's `Memory` from `Memory::place(server, typed username)`, never from anything the server answers. The memory survives a sign-out, and only the person can make the device forget it.
 - [ ] A web client calls `forgetKept(server, account)` of `@rsauth/vault/kept` at sign-out, at every `401` that ends the session, and at a start without a session for that account, and drops the key from memory in the `onEnd` of `keepUnlocked`. It keeps the key nowhere else, such as `localStorage`, and sends a strict Content Security Policy.

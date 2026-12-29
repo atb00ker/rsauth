@@ -1679,17 +1679,30 @@ Leave outside the envelope only what the server needs, such as the id, the owner
 Files are sealed in chunks, so they are never whole in memory:
 
 ```rust
-use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, SEALED_CHUNK_BYTES};
+use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Keys, SEALED_CHUNK_BYTES};
 
-let mut sealer = keys.file_sealer(&mut random, "my-app/file/v1", &file_id);
-upload(sealer.header());
-upload(&sealer.seal(&first_chunk, false)?); // exactly FILE_CHUNK_BYTES
-upload(&sealer.seal(&last_chunk, true)?);   // the rest
+let file_keys = Keys::generate(&mut random);
+let mut sealer = file_keys.file_sealer(&mut random, "my-app/file/v1", &file_id);
+upload(sealer.header())?;
+upload(&sealer.seal(&first_chunk, false)?)?; // exactly FILE_CHUNK_BYTES
+upload(&sealer.seal(&last_chunk, true)?)?;   // the rest
+finish_upload()?;
 
-let opener = keys.file_opener("my-app/file/v1", &file_id, &head, sealed_size)?; // the first FILE_HEADER_BYTES
+// Attachment is an application type that derives serde::Serialize and serde::Deserialize.
+let record = Attachment { name, size, key: file_keys.export().to_string() };
+let envelope = keys.seal_value(&mut random, "my-app/record/v1", "attachments", &file_id, &record)?;
+save_attachment(&file_id, &envelope)?;
+
+// On read, use the decrypted record and the first FILE_HEADER_BYTES of the stored file.
+let record: Attachment = keys.open_value("my-app/record/v1", "attachments", &file_id, &envelope)?;
+let opener = Keys::import(&record.key)?.file_opener("my-app/file/v1", &file_id, &head, sealed_size)?;
 let chunk = opener.open(index, &sealed_chunk)?; // from FILE_HEADER_BYTES + index * SEALED_CHUNK_BYTES
 // The file is complete only once its last chunk (opener.chunks() - 1) opened.
 ```
+
+Generate a fresh random key for every new file. Give a replacement its own file id and fresh key because anyone who could read the old file may still hold its key. Generate the key independently of the group key and file id. Store it only inside the sealed attachment record and keep it out of links and logs.
+
+Finish the file upload before committing its record. Report a missing file as a read error and clean up uploads whose records were never committed. After a group key rotation or a move to another group, re-seal the attachment record with the current group key when the record next changes. Keep the existing file bytes. Delete the stored file when deleting its record.
 
 On the application's server, check the key id of every record a client sends (`None` for plaintext, which is always refused):
 
