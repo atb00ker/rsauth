@@ -260,6 +260,8 @@ Group batches contain 1 to 2,000 group changes and deletions combined. Sealed tr
 
 [`examples/server`](../examples/server/src/main.rs) is a small axum application that uses the facade the way an application should: it reads `DATABASE_URL` and the `AUTH_*` variables, runs `rsauth::migrate`, builds `RsAuth`, mounts the auth routes, a guarded `GET /api/widgets`, and `GET /api/welcome` (which pending accounts may call) under `/api`, serves the merged OpenAPI document at `/api/openapi.json`, and listens with `ConnectInfo` on `EXAMPLE_ADDR` (default `127.0.0.1:3100`).
 
+The Postgres example also mounts `POST /api/collections/changes` for batches that include application rows, plus `GET /api/collections/{collection}/records` and `PUT /api/collections/{collection}/records/{record}`. It uses application-owned collection IDs and stores ciphertext envelopes. The generic sharing batch URL stays unavailable in this example so those writes go through the collection transaction. [Encrypted collections guide](./integration.md#sharing-encrypted-data)
+
 ```sh
 pnpm db:start   # local Postgres on port 5433 (or point EXAMPLE_DATABASE_URL elsewhere)
 make example    # DATABASE_URL=$(EXAMPLE_DATABASE_URL) cargo run -p example-server

@@ -1639,11 +1639,24 @@ let summary = auth
 
 ### Share From a Server Job
 
-For work confirmed by the account owner, use `VaultService::open_for_job` and borrow its capability through `SharingService::for_job`. The application still decides whether the requester may schedule the confirmed action, which records it covers, and which token scopes apply. The capability is for one account, one callback, and the same RSAuth service instance. The job can read the account's own sealed sharing key, other accounts' public keys, and its own groups, then create or change a group for the account. Only an accepted manager can change an existing group. Replacing the sharing key, acting on an invitation, leaving or deleting a group on the person's behalf, and changing the vault use the signed-in flow.
+For an action the account owner authorized, use `vault.open_for_job(owner, "share scheduled records", …)`. The fixed reason goes in the vault-open audit log. The callback borrows a `JobVault` valid for the account and RSAuth instance that opened it. Decide which requester may schedule the action and what application rows it may affect before opening the vault. Keep account keys inside the callback.
 
-Open the account's sharing state with `Access::Server` inside the job. Use `JobSharing::page`, `group`, and `people` for the [key ring](#the-key-ring) and [planner](#changing-groups). Commit the resulting request with `JobSharing::change_groups` or with `sharing_on(&mut tx).change_groups_for(opened, &input)` when the application must commit its own rows in the same PostgreSQL transaction.
+Inside the callback, use `keys_of(opened.key())` and `auth.sharing().for_job(opened)`. Read the sealed sharing state with `get`, then open `sharing_of(&stored)` using `Access::Server` and `seen = 0`. Use the job's `page` and `group` to fill a new [key ring](#the-key-ring), `people` for requested public keys, and `KeyRing::plan` for the batch. Prepare the input with `changes_of` before starting the application transaction. The server does not record header trust for a server-readable account. [Job facade test](../crates/rsauth/tests/facade/postgres.rs)
 
-A job uses the same data-key proof, header, membership and epoch rules as a signed-in client. PostgreSQL rechecks the account, vault key and epoch, server slot, and manager authorization within the group write. `VaultClosed` means the server must leave the account out. `VaultConflict` means the opened vault changed, so start a fresh job only while the original application authorization is still valid. Each successful job group write logs the account, group, and fixed reason.
+Use `sharing_on(&mut tx).change_groups_for(opened, &changes)` as the first write in the application's transaction. Save the application rows afterward and commit once. The test runs the job with a single-connection pool and verifies that saving sharing changes uses the existing transaction. [Job transaction test](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
+
+```rust,ignore
+let saved = tokio::time::timeout(
+    Duration::from_secs(5),
+    auth.sharing_on(&mut tx).change_groups_for(job, &changes),
+)
+.await
+.expect("job did not take a second connection")?;
+```
+
+The transaction rechecks the account, server slot, opened vault key and epoch, and management rights. On `VaultClosed`, leave the account out. On `VaultConflict` or `SharingConflict`, discard the plan, read again, and retry only while the original authorization still applies. Never manufacture a signed-in principal inside a job. Invitations, leaving, vault changes, and sharing-key replacement belong to the account's signed-in flow.
+
+Use `JobSharing::change_groups` when no application rows need to change in the same transaction. Each successful job write logs the account and fixed reason.
 
 ### Encrypt Records
 
@@ -1703,167 +1716,144 @@ Rollback of records, deletion, and metadata are outside the vault's protection: 
 
 ### Sharing Encrypted Data
 
-Accounts share a collection (a list, a project) through a **group**: a key of its own that is encrypted for each member ([ADR-024](./adr/024-sharing-between-encrypted-accounts.md)). `auth.sharing()` and the `/auth/sharing` routes are always there. Each application route that touches a shared record asks who is in the group.
+#### The Idea
 
-Every account has a sharing key: the first one comes with the vault ([Create a Vault](#create-a-vault)). Save it again whenever `trust` changes. A rotation of the data key carries it ([Rotate the Key](#rotate-the-key)). Most calls take `access`, who can open the caller's account (`header.access()` of a header the device checked): while it is `Access::Server`, keys are taken as the server hands them out and nothing asks.
+A collection is anything people can share, such as a list or folder. When the application creates a collection, create a group with the same ID. A standalone collection starts private. Give every collection its own group key from the start. Encrypt the collection's name and records under that key. The first share grants access to the existing key, so the device keeps the existing records. An inner collection still has its own key. The parent gives its accepted members access to the inner collection. RSAuth tracks the keys and group access. Your application decides what the collection contains and which members may edit it. [ADR-031](./adr/031-own-keys-and-slots.md)
 
-```rust
-use rsauth::vault::{OsRandom, Sharing, Trust};
+#### Application Tables
 
-// `account`: the id from GET /auth/me. `keys`: the unlocked vault.
-let body = identity.save(&mut OsRandom, &keys, &trust, sharing.revision)?; // PUT /auth/sharing
+Use the collection's primary key as its group ID. The collection row holds application state. It has neither a key column nor a foreign key to `auth.sharing_groups`. A record holds its own ID, its collection ID, and the encrypted envelope with its key ID. The record's foreign key refers to the application's collection row. The example uses those two tables and puts the collection's last sharing position on its row. [Example schema](../examples/server/sql/collections.sql)
 
-// On another device, or at the next start. `seen`: the highest revision this device stored.
-let sharing: Sharing = get("/auth/sharing").await?;
-let (identity, trust) = sharing.open(&keys, account, seen, header.access())?;
-```
+On account deletion or start-over, an application that needs to reclaim rows for groups nobody can access again applies its own retention policy. The groups and the associated keys are governed by RSAuth's account cleanup. [Start Over](#start-over)
 
-Open it with the vault's current keys only. Never open it with a retired key: whoever holds a replaced key can seal a state of their own under it, and a dishonest server can serve that. `VaultError::OtherKey` means that the device's keys are not the current ones.
+#### Creating a Collection
 
-**Check the other person's key first**, while only the person's devices open their account. The server hands it out, so a dishonest server could hand out its own. `trust.uncompared()` lists the people whose key nobody compared:
+Unlock the vault and open the account's sharing state from `GET /auth/sharing` with `Sharing::open`. Use the current account key and the last sharing revision stored by this device. Read a [key ring round](#the-key-ring) before planning changes.
 
-```rust
-use rsauth::vault::{Familiarity, PublicKey};
-
-// Look up `person` with POST /auth/sharing/people.
-let key: PublicKey = listed_key(person)?;
-match trust.familiarity(person, &key)? {
-    Familiarity::New => { /* show key.code(person) and ask the person to accept the key */ }
-    Familiarity::Changed => { /* warn: this is not the key accepted before */ }
-    Familiarity::Accepted | Familiarity::Verified => {}
-}
-trust.accept(person, &key, compared)?; // only when the person said so; then save `trust`
-```
-
-Show both codes on a screen of their own: the other person's, and the account's own (`identity.public().code(account)`), so that two people can read them to each other.
-
-**Create and change groups.** Use the [key ring planner](#changing-groups) to create a private group with the collection and share it later. The planner builds the request for `POST /auth/sharing/changes`. Keep its vault proof out of application logs.
-
-**Read group changes.** `GET /auth/sharing/groups` returns `data: { history, kid, position, revision, more, groups, gone }`. Start with `since=0`. Keep `since` fixed through a round, pass the preceding page's `position` as `after` while `more` is true, and keep the final position for the next round. Accounts that only their devices can open can send `seen`, the latest change position through which they know the signed headers. Omit it while the server can open the account. Drop local entries listed in `gone`. If the account key `kid` changed, unlock again before applying the page. If the stored trust `revision` changed, read `GET /auth/sharing` before restarting the round.
-
-Each entry in `groups` has the same form as the response from `GET /auth/sharing/groups/{id}`. Read the group's key id, epoch, and managers from its signed headers. A single-group read returns all previous keys and accepts `from=0` for the whole header chain. Without `from`, direct members get headers starting at the epoch when they joined, and a member through the parent starts at the newest header. The TypeScript response schemas are `sharingPageBodySchema` and `sharingGroupBodySchema`.
-
-**Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None`. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`. The only accepted manager of a standalone group must make somebody else a manager before leaving, even when nobody else remains.
-
-**Open the group.** Read all pages into the [key ring](#the-key-ring). Use `ring.writing(&keys, id)` to choose the key for new writes. Use `ring.admit(id, kid)` for newly received records and `HeldGroup::key` for records already on the device. `Untrusted(account)` and `KeyChanged(account)` identify a sharing key to compare. Report groups that cannot be opened and prevent new writes into them.
-
-**On the application's server**, store the group's id with the collection. With a Postgres-backed `RsAuth`, save the batch and the collection rows in one SQLx transaction at the default `READ COMMITTED` isolation. Run one RSAuth change first, write your rows after, and commit at once.
+Generate an ID and use `Operation::Create` with `parent: None` for a standalone collection. Supply the containing group's ID as `parent` to create a collection inside it. If that parent is already shared, the new collection starts with the parent's audience. The example below creates both in one batch. The facade test's `create` helper constructs `Operation::Create`, and `act` plans, submits, and applies the receipt. [Facade creation test](../crates/rsauth/tests/facade/ring.rs)
 
 ```rust,ignore
-let mut tx = pool.begin().await?;
-let done = auth.sharing_on(&mut tx).change_groups(&principal, &input).await?;
-save_collection(&mut tx, &collection, done.position).await?;
-tx.commit().await?;
+a.act(&auth, &[create(ROOT, None), create(CHILD, Some(ROOT))])
+    .await;
 ```
 
-A job can use `change_groups_for(opened, &input)` inside the transaction. Open the job's vault and finish planning before beginning the transaction. Pass the `JobVault` from the same RSAuth instance so the write checks the account, server slot, and key under a lock held through commit. Jobs must use their `JobVault` and must never construct a `Principal`.
+Send the plan along with the application row writes in one transaction. If the same transaction includes an initial encrypted record, use the proposed key from `plan.group(id)`. Apply the plan to the device only after the transaction commits. [On the Application's Server](#on-the-applications-server)
 
-For records, lock the named groups first, then read the account's accepted places in a separate statement. This prevents a rotation from committing between the key check and the record write.
+#### Records
+
+Before writing a record, use `ring.writing(&keys, id)` to get the group's current write key. If it returns `None`, show that the group needs attention and pause writes. A waiting group or a private group awaiting renewal after account rotation may still open existing records. Always bind the record type and stable record ID when sealing it. Seal the collection's name as a record under the same key. The first-share test writes a record while the collection is private, then reads it after sharing without resealing it. [Facade first-share test](../crates/rsauth/tests/facade/ring.rs)
+
+For a record that is newer than the device's copy, use `ring.admit(group, kid)` to get the key. If the ring returns `OtherKey`, show the problem and skip storing the record. Use `HeldGroup::key` for records already on the device and when reading an entire collection from the beginning. A full reread may be needed after local storage was cleared or the server history changed.
+
+Read the groups and call `ring.before_records()` before asking for the latest record position. Then read all record pages through that position. Call `ring.after_records(&before, &complete_groups)` only for groups whose complete records were served through that position. The snapshot keeps a key replaced during the round from becoming the mark. The rotation test uses a group whose key changes between those two calls. [Record mark tests](../crates/rsauth-vault/src/ring_tests.rs)
 
 ```rust,ignore
-let group = GroupId::parse(&collection.group, "group")?;
-let groups = [group];
-let mut tx = pool.begin().await?;
-let mut sharing = auth.sharing_on(&mut tx);
-sharing.lock(&groups).await?;
-let places = sharing.memberships(principal.user_id, &groups).await?;
-let place = places.iter().find(|place| place.group == group)
-    .ok_or(AuthError::not_found("Collection"))?;
-admit(Some(&place.status()), record.kid.as_deref())?;
-save_record(&mut tx, &record).await?;
-tx.commit().await?;
+let before = ring.before_records();
+renew_in_ring(&mut shared, &mut ring);
+ring.after_records(&before, &[GROUP.to_owned()]);
+assert!(ring.admit(GROUP, &initial).is_ok());
 ```
 
-- `lock` keeps the group rows stable and returns `SHARING_CONFLICT` when a named group is missing. Use `memberships` to check the account's place before writing. The application still decides viewer and editor roles and who may delete a collection.
-- Roll back on an error. On a database deadlock or serialization failure, return `409 SHARING_CONFLICT` so the device reads again and retries.
-- Remove the groups with their application rows using `sharing.remove(&groups)` in the same transaction. Include every descendant of a removed group.
-- Encrypt records under the group key from the collection’s first write.
+Every record under a group's key must be served to everybody who can read the group. When a record has a smaller audience, give it a group of its own.
 
-**A value for one account.** `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` encrypts something that only that account opens (`identity.open`), also on a server that receives it for the person. It does not prove who sent it.
-
-After a device was stolen:
-
-1. End its session to stop further writes.
-2. Read every group from `since=0` and complete the individual retries. The trust must include every shared group before replacing the sharing key.
-3. For an Only My Devices account, use `trust.replace` and rotate with the new sharing key, passphrase, and recovery key. For an account the server can open, rotate the account key while keeping its access setting.
-4. Run the group chores until they are complete, then re-encrypt the records. Members of groups the account does not manage must accept the new sharing key again.
-5. Ask the person to compare sharing codes again. The stolen device could change accepted keys before the rotation.
-
-Applications that use group rotations in a browser call `rsauth-vault` from their own WebAssembly module. The `@rsauth/vault` rotation wrappers send an empty private group set.
-
-### The Key Ring
-
-Keep one native `rsauth::vault::KeyRing` per signed-in account. Initialize it and `saved_trust` once after opening the trust from `GET /auth/sharing`. Begin each round with the checked vault's current `Access`. Read all pages before applying them. The round keeps `since` and `seen` fixed and sets `after` to the position of each page it accepts. Use its final revision to decide whether to reload trust.
-
-```rust,ignore
-use rsauth::vault::{Caller, GroupPage, GroupState, KeyRing};
-
-let mut ring = KeyRing::new();
-let mut saved_trust = trust.clone();
-
-let mut round = ring.begin(access, &trust);
-loop {
-    let path = format!("/auth/sharing/groups?{}", round.query());
-    let page: GroupPage = get_data(&path).await?;
-    if !round.add(&keys, page)? {
-        break;
-    }
-}
-if round.revision() != revision {
-    (identity, trust, revision) = load_sharing().await?;
-    saved_trust = trust.clone();
-}
-let caller = Caller { identity: &identity, keys: &keys, access };
-let waiting = ring.apply(caller, &mut trust, round)?;
-let mut answers = Vec::new();
-for (id, from) in waiting {
-    let path = format!("/auth/sharing/groups/{id}?from={from}");
-    let state: Option<GroupState> = get_data_or_404(&path).await?;
-    answers.push((id, state));
-}
-let problems = ring.retry(caller, &mut trust, answers)?;
-if trust.worth_saving(&saved_trust) {
-    revision = save_trust(&trust, revision).await?;
-    saved_trust = trust.clone();
-}
-```
-
-The example's `get_data` unwraps the `data` response envelope. `get_data_or_404` maps a missing group to `None` and propagates other HTTP failures. A retry reads the whole group material requested by the ring, including its past keys. Report the remaining `problems` by group. Keep `saved_trust` and `revision` across rounds, including after an interrupted retry or trust write. An account the server can open records no header trust in the ring's read path.
-
-On `OtherKey` from the round, unlock the current account key and start a fresh read. Use `ring.writing(&keys, id)` for new writes. A private group made under an earlier account key and a group awaiting retry can still have keys for reading through `HeldGroup::key`.
-
-Seal the ring with the current account key and account ID after every round and after every change the server accepts. Store it with the local records and their synchronization position in one storage transaction, such as an IndexedDB transaction. If the writes must be separate, write the records and their position first. A crash before writing the ring then only repeats a read.
-
-On startup, try `KeyRing::unseal` with the current account key and then earlier account keys recovered with `open_retired`. Use `KeyRing::new()` if none opens it. The next group round reads everything again. After rotating the account key on this device, seal the ring already in memory under the new key.
-
-Read the groups and call `ring.before_records()` before asking for the latest record position. Then read all record pages through that position. For records that are new or newer than the local copy, call `ring.admit(group, kid)`. Report `OtherKey` and skip storing the record. After reading all records for a group, pass its ID and the original snapshot to `ring.after_records(&before, &read)`. The snapshot keeps a key rotated during the record round from becoming the mark. For records already on the device or a complete reread of a collection after losing the local copy or changing history, use `HeldGroup::key` to open records with any available historical key.
-
-The application server checks that new records use the current key while holding the relevant group lock. Serve every record encrypted under a group's key to all of its members. Give records with a smaller audience their own key.
-
-When a round returns `Restored`:
-
-- For an account the server can open, start with `KeyRing::new()` and resend any records from this device that the server lacks.
-- For an Only My Devices account, stop syncing and ask the person before continuing. For example, “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After they confirm, start with `KeyRing::new()` and reload the server's sealed trust with `seen` set to zero in `Sharing::open`. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
+For a message addressed to one account, `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` lets that account open it with `identity.open`. The encryption does not authenticate the sender.
 
 #### Changing Groups
 
-Describe the collection changes as `Operation` values and start with a current read round. `KeyRing::plan` returns `Planned::Nothing` for an up-to-date state, `Planned::People` for public sharing keys it still needs, or `Planned::Ready` with the request and its proposed group keys. Query `POST /auth/sharing/people` in chunks of at most 100. Put every requested account in `People`, with `None` for accounts absent from a successful lookup. A disabled account cannot join a group and is removed from groups that change.
+Read a fresh round, then describe the change with an `Operation`. Here `collection` is the group ID, `person` is another account ID, and `destination` is the parent group ID. The facade tests demonstrate each operation and check the keys, access, and placement that result. [Facade operation tests](../crates/rsauth/tests/facade/ring.rs)
 
-For Only My Devices, a fetched key may conflict with the accepted one. For a change that grants access, show the person the changed key and let them decide whether to accept it. When removing access or renewing, record a changed account as `None` and plan the removal again. The account can come back after its new key is accepted. Server-access accounts can use the fetched key. Existing grants are renewed when their recipients' keys change.
+| Action | Example | Result |
+| --- | --- | --- |
+| Share | `Operation::Share { group: collection, people: vec![person], inside: children }` | The first share keeps the existing key. Supply the IDs of all collections inside it. |
+| Add | `Operation::Add { group: collection, people: vec![person] }` | Invites the account under the current key. |
+| Remove | `Operation::Remove { group: collection, people: vec![person] }` | Ends access and renews the group's key and the keys that depend on it. |
+| Change managers | `Operation::Managers { group: collection, people: vec![person] }` | Updates who may manage a standalone group and carries manager changes into its inner groups. |
+| Move | `Operation::Move { group: collection, parent: Some(destination) }` | Moves it into the destination. Use `None` to move it out. Losing access through the old parent requires a new key. |
+| Stop sharing | `Operation::Stop { group: collection }` | Renews a standalone group for the caller alone. |
+| Delete | `Operation::Delete { group: collection }` | Deletes an empty private group. An already shared group stays with its last manager when deleted from the client. |
 
-Send `plan.request()` to `POST /auth/sharing/changes` to commit the whole batch. A native application can pass `rsauth::vault::changes_of(plan.request().clone())` to `SharingService::change_groups` or to the transaction helpers for an application-owned write. Use `plan.group(id)` when that transaction needs the proposed key for its encrypted records. Pass the successful receipt to `ring.done` and keep its trust revision. The ring advances its marker when the receipt follows the completed round directly. On `SHARING_CONFLICT`, discard the plan and public-key lookup results, read again, and rebuild the plan. After an interrupted reply, a new read shows what the server committed.
+Only managers of both places approve a move. A shared parent supplies the managers of a nested collection. When a collection is moved out, the caller becomes its standalone manager. A shared collection placed inside a private collection stays standalone in RSAuth. If the application supports that layout, store the placement on its own row and enforce both places’ permissions.
 
-Use `ring.chores(caller, &trust)` to find bounded renewals for the groups the device manages. Refresh the ring between batches.
+Plan with `KeyRing::plan`. `Planned::Nothing` means the state already fits. For `Planned::People`, query `POST /auth/sharing/people` with at most 100 IDs at a time. Put every requested account in `People`, with `None` for accounts absent from a successful lookup. Repeat until `Planned::Ready`. An Only My Devices account compares both people's sharing codes to verify a key. Show unfamiliar keys and save the person's decision with `trust.accept`. A server-readable account uses the fetched keys. On a change that grants access, warn about a changed key and ask whether to accept it. On a removal or renewal, leave people with changed keys out of the plan by recording `None` for them. They can come back after their new keys are accepted.
 
-### After Restoring a Backup
+Send `plan.request()` as the batch and keep the successful receipt. Native clients can turn the request into a core input with `rsauth::vault::changes_of`. Use `ring.done` only after commit and keep the returned trust revision, when present. Keep the vault proof out of logs. On `SHARING_CONFLICT`, discard the plan and public-key lookup results, read again, and rebuild. If the reply is lost, the next read shows what committed. Use `ring.chores(caller, &trust)` to find pending renewals, with a read between batches. [Planner and conflict tests](../crates/rsauth/tests/facade/ring.rs)
 
-After restoring PostgreSQL and before restarting the application, run:
+#### On the Application's Server
 
-```sql
-UPDATE auth.sharing_clock SET history = gen_random_uuid();
+Confirm the application's permissions independently. `memberships` supplies accepted group access and current key status. The application decides which members are editors or viewers and who can remove application rows. The example gives all accepted members permission to read and write records.
+
+**Group changes with application rows.** On Postgres, begin a caller-owned SQLx transaction at the default `READ COMMITTED` isolation. Run RSAuth first, write the application rows, then commit. The test verifies both commit and rollback for a group and its row. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
+
+```rust,ignore
+let mut tx = pool.begin().await.expect("transaction");
+let done = auth
+    .sharing_on(&mut tx)
+    .change_groups(&principal, &input)
+    .await
+    .expect("group");
+assert!(done.position > 0);
+sqlx::query("INSERT INTO collections (group_id) VALUES ($1)")
+    .bind(group.as_uuid())
+    .execute(&mut *tx)
+    .await
+    .expect("application row");
 ```
 
-When devices receive the new `history`, they read their groups again from the start.
+Use the application's transaction endpoint for requests that change collection rows. The example receives a batch at `POST /api/collections/changes` and mirrors it to its application rows, including a changed sharing position after a share or move. It routes collection changes through this endpoint. For application-authorized removal of a shared collection, call `sharing_on(&mut tx).remove(&groups)` in the same transaction as the application deletion and include every descendant. Roll back on any failure. A deadlock or serialization failure is a sharing conflict that the device retries after a read. [Collection handlers](../examples/server/src/collections.rs)
+
+**Storing records.** Lock the groups before reading `memberships`. Use the current key from the returned place to check the envelope with `rsauth::admit`. Store the record in that same transaction after these checks. A concurrent key replacement must commit before the membership read proceeds, or wait until the record write commits. The test below runs the check while another transaction replaces the key and verifies that the stale write is refused. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
+
+```rust,ignore
+let groups = [group];
+let mut sharing = reader.sharing_on(&mut tx);
+sharing.lock(&groups).await.expect("locked after renewal");
+let places = sharing
+    .memberships(principal.user_id, &groups)
+    .await
+    .expect("memberships");
+assert_eq!(places[0].kid.as_str(), new_kid);
+let admitted = admit(Some(&places[0].status()), Some(&old_kid));
+```
+
+In a handler, treat an absent membership as no access. Return the refusal code from `admit` with HTTP 409 and let the device reload the group. Apply the same read authorization to every record endpoint, import, and job. [Record endpoints](../examples/server/src/collections.rs)
+
+#### Reading
+
+##### The Key Ring
+
+Keep one native `KeyRing` per signed-in account. Begin with the checked vault's access setting and current trust. Read every page of `GET /auth/sharing/groups` using `round.query()` and `round.add()`. If the last page reports a new trust revision, reload the sealed trust with the current vault key. Call `ring.apply` once for the complete round. Retry each waiting group by reading `GET /auth/sharing/groups/{id}?from={from}`. Pass every answer to `ring.retry`, using `None` for HTTP 404. Save updated trust and keep its revision. The device fixture implements the full round. [Device read fixture](../crates/rsauth/tests/facade/ring/device.rs)
+
+On `OtherKey` from the group round, unlock with the current account key before starting again. On `Untrusted(account)`, show the manager's key and ask whether to accept it. On `KeyChanged(account)`, show that the previously accepted key changed and require a new decision. `Seal`, `Rollback`, and `Unproven` mean the device could not verify the state it received. Show the problem and keep writes disabled while the group is waiting. Display the members from the checked signed header. For an Only My Devices account, also show members whose accounts the server can open. The server reports that access flag outside the signed header.
+
+Offer **Accept** only after the ring opens the invited group. An invitation appears with `accepted: false`. Until acceptance, that invitation gives no access of its own. An accepted place through the parent still gives access. Send `POST /auth/sharing/groups/{id}/accept` after confirmation. Use `leave` to decline or leave and `rejoin` to become eligible for a later invitation. The last accepted manager of a standalone group must transfer that role before leaving.
+
+#### Devices
+
+**Store the ring.** After a successful round or change, call `ring.seal` with the current account key and account ID. Save it with the local records and their synchronization position in one storage transaction. If separate writes are necessary, store the records and their position first. A crash then only repeats a read.
+
+**Start on a second device.** Load the sealed sharing state and use a local stored ring if this device has one. Try `KeyRing::unseal` under the current account key and any earlier keys recovered with `open_retired`. If none opens it, start with an empty ring and a full read. When rotating the account key on a device with an open ring, seal that ring under the new key after commit. [Ring storage tests](../crates/rsauth-vault/src/ring_tests.rs)
+
+**After a device was stolen.** End its session. Read all groups and finish the individual retries. For Only My Devices, use `trust.replace` and rotate with a new passphrase, recovery key, and sharing key. Run the group chores and re-encrypt records under the renewed keys. Other managers need to accept the replacement sharing key. For a server-readable account, rotate the account key and finish the private group chores. Ask people to compare sharing codes again when the stolen device could have changed the accepted keys. [Rotate the Key](#rotate-the-key)
+
+**Close the account to the server.** Run a complete group round and pass the ring to `Keys::only_my_devices`. Keep the returned ring, trust, and sharing identity once the rotation succeeds. The closing device records the checked headers. Other devices unlock again and read their groups from the start against that trust. Run the group chores and record migration, and say whether it has finished. The change protects what is written from then on. [Switch the Setting](#switch-the-setting)
+
+##### After Restoring a Backup
+
+After restoring PostgreSQL and before restarting the app, change `history` in the single row of `auth.sharing_clock` to a new UUID. This makes clients recognize the restored database. [PostgreSQL page test](../crates/rsauth-postgres/tests/postgres/sharing/pages.rs)
+
+```sql
+UPDATE auth.sharing_clock SET history = gen_random_uuid() RETURNING history
+```
+
+For a server-readable account that receives `Restored`, discard the ring, begin again, and resend records still on the device that the server lacks. For Only My Devices, stop and ask the person before continuing: “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After confirmation, discard the ring and use `seen = 0` when opening the server's sealed trust in `Sharing::open`. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
+
+#### Limits
+
+People keep records they already read. Someone who leaves retains the old key until a manager's device or an authorized server job renews it. The server stops serving records when they have no remaining accepted place. An accepted parent place survives leaving a direct invitation or membership. An accepted direct place survives leaving the parent.
+
+The application enforces read-only access. A holder of a group key can create ciphertext even when the application refuses their writes. A dishonest server can present an older state to a device that has yet to see a newer one. A server-readable account trusts the server with its keys. [ADR-029](./adr/029-server-vault-slot.md)
+
+The server sees the collections that records belong to, their nesting and membership, and when they change. A server can read shared content if it can open any account with access to it, including a recipient through the parent. Past keys let a new member read older versions in a backup, including deleted records and collections moved out of a parent before the member joined. [Data on the Server](./server-data.md#vault-and-sharing)
 
 ### Web Clients
 

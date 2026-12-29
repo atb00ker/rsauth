@@ -23,7 +23,7 @@ RSAuth is one shared authentication and authorization foundation for the owner's
 5. A person must be able to add a second factor, and a role can be made to require one.
 6. A person must be able to recover access in the ways the deployment supports, and the product must explain in plain words what happens when a credential is lost ([guide](./product/lost-credentials.md)).
 7. A person must be able to unlock protected data on a normal day without having to understand the vault, on a second device too.
-8. An application must be able to encrypt its records with the person's key, and accounts must be able to share encrypted data.
+8. An application must be able to encrypt records and share collections without rewriting their contents on first share. The application stores its own collection and record rows, and RSAuth manages the group keys and access.
 9. A terminal or other device client must be able to sign in through an approval in the browser.
 10. An administrator must be able to manage accounts without ever removing the last administrator.
 
