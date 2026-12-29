@@ -31,6 +31,9 @@ const MAX_EMAIL_CHARS: usize = 320;
 ///   [`MicrosoftConfig::scope`];
 /// - `oid`, the person's object id, a GUID.
 ///
+/// `auth_time`, when the app registration adds that optional claim, is returned as the time the
+/// person last signed in. Operations that need a recent sign-in refuse a token without it.
+///
 /// Any failure is `AuthError::Unauthorized`, logged at debug level as
 /// `rsauth.microsoft.token-rejected` with a reason and never with the token. The claims are
 /// read only after the signature checks out.
@@ -147,7 +150,10 @@ impl MicrosoftVerifier {
             tenant: self.tenant.clone(),
             subject,
         };
-        Ok(Identity::new(key, email, name))
+        let signed_in = claims
+            .auth_time
+            .and_then(|at| Timestamp::from_second(at).ok());
+        Ok(Identity::new(key, email, name).signed_in_at(signed_in))
     }
 }
 

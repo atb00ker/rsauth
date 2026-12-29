@@ -8,6 +8,10 @@ The owner decides every version: before `1.0.0` it changes only when the owner a
 
 The first release of RSAuth: reusable authentication and authorization for Rust applications on sqlx and Postgres, functions first with an opt-in axum adapter. Licensed under MIT. The [design](./docs/design/rsauth.md) holds the full specification and the [integration guide](./docs/integration.md) the steps for applications.
 
+### Security
+
+- Starting over, and every vault created after it, needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` from every caller ([#279](https://github.com/atb00ker/rsauth/issues/279)). Upgrade note: with Microsoft sign-in, add the optional claim `auth_time` to the access token in the app registration, or these callers get `401 REAUTH_REQUIRED`.
+
 ### Added
 
 - ID tokens and security keys may sign with ML-DSA ([RFC 9964](https://datatracker.ietf.org/doc/rfc9964/), [#62](https://github.com/atb00ker/rsauth/issues/62)). `AUTH_OIDC_ALGORITHMS` accepts `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` (none by default), and WebAuthn registration offers COSE `-48`, `-49`, and `-50` after the classical algorithms. The signature checks moved from `ring` to `aws-lc-rs`, so builds with `webauthn` or `passkey` now need a C compiler. `rsauth::vault::prf::ALGORITHMS` has six entries.

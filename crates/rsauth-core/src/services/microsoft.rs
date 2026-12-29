@@ -79,10 +79,13 @@ impl MicrosoftService {
             return Err(AuthError::forbidden("This account is disabled."));
         }
         let waiting = user.is_pending();
-        Ok(
+        let mut principal =
             Principal::external(user.id, user.username, user.role, AuthMethod::Microsoft)
-                .pending(waiting),
-        )
+                .pending(waiting);
+        if let Some(at) = identity.signed_in_at {
+            principal = principal.signed_in(at);
+        }
+        Ok(principal)
     }
 
     /// First-run setup with Microsoft sign-in: when `setup_token` matches and no active
