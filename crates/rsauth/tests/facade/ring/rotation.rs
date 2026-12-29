@@ -1,6 +1,6 @@
 use rsauth::vault::{
-    Access, Caller, Current, KeyRing, Keys, OsRandom, RecoveryKey, State, VaultError, group_of,
-    new_id, page_of, sharing_of,
+    Access, Caller, Current, KeyRing, Keys, OsRandom, Random, RecoveryKey, State, VaultError,
+    group_of, new_id, page_of, sharing_of,
 };
 use rsauth::{RsAuth, Since};
 
@@ -9,16 +9,20 @@ use crate::ring::device::{Device, Team};
 use crate::ring::{CHILD, ROOT, create, group_id, kid, make_shared, nested, renew};
 
 async fn rotate(auth: &RsAuth, device: &mut Device, closes: bool) -> Result<(), VaultError> {
+    rotate_with(auth, device, closes, &mut OsRandom).await
+}
+
+pub(super) async fn rotate_with(
+    auth: &RsAuth,
+    device: &mut Device,
+    closes: bool,
+    source: &mut dyn Random,
+) -> Result<(), VaultError> {
     let current = header(&auth.vault().get(&device.principal).await.unwrap());
-    let keys = Keys::generate(&mut OsRandom);
-    let slot = keys
-        .recovery(
-            &mut OsRandom,
-            &new_id(&mut OsRandom),
-            "Paper",
-            &RecoveryKey::generate(&mut OsRandom),
-        )
-        .unwrap();
+    let keys = Keys::generate(source);
+    let id = new_id(source);
+    let recovery = RecoveryKey::generate(source);
+    let slot = keys.recovery(source, &id, "Paper", &recovery).unwrap();
     let current = Current {
         keys: &device.keys,
         header: &current,
@@ -30,13 +34,7 @@ async fn rotate(auth: &RsAuth, device: &mut Device, closes: bool) -> Result<(), 
         revision: device.revision,
     };
     let closed = if closes {
-        Some(keys.only_my_devices(
-            &mut OsRandom,
-            current,
-            vec![slot.clone()],
-            state,
-            &device.ring,
-        )?)
+        Some(keys.only_my_devices(source, current, vec![slot.clone()], state, &device.ring)?)
     } else {
         None
     };
@@ -44,14 +42,8 @@ async fn rotate(auth: &RsAuth, device: &mut Device, closes: bool) -> Result<(), 
         Some(closed) => rotation(&closed.rotation),
         None => {
             let server = (device.access == Access::Server).then(|| auth.vault().server_key());
-            let (request, _) = keys.rotate(
-                &mut OsRandom,
-                current,
-                vec![slot],
-                state,
-                &device.ring,
-                server,
-            )?;
+            let (request, _) =
+                keys.rotate(source, current, vec![slot], state, &device.ring, server)?;
             rotation(&request)
         }
     };

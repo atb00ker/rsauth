@@ -1039,7 +1039,7 @@ pub(crate) mod agreement {
         )
     }
 
-    fn change(change: &rsauth::vault::Change) -> VaultChange {
+    pub(crate) fn change(change: &rsauth::vault::Change) -> VaultChange {
         let mut core = VaultChange::new(change.epoch, change.proof.clone(), change.seal.clone());
         core.add = change.add.iter().map(input).collect();
         core.replace = change.replace.iter().map(input).collect();
