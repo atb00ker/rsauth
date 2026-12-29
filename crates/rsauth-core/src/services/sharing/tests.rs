@@ -4,6 +4,7 @@ use crate::testing::SERVER;
 use serde_json::json;
 
 use super::*;
+use crate::entities::Changed;
 use crate::ports::Digest;
 use crate::services::UserChanges;
 use crate::services::fixture::{Harness, PASSWORD};
@@ -91,43 +92,42 @@ async fn setup() -> Setup {
     }
 }
 
-/// A header signed by `signer`, with managers first in `members`.
 fn header(epoch: i64, key: u8, signer: &Principal, members: &[(&Principal, bool)]) -> String {
+    let mut members = members
+        .iter()
+        .map(|(who, manager)| crate::testing::sharing_batches::member(who.user_id, *manager, false))
+        .collect::<Vec<_>>();
+    members.sort_by(|left, right| left["account"].as_str().cmp(&right["account"].as_str()));
     json!({
         "scheme": GROUP_SCHEME,
         "group": GROUP,
         "epoch": epoch,
         "kid": kid(key),
-        "check": "x",
-        "previous": null,
+        "check": encode(&[6; 32]),
         "signer": signer.user_id.to_string(),
-        "members": members
-            .iter()
-            .map(|(who, manager)| json!({
-                "account": who.user_id.to_string(),
-                "fingerprint": "x",
-                "signing": "x",
-                "manager": manager,
-            }))
-            .collect::<Vec<_>>(),
+        "members": members,
     })
     .to_string()
 }
 
-fn input(header: String, grants: &[&Principal]) -> GroupInput {
-    let grants = grants
+fn input(header: String, grants: &[&Principal]) -> GroupChangeInput {
+    let parsed: serde_json::Value = serde_json::from_str(&header).unwrap();
+    let mut edit = GroupChangeInput::new(parsed["group"].as_str().unwrap_or(GROUP), false);
+    edit.headers.push((header, encode(&[9; 64])));
+    edit.grants = grants
         .iter()
         .map(|who| (who.user_id.to_string(), encode(&[7; 1193])))
         .collect();
-    GroupInput::new(header, encode(&[9; 64]), encode(&[1; 32]), grants)
+    edit
+}
+
+fn wrapping(mut edit: GroupChangeInput, previous: u8) -> GroupChangeInput {
+    edit.past = Some((kid(previous), encode(&[3; 73])));
+    edit
 }
 
 fn proof() -> String {
     encode(&[1; 32])
-}
-
-fn past() -> String {
-    encode(&[3; 73])
 }
 
 fn id() -> GroupId {
@@ -142,11 +142,9 @@ fn field(error: &AuthError) -> &str {
 }
 
 impl Setup {
-    /// Ann's group with Bob.
     async fn group(&self) -> GroupItem {
         let header = header(1, 10, &self.ann, &[(&self.ann, true), (&self.bob, false)]);
-        self.sharing
-            .create(&self.ann, input(header, &[&self.ann, &self.bob]))
+        self.add(&self.ann, input(header, &[&self.ann, &self.bob]))
             .await
             .expect("created");
         self.sharing.accept(&self.bob, id()).await.expect("joined");
@@ -156,8 +154,20 @@ impl Setup {
             .expect("read")
     }
 
-    async fn change(&self, who: &Principal, input: GroupInput) -> AuthResult<GroupItem> {
-        self.sharing.change(who, id(), input).await
+    async fn add(&self, who: &Principal, mut edit: GroupChangeInput) -> AuthResult<Changed> {
+        edit.new = true;
+        self.sharing
+            .change_groups(who, &ChangesInput::new(proof(), vec![edit], Vec::new()))
+            .await
+    }
+
+    async fn change(&self, who: &Principal, edit: GroupChangeInput) -> AuthResult<GroupItem> {
+        let header: serde_json::Value = serde_json::from_str(&edit.headers[0].0).unwrap();
+        let epoch = header["epoch"].as_i64().unwrap();
+        self.sharing
+            .change_groups(who, &ChangesInput::new(proof(), vec![edit], Vec::new()))
+            .await?;
+        self.sharing.group(who, id(), Some(epoch)).await
     }
 }
 
@@ -316,8 +326,9 @@ async fn pending_accounts_and_disabled_people_are_left_out() {
     assert!(matches!(error, Err(AuthError::AccountPending)));
 
     let bob = setup.bob.user_id;
-    let person = setup.sharing.person(&setup.ann, bob).await;
-    assert_eq!(person.expect("bob").signing.as_str(), encode(&[2; 32]));
+    let accounts = [bob.to_string()];
+    let keys = setup.sharing.people(&setup.ann, &accounts).await.unwrap();
+    assert_eq!(keys[0].1.signing.as_str(), encode(&[2; 32]));
     let patch = UserChanges::new().disabled(true);
     setup
         .harness
@@ -325,8 +336,14 @@ async fn pending_accounts_and_disabled_people_are_left_out() {
         .update(&setup.ann, bob, patch)
         .await
         .expect("disabled");
-    let error = setup.sharing.person(&setup.ann, bob).await;
-    assert!(matches!(error, Err(AuthError::NotFound { .. })));
+    assert!(
+        setup
+            .sharing
+            .people(&setup.ann, &accounts)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let header = header(
         1,
         10,
@@ -334,8 +351,8 @@ async fn pending_accounts_and_disabled_people_are_left_out() {
         &[(&setup.ann, true), (&setup.bob, false)],
     );
     let input = input(header, &[&setup.ann, &setup.bob]);
-    let error = setup.sharing.create(&setup.ann, input).await;
-    assert_eq!(field(&error.expect_err("disabled")), "header");
+    let error = setup.add(&setup.ann, input).await.expect_err("disabled");
+    assert_eq!(field(&error), "header");
 }
 
 #[tokio::test]
@@ -362,89 +379,15 @@ async fn members_read_a_group_and_others_do_not_see_it() {
 }
 
 #[tokio::test]
-async fn a_new_group_is_checked() {
+async fn a_group_id_already_taken_is_a_conflict() {
     let setup = setup().await;
-    let (ann, bob) = (&setup.ann, &setup.bob);
-    let both = [(ann, true), (bob, false)];
-    let cases = [
-        ("header", input("{}".into(), &[ann])),
-        ("header", input(header(2, 10, ann, &both), &[ann, bob])),
-        ("header", input(header(1, 10, bob, &both), &[ann, bob])),
-        ("header", input(header(1, 10, ann, &[(ann, false)]), &[ann])),
-        ("header", input(header(1, 10, ann, &[(bob, true)]), &[bob])),
-        (
-            "header",
-            input(header(1, 10, ann, &[(ann, true), (ann, true)]), &[ann]),
-        ),
-        ("grants", input(header(1, 10, ann, &both), &[ann])),
-        (
-            "grants",
-            input(header(1, 10, ann, &[(ann, true)]), &[ann, bob]),
-        ),
-        (
-            "grants",
-            input(header(1, 10, ann, &[(ann, true)]), &[ann, ann]),
-        ),
-        (
-            "wrap",
-            input(header(1, 10, ann, &both), &[ann, bob]).wrap(past()),
-        ),
-    ];
-    for (index, (expected, input)) in cases.into_iter().enumerate() {
-        let error = setup.sharing.create(ann, input).await.expect_err("refused");
-        assert_eq!(field(&error), expected, "case {index}");
-    }
     setup.group().await;
-    let again = input(header(1, 11, bob, &[(bob, true)]), &[bob]);
-    let error = setup.sharing.create(bob, again).await;
-    assert!(matches!(error, Err(AuthError::SharingConflict)));
-}
-
-#[tokio::test]
-async fn single_group_requests_refuse_parent_and_inherited_members() {
-    let setup = setup().await;
-    let ann = &setup.ann;
     let bob = &setup.bob;
-    let seats = [(ann, true), (bob, false)];
-    let members = &[ann, bob];
-    let changed = |epoch, with_parent| {
-        let mut header: serde_json::Value =
-            serde_json::from_str(&header(epoch, 10, ann, &seats)).expect("header");
-        if with_parent {
-            header["parent"] = json!({"group": OTHER_GROUP, "kid": kid(20)});
-        } else {
-            header["members"][0]["inherited"] = json!(true);
-        }
-        input(header.to_string(), members)
-    };
-    let refusal = || {
-        AuthError::validation(
-            "header",
-            "A group inside another one is saved with POST /auth/sharing/changes.",
-        )
-    };
-    for with_parent in [true, false] {
-        let error = setup
-            .sharing
-            .create(ann, changed(1, with_parent))
-            .await
-            .expect_err("nested create is refused");
-        assert_eq!(error.code(), "VALIDATION_ERROR");
-        assert_eq!(error.to_string(), refusal().to_string());
-        assert_eq!(field(&error), "header");
-    }
-
-    setup.group().await;
-    for with_parent in [true, false] {
-        let error = setup
-            .sharing
-            .change(ann, id(), changed(2, with_parent))
-            .await
-            .expect_err("nested change is refused");
-        assert_eq!(error.code(), "VALIDATION_ERROR");
-        assert_eq!(error.to_string(), refusal().to_string());
-        assert_eq!(field(&error), "header");
-    }
+    let again = input(header(1, 11, bob, &[(bob, true)]), &[bob]);
+    assert!(matches!(
+        setup.add(bob, again).await,
+        Err(AuthError::SharingConflict)
+    ));
 }
 
 #[tokio::test]
@@ -456,7 +399,7 @@ async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
 
     let extra = input(header(2, 10, ann, &all), &[bob, cy]);
     let error = setup.change(ann, extra).await.expect_err("has the key");
-    assert_eq!(field(&error), "grants");
+    assert!(matches!(error, AuthError::SharingConflict));
     let added = setup.change(ann, input(header(2, 10, ann, &all), &[cy]));
     assert_eq!(added.await.expect("added").members.len(), 3);
     let joined = setup.sharing.group(cy, id(), None).await.expect("joined");
@@ -467,25 +410,25 @@ async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
     let without = [(ann, true), (cy, false)];
     let kept = input(header(3, 10, ann, &without), &[]);
     let error = setup.change(ann, kept).await.expect_err("same key");
-    assert_eq!(field(&error), "header");
+    assert!(matches!(error, AuthError::SharingConflict));
     let unwrapped = input(header(3, 11, ann, &without), &[ann, cy]);
     let error = setup.change(ann, unwrapped).await.expect_err("no past key");
-    assert_eq!(field(&error), "wrap");
-    let partial = input(header(3, 11, ann, &without), &[ann]).wrap(past());
+    assert!(matches!(error, AuthError::SharingConflict));
+    let partial = wrapping(input(header(3, 11, ann, &without), &[ann]), 10);
     let error = setup.change(ann, partial).await.expect_err("cy has none");
-    assert_eq!(field(&error), "grants");
+    assert!(matches!(error, AuthError::SharingConflict));
 
-    let renewed = input(header(3, 11, ann, &without), &[ann, cy]).wrap(past());
+    let renewed = wrapping(input(header(3, 11, ann, &without), &[ann, cy]), 10);
     let view = setup.change(ann, renewed).await.expect("removed");
     assert_eq!(
-        parse(&view.headers[0].header).expect("header").kid.as_str(),
+        serde_json::from_str::<serde_json::Value>(&view.headers[0].header).unwrap()["kid"],
         kid(11)
     );
     assert_eq!(view.past.len(), 1);
     let error = setup.sharing.group(bob, id(), None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 
-    let reused = input(header(4, 10, ann, &without), &[ann, cy]).wrap(past());
+    let reused = wrapping(input(header(4, 10, ann, &without), &[ann, cy]), 11);
     let error = setup.change(ann, reused).await;
     assert!(matches!(error, Err(AuthError::SharingConflict)));
 }
@@ -498,23 +441,24 @@ async fn only_a_manager_changes_a_group_and_only_the_next_epoch() {
     let taken = [(ann, true), (bob, true)];
     let error = setup.change(bob, input(header(2, 10, bob, &taken), &[]));
     assert!(matches!(error.await, Err(AuthError::Forbidden { .. })));
-    let error = setup.sharing.delete(bob, id(), &proof()).await;
-    assert!(matches!(error, Err(AuthError::Forbidden { .. })));
     let error = setup.change(cy, input(header(2, 10, cy, &[(cy, true)]), &[]));
     assert!(matches!(error.await, Err(AuthError::NotFound { .. })));
     let error = setup.change(ann, input(header(3, 10, ann, &taken), &[]));
     assert!(matches!(error.await, Err(AuthError::SharingConflict)));
-    let other = GroupId::parse(OTHER_GROUP, "id").expect("valid");
-    let error = setup.sharing.delete(ann, other, &proof()).await;
-    assert!(matches!(error, Err(AuthError::NotFound { .. })));
-
-    let made = setup.change(ann, input(header(2, 10, ann, &taken), &[]));
-    made.await.expect("bob manages");
     setup
-        .sharing
-        .delete(bob, id(), &proof())
+        .change(ann, input(header(2, 10, ann, &taken), &[]))
         .await
-        .expect("deleted");
+        .expect("bob manages");
+    assert!(
+        setup
+            .sharing
+            .membership(id(), bob.user_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .manager
+    );
+    assert_eq!(setup.sharing.remove(&[id()]).await.unwrap(), 1);
     let error = setup.sharing.group(ann, id(), None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 }
@@ -533,8 +477,8 @@ async fn after_somebody_leaves_the_next_change_needs_a_new_key() {
     let alone = [(ann, true)];
     let kept = input(header(2, 10, ann, &alone), &[]);
     let error = setup.change(ann, kept).await.expect_err("bob knows it");
-    assert_eq!(field(&error), "header");
-    let renewed = input(header(2, 11, ann, &alone), &[ann]).wrap(past());
+    assert!(matches!(error, AuthError::SharingConflict));
+    let renewed = wrapping(input(header(2, 11, ann, &alone), &[ann]), 10);
     setup.change(ann, renewed).await.expect("renewed");
     assert!(matches!(
         setup.sharing.leave(ann, id()).await,
@@ -576,19 +520,17 @@ async fn starting_over_leaves_every_group() {
 async fn changing_a_group_needs_the_vault_proof() {
     let setup = setup().await;
     let ann = &setup.ann;
-    let wrong = |mut input: GroupInput| {
-        input.proof = encode(&[2; 32]);
-        input
-    };
+    let wrong = encode(&[2; 32]);
     let members = [(ann, true)];
-    let new = input(header(1, 10, ann, &members), &[ann]);
-    let error = setup.sharing.create(ann, wrong(new)).await;
+    let mut new = input(header(1, 10, ann, &members), &[ann]);
+    new.new = true;
+    let request = ChangesInput::new(wrong.clone(), vec![new], Vec::new());
+    let error = setup.sharing.change_groups(ann, &request).await;
     assert!(matches!(error, Err(AuthError::ProofInvalid)));
     setup.group().await;
-    let renewed = input(header(2, 11, ann, &members), &[ann]).wrap(past());
-    let error = setup.change(ann, wrong(renewed)).await;
-    assert!(matches!(error, Err(AuthError::ProofInvalid)));
-    let error = setup.sharing.delete(ann, id(), &encode(&[2; 32])).await;
+    let renewed = wrapping(input(header(2, 11, ann, &members), &[ann]), 10);
+    let request = ChangesInput::new(wrong, vec![renewed], Vec::new());
+    let error = setup.sharing.change_groups(ann, &request).await;
     assert!(matches!(error, Err(AuthError::ProofInvalid)));
     let kept = setup.sharing.group(ann, id(), None).await.expect("kept");
     assert_eq!(kept.headers.len(), 1);
@@ -630,9 +572,9 @@ async fn an_invitation_gives_nothing_until_it_is_accepted() {
     let setup = setup().await;
     let (ann, bob) = (&setup.ann, &setup.bob);
     let vaults = setup.harness.auth.vault();
-    let header = header(1, 10, ann, &[(ann, true), (bob, true)]);
-    let new = input(header, &[ann, bob]);
-    setup.sharing.create(ann, new).await.expect("created");
+    let initial = header(1, 10, ann, &[(ann, true), (bob, true)]);
+    let new = input(initial, &[ann, bob]);
+    setup.add(ann, new).await.expect("created");
 
     let listed = setup
         .sharing
@@ -643,8 +585,11 @@ async fn an_invitation_gives_nothing_until_it_is_accepted() {
     assert!(!listed[0].accepted);
     let place = setup.sharing.membership(id(), bob.user_id).await;
     assert_eq!(place.expect("read"), None);
-    let error = setup.sharing.delete(bob, id(), &proof()).await;
-    assert!(matches!(error, Err(AuthError::Forbidden { .. })));
+    let signed = input(header(2, 10, bob, &[(ann, true), (bob, true)]), &[]);
+    assert!(matches!(
+        setup.change(bob, signed).await,
+        Err(AuthError::Forbidden { .. })
+    ));
     // The invited manager is not one yet.
     let error = setup.sharing.leave(ann, id()).await;
     assert!(matches!(error, Err(AuthError::LastManager)));
@@ -665,7 +610,7 @@ async fn nobody_is_invited_again_after_leaving_until_they_ask() {
     setup.sharing.leave(bob, id()).await.expect("left");
 
     let both = [(ann, true), (bob, false)];
-    let again = || input(header(2, 11, ann, &both), &[ann, bob]).wrap(past());
+    let again = || wrapping(input(header(2, 11, ann, &both), &[ann, bob]), 10);
     let error = setup.change(ann, again()).await.expect_err("left");
     assert!(matches!(error, AuthError::LeftGroup));
 
@@ -686,7 +631,7 @@ async fn a_member_can_leave_after_the_last_manager_is_gone() {
     let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);
     let all = [(bob, true), (ann, false), (cy, false)];
     let new = input(header(1, 10, bob, &all), &[ann, bob, cy]);
-    setup.sharing.create(bob, new).await.expect("created");
+    setup.add(bob, new).await.expect("created");
     setup.sharing.accept(cy, id()).await.expect("joined");
     let admin = &setup.harness.admin;
     admin.delete(ann, bob.user_id).await.expect("deleted");
@@ -758,8 +703,7 @@ async fn pages_end_between_two_changes() {
     setup.group().await;
     let other = header(1, 10, ann, &[(ann, true), (bob, false)]).replace(GROUP, OTHER_GROUP);
     setup
-        .sharing
-        .create(ann, input(other, &[ann, bob]))
+        .add(ann, input(other, &[ann, bob]))
         .await
         .expect("created");
     let fresh = Since::default();
@@ -791,8 +735,7 @@ async fn pages_end_between_two_changes() {
     let latest = GroupId::parse("0195a2b4-7c1d-7e3f-8a9b-0000000000a3", "id").expect("id");
     let new = header(1, 10, cy, &[(cy, true), (ann, false)]).replace(GROUP, &latest.to_string());
     setup
-        .sharing
-        .create(cy, input(new, &[cy, ann]))
+        .add(cy, input(new, &[cy, ann]))
         .await
         .expect("created");
     let first = repository
@@ -861,7 +804,7 @@ async fn a_new_member_gets_all_past_keys_on_the_second_page_too() {
     setup
         .change(
             ann,
-            input(header(2, 11, ann, &seats), &[ann, bob]).wrap(past()),
+            wrapping(input(header(2, 11, ann, &seats), &[ann, bob]), 10),
         )
         .await
         .expect("rotated");
@@ -872,11 +815,7 @@ async fn a_new_member_gets_all_past_keys_on_the_second_page_too() {
         .expect("page")
         .position;
     let other = header(1, 10, cy, &[(cy, true)]).replace(GROUP, OTHER_GROUP);
-    setup
-        .sharing
-        .create(cy, input(other, &[cy]))
-        .await
-        .expect("created");
+    setup.add(cy, input(other, &[cy])).await.expect("created");
     let seats = [(ann, true), (bob, false), (cy, false)];
     setup
         .change(ann, input(header(3, 11, ann, &seats), &[cy]))
@@ -885,7 +824,7 @@ async fn a_new_member_gets_all_past_keys_on_the_second_page_too() {
     let latest = setup
         .change(
             ann,
-            input(header(4, 12, ann, &seats), &[ann, bob, cy]).wrap(past()),
+            wrapping(input(header(4, 12, ann, &seats), &[ann, bob, cy]), 11),
         )
         .await
         .expect("rotated");

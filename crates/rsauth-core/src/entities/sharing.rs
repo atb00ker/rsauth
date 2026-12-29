@@ -1,4 +1,4 @@
-//! Sharing between encrypted accounts (ADR-024): an account's `SharingKey`, and the `Group`s whose
+//! Sharing between encrypted accounts (ADR-024): an account's `SharingKey`, and the groups whose
 //! members share a key. The server stores what clients made and signed. It can neither open a key
 //! nor forge a member.
 
@@ -15,8 +15,6 @@ use crate::values::{
 pub const SHARING_SCHEME: &str = "rsauth/sharing/v1";
 /// The most members one group has.
 pub const MAX_MEMBERS: usize = 100;
-/// The most groups one account manages when it makes another.
-pub const MAX_GROUPS: usize = 1000;
 /// The most group changes and deletions in a single request.
 pub const MAX_CHANGES: usize = 2_000;
 /// The most private groups one account can create.
@@ -181,38 +179,6 @@ pub struct GroupPerson {
     pub signing: SigningKey,
 }
 
-/// Somebody who is in a group now, or invited to it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct GroupMember {
-    pub user_id: UserId,
-    pub manager: bool,
-    /// Whether they accepted: until then this is an invitation, which gives no access.
-    pub accepted: bool,
-}
-
-/// A group as the server decides about it. The members of its last header can be more: some may
-/// have left since, or their account is gone.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Group {
-    pub id: GroupId,
-    pub parent: Option<GroupId>,
-    pub epoch: i64,
-    pub kid: Kid,
-    /// The last header.
-    pub header: SignedHeader,
-    /// Sorted by account.
-    pub members: Vec<GroupMember>,
-}
-
-impl Group {
-    pub fn member(&self, user: UserId) -> Option<GroupMember> {
-        self.members
-            .iter()
-            .find(|member| member.user_id == user)
-            .copied()
-    }
-}
-
 /// One account's place in a group, or its invitation to one.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Membership {
@@ -231,31 +197,6 @@ impl Membership {
     pub fn status(&self) -> VaultStatus {
         VaultStatus::new(self.kid.clone(), self.epoch)
     }
-}
-
-/// What a [`GroupUpdate`] does to one member.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Update {
-    /// Not in the group before; gets the key.
-    Add(SealedGrant),
-    /// In the group already; gets the new key.
-    Renew(SealedGrant),
-    /// In the group already, under the same key.
-    Keep,
-}
-
-/// The next state of a group. Members who are not listed are removed.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GroupUpdate {
-    pub id: GroupId,
-    /// 1 for a new group.
-    pub epoch: i64,
-    pub kid: Kid,
-    pub header: SignedHeader,
-    pub members: Vec<(GroupMember, Update)>,
-    /// The key that `kid` replaces.
-    pub past: Option<PastKey>,
-    pub at: Timestamp,
 }
 
 #[cfg(test)]

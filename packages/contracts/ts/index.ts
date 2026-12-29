@@ -20,7 +20,6 @@ import type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
 import type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
 import type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 import type { CreateVaultRequest } from "#generated/CreateVaultRequest";
-import type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
 import type { DeviceCancelRequest } from "#generated/DeviceCancelRequest";
 import type { DeviceCodeRequest } from "#generated/DeviceCodeRequest";
 import type { DeviceCodeResponse } from "#generated/DeviceCodeResponse";
@@ -84,7 +83,6 @@ import type { SharingGrant } from "#generated/SharingGrant";
 import type { SharingGroup } from "#generated/SharingGroup";
 import type { SharingGroupChange } from "#generated/SharingGroupChange";
 import type { SharingGroupQuery } from "#generated/SharingGroupQuery";
-import type { SharingGroupRequest } from "#generated/SharingGroupRequest";
 import type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
 import type { SharingHeader } from "#generated/SharingHeader";
 import type { SharingMember } from "#generated/SharingMember";
@@ -138,7 +136,6 @@ export type { ChangeVaultRequest } from "#generated/ChangeVaultRequest";
 export type { CreateAccessTokenRequest } from "#generated/CreateAccessTokenRequest";
 export type { CreatedAccessTokenResponse } from "#generated/CreatedAccessTokenResponse";
 export type { CreateVaultRequest } from "#generated/CreateVaultRequest";
-export type { DeleteSharingGroupRequest } from "#generated/DeleteSharingGroupRequest";
 export type { DetailsResponse } from "#generated/DetailsResponse";
 export type { DeviceCancelRequest } from "#generated/DeviceCancelRequest";
 export type { DeviceCodeRequest } from "#generated/DeviceCodeRequest";
@@ -204,7 +201,6 @@ export type { SharingGrant } from "#generated/SharingGrant";
 export type { SharingGroup } from "#generated/SharingGroup";
 export type { SharingGroupChange } from "#generated/SharingGroupChange";
 export type { SharingGroupQuery } from "#generated/SharingGroupQuery";
-export type { SharingGroupRequest } from "#generated/SharingGroupRequest";
 export type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
 export type { SharingHeader } from "#generated/SharingHeader";
 export type { SharingMember } from "#generated/SharingMember";
@@ -336,7 +332,6 @@ export const authRoutes = {
   sharing: "/auth/sharing",
   sharingChanges: "/auth/sharing/changes",
   sharingPeople: "/auth/sharing/people",
-  sharingPerson: (id: string) => `/auth/sharing/people/${encodeURIComponent(id)}`,
   sharingGroups: "/auth/sharing/groups",
   sharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}`,
   acceptSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/accept`,
@@ -1612,19 +1607,6 @@ export const sharingGrantSchema = z.strictObject({
   sealed: binary,
 }) satisfies z.ZodType<SharingGrant>;
 
-/** `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}` */
-export const sharingGroupRequestSchema = z.strictObject({
-  ...sharingHeaderSchema.shape,
-  proof: base64url,
-  grants: z.array(sharingGrantSchema).max(100),
-  wrap: binary.optional(),
-}) satisfies z.ZodType<SharingGroupRequest>;
-
-/** `DELETE /auth/sharing/groups/{id}` */
-export const deleteSharingGroupRequestSchema = z.strictObject({
-  proof: base64url,
-}) satisfies z.ZodType<DeleteSharingGroupRequest>;
-
 export const sharingPeopleRequestSchema = z.strictObject({
   accounts: z.array(z.uuid()).min(1).max(100),
 }) satisfies z.ZodType<SharingPeopleRequest>;
@@ -1786,11 +1768,9 @@ export const sharingBodySchema = detailsResponseSchema(sharingResponseSchema);
 export const sharingChangedBodySchema = detailsResponseSchema(sharingChangedSchema);
 /** `POST /auth/sharing/people` */
 export const sharingPersonListBodySchema = listResponseSchema(sharingPersonSchema);
-/** `GET /auth/sharing/people/{id}` */
-export const sharingPersonBodySchema = detailsResponseSchema(sharingPublicKeySchema);
 /** `GET /auth/sharing/groups` */
 export const sharingPageBodySchema = detailsResponseSchema(sharingPageSchema);
-/** `POST /auth/sharing/groups`, and `GET` and `PUT /auth/sharing/groups/{id}` */
+/** `GET /auth/sharing/groups/{id}` */
 export const sharingGroupBodySchema = detailsResponseSchema(sharingGroupSchema);
 /** `GET /auth/vault/next` */
 export const vaultNextBodySchema = detailsResponseSchema(

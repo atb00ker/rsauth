@@ -5,21 +5,18 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
-    DeleteSharingGroupRequest, DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest,
-    SharingChanged, SharingChangesRequest, SharingGroup, SharingGroupQuery, SharingGroupRequest,
-    SharingGroupsQuery, SharingHeader, SharingMember, SharingOwnSlot, SharingPage, SharingPastKey,
-    SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
+    DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest, SharingChanged,
+    SharingChangesRequest, SharingGroup, SharingGroupQuery, SharingGroupsQuery, SharingHeader,
+    SharingMember, SharingOwnSlot, SharingPage, SharingPastKey, SharingPeopleRequest,
+    SharingPerson, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{
-    ChangesInput, GroupChangeInput, GroupId, GroupInput, GroupItem, PublicKey, SharingInput,
-    SharingKey, Since, UserId,
+    ChangesInput, GroupChangeInput, GroupId, GroupItem, PublicKey, SharingInput, SharingKey, Since,
 };
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
 use crate::state::AuthState;
-
-type Group = Json<DetailsResponse<SharingGroup>>;
 
 fn to_public(key: PublicKey) -> SharingPublicKey {
     SharingPublicKey {
@@ -39,16 +36,6 @@ fn to_sharing(key: SharingKey) -> Json<DetailsResponse<SharingResponse>> {
             trust: key.trust.as_str().to_owned(),
         },
     })
-}
-
-fn to_input(body: SharingGroupRequest) -> GroupInput {
-    let grants = body.grants.into_iter();
-    let grants = grants.map(|grant| (grant.account, grant.sealed)).collect();
-    let input = GroupInput::new(body.header, body.signature, body.proof, grants);
-    match body.wrap {
-        Some(wrap) => input.wrap(wrap),
-        None => input,
-    }
 }
 
 fn batch_input(body: SharingChangesRequest) -> ChangesInput {
@@ -171,32 +158,6 @@ pub(crate) async fn save(
     Ok(to_sharing(state.sharing().save(&user, input).await?))
 }
 
-/// Another account's public sharing key, by account id. Clients pin it, and ask the user when it
-/// changes.
-#[utoipa::path(
-    get,
-    path = "/auth/sharing/people/{id}",
-    operation_id = "rsauth_sharing_person",
-    tag = "rsauth.auth",
-    security(("bearerAuth" = [])),
-    params(("id" = uuid::Uuid, Path, description = "The account's id")),
-    responses(
-        (status = 200, description = "The public key", body = DetailsResponse<SharingPublicKey>),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 404, description = "No active account with a sharing key (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-    )
-)]
-pub(crate) async fn person(
-    State(state): State<AuthState>,
-    user: AuthUser,
-    IdPath(id): IdPath,
-) -> Result<Json<DetailsResponse<SharingPublicKey>>, HttpError> {
-    let key = state.sharing().person(&user, UserId::from(id)).await?;
-    Ok(Json(DetailsResponse {
-        data: to_public(key),
-    }))
-}
-
 /// Public sharing keys of up to 100 accounts, named by canonical lowercase, non-nil UUIDs.
 /// Accounts without an active key are omitted.
 #[utoipa::path(
@@ -269,36 +230,6 @@ pub(crate) async fn groups(
     }))
 }
 
-/// Creates a group that the caller manages, and invites the other members.
-#[utoipa::path(
-    post,
-    path = "/auth/sharing/groups",
-    operation_id = "rsauth_sharing_group_create",
-    tag = "rsauth.auth",
-    security(("bearerAuth" = [])),
-    request_body = SharingGroupRequest,
-    responses(
-        (status = 201, description = "Created", body = DetailsResponse<SharingGroup>),
-        (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "Wrong proof (`PROOF_INVALID`)", body = ErrorResponse),
-        (status = 409, description = "The id is taken (`SHARING_CONFLICT`)", body = ErrorResponse),
-    )
-)]
-pub(crate) async fn create(
-    State(state): State<AuthState>,
-    user: AuthUser,
-    JsonBody(body): JsonBody<SharingGroupRequest>,
-) -> Result<(StatusCode, Group), HttpError> {
-    let view = state.sharing().create(&user, to_input(body)).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(DetailsResponse {
-            data: to_group(view),
-        }),
-    ))
-}
-
 /// A group the caller is in or invited to: its headers, the caller's grant, and the earlier keys.
 #[utoipa::path(
     get,
@@ -319,7 +250,7 @@ pub(crate) async fn group(
     user: AuthUser,
     IdPath(id): IdPath,
     QueryParams(query): QueryParams<SharingGroupQuery>,
-) -> Result<Group, HttpError> {
+) -> Result<Json<DetailsResponse<SharingGroup>>, HttpError> {
     let sharing = state.sharing();
     let view = sharing.group(&user, GroupId::from(id), query.from).await?;
     Ok(Json(DetailsResponse {
@@ -361,70 +292,6 @@ pub(crate) async fn changes(
             revision: changed.revision,
         },
     }))
-}
-
-/// Replaces the members or the key of a group, as one of its managers. A member who is gone
-/// requires a new key.
-#[utoipa::path(
-    put,
-    path = "/auth/sharing/groups/{id}",
-    operation_id = "rsauth_sharing_group_change",
-    tag = "rsauth.auth",
-    security(("bearerAuth" = [])),
-    params(("id" = uuid::Uuid, Path, description = "The group's id")),
-    request_body = SharingGroupRequest,
-    responses(
-        (status = 200, description = "Changed; the headers start at the new one", body = DetailsResponse<SharingGroup>),
-        (status = 400, description = "Invalid value (`VALIDATION_ERROR`) or a former member has not asked to rejoin (`LEFT_GROUP`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
-        (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 409, description = "The group changed in between (`SHARING_CONFLICT`)", body = ErrorResponse),
-    )
-)]
-pub(crate) async fn change(
-    State(state): State<AuthState>,
-    user: AuthUser,
-    IdPath(id): IdPath,
-    JsonBody(body): JsonBody<SharingGroupRequest>,
-) -> Result<Group, HttpError> {
-    let sharing = state.sharing();
-    let view = sharing
-        .change(&user, GroupId::from(id), to_input(body))
-        .await?;
-    Ok(Json(DetailsResponse {
-        data: to_group(view),
-    }))
-}
-
-/// Deletes a group, as one of its managers. Nobody can open its records afterwards, unless their
-/// device kept the key.
-#[utoipa::path(
-    delete,
-    path = "/auth/sharing/groups/{id}",
-    operation_id = "rsauth_sharing_group_delete",
-    tag = "rsauth.auth",
-    security(("bearerAuth" = [])),
-    params(("id" = uuid::Uuid, Path, description = "The group's id")),
-    request_body = DeleteSharingGroupRequest,
-    responses(
-        (status = 204, description = "Deleted"),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "The caller does not manage the group (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
-        (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-    )
-)]
-pub(crate) async fn delete(
-    State(state): State<AuthState>,
-    user: AuthUser,
-    IdPath(id): IdPath,
-    JsonBody(body): JsonBody<DeleteSharingGroupRequest>,
-) -> Result<StatusCode, HttpError> {
-    let sharing = state.sharing();
-    sharing
-        .delete(&user, GroupId::from(id), &body.proof)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Accepts an invitation to a group.

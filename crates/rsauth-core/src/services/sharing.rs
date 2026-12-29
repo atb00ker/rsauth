@@ -16,26 +16,23 @@ pub use crate::services::sharing::changes::{
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::Timestamp;
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    Group, GroupItem, GroupMember, GroupPage, GroupUpdate, MAX_MEMBERS, Membership, PastKey,
-    Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, Update,
+    GroupItem, GroupPage, MAX_MEMBERS, Membership, Principal, PublicKey, SHARING_SCHEME,
+    SharingKey, Since,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Digest, Ports, SharingRepository};
-use crate::services::sharing::changes::header::{LegacyHeader, account, parse_legacy as parse};
+use crate::services::sharing::changes::header::account;
 use crate::services::stepup::StepUp;
 use crate::services::vault::{JobVault, VaultService, approved};
-use crate::values::{
-    EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedTrust, Signature,
-    SigningKey, UserId,
-};
+use crate::values::{EncryptionKey, GroupId, Kid, SealedIdentity, SealedTrust, SigningKey, UserId};
 
 const GROUPS_IN_A_PAGE: i64 = 500;
 
@@ -119,55 +116,6 @@ impl SharingInput {
             created_at,
             updated_at: now,
         })
-    }
-}
-
-/// A new group, or the next state of one, as a manager's client made it. `Debug` hides the proof.
-#[derive(Clone, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct GroupInput {
-    /// The signed JSON text.
-    pub header: String,
-    pub signature: String,
-    /// The proof of the vault's data key, as for every change of the vault.
-    pub proof: String,
-    /// The group key wrapped for members, by account.
-    pub grants: Vec<(String, String)>,
-    /// The key before this one, wrapped under the new one.
-    pub wrap: Option<String>,
-}
-
-impl GroupInput {
-    pub fn new(
-        header: impl Into<String>,
-        signature: impl Into<String>,
-        proof: impl Into<String>,
-        grants: Vec<(String, String)>,
-    ) -> Self {
-        Self {
-            header: header.into(),
-            signature: signature.into(),
-            proof: proof.into(),
-            grants,
-            wrap: None,
-        }
-    }
-
-    /// The key before this one, wrapped under the new one.
-    #[must_use]
-    pub fn wrap(mut self, wrap: impl Into<String>) -> Self {
-        self.wrap = Some(wrap.into());
-        self
-    }
-}
-
-impl std::fmt::Debug for GroupInput {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("GroupInput")
-            .field("header", &self.header)
-            .field("proof", &"***")
-            .finish_non_exhaustive()
     }
 }
 
@@ -264,13 +212,6 @@ impl SharingService {
         Ok(key)
     }
 
-    /// The public key of another account. `NotFound` when it has none, or is not active.
-    pub async fn person(&self, principal: &Principal, user: UserId) -> AuthResult<PublicKey> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        self.public_for(user).await
-    }
-
     /// The public keys of up to [`MAX_MEMBERS`] accounts, sorted by account. Accounts without
     /// an active sharing key are left out.
     pub async fn people(
@@ -296,19 +237,19 @@ impl SharingService {
         Ok(keys)
     }
 
-    async fn public_for(&self, user: UserId) -> AuthResult<PublicKey> {
-        let mut found = self.sharing.public_keys(&[user]).await?;
-        found
-            .pop()
-            .map(|(_, key)| key)
-            .ok_or(AuthError::not_found("Sharing key"))
-    }
-
     /// A page of groups that changed for the caller, including groups they lost.
     pub async fn page(&self, principal: &Principal, since: Since) -> AuthResult<GroupPage> {
         principal.require_sign_in()?;
         approved(principal)?;
         self.page_for(principal.user_id, since).await
+    }
+
+    /// Reads the scan position and manager candidates for a server job that renews outdated groups.
+    pub async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+        if since < 0 {
+            return Err(AuthError::validation("since", "Must be zero or greater."));
+        }
+        self.sharing.due(since).await
     }
 
     async fn page_for(&self, user: UserId, since: Since) -> AuthResult<GroupPage> {
@@ -355,113 +296,6 @@ impl SharingService {
             .ok_or(AuthError::not_found("Group"))
     }
 
-    /// Creates a group with the caller as a manager and invites the others, proven with the
-    /// caller's vault data key (`ProofInvalid`). `SharingConflict` when the id is taken;
-    /// `Validation` when a member has no sharing key or the parts do not fit together.
-    pub async fn create(&self, principal: &Principal, input: GroupInput) -> AuthResult<GroupItem> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        self.vault.proven(principal, &input.proof).await?;
-        self.create_for(principal.user_id, input, None).await
-    }
-
-    async fn create_for(
-        &self,
-        user: UserId,
-        input: GroupInput,
-        job: Option<&JobVault>,
-    ) -> AuthResult<GroupItem> {
-        let header = parse(&input.header)?;
-        if header.epoch != 1 {
-            return Err(AuthError::validation("header", "A new group has epoch 1."));
-        }
-        if input.wrap.is_some() {
-            return Err(AuthError::validation(
-                "wrap",
-                "A new group has no past key.",
-            ));
-        }
-        let update = self.update(user, header, &input, None).await?;
-        let created = match job {
-            Some(job) => {
-                self.sharing
-                    .create_job_group(&update, user, job.status())
-                    .await?
-            }
-            None => self.sharing.create_managed_group(&update, user).await?,
-        };
-        if !created {
-            return Err(AuthError::SharingConflict);
-        }
-        if let Some(job) = job {
-            tracing::info!(user_id = %user, group_id = %update.id, reason = job.reason(),
-                "rsauth.sharing.job-group-created");
-        } else {
-            tracing::info!(user_id = %user, group_id = %update.id, members = update.members.len(),
-                "rsauth.sharing.group-created");
-        }
-        self.view_for(user, update.id, Some(1)).await
-    }
-
-    /// Replaces the members or the key of a group. Only a manager may (`Forbidden`), and only on
-    /// the epoch after the stored one (`SharingConflict`), with the proof of their vault's data
-    /// key (`ProofInvalid`). When a member of the last header is
-    /// gone, the group needs a new key; everybody who joins, or everybody when the key is new,
-    /// needs a grant (`Validation`).
-    pub async fn change(
-        &self,
-        principal: &Principal,
-        id: GroupId,
-        input: GroupInput,
-    ) -> AuthResult<GroupItem> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        let current = self.managed(principal.user_id, id).await?;
-        self.vault.proven(principal, &input.proof).await?;
-        self.change_for(principal.user_id, current, input, None)
-            .await
-    }
-
-    async fn change_for(
-        &self,
-        user: UserId,
-        current: Group,
-        input: GroupInput,
-        job: Option<&JobVault>,
-    ) -> AuthResult<GroupItem> {
-        let id = current.id;
-        let header = parse(&input.header)?;
-        if header.id != id {
-            return Err(AuthError::validation(
-                "header",
-                "The header belongs to another group.",
-            ));
-        }
-        if header.epoch != next(current.epoch)? {
-            return Err(AuthError::SharingConflict);
-        }
-        let update = self.update(user, header, &input, Some(&current)).await?;
-        let changed = match job {
-            Some(job) => {
-                self.sharing
-                    .change_job_group(&update, user, job.status())
-                    .await?
-            }
-            None => self.sharing.change_group(&update).await?,
-        };
-        if !changed {
-            return Err(AuthError::SharingConflict);
-        }
-        if let Some(job) = job {
-            tracing::info!(user_id = %user, group_id = %id, reason = job.reason(),
-                "rsauth.sharing.job-group-changed");
-        } else {
-            tracing::info!(user_id = %user, group_id = %id, members = update.members.len(),
-                renewed = update.past.is_some(), "rsauth.sharing.group-changed");
-        }
-        self.view_for(user, id, Some(update.epoch)).await
-    }
-
     /// Checks the caller of an invitation or membership change.
     pub fn authorize_member_action(principal: &Principal) -> AuthResult<UserId> {
         principal.require_sign_in()?;
@@ -502,151 +336,6 @@ impl SharingService {
         tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.group-left");
         Ok(())
     }
-
-    /// Deletes a group. Only a manager may (`Forbidden`), with the proof of their vault's data
-    /// key (`ProofInvalid`).
-    pub async fn delete(&self, principal: &Principal, id: GroupId, proof: &str) -> AuthResult<()> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        self.managed(principal.user_id, id).await?;
-        self.vault.proven(principal, proof).await?;
-        self.sharing.delete_group(id).await?;
-        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-deleted");
-        Ok(())
-    }
-
-    /// The group, when the caller is a manager of it.
-    async fn managed(&self, user: UserId, id: GroupId) -> AuthResult<Group> {
-        let group = self
-            .sharing
-            .group(id)
-            .await?
-            .ok_or(AuthError::not_found("Group"))?;
-        match group.member(user) {
-            None => Err(AuthError::not_found("Group")),
-            Some(member) if !(member.manager && member.accepted) => {
-                Err(AuthError::forbidden(AuthError::FORBIDDEN))
-            }
-            Some(_) if group.parent.is_some() => Err(AuthError::SharingConflict),
-            Some(_) => Ok(group),
-        }
-    }
-
-    /// What `header` and `input` do to `current`, or the new group they make.
-    async fn update(
-        &self,
-        actor: UserId,
-        header: LegacyHeader,
-        input: &GroupInput,
-        current: Option<&Group>,
-    ) -> AuthResult<GroupUpdate> {
-        if header.signer != actor {
-            return Err(AuthError::validation("header", "Sign the header yourself."));
-        }
-        if header.members.get(&actor) != Some(&true) {
-            return Err(AuthError::validation(
-                "header",
-                "You have to stay in the group as a manager.",
-            ));
-        }
-        let past = match current {
-            Some(current) => self.past(current, &header, input).await?,
-            None => None,
-        };
-        let fresh = current.is_none() || past.is_some();
-        let mut grants = grants(input)?;
-        let mut added = Vec::new();
-        let mut members = Vec::with_capacity(header.members.len());
-        for (&user_id, &manager) in &header.members {
-            let stored = current.and_then(|group| group.member(user_id));
-            let inside = stored.is_some();
-            // The signer consents by signing; everybody else is invited.
-            let accepted = stored.map_or(user_id == actor, |member| member.accepted);
-            let grant = grants.remove(&user_id);
-            let update = match (inside, fresh, grant) {
-                (false, _, Some(grant)) => {
-                    added.push(user_id);
-                    Update::Add(grant)
-                }
-                (true, true, Some(grant)) => Update::Renew(grant),
-                (true, false, None) => Update::Keep,
-                (true, false, Some(_)) => {
-                    return Err(AuthError::validation(
-                        "grants",
-                        "A member has the key already.",
-                    ));
-                }
-                (_, _, None) => {
-                    return Err(AuthError::validation("grants", "A member has no grant."));
-                }
-            };
-            let member = GroupMember {
-                user_id,
-                manager,
-                accepted,
-            };
-            members.push((member, update));
-        }
-        if !grants.is_empty() {
-            return Err(AuthError::validation(
-                "grants",
-                "A grant is for somebody who is not a member.",
-            ));
-        }
-        if self.sharing.public_keys(&added).await?.len() != added.len() {
-            return Err(AuthError::validation(
-                "header",
-                "Everybody in the group needs an active account that signed in to the app once.",
-            ));
-        }
-        Ok(GroupUpdate {
-            id: header.id,
-            epoch: header.epoch,
-            kid: header.kid,
-            header: SignedHeader {
-                header: input.header.clone(),
-                signature: Signature::parse(&input.signature, "signature")?,
-            },
-            members,
-            past,
-            at: self.clock.now(),
-        })
-    }
-
-    /// The key that `header` replaces, `None` while it keeps it. Somebody who was in the last
-    /// header and is not in this one knows the old key, so it cannot stay.
-    async fn past(
-        &self,
-        current: &Group,
-        header: &LegacyHeader,
-        input: &GroupInput,
-    ) -> AuthResult<Option<PastKey>> {
-        if header.kid == current.kid {
-            let before = parse(&current.header.header)?;
-            if before
-                .members
-                .keys()
-                .any(|user| !header.members.contains_key(user))
-            {
-                return Err(AuthError::validation(
-                    "header",
-                    "The group needs a new key when a member is gone.",
-                ));
-            }
-            return match input.wrap {
-                None => Ok(None),
-                Some(_) => Err(AuthError::validation("wrap", "The group keeps its key.")),
-            };
-        }
-        let wrap = input.wrap.as_deref().ok_or_else(|| {
-            AuthError::validation("wrap", "A new key needs the one before it, wrapped.")
-        })?;
-        Ok(Some(PastKey {
-            kid: current.kid.clone(),
-            next_kid: header.kid.clone(),
-            wrap: RetiredWrap::parse(wrap, "wrap")?,
-        }))
-    }
 }
 
 /// Sharing operations authorized by a borrowed server job vault.
@@ -671,13 +360,6 @@ impl JobSharing<'_> {
     pub async fn get(&self) -> AuthResult<SharingKey> {
         self.check().await?;
         let key = self.service.key_for(self.job.user()).await?;
-        self.check().await?;
-        Ok(key)
-    }
-
-    pub async fn person(&self, user: UserId) -> AuthResult<PublicKey> {
-        self.check().await?;
-        let key = self.service.public_for(user).await?;
         self.check().await?;
         Ok(key)
     }
@@ -708,27 +390,6 @@ impl JobSharing<'_> {
         self.check().await?;
         Ok(group)
     }
-
-    pub async fn create(&self, input: GroupInput) -> AuthResult<GroupItem> {
-        self.service
-            .vault
-            .check_job(self.job, Some(&input.proof))
-            .await?;
-        self.service
-            .create_for(self.job.user(), input, Some(self.job))
-            .await
-    }
-
-    pub async fn change(&self, id: GroupId, input: GroupInput) -> AuthResult<GroupItem> {
-        self.service
-            .vault
-            .check_job(self.job, Some(&input.proof))
-            .await?;
-        let current = self.service.managed(self.job.user(), id).await?;
-        self.service
-            .change_for(self.job.user(), current, input, Some(self.job))
-            .await
-    }
 }
 
 fn people_limit(count: usize) -> AuthResult<()> {
@@ -745,16 +406,4 @@ fn next(count: i64) -> AuthResult<i64> {
     count
         .checked_add(1)
         .ok_or_else(|| AuthError::validation("revision", "Is out of range."))
-}
-
-fn grants(input: &GroupInput) -> AuthResult<BTreeMap<UserId, SealedGrant>> {
-    let mut grants = BTreeMap::new();
-    for (user, sealed) in &input.grants {
-        let user = account(user, "grants")?;
-        let grant = SealedGrant::parse(sealed, "grants")?;
-        if grants.insert(user, grant).is_some() {
-            return Err(AuthError::validation("grants", "A member has two grants."));
-        }
-    }
-    Ok(grants)
 }

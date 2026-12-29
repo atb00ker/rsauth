@@ -17,7 +17,7 @@ use crate::postgres::{
     sharing_person,
 };
 
-fn id() -> GroupId {
+pub(super) fn id() -> GroupId {
     GroupId::parse(&new_id(&mut OsRandom), "id").expect("group id")
 }
 
@@ -27,7 +27,11 @@ fn batch(person: &SharingPerson, groups: Vec<rsauth::GroupChangeInput>) -> Chang
     batch
 }
 
-async fn owner(auth: &RsAuth, router: &Router, server: bool) -> (Principal, SharingPerson) {
+pub(super) async fn owner(
+    auth: &RsAuth,
+    router: &Router,
+    server: bool,
+) -> (Principal, SharingPerson) {
     let (_, signed) = register(router, "ann", Some(SETUP)).await;
     let id = signed["data"]["user"]["id"]
         .as_str()
@@ -41,14 +45,14 @@ async fn owner(auth: &RsAuth, router: &Router, server: bool) -> (Principal, Shar
     (caller, person)
 }
 
-async fn app_table(pool: &PgPool) {
+pub(super) async fn app_table(pool: &PgPool) {
     sqlx::query("CREATE TABLE collections (group_id uuid PRIMARY KEY)")
         .execute(pool)
         .await
         .expect("application table");
 }
 
-async fn row_exists(pool: &PgPool, id: GroupId) -> bool {
+pub(super) async fn row_exists(pool: &PgPool, id: GroupId) -> bool {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM collections WHERE group_id = $1)")
         .bind(id.as_uuid())
         .fetch_one(pool)
@@ -56,7 +60,7 @@ async fn row_exists(pool: &PgPool, id: GroupId) -> bool {
         .expect("application row")
 }
 
-async fn wait_for_lock(pool: &PgPool, pid: i32, blocker: bool) {
+pub(super) async fn wait_for_lock(pool: &PgPool, pid: i32, blocker: bool) {
     let sql = if blocker {
         "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
                         AND $1 = ANY(pg_blocking_pids(pid)))"

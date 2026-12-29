@@ -1,8 +1,6 @@
 use uuid::Uuid;
 
-use crate::services::sharing::tests::{
-    Setup, header as legacy_header, id, input as legacy_input, kid, proof, setup,
-};
+use crate::services::sharing::tests::{Setup, id, kid, proof, setup};
 use crate::testing::sharing_batches::{input, member, private, shared};
 use crate::values::base64::encode;
 use crate::values::{GroupId, UserId};
@@ -296,26 +294,6 @@ async fn one_of_two_requests_at_once_is_a_conflict() {
     ));
     assert!(page(&setup, setup.ann.user_id, 0).await.gone.is_empty());
     assert!(page(&setup, setup.bob.user_id, 0).await.gone.is_empty());
-}
-
-#[tokio::test]
-async fn a_legacy_change_cannot_bypass_the_child_policy() {
-    let setup = setup().await;
-    start_parent(&setup).await;
-    let ann = setup.ann.user_id;
-    let before = page(&setup, ann, 0).await;
-    let change = legacy_input(
-        legacy_header(
-            2,
-            10,
-            &setup.ann,
-            &[(&setup.ann, true), (&setup.bob, false)],
-        ),
-        &[],
-    );
-    let result = setup.sharing.change(&setup.ann, id(), change).await;
-    assert!(matches!(result, Err(AuthError::SharingConflict)));
-    assert_eq!(page(&setup, ann, 0).await, before);
 }
 
 #[tokio::test]

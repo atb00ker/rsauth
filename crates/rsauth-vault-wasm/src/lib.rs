@@ -10,10 +10,9 @@
 use js_sys::Error;
 use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{
-    Access, Caller, Current, DeviceKey, Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener,
-    FileSealer, Group, GroupChange, GroupExport, GroupHeader, GroupState, Header, Identity, Keys,
-    Memory, PublicKey, RecoveryKey, RetiredKey, Seat, Secret, Sharing, Slot, Standing, State,
-    Trust, VaultError, new_id, new_prf_salt, unlock,
+    Access, Current, DeviceKey, Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener, FileSealer,
+    Header, Identity, Keys, Memory, PublicKey, RecoveryKey, RetiredKey, Secret, Sharing, Slot,
+    Standing, State, Trust, VaultError, new_id, new_prf_salt, unlock,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -979,23 +978,6 @@ pub fn uncompared(trust: JsValue) -> Result<Vec<String>, JsValue> {
     Ok(trust.uncompared().into_iter().map(str::to_owned).collect())
 }
 
-/// The members of a group header whose key is not the accepted one.
-#[wasm_bindgen(js_name = changedMembers)]
-pub fn changed_members(trust: JsValue, header: JsValue) -> Result<Vec<String>, JsValue> {
-    let trust: Trust = read(trust)?;
-    let header: GroupHeader = read(header)?;
-    let changed = trust.changed(&header).into_iter();
-    Ok(changed.map(str::to_owned).collect())
-}
-
-/// `trust` without a group the account left.
-#[wasm_bindgen(js_name = forgetGroup)]
-pub fn forget_group(trust: JsValue, group: &str) -> Result<JsValue, JsValue> {
-    let mut trust: Trust = read(trust)?;
-    trust.forget(group);
-    write(&trust)
-}
-
 /// A new sharing key in place of `identity_text`, and the trust that keeps the old one.
 #[wasm_bindgen(js_name = replaceIdentity)]
 pub fn replace_identity(trust: JsValue, identity_text: &str) -> Result<JsValue, JsValue> {
@@ -1005,127 +987,6 @@ pub fn replace_identity(trust: JsValue, identity_text: &str) -> Result<JsValue, 
         .map_err(thrown)?
         .export();
     write(&OpenedSharing { identity, trust })
-}
-
-#[derive(Serialize)]
-struct Changed {
-    group: GroupExport,
-    change: GroupChange,
-    trust: Trust,
-}
-
-/// A new group, the request that creates it, and the trust to save.
-#[wasm_bindgen(js_name = createGroup)]
-pub fn create_group(
-    identity_text: &str,
-    keys_text: &str,
-    trust: JsValue,
-    access: JsValue,
-    id: &str,
-    seats: JsValue,
-) -> Result<JsValue, JsValue> {
-    let mut trust: Trust = read(trust)?;
-    let access: Access = read(access)?;
-    let seats: Vec<Seat> = read(seats)?;
-    let identity = identity(identity_text)?;
-    let keys = keys(keys_text)?;
-    let caller = Caller {
-        identity: &identity,
-        keys: &keys,
-        access,
-    };
-    let (group, change) =
-        Group::create(&mut system, caller, &mut trust, id, &seats).map_err(thrown)?;
-    let group = group.export();
-    write(&Changed {
-        group,
-        change,
-        trust,
-    })
-}
-
-#[derive(Serialize)]
-struct OpenedGroup {
-    group: GroupExport,
-    trust: Trust,
-}
-
-/// Opens a shared group using its signed headers and the caller's grant, then returns updated trust.
-#[wasm_bindgen(js_name = openGroup)]
-pub fn open_group(
-    identity_text: &str,
-    trust: JsValue,
-    id: &str,
-    state: JsValue,
-    access: JsValue,
-) -> Result<JsValue, JsValue> {
-    let mut trust: Trust = read(trust)?;
-    let state: GroupState = read(state)?;
-    let access: Access = read(access)?;
-    let group = identity(identity_text)?
-        .open_group(&mut trust, id, &state, access)
-        .map_err(thrown)?
-        .export();
-    write(&OpenedGroup { group, trust })
-}
-
-fn group(value: JsValue) -> Result<Group, JsValue> {
-    Group::import(read(value)?).map_err(thrown)
-}
-
-/// The group with `seats` as its members, the request that changes it, and the trust to save.
-#[wasm_bindgen(js_name = changeGroup)]
-pub fn change_group(
-    current: JsValue,
-    identity_text: &str,
-    keys_text: &str,
-    trust: JsValue,
-    access: JsValue,
-    seats: JsValue,
-    renew: bool,
-) -> Result<JsValue, JsValue> {
-    let mut trust: Trust = read(trust)?;
-    let access: Access = read(access)?;
-    let seats: Vec<Seat> = read(seats)?;
-    let identity = identity(identity_text)?;
-    let keys = keys(keys_text)?;
-    let caller = Caller {
-        identity: &identity,
-        keys: &keys,
-        access,
-    };
-    let (group, change) = group(current)?
-        .change(&mut system, caller, &mut trust, &seats, renew)
-        .map_err(thrown)?;
-    let group = group.export();
-    write(&Changed {
-        group,
-        change,
-        trust,
-    })
-}
-
-/// The group key with id `kid`, the current or an earlier one. Throws `OtherKey`.
-#[wasm_bindgen(js_name = groupKeys)]
-pub fn group_keys(current: JsValue, kid: &str) -> Result<String, JsValue> {
-    let keys = group(current)?.key(kid).map_err(thrown)?;
-    Ok(keys.export().to_string())
-}
-
-/// Whether the group needs a new key before anything more goes into it: a member left, or the
-/// sharing key `identity_text` replaced one the server had.
-#[wasm_bindgen(js_name = needsRenewal)]
-pub fn needs_renewal(current: JsValue, identity_text: &str) -> Result<bool, JsValue> {
-    group(current)?
-        .needs_renewal(&identity(identity_text)?)
-        .map_err(thrown)
-}
-
-/// The members the group's header lists who are gone.
-#[wasm_bindgen(js_name = departedMembers)]
-pub fn departed_members(current: JsValue) -> Result<Vec<String>, JsValue> {
-    let group = group(current)?;
-    Ok(group.departed().into_iter().map(str::to_owned).collect())
 }
 
 /// Encrypts `message` so that only `account`, whose key `key` is, can open it.

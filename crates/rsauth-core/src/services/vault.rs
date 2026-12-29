@@ -991,8 +991,17 @@ impl VaultService {
         Ok(())
     }
 
-    pub(crate) async fn check_job(&self, job: &JobVault, proof: Option<&str>) -> AuthResult<()> {
+    /// Returns the key and epoch a transactional storage adapter must recheck for this job.
+    pub fn job_status<'a>(&self, job: &'a JobVault) -> AuthResult<&'a VaultStatus> {
         self.check_job_scope(job)?;
+        if job.key.kid() != &job.status.kid {
+            return Err(AuthError::VaultConflict);
+        }
+        Ok(job.status())
+    }
+
+    pub(crate) async fn check_job(&self, job: &JobVault, proof: Option<&str>) -> AuthResult<()> {
+        let expected = self.job_status(job)?;
         self.active_job_account(job.user).await?;
         let vault = self
             .vaults
@@ -1002,10 +1011,7 @@ impl VaultService {
         if !vault.server_can_open() {
             return Err(AuthError::VaultClosed);
         }
-        if vault.kid != job.status.kid
-            || vault.epoch != job.status.epoch
-            || job.key.kid() != &job.status.kid
-        {
+        if vault.kid != expected.kid || vault.epoch != expected.epoch {
             return Err(AuthError::VaultConflict);
         }
         if let Some(proof) = proof {

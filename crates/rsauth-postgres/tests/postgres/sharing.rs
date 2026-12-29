@@ -8,11 +8,11 @@ mod pages;
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, KeySlot, Kid, Label, PastKey,
-    PublicKey, Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Scheme, Seal, SealedGrant,
-    SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader,
-    SigningKey, SlotId, SlotKind, Successor, Update, UserId, UserRepository, Vault,
-    VaultRepository, VaultScheme, Verifier,
+    AuthError, AuthResult, Changed, EncryptionKey, GroupChangeInput, GroupId, KeySlot, Kid, Label,
+    PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Scheme, Seal,
+    SealedGrant, SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature,
+    SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId, UserRepository, Vault,
+    VaultRepository, VaultScheme, VaultStatus, Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -54,29 +54,98 @@ fn key(user_id: UserId, revision: i64, byte: u8) -> SharingKey {
     }
 }
 
-fn update(epoch: i64, key: u8, members: Vec<(UserId, bool, Update)>) -> GroupUpdate {
-    GroupUpdate {
+type Seats = Vec<(UserId, bool, Option<SealedGrant>)>;
+
+#[derive(Clone)]
+struct Edit {
+    id: GroupId,
+    epoch: i64,
+    key: u8,
+    members: Seats,
+    past: Option<PastKey>,
+}
+
+fn update(epoch: i64, key: u8, members: Seats) -> Edit {
+    Edit {
         id: id(),
         epoch,
-        kid: kid(key),
-        header: SignedHeader {
-            header: format!("{{\"epoch\": {epoch}}}"),
-            signature: Signature::parse(&encode(&[7; 64]), "signature").expect("signature"),
-        },
-        members: members
-            .into_iter()
-            .map(|(user_id, manager, update)| {
-                let member = GroupMember {
-                    user_id,
-                    manager,
-                    accepted: true,
-                };
-                (member, update)
-            })
-            .collect(),
+        key,
+        members,
         past: None,
-        at: at(epoch),
     }
+}
+
+impl Edit {
+    fn actor(&self) -> UserId {
+        self.members.first().expect("a fixture signer").0
+    }
+
+    fn header(&self, actor: UserId) -> SignedHeader {
+        let header = self.change(actor).headers.remove(0);
+        SignedHeader {
+            header: header.0,
+            signature: Signature::parse(&header.1, "signature").unwrap(),
+        }
+    }
+
+    fn change(&self, actor: UserId) -> GroupChangeInput {
+        use rsauth_core::testing::sharing_batches::{member, shared};
+
+        let mut edit = shared(
+            self.id,
+            self.epoch == 1,
+            actor,
+            (self.epoch, self.key),
+            None,
+            self.members
+                .iter()
+                .map(|(user, manager, _)| member(*user, *manager, false))
+                .collect(),
+            &[],
+        );
+        edit.grants = self
+            .members
+            .iter()
+            .filter_map(|(user, _, grant)| {
+                grant
+                    .as_ref()
+                    .map(|grant| (user.to_string(), grant.to_string()))
+            })
+            .collect();
+        edit.past = self
+            .past
+            .as_ref()
+            .map(|past| (past.kid.to_string(), past.wrap.to_string()));
+        edit
+    }
+}
+
+async fn requested(
+    sharing: &SqlxSharingRepository,
+    edit: &Edit,
+    actor: UserId,
+    job: Option<VaultStatus>,
+) -> AuthResult<Changed> {
+    let changes = batch::with_job(
+        actor,
+        &rsauth_core::testing::sharing_batches::input(vec![edit.change(actor)]),
+        job,
+    );
+    sharing.change_groups(&changes).await
+}
+
+async fn write(sharing: &SqlxSharingRepository, edit: &Edit) -> AuthResult<Changed> {
+    requested(sharing, edit, edit.actor(), None).await
+}
+
+fn assert_one_change(first: AuthResult<Changed>, second: AuthResult<Changed>) {
+    assert!(
+        matches!(
+            (&first, &second),
+            (Ok(_), Err(AuthError::SharingConflict)) | (Err(AuthError::SharingConflict), Ok(_))
+        ),
+        "{first:?} {second:?}"
+    );
 }
 
 fn past(kid_: u8, next: u8) -> PastKey {
@@ -150,46 +219,37 @@ async fn sharing_keys_are_guarded_by_their_revision(pool: PgPool) {
 async fn groups_round_trip(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&first).await.expect("created"));
-    assert!(!sharing.create_group(&first).await.expect("taken"));
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
+    assert!(matches!(
+        write(&sharing, &first).await,
+        Err(AuthError::SharingConflict)
+    ));
     assert_eq!(sharing.view(id(), bob, None).await.expect("read"), None);
 
-    let members = vec![
-        (ann, true, Update::Keep),
-        (bob, false, Update::Add(grant(2))),
-    ];
+    let members = vec![(ann, true, None), (bob, false, Some(grant(2)))];
     let second = update(2, 10, members);
-    assert!(sharing.change_group(&second).await.expect("changed"));
-    assert!(!sharing.change_group(&second).await.expect("same epoch"));
+    write(&sharing, &second).await.expect("changed");
+    assert!(matches!(
+        write(&sharing, &second).await,
+        Err(AuthError::SharingConflict)
+    ));
     let view = sharing.view(id(), bob, None).await.expect("read");
     let view = view.expect("member");
     assert_eq!(view.headers.len(), 1, "since bob joined");
     assert_eq!(view.grant, Some(grant(2)));
-    assert_eq!(
-        view.headers.as_slice(),
-        std::slice::from_ref(&second.header)
-    );
+    assert_eq!(view.headers, [second.header(ann)]);
     let view = sharing.view(id(), ann, Some(1)).await.expect("read");
     let view = view.expect("member");
-    assert_eq!(view.headers, [first.header, second.header.clone()]);
+    assert_eq!(view.headers, [first.header(ann), second.header(ann)]);
     assert_eq!(view.grant, Some(grant(1)), "kept");
     let view = sharing.view(id(), ann, Some(3)).await.expect("read");
     let view = view.expect("member");
     assert!(view.headers.is_empty(), "nothing newer");
-    assert_eq!(
-        sharing
-            .group(id())
-            .await
-            .expect("read")
-            .expect("group")
-            .header,
-        second.header
-    );
 
-    let mut third = update(3, 11, vec![(ann, true, Update::Renew(grant(3)))]);
+    let mut third = update(3, 11, vec![(ann, true, Some(grant(3)))]);
     third.past = Some(past(10, 11));
-    assert!(sharing.change_group(&third).await.expect("bob removed"));
+    write(&sharing, &third).await.expect("bob removed");
     let place = sharing.membership(id(), bob).await.expect("read");
     assert_eq!(place, None);
     assert!(
@@ -217,11 +277,14 @@ async fn groups_round_trip(pool: PgPool) {
         [place]
     );
 
-    let mut reused = update(4, 10, vec![(ann, true, Update::Renew(grant(4)))]);
+    let mut reused = update(4, 10, vec![(ann, true, Some(grant(4)))]);
     reused.past = Some(past(11, 10));
-    assert!(!sharing.change_group(&reused).await.expect("an old key"));
-    assert!(sharing.delete_group(id()).await.expect("deleted"));
-    assert!(!sharing.delete_group(id()).await.expect("gone"));
+    assert!(matches!(
+        write(&sharing, &reused).await,
+        Err(AuthError::SharingConflict)
+    ));
+    assert_eq!(sharing.remove(&[id()]).await.expect("deleted"), 1);
+    assert_eq!(sharing.remove(&[id()]).await.expect("gone"), 0);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -231,25 +294,28 @@ async fn a_change_that_does_not_fit_changes_nothing(pool: PgPool) {
     let sharing = SqlxSharingRepository::new(pool.clone());
     let nobody = UserId::from(Uuid::from_u128(1));
     let first = |who| {
-        let members = vec![
-            (ann, true, Update::Add(grant(1))),
-            (who, false, Update::Add(grant(2))),
-        ];
+        let members = vec![(ann, true, Some(grant(1))), (who, false, Some(grant(2)))];
         update(1, 10, members)
     };
-    assert!(!sharing.create_group(&first(nobody)).await.expect("no key"));
-    assert_eq!(sharing.group(id()).await.expect("read"), None);
-    assert!(sharing.create_group(&first(bob)).await.expect("created"));
-    let before = sharing.group(id()).await.expect("read");
+    assert!(matches!(
+        write(&sharing, &first(nobody)).await,
+        Err(AuthError::Validation { .. })
+    ));
+    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), None);
+    write(&sharing, &first(bob)).await.expect("created");
+    let before = sharing.view(id(), ann, None).await.expect("read");
     for (who, change) in [
-        (nobody, Update::Keep),
-        (nobody, Update::Add(grant(5))),
-        (bob, Update::Add(grant(5))),
+        (nobody, None),
+        (nobody, Some(grant(5))),
+        (bob, Some(grant(5))),
     ] {
-        let next = update(2, 10, vec![(ann, true, Update::Keep), (who, true, change)]);
-        assert!(!sharing.change_group(&next).await.expect("refused"));
+        let next = update(2, 10, vec![(ann, true, None), (who, true, change)]);
+        assert!(matches!(
+            write(&sharing, &next).await,
+            Err(AuthError::SharingConflict | AuthError::Validation { .. })
+        ));
     }
-    assert_eq!(sharing.group(id()).await.expect("read"), before);
+    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), before);
     assert_eq!(
         position(&pool).await,
         1,
@@ -262,19 +328,24 @@ async fn a_change_that_does_not_fit_changes_nothing(pool: PgPool) {
 async fn one_of_two_concurrent_changes_wins(pool: PgPool) {
     let (ann, _) = people(&pool).await;
     let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&first).await.expect("created"));
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
     let mut tasks = JoinSet::new();
     for byte in 11..19 {
         let sharing = sharing.clone();
         tasks.spawn(async move {
-            let mut next = update(2, byte, vec![(ann, true, Update::Renew(grant(byte)))]);
+            let mut next = update(2, byte, vec![(ann, true, Some(grant(byte)))]);
             next.past = Some(past(10, byte));
-            sharing.change_group(&next).await.expect("decided")
+            write(&sharing, &next).await
         });
     }
-    let won = tasks.join_all().await.into_iter().filter(|won| *won);
-    assert_eq!(won.count(), 1);
+    let saved = tasks.join_all().await;
+    assert_eq!(saved.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(
+        saved
+            .iter()
+            .all(|result| matches!(result, Ok(_) | Err(AuthError::SharingConflict)))
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -298,34 +369,33 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
     let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    assert!(
-        sharing
-            .create_job_group(&first, ann, &owner)
-            .await
-            .expect("created")
-    );
-    let next = update(
-        2,
-        10,
-        vec![(ann, true, Update::Keep), (bob, false, Update::Keep)],
-    );
-    let refused = sharing.change_job_group(&next, bob, &guest).await;
+    requested(&sharing, &first, ann, Some(owner.clone()))
+        .await
+        .expect("created");
+    let next = update(2, 10, vec![(ann, true, None), (bob, false, None)]);
+    let mut guest_edit = next.clone();
+    guest_edit.members[1].1 = true;
+    let refused = requested(&sharing, &guest_edit, bob, Some(guest)).await;
     assert!(
         matches!(refused, Err(AuthError::Forbidden { .. })),
         "{refused:?}"
     );
     let (first, second) = tokio::join!(
-        sharing.change_job_group(&next, ann, &owner),
-        sharing.change_job_group(&next, ann, &owner)
+        requested(&sharing, &next, ann, Some(owner.clone())),
+        requested(&sharing, &next, ann, Some(owner.clone()))
     );
-    assert_ne!(first.expect("decided"), second.expect("decided"));
-    let saved = sharing.group(id()).await.expect("read").expect("group");
-    assert_eq!(saved.epoch, 2);
+    assert_one_change(first, second);
+    let mut saved = sharing
+        .view(id(), ann, None)
+        .await
+        .expect("read")
+        .expect("group");
+    assert_eq!(
+        sharing.membership(id(), ann).await.unwrap().unwrap().epoch,
+        2
+    );
 
     // Keep the vault row locked until the job's group update has started. After closure
     // commits, the job must see it inside the same transaction and roll back its update.
@@ -340,12 +410,8 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
         .execute(&mut *close)
         .await
         .expect("close server access");
-    let final_update = update(
-        3,
-        10,
-        vec![(ann, true, Update::Keep), (bob, false, Update::Keep)],
-    );
-    let running = sharing.change_job_group(&final_update, ann, &owner);
+    let final_update = update(3, 10, vec![(ann, true, None), (bob, false, None)]);
+    let running = requested(&sharing, &final_update, ann, Some(owner));
     tokio::pin!(running);
     tokio::select! {
         result = &mut running => panic!("write returned before the vault check: {result:?}"),
@@ -353,7 +419,17 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
     }
     close.commit().await.expect("closed");
     assert!(matches!(running.await, Err(AuthError::VaultClosed)));
-    assert_eq!(sharing.group(id()).await.expect("read"), Some(saved));
+    let manager = saved
+        .members
+        .iter_mut()
+        .find(|member| member.account == ann)
+        .unwrap();
+    assert!(manager.open);
+    manager.open = false;
+    assert_eq!(
+        sharing.view(id(), ann, None).await.expect("read"),
+        Some(saved)
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -374,38 +450,48 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
     .execute(&pool)
     .await
     .expect("server slot");
-    let limit = i32::try_from(rsauth_core::MAX_GROUPS).expect("group limit");
-    sqlx::query(
-        "WITH groups AS (
-             INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, position, placed, id, kid)
-             SELECT now(), now(), 1, 1, 1, gen_random_uuid(), $2 FROM generate_series(1, $3)
-             RETURNING id
-         )
-         INSERT INTO auth.sharing_members (joined_at, joined_epoch, position, group_id, user_id,
-                                           manager, accepted, sealed)
-         SELECT now(), 1, 1, id, $1, true, true, $4 FROM groups",
-    )
-    .bind(ann.as_uuid())
-    .bind(kid(10).as_str())
-    .bind(limit - 1)
-    .bind(grant(1).as_str())
-    .execute(&pool)
-    .await
-    .expect("one managed group short of the limit");
+    use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
+    use rsauth_core::testing::sharing_batches::{member, shared};
 
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
+    let ids = (0..MAX_MANAGED_GROUPS - 1)
+        .map(|index| {
+            GroupId::from(Uuid::from_u128(
+                id().as_uuid().as_u128() + 1 + index as u128,
+            ))
+        })
+        .collect::<Vec<_>>();
+    for batch in ids.chunks(MAX_CHANGES) {
+        let groups = batch
+            .iter()
+            .map(|&id| {
+                shared(
+                    id,
+                    true,
+                    ann,
+                    (1, 10),
+                    None,
+                    vec![member(ann, true, false)],
+                    &[ann],
+                )
+            })
+            .collect();
+        batch::save(&sharing, ann, groups)
+            .await
+            .expect("seed managed groups");
+    }
+
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
     let mut second = first.clone();
     second.id = GroupId::from(Uuid::from_u128(2));
     let (signed_in, job) = tokio::join!(
-        sharing.create_managed_group(&first, ann),
-        sharing.create_job_group(&second, ann, &owner),
+        write(&sharing, &first),
+        requested(&sharing, &second, ann, Some(owner)),
     );
     let outcomes = (signed_in, job);
     assert!(
         matches!(
             outcomes,
-            (Ok(true), Err(AuthError::Validation { .. }))
-                | (Err(AuthError::Validation { .. }), Ok(true))
+            (Ok(_), Err(AuthError::Validation { .. })) | (Err(AuthError::Validation { .. }), Ok(_))
         ),
         "{outcomes:?}"
     );
@@ -422,7 +508,7 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
             .await
             .expect("memberships")
             .len(),
-        rsauth_core::MAX_GROUPS
+        MAX_MANAGED_GROUPS
     );
 }
 
@@ -431,27 +517,33 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
 async fn managers_do_not_leave_a_group_behind(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
-    let both = |epoch, change: fn(u8) -> Update| {
+    let both = |epoch, change: fn(u8) -> Option<SealedGrant>| {
         update(
             epoch,
             10,
             vec![(ann, true, change(1)), (bob, epoch > 1, change(2))],
         )
     };
-    let first = both(1, |byte| Update::Add(grant(byte)));
-    assert!(sharing.create_group(&first).await.expect("created"));
+    let first = both(1, |byte| Some(grant(byte)));
+    write(&sharing, &first).await.expect("created");
     let error = sharing.leave(id(), ann).await;
     assert!(matches!(error, Err(AuthError::LastManager)));
-    let second = both(2, |_| Update::Keep);
-    assert!(sharing.change_group(&second).await.expect("two managers"));
+    sharing.accept(id(), bob).await.unwrap();
+    let second = both(2, |_| None);
+    write(&sharing, &second).await.expect("two managers");
 
     let (ann_result, bob_result) = tokio::join!(sharing.leave(id(), ann), sharing.leave(id(), bob));
     assert!(matches!(
-        (ann_result, bob_result),
+        (&ann_result, &bob_result),
         (Ok(true), Err(AuthError::LastManager)) | (Err(AuthError::LastManager), Ok(true))
     ));
+    let remaining = if matches!(ann_result, Ok(true)) {
+        bob
+    } else {
+        ann
+    };
     let group = sharing
-        .group(id())
+        .view(id(), remaining, None)
         .await
         .expect("read")
         .expect("group stays");
@@ -482,32 +574,29 @@ async fn every_change_takes_the_next_number(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     assert_eq!(position(&pool).await, 0);
-    let mut first = update(
+    let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    first.members[1].0.accepted = false;
-    let (left, right) = tokio::join!(sharing.create_group(&first), sharing.create_group(&first));
-    assert_ne!(left.expect("decided"), right.expect("decided"));
+
+    let (left, right) = tokio::join!(write(&sharing, &first), write(&sharing, &first));
+    assert_one_change(left, right);
     assert_eq!(position(&pool).await, 1);
     assert!(sharing.accept(id(), bob).await.expect("accepted"));
     assert_eq!(position(&pool).await, 2);
     let mut next = update(
         2,
         11,
-        vec![
-            (ann, true, Update::Renew(grant(3))),
-            (bob, false, Update::Renew(grant(4))),
-        ],
+        vec![(ann, true, Some(grant(3))), (bob, false, Some(grant(4)))],
     );
     next.past = Some(past(10, 11));
-    assert!(sharing.change_group(&next).await.expect("renewed"));
+    write(&sharing, &next).await.expect("renewed");
     assert_eq!(position(&pool).await, 3);
-    assert!(!sharing.change_group(&next).await.expect("stale epoch"));
+    assert!(matches!(
+        write(&sharing, &next).await,
+        Err(AuthError::SharingConflict)
+    ));
     assert_eq!(
         position(&pool).await,
         3,
@@ -535,7 +624,7 @@ async fn every_change_takes_the_next_number(pool: PgPool) {
     assert_eq!(retired, 3);
     assert!(sharing.leave(id(), bob).await.expect("left"));
     assert_eq!(position(&pool).await, 4);
-    assert!(sharing.delete_group(id()).await.expect("deleted"));
+    assert_eq!(sharing.remove(&[id()]).await.expect("deleted"), 1);
     assert_eq!(position(&pool).await, 5);
 }
 
@@ -544,16 +633,13 @@ async fn every_change_takes_the_next_number(pool: PgPool) {
 async fn a_second_accept_takes_no_number(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let mut first = update(
+    let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    first.members[1].0.accepted = false;
-    assert!(sharing.create_group(&first).await.expect("created"));
+
+    write(&sharing, &first).await.expect("created");
     assert!(sharing.accept(id(), bob).await.expect("accepted"));
     let accepted = position(&pool).await;
     assert_eq!(accepted, 2);
@@ -569,28 +655,18 @@ async fn losing_a_group_leaves_a_gone_row(pool: PgPool) {
     let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    assert!(sharing.create_group(&first).await.expect("created"));
-    let mut remove = update(2, 11, vec![(ann, true, Update::Renew(grant(3)))]);
+    write(&sharing, &first).await.expect("created");
+    let mut remove = update(2, 11, vec![(ann, true, Some(grant(3)))]);
     remove.past = Some(past(10, 11));
-    assert!(sharing.change_group(&remove).await.expect("removed"));
+    write(&sharing, &remove).await.expect("removed");
     assert_eq!(gone(&pool, bob).await, Some(2));
-    let add = update(
-        3,
-        11,
-        vec![
-            (ann, true, Update::Keep),
-            (bob, false, Update::Add(grant(4))),
-        ],
-    );
-    assert!(sharing.change_group(&add).await.expect("added"));
+    let add = update(3, 11, vec![(ann, true, None), (bob, false, Some(grant(4)))]);
+    write(&sharing, &add).await.expect("added");
     assert!(sharing.leave(id(), bob).await.expect("left"));
     assert_eq!(gone(&pool, bob).await, Some(4));
-    assert!(sharing.delete_group(id()).await.expect("deleted"));
+    assert_eq!(sharing.remove(&[id()]).await.expect("deleted"), 1);
     assert_eq!(gone(&pool, ann).await, Some(5));
 }
 
@@ -602,24 +678,14 @@ async fn joining_again_clears_the_gone_row(pool: PgPool) {
     let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    assert!(sharing.create_group(&first).await.expect("created"));
+    write(&sharing, &first).await.expect("created");
     assert!(sharing.leave(id(), bob).await.expect("left"));
     assert!(sharing.rejoin(id(), bob).await.expect("asked to rejoin"));
     assert_eq!(gone(&pool, bob).await, Some(2));
-    let add = update(
-        2,
-        10,
-        vec![
-            (ann, true, Update::Keep),
-            (bob, false, Update::Add(grant(3))),
-        ],
-    );
-    assert!(sharing.change_group(&add).await.expect("added"));
+    let add = update(2, 10, vec![(ann, true, None), (bob, false, Some(grant(3)))]);
+    write(&sharing, &add).await.expect("added");
     assert_eq!(gone(&pool, bob).await, None);
 }
 
@@ -628,8 +694,8 @@ async fn joining_again_clears_the_gone_row(pool: PgPool) {
 async fn the_only_manager_stays_also_alone(pool: PgPool) {
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let first = update(1, 10, vec![(ann, true, Update::Add(grant(1)))]);
-    assert!(sharing.create_group(&first).await.expect("created"));
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
     assert!(matches!(
         sharing.leave(id(), ann).await,
         Err(AuthError::LastManager)
@@ -644,23 +710,31 @@ async fn change_while_people_join(
     ann: UserId,
     bob: UserId,
 ) {
-    let Some(current) = sharing.group(group).await.expect("listed") else {
+    let Some(current) = sharing.membership(group, ann).await.expect("listed") else {
         return;
     };
-    let other = if current.member(bob).is_some() {
-        Update::Keep
+    let other = if sharing
+        .membership(group, bob)
+        .await
+        .expect("read")
+        .is_some()
+    {
+        None
     } else {
-        Update::Add(grant(2))
+        Some(grant(2))
     };
     let mut next = update(
         current.epoch + 1,
         10,
-        vec![(ann, true, Update::Keep), (bob, false, other)],
+        vec![(ann, true, None), (bob, false, other)],
     );
     next.id = group;
     // A concurrent departure can temporarily refuse an invitation.
-    match sharing.change_group(&next).await {
-        Ok(_) | Err(AuthError::Validation { .. }) => (),
+    match write(&sharing, &next).await {
+        Ok(_)
+        | Err(AuthError::Validation { .. } | AuthError::SharingConflict | AuthError::LeftGroup) => {
+            ()
+        }
         Err(error) => panic!("unexpected concurrent change error: {error:?}"),
     }
 }
@@ -693,15 +767,15 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
             let mut first = update(
                 1,
                 10,
-                vec![
-                    (ann, true, Update::Add(grant(1))),
-                    (member, false, Update::Add(grant(2))),
-                ],
+                vec![(ann, true, Some(grant(1))), (member, false, Some(grant(2)))],
             );
             first.id = group;
-            first.members[1].0.accepted = false;
+
             while Instant::now() < until {
-                sharing.create_group(&first).await.expect("create");
+                match write(&sharing, &first).await {
+                    Ok(_) | Err(AuthError::SharingConflict | AuthError::Validation { .. }) => (),
+                    result => panic!("unexpected group creation result: {result:?}"),
+                }
                 change_while_people_join(&sharing, group, ann, member).await;
                 sharing.accept(group, member).await.expect("accept");
                 sharing.leave(group, member).await.expect("leave");
@@ -780,8 +854,8 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
                 .await
                 .expect("recreate")
         );
-        let first = update(1, 12, vec![(bob, true, Update::Add(grant(2)))]);
-        assert!(sharing.create_group(&first).await.expect("created"));
+        let first = update(1, 12, vec![(bob, true, Some(grant(2)))]);
+        write(&sharing, &first).await.expect("created");
         assert!(users.delete(None, bob).await.expect("remove"));
     });
     tokio::time::timeout(Duration::from_secs(15), tasks.join_all())
@@ -796,12 +870,9 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let vaults = SqlxVaultRepository::new(pool.clone());
-    let members = vec![
-        (ann, true, Update::Add(grant(1))),
-        (bob, false, Update::Add(grant(2))),
-    ];
+    let members = vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))];
     let first = update(1, 10, members);
-    assert!(sharing.create_group(&first).await.expect("created"));
+    write(&sharing, &first).await.expect("created");
     let vault = VaultRepository::find(&vaults, bob).await.expect("read");
     let vault = vault.expect("vault");
     let retired = RetiredKey::new(&vault, None, at(5));
@@ -811,13 +882,17 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
         SharingRepository::find(&sharing, bob).await.expect("read"),
         None
     );
-    let group = sharing.group(id()).await.expect("read").expect("stays");
+    let group = sharing
+        .view(id(), ann, None)
+        .await
+        .expect("read")
+        .expect("stays");
     assert_eq!(group.members.len(), 1);
 
     let users = SqlxUserRepository::new(pool.clone(), names());
     let deleted = users.delete(None, ann).await;
     deleted.expect("deleted");
-    assert_eq!(sharing.group(id()).await.expect("read"), None);
+    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), None);
 }
 
 async fn group_position(pool: &PgPool, group: GroupId) -> Option<i64> {
@@ -834,20 +909,12 @@ async fn account_change_groups(pool: &PgPool) -> (UserId, UserId, GroupId) {
     let shared = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, false, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
     );
-    assert!(sharing.create_group(&shared).await.expect("shared group"));
-    let mut alone = update(1, 11, vec![(bob, true, Update::Add(grant(2)))]);
+    write(&sharing, &shared).await.expect("shared group");
+    let mut alone = update(1, 11, vec![(bob, true, Some(grant(2)))]);
     alone.id = GroupId::from(Uuid::from_u128(0x0195_a2b4_7c1d_7e3f_8a9b_0000_0000_00a2));
-    assert!(
-        sharing
-            .create_group(&alone)
-            .await
-            .expect("sole member group")
-    );
+    write(&sharing, &alone).await.expect("sole member group");
     (ann, bob, alone.id)
 }
 
@@ -1059,12 +1126,9 @@ async fn deleting_an_account_counts_memberships_created_with_its_first_vault(poo
     let group = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (cy, false, Update::Add(grant(3))),
-        ],
+        vec![(ann, true, Some(grant(1))), (cy, false, Some(grant(3)))],
     );
-    assert!(sharing.create_group(&group).await.expect("created"));
+    write(&sharing, &group).await.expect("created");
     blocker.commit().await.expect("release user");
     assert!(deleting.await.expect("joined").expect("deleted"));
     assert_eq!(position(&pool).await, 2);
@@ -1146,16 +1210,13 @@ async fn a_sharing_key_waits_for_a_rotation(pool: PgPool) {
 async fn invitations_are_accepted_and_leaving_is_remembered(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let mut first = update(
+    let first = update(
         1,
         10,
-        vec![
-            (ann, true, Update::Add(grant(1))),
-            (bob, true, Update::Add(grant(2))),
-        ],
+        vec![(ann, true, Some(grant(1))), (bob, true, Some(grant(2)))],
     );
-    first.members[1].0.accepted = false;
-    assert!(sharing.create_group(&first).await.expect("created"));
+
+    write(&sharing, &first).await.expect("created");
     let invited = sharing.membership(id(), bob).await.expect("read");
     assert!(!invited.expect("invited").accepted);
     // An invited manager does not count as one.
@@ -1171,19 +1232,18 @@ async fn invitations_are_accepted_and_leaving_is_remembered(pool: PgPool) {
 
     let mut again = update(
         2,
-        10,
-        vec![
-            (ann, true, Update::Keep),
-            (bob, false, Update::Add(grant(3))),
-        ],
+        11,
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(3)))],
     );
-    again.members[1].0.accepted = false;
-    let error = sharing.change_group(&again).await;
+    again.past = Some(past(10, 11));
+    let error = write(&sharing, &again).await;
     assert!(matches!(error, Err(AuthError::LeftGroup)));
-    let kept = sharing.group(id()).await.expect("read").expect("kept");
-    assert_eq!(kept.epoch, 1);
+    assert_eq!(
+        sharing.membership(id(), ann).await.unwrap().unwrap().epoch,
+        1
+    );
     assert!(sharing.rejoin(id(), bob).await.expect("asked"));
-    assert!(sharing.change_group(&again).await.expect("invited"));
+    write(&sharing, &again).await.expect("invited");
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -1191,13 +1251,24 @@ async fn invitations_are_accepted_and_leaving_is_remembered(pool: PgPool) {
 async fn a_member_leaves_a_group_without_a_manager(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
-    // What stays when the account of the only manager is deleted.
-    let members = vec![
-        (ann, false, Update::Add(grant(1))),
-        (bob, false, Update::Add(grant(2))),
-    ];
-    let first = update(1, 10, members);
-    assert!(sharing.create_group(&first).await.expect("created"));
+    let manager = create(&pool, "manager", Role::User).await.id;
+    create_sharing_vault(&pool, manager, 3).await;
+    let first = update(
+        1,
+        10,
+        vec![
+            (manager, true, Some(grant(3))),
+            (ann, false, Some(grant(1))),
+            (bob, false, Some(grant(2))),
+        ],
+    );
+    write(&sharing, &first).await.expect("created");
+    sharing.accept(id(), ann).await.unwrap();
+    sharing.accept(id(), bob).await.unwrap();
+    SqlxUserRepository::new(pool.clone(), names())
+        .delete(None, manager)
+        .await
+        .unwrap();
     assert!(sharing.leave(id(), bob).await.expect("left"));
 }
 
@@ -1209,16 +1280,10 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let vaults = Arc::new(SqlxVaultRepository::new(pool.clone()));
-    let members = vec![
-        (ann, true, Update::Add(grant(1))),
-        (bob, true, Update::Add(grant(2))),
-    ];
-    assert!(
-        sharing
-            .create_group(&update(1, 10, members))
-            .await
-            .expect("created")
-    );
+    let members = vec![(ann, true, Some(grant(1))), (bob, true, Some(grant(2)))];
+    write(&sharing, &update(1, 10, members))
+        .await
+        .expect("created");
     let view = sharing.view(id(), ann, None).await.expect("read");
     assert!(
         view.expect("member")
@@ -1251,7 +1316,7 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     let retired = RetiredKey::new(&vault, None, at(5));
     let late = vaults.delete(&retired, at(9)).await;
     assert!(!late.expect("refused"));
-    assert!(sharing.group(id()).await.expect("read").is_some());
+    assert!(sharing.view(id(), ann, None).await.expect("read").is_some());
 
     let mut tasks = JoinSet::new();
     for who in [ann, bob] {
@@ -1266,5 +1331,5 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     for deleted in tasks.join_all().await {
         assert!(deleted.expect("deleted"));
     }
-    assert_eq!(sharing.group(id()).await.expect("read"), None);
+    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), None);
 }

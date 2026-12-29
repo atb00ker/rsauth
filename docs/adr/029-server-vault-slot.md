@@ -4,6 +4,8 @@
 
 Accepted ([#195](https://github.com/atb00ker/rsauth/issues/195)). Amends [ADR-007](./007-e2ee-vault.md) (no switch, the first vault without a recent sign-in, no disable), [ADR-023](./023-shared-record-encryption.md) (the end of a key is starting over) and [ADR-024](./024-sharing-between-encrypted-accounts.md) (the sharing key comes with the vault, and checks follow who can open the account). Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes.
 
+The server slot, device memory, and access setting still apply. [ADR-031](./031-own-keys-and-slots.md) makes account rotation carry every private group slot and makes closing the account record shared headers from the completed key ring before it replaces the sharing key.
+
 ## Context
 
 End-to-end encryption was a switch: `AUTH_VAULT` on the server, and per person a vault they had to make, a passphrase or recovery key they had to keep, codes they had to compare, and warnings they had to understand. Most people never turn such a thing on, and every application had two engines for its records, one readable and one encrypted. Lost keys meant lost data, also for people who never chose that risk.

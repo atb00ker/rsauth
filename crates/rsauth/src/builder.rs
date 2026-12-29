@@ -4,6 +4,8 @@
 
 use std::fmt;
 use std::sync::Arc;
+#[cfg(all(feature = "postgres", feature = "vault-os"))]
+use std::sync::atomic::AtomicI64;
 
 use crate::notices::Detached;
 
@@ -152,6 +154,8 @@ pub struct RsAuth {
     limiter: Arc<RateLimiter>,
     #[cfg(feature = "postgres")]
     pool_backed: bool,
+    #[cfg(all(feature = "postgres", feature = "vault-os"))]
+    sharing_renewed: Arc<AtomicI64>,
 }
 
 impl RsAuth {
@@ -251,6 +255,13 @@ impl RsAuth {
         self.auth.sharing()
     }
 
+    /// Renews shared groups with outdated membership. Call periodically from a server job.
+    /// Returns the number of committed batches.
+    #[cfg(all(feature = "postgres", feature = "vault-os"))]
+    pub async fn renew_shared_groups(&self) -> crate::AuthResult<usize> {
+        crate::sharing_renewal::renew(self, &self.sharing_renewed).await
+    }
+
     /// Joins sharing operations to a SQLx Postgres transaction on this instance's database.
     /// Custom-port instances refuse these operations. Commit soon after the last call.
     #[cfg(feature = "postgres")]
@@ -259,6 +270,28 @@ impl RsAuth {
         conn: &'a mut sqlx::PgConnection,
     ) -> crate::SharingTransaction<'a> {
         crate::SharingTransaction::new(self, conn, self.pool_backed)
+    }
+
+    /// Locks the account and current vault through commit and returns the vault status and its
+    /// retired envelopes, newest first. Use `READ COMMITTED` on this instance's pool database.
+    ///
+    /// Call inside [`VaultService::open_for_job`]. If the transaction changes groups, acquire the
+    /// sharing locks first. Run this check before writing application rows and roll back on error.
+    #[cfg(feature = "postgres")]
+    pub async fn check_job_on(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        job: &crate::JobVault,
+    ) -> crate::AuthResult<(crate::VaultStatus, Vec<crate::RetiredKey>)> {
+        if !self.pool_backed {
+            return Err(AuthError::internal(
+                "rsauth.vault.transaction-unavailable",
+                "transactional vault jobs require Postgres pool-backed RSAuth",
+            ));
+        }
+        let status = self.vault().job_status(job)?;
+        let retired = rsauth_postgres::check_vault_job(tx, job.user(), status).await?;
+        Ok((status.clone(), retired))
     }
 
     /// Personal access tokens for service clients (ADR-022), while `AUTH_ACCESS_TOKENS` is on.
@@ -646,6 +679,8 @@ impl RsAuthBuilder {
             limiter: Arc::new(limiter),
             #[cfg(feature = "postgres")]
             pool_backed,
+            #[cfg(all(feature = "postgres", feature = "vault-os"))]
+            sharing_renewed: Arc::default(),
         })
     }
 }

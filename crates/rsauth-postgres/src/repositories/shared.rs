@@ -272,3 +272,25 @@ mod tests {
         assert_eq!(LOCK_KEY, 0x7273_6175_7468_0000);
     }
 }
+
+/// Holds an active account stable through the surrounding transaction.
+pub(super) async fn lock_active_account(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<()> {
+    let account: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
+         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    match account {
+        Some((false, false)) => (),
+        Some((false, true)) => return Err(AuthError::AccountPending),
+        _ => return Err(AuthError::Unauthorized),
+    }
+    Ok(())
+}

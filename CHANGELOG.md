@@ -10,6 +10,10 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Use `RsAuth::check_job_on` to hold an authorized vault job’s account and key checks through a caller-owned PostgreSQL transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)). It returns the checked status and retired envelopes in the current key lineage.
+
+- Run `RsAuth::renew_shared_groups` from a server job to renew groups after departures and sharing-key changes ([#237](https://github.com/atb00ker/rsauth/issues/237)). It requires the `postgres` and `vault-os` features. Custom sharing repositories implement `SharingRepository::due` to select eligible managers and return the scan position.
+
 - Native vault clients can seal their key rings for local storage and use per-group key marks to refuse new records encrypted under earlier group keys ([#233](https://github.com/atb00ker/rsauth/issues/233)). See [The Key Ring](./docs/integration.md#the-key-ring).
 
 - Vault rotation stores all private group own slots in the same transaction as the new vault key ([#232](https://github.com/atb00ker/rsauth/issues/232)). A rotation for an account with private groups must include their current group, key, and parent IDs. Custom vault repositories implement the atomic update through `Replaced::own`.
@@ -36,6 +40,14 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - `rsauth::end_restored_access` invalidates sessions, access tokens, password links and unfinished authentication after a PostgreSQL restore. Applications can include their cleanup in the same transaction.
 
 ### Changed
+
+Group changes now go through the native key ring and the batch API ([#235](https://github.com/atb00ker/rsauth/issues/235)). Applications that share collections in a browser use `rsauth-vault` in their own WebAssembly module.
+
+| Old | New |
+| --- | --- |
+| Single-group create, update and delete routes and methods | `POST /auth/sharing/changes` or `SharingService::change_groups` |
+| Single-account public-key lookup | `POST /auth/sharing/people` or `SharingService::people` |
+| Direct group open, change and key functions | `KeyRing` and `HeldGroup` in `rsauth-vault` |
 
 - Group changes share a core validator for vault proof, ownership, parent and membership rules, and the resulting writes ([#226](https://github.com/atb00ker/rsauth/issues/226)). Inviting a former member before they ask to rejoin returns `LEFT_GROUP` (400). Custom sharing repositories return `AuthError::LeftGroup` for this case.
 - **Breaking for existing shared group histories** ([#225](https://github.com/atb00ker/rsauth/issues/225)). The vault now requires `inherited` on every member of a signed group header and understands optional parent references and new own and parent slots. Rewriting an existing signed header would invalidate its signature. Deployments with existing shared groups need a transition for those histories before upgrading. Single-group APIs continue to accept top-level groups and refuse nested headers.

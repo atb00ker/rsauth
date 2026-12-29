@@ -4,6 +4,8 @@
 
 Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications. Amended by [ADR-024](./024-sharing-between-encrypted-accounts.md): encrypted accounts share through groups with a key of their own. Amended by [ADR-029](./029-server-vault-slot.md): every account is encrypted, encryption cannot be turned off, and a key ends only when the person starts over. Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes.
 
+The record and file formats, key retirement, and separate file keys still apply. [ADR-031](./031-own-keys-and-slots.md) assigns a group key to every shareable collection at creation, including private collections, and adds a device record mark for rejecting new arrivals under older group keys.
+
 ## Context
 
 The vault ([ADR-007](./007-e2ee-vault.md)) keeps an account's data key. Everything after it was the application's job: the format of an encrypted record, files, what the server refuses, what a device does when the key changes, and where it keeps the key. Every application needs the same answers, and a mistake in any of them leaks data or loses it.

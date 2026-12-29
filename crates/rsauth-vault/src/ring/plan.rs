@@ -14,7 +14,7 @@ use crate::ring::{
 };
 use crate::trust::Trust;
 
-const MAX_GROUPS: usize = 2_000;
+const MAX_PLAN_GROUPS: usize = 2_000;
 const MAX_GRANTS: usize = 4_000;
 const MAX_CHORE_GRANTS: usize = 2_000;
 
@@ -42,7 +42,7 @@ impl KeyRing {
         if changed.is_empty() && draft.delete.is_empty() {
             return Ok(Planned::Nothing);
         }
-        if changed.len().saturating_add(draft.delete.len()) > MAX_GROUPS {
+        if changed.len().saturating_add(draft.delete.len()) > MAX_PLAN_GROUPS {
             return Err(too_much());
         }
 

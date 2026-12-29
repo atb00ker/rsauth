@@ -10,7 +10,7 @@ pub use crate::repositories::groups::transaction::{
     accept, leave, lock, memberships, rejoin, remove,
 };
 
-use rsauth_core::{AuthError, AuthResult, PublicKey, UserId};
+use rsauth_core::{AuthError, AuthResult, PublicKey};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -62,14 +62,6 @@ pub(super) async fn lock_groups(
     }
     locked.extend(inner.into_iter().map(|(id, _)| id));
     Ok(locked)
-}
-
-pub(super) async fn lock_people(
-    conn: &mut PgConnection,
-    users: &[Uuid],
-    key: &'static str,
-) -> AuthResult<usize> {
-    Ok(locked_people(conn, users, key).await?.len())
 }
 
 async fn locked_people(
@@ -166,53 +158,4 @@ pub(super) async fn tick(conn: &mut PgConnection, key: &'static str) -> AuthResu
         .fetch_one(conn)
         .await
         .map_err(internal(key))
-}
-
-/// Serialize managed-group creates and prevent an account change during a job write.
-pub(super) async fn lock_manager(
-    conn: &mut PgConnection,
-    user: UserId,
-    key: &'static str,
-) -> AuthResult<()> {
-    let account: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
-         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(user.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal(key))?;
-    match account {
-        Some((false, false)) => (),
-        Some((false, true)) => return Err(AuthError::AccountPending),
-        _ => return Err(AuthError::Unauthorized),
-    }
-    Ok(())
-}
-
-pub(super) async fn legacy_write(
-    conn: &mut PgConnection,
-    id: Uuid,
-    key: &'static str,
-) -> AuthResult<bool> {
-    let locked = lock_groups(conn, &[id], key).await?;
-    if !locked.contains(&id) {
-        return Ok(false);
-    }
-    if locked.len() != 1 {
-        return Err(AuthError::SharingConflict);
-    }
-    let standalone: bool = sqlx::query_scalar(
-        "SELECT g.parent_id IS NULL AND g.owner_id IS NULL AND NOT EXISTS (
-             SELECT 1 FROM auth.sharing_groups AS child WHERE child.parent_id = g.id
-         ) FROM auth.sharing_groups AS g WHERE g.id = $1",
-    )
-    .bind(id)
-    .fetch_one(conn)
-    .await
-    .map_err(internal(key))?;
-    if !standalone {
-        return Err(AuthError::SharingConflict);
-    }
-    Ok(true)
 }

@@ -84,8 +84,8 @@ pub use crate::services::opaque::OpaqueService;
 pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
 pub use crate::services::sharing::{
-    ChangesInput, GroupChangeInput, GroupChanges, GroupInput, GroupRow, GroupWrites, JobSharing,
-    MemberRow, SharingInput, SharingService, StoredGroup, StoredGroups, StoredVault,
+    ChangesInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, JobSharing, MemberRow,
+    SharingInput, SharingService, StoredGroup, StoredGroups, StoredVault,
 };
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};
 pub use crate::services::vault::{

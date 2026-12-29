@@ -573,7 +573,7 @@ impl Keys {
     /// so the new trust can check its signed header on other devices.
     ///
     /// It protects what is written from then on. The server had the old keys, so afterwards renew
-    /// every group the account manages ([`crate::Group::needs_renewal`]), encrypt every record
+    /// every group the account manages ([`crate::KeyRing::chores`]), encrypt every record
     /// again, and say so in the setting until that is done. The accepted sharing keys count as not
     /// compared any more ([`Trust::uncompared`]).
     pub fn only_my_devices(
