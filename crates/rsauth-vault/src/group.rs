@@ -14,6 +14,7 @@ use crate::Random;
 use crate::encoding::{decode, encode};
 use crate::error::VaultError;
 use crate::frame::frame;
+use crate::group_slots::OwnSlot;
 use crate::identity::{Identity, PublicKey, same_check, signed_by};
 use crate::key::{DataKey, KEY_BYTES, Kid, hkdf};
 use crate::keys::Keys;
@@ -95,7 +96,7 @@ impl GroupHeader {
         self.members.iter().filter(|member| !member.inherited)
     }
 
-    fn manager(&self, account: &str) -> Option<&Member> {
+    pub(crate) fn manager(&self, account: &str) -> Option<&Member> {
         self.member(account).filter(|member| member.manager)
     }
 }
@@ -117,7 +118,7 @@ impl SignedHeader {
         Ok(Self { header, signature })
     }
 
-    fn digest(&self) -> String {
+    pub(crate) fn digest(&self) -> String {
         encode(&Sha256::digest(frame(DIGEST, &[self.header.as_bytes()])))
     }
 
@@ -211,12 +212,21 @@ impl std::fmt::Debug for GroupChange {
 /// `GET /auth/sharing/groups/{id}`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct GroupState {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<OwnSlot>,
     /// Oldest first: from the epoch asked for, or from the one that added the caller.
     pub headers: Vec<SignedHeader>,
     /// The caller's grant of the current key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
     pub past: Vec<PastKey>,
+    /// Whether the caller has accepted the invitation.
+    #[serde(default)]
+    pub accepted: bool,
     /// Current members, including outstanding invitations.
     pub members: Vec<Person>,
 }
@@ -318,18 +328,7 @@ impl Group {
     /// The group key with id `kid`, the current one or an earlier one, for a record that was not
     /// encrypted again since. [`VaultError::OtherKey`] when the group never had it.
     pub fn key(&self, kid: &str) -> Result<Keys, VaultError> {
-        let mut keys = self.keys.clone();
-        // Every step goes back by one key, so there are at most as many as past keys.
-        for _ in 0..=self.past.len() {
-            let current = keys.kid().to_string();
-            if current == kid {
-                return Ok(keys);
-            }
-            let past = self.past.iter().find(|past| past.next_kid == current);
-            let past = past.ok_or(VaultError::OtherKey)?;
-            keys = keys.unwrap_past(&Kid::parse(&past.kid)?, &past.wrap)?;
-        }
-        Err(VaultError::OtherKey)
+        group_key(&self.keys, &self.past, kid)
     }
 
     pub fn export(&self) -> GroupExport {
@@ -555,7 +554,22 @@ fn grant(
     Ok(grants)
 }
 
-fn check(keys: &Keys) -> Zeroizing<[u8; KEY_BYTES]> {
+pub(crate) fn group_key(current: &Keys, past: &[PastKey], kid: &str) -> Result<Keys, VaultError> {
+    let mut keys = current.clone();
+    // Every step goes back by one key, so there are at most as many as past keys.
+    for _ in 0..=past.len() {
+        let current = keys.kid().to_string();
+        if current == kid {
+            return Ok(keys);
+        }
+        let past = past.iter().find(|past| past.next_kid == current);
+        let past = past.ok_or(VaultError::OtherKey)?;
+        keys = keys.unwrap_past(&Kid::parse(&past.kid)?, &past.wrap)?;
+    }
+    Err(VaultError::OtherKey)
+}
+
+pub(crate) fn check(keys: &Keys) -> Zeroizing<[u8; KEY_BYTES]> {
     hkdf(keys.key().bytes(), Some(keys.kid().bytes()), CHECK)
 }
 
@@ -623,12 +637,7 @@ impl Identity {
             return Err(VaultError::Unproven);
         };
         let (header, digest) = self.verify(trust, group, &state.headers, access)?;
-        let entry = header.member(self.account()).ok_or(VaultError::Seal)?;
-        let holder = trust.own(self, &entry.fingerprint)?;
-        let fields = [group, &header.kid, self.account()].map(str::as_bytes);
-        let key = holder.open(GRANT, &fields, &decode(grant, "grant")?)?;
-        let key = Zeroizing::new(key.as_slice().try_into().map_err(|_| VaultError::Damaged)?);
-        let keys = Keys::new(DataKey::new(*key), Kid::parse(&header.kid)?);
+        let keys = open_grant(self, trust, &header, grant)?;
         if !same_check(&header.check, &check(&keys)) {
             return Err(VaultError::Seal);
         }
@@ -727,4 +736,26 @@ impl Identity {
         }
         signed.check(&pin.signing)
     }
+}
+
+pub(crate) fn open_grant(
+    identity: &Identity,
+    trust: &Trust,
+    header: &GroupHeader,
+    grant: &str,
+) -> Result<Keys, VaultError> {
+    let entry = header
+        .member(identity.account())
+        .filter(|entry| !entry.inherited)
+        .ok_or(VaultError::Seal)?;
+    let holder = trust.own(identity, &entry.fingerprint)?;
+    let fields = [
+        header.group.as_str(),
+        header.kid.as_str(),
+        identity.account(),
+    ]
+    .map(str::as_bytes);
+    let key = holder.open(GRANT, &fields, &decode(grant, "grant")?)?;
+    let key = Zeroizing::new(key.as_slice().try_into().map_err(|_| VaultError::Damaged)?);
+    Ok(Keys::new(DataKey::new(*key), Kid::parse(&header.kid)?))
 }

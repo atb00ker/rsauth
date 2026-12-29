@@ -80,10 +80,11 @@ impl Trust {
         self.position
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "The key ring advances the position in #230")
-    )]
+    /// Whether an update carries new trust information beyond the page position.
+    pub fn worth_saving(&self, saved: &Self) -> bool {
+        self.people != saved.people || self.groups != saved.groups || self.earlier != saved.earlier
+    }
+
     pub(crate) fn reached(&mut self, position: i64) {
         self.position = self.position.max(position);
     }

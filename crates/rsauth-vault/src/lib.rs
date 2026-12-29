@@ -41,12 +41,15 @@ pub mod prf;
 pub mod record;
 pub mod recovery;
 pub mod retired;
+pub mod ring;
 pub mod server;
 pub mod slot;
 pub mod trust;
 
 #[cfg(test)]
 mod access_tests;
+#[cfg(test)]
+mod ring_tests;
 #[cfg(test)]
 mod sharing_tests;
 #[cfg(test)]
@@ -74,6 +77,7 @@ pub use crate::memory::{Access, Memory, Standing, standing};
 pub use crate::record::{Envelope, RECORD_PADDING};
 pub use crate::recovery::RecoveryKey;
 pub use crate::retired::RetiredKey;
+pub use crate::ring::{GroupPage, HeldGroup, KeyRing, Round};
 pub use crate::server::{DeviceKey, Repair, ServerKey, hand_over};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};
 pub use crate::trust::{Familiarity, Trust};

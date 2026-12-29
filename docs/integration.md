@@ -1842,6 +1842,47 @@ After a device was stolen:
 
 In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `uncompared`, `createGroup`, `openGroup`, `changeGroup`, `needsRenewal`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
 
+### The Key Ring
+
+Keep one native `rsauth::vault::KeyRing` per signed-in account. Initialize it and `saved_trust` once after opening the trust from `GET /auth/sharing`. Begin each round with the checked vault's current `Access`. Read all pages before applying them. The round keeps `since` and `seen` fixed and sets `after` to the position of each page it accepts. Use its final revision to decide whether to reload trust.
+
+```rust,ignore
+use rsauth::vault::{Caller, GroupPage, GroupState, KeyRing};
+
+let mut ring = KeyRing::new();
+let mut saved_trust = trust.clone();
+
+let mut round = ring.begin(access, &trust);
+loop {
+    let path = format!("/auth/sharing/groups?{}", round.query());
+    let page: GroupPage = get_data(&path).await?;
+    if !round.add(&keys, page)? {
+        break;
+    }
+}
+if round.revision() != revision {
+    (identity, trust, revision) = load_sharing().await?;
+    saved_trust = trust.clone();
+}
+let caller = Caller { identity: &identity, keys: &keys, access };
+let waiting = ring.apply(caller, &mut trust, round)?;
+let mut answers = Vec::new();
+for (id, from) in waiting {
+    let path = format!("/auth/sharing/groups/{id}?from={from}");
+    let state: Option<GroupState> = get_data_or_404(&path).await?;
+    answers.push((id, state));
+}
+let problems = ring.retry(caller, &mut trust, answers)?;
+if trust.worth_saving(&saved_trust) {
+    revision = save_trust(&trust, revision).await?;
+    saved_trust = trust.clone();
+}
+```
+
+The example's `get_data` unwraps the `data` response envelope. `get_data_or_404` maps a missing group to `None` and propagates other HTTP failures. A retry reads the whole group material requested by the ring, including its past keys. Report the remaining `problems` by group. Keep `saved_trust` and `revision` across rounds, including after an interrupted retry or trust write. An account the server can open records no header trust in the ring's read path.
+
+On `OtherKey` from the round, unlock the current account key and start a fresh read. On `Restored`, stop synchronization and ask the server operator about the history change or older position. Use `ring.writing(&keys, id)` for new writes. A private group made under an earlier account key and a group awaiting retry can still have keys for reading through `HeldGroup::key`.
+
 ### After Restoring a Backup
 
 After restoring PostgreSQL and before restarting the application, run:

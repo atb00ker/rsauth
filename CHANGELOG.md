@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Native vault clients can read sharing pages with `KeyRing` ([#230](https://github.com/atb00ker/rsauth/issues/230)). The ring checks signed history, opens private and nested groups, and identifies groups that need an individual read. See [The Key Ring](./docs/integration.md#the-key-ring).
+
 - Use `RsAuth::sharing_on` to commit sharing changes with application rows in a caller-owned PostgreSQL transaction ([#229](https://github.com/atb00ker/rsauth/issues/229)). Lock groups before reading memberships and checking record keys. `SharingService::remove` now accepts a slice and returns the count removed. Custom repositories implement bulk removal, memberships for named groups, and atomic enforcement of the manager limit on group creation.
 
 - Save a batch of sharing changes atomically with `SharingService::change_groups` or `JobSharing::change_groups` ([#227](https://github.com/atb00ker/rsauth/issues/227)). A custom `SharingRepository` implements `change_groups`. Single-group writes now require a standalone shared group without children.

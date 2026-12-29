@@ -1,0 +1,268 @@
+mod opening;
+mod round;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use crate::error::VaultError;
+use crate::group::{Caller, GroupHeader, GroupState, PastKey, Person, group_key};
+use crate::key::Kid;
+use crate::keys::Keys;
+use crate::memory::Access;
+use crate::slot::check_id;
+use crate::trust::Trust;
+
+pub use crate::ring::round::{GroupPage, Round};
+
+/// The keys and synchronization state for the groups one account can open on this device.
+#[derive(Clone)]
+pub struct KeyRing {
+    access: Access,
+    history: Option<String>,
+    position: i64,
+    groups: BTreeMap<String, HeldGroup>,
+    waiting: BTreeMap<String, Option<i64>>,
+}
+
+impl fmt::Debug for KeyRing {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("KeyRing")
+            .field("groups", &self.groups.len())
+            .field("waiting", &self.waiting.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// A checked group and its keys.
+#[derive(Clone)]
+pub struct HeldGroup {
+    keys: Keys,
+    past: Vec<PastKey>,
+    place: Place,
+}
+
+impl fmt::Debug for HeldGroup {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HeldGroup")
+            .field("parent", &self.parent())
+            .field("past", &self.past.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone)]
+enum Place {
+    Private {
+        origin: Kid,
+        parent: Option<String>,
+    },
+    Shared {
+        header: Box<GroupHeader>,
+        digest: String,
+        accepted: bool,
+        members: Vec<Person>,
+    },
+}
+
+impl HeldGroup {
+    pub fn keys(&self) -> &Keys {
+        &self.keys
+    }
+
+    /// The current or an earlier key for reading an existing record.
+    pub fn key(&self, kid: &str) -> Result<Keys, VaultError> {
+        group_key(&self.keys, &self.past, kid)
+    }
+
+    pub fn header(&self) -> Option<&GroupHeader> {
+        match &self.place {
+            Place::Private { .. } => None,
+            Place::Shared { header, .. } => Some(header),
+        }
+    }
+
+    pub fn parent(&self) -> Option<&str> {
+        match &self.place {
+            Place::Private { parent, .. } => parent.as_deref(),
+            Place::Shared { header, .. } => {
+                header.parent.as_ref().map(|parent| parent.group.as_str())
+            }
+        }
+    }
+
+    pub fn accepted(&self) -> bool {
+        match &self.place {
+            Place::Private { .. } => true,
+            Place::Shared { accepted, .. } => *accepted,
+        }
+    }
+
+    /// Current direct members who are listed in the signed header.
+    pub fn members(&self) -> &[Person] {
+        match &self.place {
+            Place::Private { .. } => &[],
+            Place::Shared { members, .. } => members,
+        }
+    }
+}
+
+impl Default for KeyRing {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl KeyRing {
+    pub fn new() -> Self {
+        Self {
+            access: Access::Server,
+            history: None,
+            position: 0,
+            groups: BTreeMap::new(),
+            waiting: BTreeMap::new(),
+        }
+    }
+
+    /// Starts reading from the last complete position. Closing the account to the server requires
+    /// checking all groups again under the account's sealed trust.
+    pub fn begin(&mut self, access: Access, trust: &Trust) -> Round {
+        if self.access == Access::Server && access == Access::OnlyMyDevices {
+            *self = Self::new();
+        }
+        self.access = access;
+        let seen = (access == Access::OnlyMyDevices).then(|| {
+            if self.position == 0 {
+                trust.position()
+            } else {
+                self.position
+            }
+        });
+        Round::new(access, self.position, seen, self.history.clone())
+    }
+
+    /// Applies a complete round and returns the group IDs and epochs for individual retries.
+    pub fn apply(
+        &mut self,
+        caller: Caller<'_>,
+        trust: &mut Trust,
+        round: Round,
+    ) -> Result<Vec<(String, i64)>, VaultError> {
+        self.check_access(caller.access)?;
+        round.check(
+            self.access,
+            self.position,
+            self.history.as_deref(),
+            caller.keys,
+        )?;
+        self.recall(trust)?;
+        for id in round.gone {
+            self.drop_group(&id);
+        }
+        self.open_groups(caller, trust, round.groups.into_values(), false);
+        self.history = round.history;
+        self.position = round.after.unwrap_or(self.position);
+        if caller.access == Access::OnlyMyDevices {
+            trust.reached(self.position);
+        }
+        Ok(self
+            .waiting
+            .iter()
+            .map(|(id, ask)| {
+                let from = if self.access == Access::Server {
+                    0
+                } else {
+                    ask.or_else(|| trust.epoch(id, self.access)).unwrap_or(0)
+                };
+                (id.clone(), from)
+            })
+            .collect())
+    }
+
+    /// Applies full group answers from individual reads. A missing answer represents a 404.
+    pub fn retry(
+        &mut self,
+        caller: Caller<'_>,
+        trust: &mut Trust,
+        answers: Vec<(String, Option<GroupState>)>,
+    ) -> Result<BTreeMap<String, VaultError>, VaultError> {
+        self.check_access(caller.access)?;
+        let mut ids = BTreeSet::new();
+        for (id, state) in &answers {
+            check_id(id)?;
+            if !ids.insert(id) || state.as_ref().is_some_and(|state| &state.id != id) {
+                return Err(VaultError::Seal);
+            }
+        }
+        self.recall(trust)?;
+        let mut groups = Vec::new();
+        for (id, state) in answers {
+            match state {
+                Some(state) => groups.push(state),
+                None => self.drop_group(&id),
+            }
+        }
+        Ok(self.open_groups(caller, trust, groups, true))
+    }
+
+    pub fn group(&self, id: &str) -> Option<&HeldGroup> {
+        self.groups.get(id)
+    }
+
+    pub fn groups(&self) -> impl Iterator<Item = (&str, &HeldGroup)> {
+        self.groups.iter().map(|(id, group)| (id.as_str(), group))
+    }
+
+    /// Keys for writing new records. A private group must originate under the current account key.
+    pub fn writing(&self, account: &Keys, id: &str) -> Option<&Keys> {
+        let group = self.group(id)?;
+        if self.waiting.contains_key(id)
+            || matches!(&group.place, Place::Private { origin, .. } if origin != account.kid())
+        {
+            return None;
+        }
+        Some(group.keys())
+    }
+
+    fn check_access(&self, access: Access) -> Result<(), VaultError> {
+        if self.access != access {
+            return Err(VaultError::invalid(
+                "the account access changed during the sharing round",
+            ));
+        }
+        Ok(())
+    }
+
+    fn recall(&self, trust: &mut Trust) -> Result<(), VaultError> {
+        if self.access == Access::Server {
+            return Ok(());
+        }
+        let shared = || {
+            self.groups
+                .iter()
+                .filter_map(|(id, held)| match &held.place {
+                    Place::Shared { header, digest, .. } => Some((id, header.epoch, digest)),
+                    Place::Private { .. } => None,
+                })
+        };
+        if shared().any(|(id, epoch, digest)| {
+            trust
+                .seen(id)
+                .is_some_and(|seen| seen.epoch == epoch && seen.digest != *digest)
+        }) {
+            return Err(VaultError::Seal);
+        }
+        for (id, epoch, digest) in shared() {
+            if trust.seen(id).is_none_or(|seen| seen.epoch < epoch) {
+                trust.see(id, epoch, digest.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_group(&mut self, id: &str) {
+        self.groups.remove(id);
+        self.waiting.remove(id);
+    }
+}

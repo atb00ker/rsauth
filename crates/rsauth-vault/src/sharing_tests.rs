@@ -135,8 +135,21 @@ impl Server {
 
     pub(crate) fn state(&self, account: &str, from: usize) -> GroupState {
         let grant = self.grants.iter().rev().find(|(name, _)| name == account);
+        let id = self
+            .headers
+            .last()
+            .map(|header| {
+                serde_json::from_str::<GroupHeader>(&header.header)
+                    .expect("header")
+                    .group
+            })
+            .unwrap_or_default();
         GroupState {
+            id,
+            own: None,
             headers: self.headers[from - 1..].to_vec(),
+            slot: None,
+            accepted: true,
             grant: grant.map(|(_, sealed)| sealed.clone()),
             past: self.past.clone(),
             members: self.members.clone(),
@@ -954,6 +967,7 @@ fn matches_the_sharing_vectors() {
     });
     nested.members[0].inherited = true;
     let nested_header = SignedHeader::new(&nested, &shared.alice.identity).expect("signed");
+    let state = shared.server.state(CAROL, 2);
     let actual = json!({
         "comment": "rsauth-vault sharing test vectors (ADR-024 and ADR-031). Random bytes come from a counter stream.",
         "account": CAROL,
@@ -975,7 +989,12 @@ fn matches_the_sharing_vectors() {
         "nestedOwnSlot": nested_own_slot,
         "parentSlot": parent_slot,
         "nestedHeader": nested_header,
-        "state": shared.server.state(CAROL, 2),
+        "state": {
+            "headers": state.headers,
+            "grant": state.grant,
+            "past": state.past,
+            "members": state.members,
+        },
         "groupKeys": *shared.group.keys().export(),
         "record": { "label": LABEL, "kind": "note", "id": "1", "json": "{\"text\":\"hi\"}", "envelope": record },
         "box": {

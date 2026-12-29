@@ -35,6 +35,12 @@ pub enum VaultError {
     )]
     Rollback,
 
+    /// A sharing history changed or its position went backwards.
+    #[error(
+        "The server has an older copy of the data than this device, perhaps from a backup. Ask whoever runs it before you continue."
+    )]
+    Restored,
+
     /// The server says that the key this device knows is gone, without the record that only a
     /// holder of that key can make ([`crate::RetiredKey`]): it hides the vault or replaced it.
     #[error(

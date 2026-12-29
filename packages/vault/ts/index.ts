@@ -24,6 +24,7 @@ export type VaultErrorName =
   | "WrongSecret"
   | "Seal"
   | "Rollback"
+  | "Restored"
   | "UnknownScheme"
   | "UnknownVaultScheme"
   | "UnknownAlgorithm"
