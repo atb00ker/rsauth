@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Use `RsAuth::check_job_on` to hold an authorized vault job’s account and key checks through a caller-owned PostgreSQL transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)). It returns the checked status and retired envelopes in the current key lineage.
+
 - Run `RsAuth::renew_shared_groups` from a server job to renew groups after departures and sharing-key changes ([#237](https://github.com/atb00ker/rsauth/issues/237)). It requires the `postgres` and `vault-os` features. Custom sharing repositories implement `SharingRepository::due` to select eligible managers and return the scan position.
 
 - Native vault clients can seal their key rings for local storage and use per-group key marks to refuse new records encrypted under earlier group keys ([#233](https://github.com/atb00ker/rsauth/issues/233)). See [The Key Ring](./docs/integration.md#the-key-ring).

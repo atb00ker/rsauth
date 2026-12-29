@@ -11,6 +11,8 @@ mod device_browser;
 mod sharing_renewal;
 #[cfg(feature = "vault-os")]
 mod sharing_transaction;
+#[cfg(feature = "vault-os")]
+mod vault_job_transaction;
 
 use rsauth_core::testing::SERVER;
 use std::net::SocketAddr;

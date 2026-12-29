@@ -38,4 +38,4 @@ pub use crate::repositories::sessions::SqlxSessionRepository;
 pub use crate::repositories::sharing::SqlxSharingRepository;
 pub use crate::repositories::signups::SqlxSignupRepository;
 pub use crate::repositories::users::SqlxUserRepository;
-pub use crate::repositories::vaults::SqlxVaultRepository;
+pub use crate::repositories::vaults::{SqlxVaultRepository, check_vault_job};

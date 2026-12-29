@@ -11,17 +11,78 @@ use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced,
     RetiredKey, RetiredWrap, RpId, Salt, Scheme, Seal, ServerCopy, SharingKey, SlotId, SlotKind,
-    StartedOver, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
-    Wrap,
+    StartedOver, StoredVault, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
+    Verifier, Wrap,
 };
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::repositories::groups::{
     delete_unreachable, groups_of, key_changed, lock_account, lock_groups, stamp, tick, write,
 };
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{internal, orphaned};
+use crate::repositories::shared::{internal, lock_active_account, orphaned};
+
+pub(super) async fn lock_vault(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<Option<StoredVault>> {
+    let row: Option<(String, i64, String)> =
+        sqlx::query_as("SELECT kid, epoch, verifier FROM auth.vaults WHERE user_id = $1 FOR SHARE")
+            .bind(user.as_uuid())
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(internal(key))?;
+    let Some((kid, epoch, verifier)) = row else {
+        return Ok(None);
+    };
+    let server = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM auth.vault_slots WHERE user_id = $1 AND kind = 'server')",
+    )
+    .bind(user.as_uuid())
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(Some(StoredVault {
+        kid: Kid::parse(&kid, "kid").map_err(decode)?,
+        epoch,
+        verifier: Verifier::parse(&verifier, "verifier").map_err(decode)?,
+        server,
+    }))
+}
+
+/// Rechecks a vault job and returns its current key lineage on the caller's transaction.
+pub async fn check_vault_job(
+    tx: &mut Transaction<'_, Postgres>,
+    user: UserId,
+    expected: &VaultStatus,
+) -> AuthResult<Vec<RetiredKey>> {
+    const FAILED: &str = "rsauth.vaults.check-job.failed";
+    lock_active_account(tx, user, FAILED).await?;
+    let vault = lock_vault(tx, user, FAILED)
+        .await?
+        .ok_or(AuthError::VaultMissing)?;
+    if !vault.server {
+        return Err(AuthError::VaultClosed);
+    }
+    if vault.kid != expected.kid || vault.epoch != expected.epoch {
+        return Err(AuthError::VaultConflict);
+    }
+
+    let rows = retired_rows(&mut **tx, user, Some(expected.epoch)).await?;
+    let mut successor = expected.kid.to_string();
+    let mut epoch = expected.epoch;
+    let mut lineage = Vec::new();
+    for row in rows.into_iter().rev() {
+        if row.epoch < epoch && row.next_kid.as_deref() == Some(successor.as_str()) {
+            successor.clone_from(&row.kid);
+            epoch = row.epoch;
+            lineage.push(RetiredKey::try_from(row)?);
+        }
+    }
+    Ok(lineage)
+}
 
 async fn reseal_groups(
     conn: &mut PgConnection,
@@ -637,15 +698,11 @@ impl VaultRepository for SqlxVaultRepository {
     }
 
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {
-        let rows: Vec<RetiredRow> = sqlx::query_as(
-            "SELECT user_id, kid, epoch, seal, next_kid, wrap, retired_at \
-             FROM auth.vault_retired_keys WHERE user_id = $1 ORDER BY epoch, retired_at",
-        )
-        .bind(user.as_uuid())
-        .fetch_all(&self.pool)
-        .await
-        .map_err(internal("rsauth.vaults.retired.failed"))?;
-        rows.into_iter().map(RetiredKey::try_from).collect()
+        retired_rows(&self.pool, user, None)
+            .await?
+            .into_iter()
+            .map(RetiredKey::try_from)
+            .collect()
     }
 
     async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {
@@ -661,4 +718,27 @@ impl VaultRepository for SqlxVaultRepository {
         .rows_affected();
         Ok(touched > 0)
     }
+}
+
+async fn retired_rows<'a>(
+    executor: impl PgExecutor<'a>,
+    user: UserId,
+    before: Option<i64>,
+) -> AuthResult<Vec<RetiredRow>> {
+    sqlx::query_as(
+        "SELECT user_id, kid, epoch, seal, next_kid, wrap, retired_at
+         FROM auth.vault_retired_keys
+         WHERE user_id = $1 AND ($2::bigint IS NULL OR (
+             epoch < $2 AND epoch > COALESCE((
+                 SELECT MAX(epoch) FROM auth.vault_retired_keys
+                 WHERE user_id = $1 AND next_kid IS NULL AND epoch < $2
+             ), 0)
+         ))
+         ORDER BY epoch, retired_at",
+    )
+    .bind(user.as_uuid())
+    .bind(before)
+    .fetch_all(executor)
+    .await
+    .map_err(internal("rsauth.vaults.retired.failed"))
 }
