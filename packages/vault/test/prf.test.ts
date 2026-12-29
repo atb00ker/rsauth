@@ -89,7 +89,7 @@ describe("security key slots", () => {
     assert.notEqual(options.user.id, encode(new TextEncoder().encode(ACCOUNT)));
     assert.deepEqual(
       options.pubKeyCredParams.map((param) => param.alg),
-      [-7, -8, -257]
+      [-7, -8, -257, -48, -49, -50]
     );
     assert.equal(options.authenticatorSelection.userVerification, "required");
     assert.equal(options.authenticatorSelection.residentKey, "preferred");

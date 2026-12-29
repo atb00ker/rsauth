@@ -1,11 +1,11 @@
-//! COSE public keys (RFC 9052, RFC 9053) of the supported algorithms, and their signature
-//! checks on ring.
+//! COSE public keys (RFC 9052, RFC 9053, and RFC 9964 for ML-DSA) of the supported algorithms,
+//! and their signature checks on aws-lc-rs.
 
-use ring::signature::{
-    ECDSA_P256_SHA256_ASN1, ED25519, RSA_PKCS1_2048_8192_SHA256, RsaPublicKeyComponents,
-    UnparsedPublicKey,
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1, ED25519, PqdsaVerificationAlgorithm, RSA_PKCS1_2048_8192_SHA256,
+    RsaPublicKeyComponents, UnparsedPublicKey,
 };
-use rsauth_core::{EDDSA, ES256, RS256};
+use rsauth_core::{EDDSA, ES256, ML_DSA_44, ML_DSA_65, ML_DSA_87, RS256};
 
 use crate::cbor::{self, Value};
 
@@ -20,6 +20,10 @@ const RSA_E: i128 = -2;
 const KTY_OKP: i128 = 1;
 const KTY_EC2: i128 = 2;
 const KTY_RSA: i128 = 3;
+/// Algorithm Key Pair (RFC 9964).
+const KTY_AKP: i128 = 7;
+/// The public key of an `AKP` key.
+const AKP_PUB: i128 = -1;
 const CRV_P256: i128 = 1;
 const CRV_ED25519: i128 = 6;
 /// Shortest RSA modulus accepted, in bytes (2048 bits).
@@ -34,6 +38,54 @@ pub(crate) enum PublicKey {
     EdDsa(Vec<u8>),
     /// RS256: the modulus and the exponent, big endian.
     Rs256 { n: Vec<u8>, e: Vec<u8> },
+    /// ML-DSA: the parameter set and the raw public key.
+    MlDsa(MlDsa, Vec<u8>),
+}
+
+/// The ML-DSA parameter sets of FIPS 204.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MlDsa {
+    Dsa44,
+    Dsa65,
+    Dsa87,
+}
+
+impl MlDsa {
+    fn named(alg: i64) -> Option<Self> {
+        match alg {
+            ML_DSA_44 => Some(Self::Dsa44),
+            ML_DSA_65 => Some(Self::Dsa65),
+            ML_DSA_87 => Some(Self::Dsa87),
+            _ => None,
+        }
+    }
+
+    fn id(self) -> i64 {
+        match self {
+            Self::Dsa44 => ML_DSA_44,
+            Self::Dsa65 => ML_DSA_65,
+            Self::Dsa87 => ML_DSA_87,
+        }
+    }
+
+    fn algorithm(self) -> &'static PqdsaVerificationAlgorithm {
+        match self {
+            Self::Dsa44 => &aws_lc_rs::signature::ML_DSA_44,
+            Self::Dsa65 => &aws_lc_rs::signature::ML_DSA_65,
+            Self::Dsa87 => &aws_lc_rs::signature::ML_DSA_87,
+        }
+    }
+
+    /// The key of this set that `public` holds, when it has the set's length (FIPS 204,
+    /// table 2); an encoded `SubjectPublicKeyInfo` is refused.
+    pub(crate) fn key(self, public: &[u8]) -> Option<PublicKey> {
+        let length = match self {
+            Self::Dsa44 => 1312,
+            Self::Dsa65 => 1952,
+            Self::Dsa87 => 2592,
+        };
+        (public.len() == length).then(|| PublicKey::MlDsa(self, public.to_vec()))
+    }
 }
 
 impl PublicKey {
@@ -62,6 +114,7 @@ impl PublicKey {
                     e: e.to_vec(),
                 })
             }
+            (KTY_AKP, alg) => MlDsa::named(alg)?.key(bytes(AKP_PUB)?),
             _ => None,
         }
     }
@@ -77,6 +130,7 @@ impl PublicKey {
             Self::Es256(_) => ES256,
             Self::EdDsa(_) => EDDSA,
             Self::Rs256 { .. } => RS256,
+            Self::MlDsa(set, _) => set.id(),
         }
     }
 
@@ -91,6 +145,9 @@ impl PublicKey {
                 .is_ok(),
             Self::Rs256 { n, e } => RsaPublicKeyComponents { n, e }
                 .verify(&RSA_PKCS1_2048_8192_SHA256, message, signature)
+                .is_ok(),
+            Self::MlDsa(set, key) => UnparsedPublicKey::new(set.algorithm(), key)
+                .verify(message, signature)
                 .is_ok(),
         }
     }
@@ -168,5 +225,51 @@ mod tests {
         ]);
         assert!(PublicKey::parse(&es384).is_none());
         assert!(PublicKey::decode(&[0xff]).is_none());
+    }
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).expect("hex"))
+            .collect()
+    }
+
+    /// The `COSE_Sign1` examples of RFC 9964, appendix A.2: each key, the signed bytes, and the
+    /// signature.
+    #[test]
+    fn verifies_the_ml_dsa_examples_of_rfc_9964() {
+        let examples: serde_json::Value =
+            serde_json::from_str(include_str!("rfc9964.json")).expect("json");
+        let examples = examples.as_array().expect("array");
+        let ids: Vec<i64> = examples
+            .iter()
+            .map(|example| {
+                let field = |name: &str| hex(example[name].as_str().expect(name));
+                let key = PublicKey::decode(&field("key")).expect("COSE key");
+                let (message, mut signature) = (field("toBeSigned"), field("signature"));
+                assert!(key.verify(&message, &signature));
+                assert!(!key.verify(&message[1..], &signature));
+                signature[0] ^= 1;
+                assert!(!key.verify(&message, &signature));
+                key.algorithm()
+            })
+            .collect();
+        assert_eq!(ids, [ML_DSA_44, ML_DSA_65, ML_DSA_87]);
+    }
+
+    #[test]
+    fn refuses_ml_dsa_keys_of_the_wrong_shape() {
+        let key = |kty: i128, alg: i64, length: usize| {
+            PublicKey::parse(&map(vec![
+                (KTY, Value::Integer(kty)),
+                (ALG, Value::Integer(alg.into())),
+                (AKP_PUB, Value::Bytes(vec![1; length])),
+            ]))
+        };
+        assert!(key(KTY_AKP, ML_DSA_44, 1312).is_some());
+        // Another set's length, another key type, and an id RFC 9964 does not register.
+        assert!(key(KTY_AKP, ML_DSA_44, 1952).is_none());
+        assert!(key(KTY_OKP, ML_DSA_44, 1312).is_none());
+        assert!(key(KTY_AKP, -51, 1312).is_none());
     }
 }

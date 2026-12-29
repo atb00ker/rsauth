@@ -40,9 +40,10 @@ use crate::{Random, random};
 
 /// Milliseconds a ceremony may take, as for second factors (ADR-009).
 pub const TIMEOUT: u32 = 300_000;
-/// Accepted signature algorithms, in order: ES256, EdDSA, RS256 (as for second factors). The
+/// Accepted signature algorithms, in order: ES256, EdDSA, RS256, ML-DSA-44, -65, -87 (as for
+/// second factors). The
 /// server never checks a signature here; browsers refuse options without one they support.
-pub const ALGORITHMS: [i64; 3] = [-7, -8, -257];
+pub const ALGORITHMS: [i64; 6] = [-7, -8, -257, -48, -49, -50];
 /// User verification of every vault ceremony. CTAP2 `hmac-secret` gives different outputs with
 /// and without user verification, so it must be the same at creation and at every unlock; and a
 /// lost key alone, without its PIN or biometric, then opens nothing.

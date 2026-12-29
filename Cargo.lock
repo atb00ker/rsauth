@@ -2013,9 +2013,9 @@ name = "rsauth-microsoft"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "base64 0.23.1",
  "jiff",
- "ring",
  "rsauth-core",
  "rsauth-https",
  "serde",
@@ -2030,12 +2030,12 @@ name = "rsauth-oidc"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "base64 0.23.1",
  "http-body-util",
  "hyper",
  "hyper-util",
  "jiff",
- "ring",
  "rsauth-core",
  "rsauth-https",
  "serde",
@@ -2139,7 +2139,7 @@ dependencies = [
 name = "rsauth-webauthn"
 version = "0.1.0"
 dependencies = [
- "ring",
+ "aws-lc-rs",
  "rsauth-core",
  "serde",
  "serde_json",

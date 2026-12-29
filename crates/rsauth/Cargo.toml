@@ -79,7 +79,7 @@ vault-os = ["vault", "rsauth-vault/os"]
 # USB security keys for vault slots in native clients without a WebAuthn API (ADR-012,
 # `rsauth::vault::ctap`): CTAP2 over HID, on Linux through hidraw. Client side only.
 vault-ctap = ["vault", "dep:rsauth-vault-ctap"]
-# The WebAuthn verifier of security keys and passkeys (`rsauth::webauthn`), on ring without
+# The WebAuthn verifier of security keys and passkeys (`rsauth::webauthn`), on aws-lc-rs without
 # OpenSSL and without IO. Whether security keys are a second factor is decided at startup
 # (`AUTH_MFA_WEBAUTHN`); without this feature they cannot be turned on.
 webauthn = ["dep:rsauth-webauthn"]

@@ -2302,7 +2302,7 @@ mod tests {
             ("AUTH_OIDC_ISSUER", "https://auth.example.com"),
             ("AUTH_OIDC_CLIENT_ID", "my-app"),
             ("AUTH_OIDC_NAME", "Example SSO"),
-            ("AUTH_OIDC_ALGORITHMS", "es256, rs256"),
+            ("AUTH_OIDC_ALGORITHMS", "es256, rs256, ml-dsa-65"),
             ("AUTH_OIDC_CLOCK_SKEW_SECS", "30"),
             ("AUTH_OIDC_KEYS_URL", "https://keys.example.com/jwks"),
             ("AUTH_OIDC_NEW_ACCOUNTS", "active"),
@@ -2315,7 +2315,7 @@ mod tests {
         assert_eq!(oidc.issuer(), "https://auth.example.com");
         assert_eq!(oidc.client_id(), "my-app");
         assert_eq!(oidc.name(), "Example SSO");
-        assert_eq!(oidc.algorithms(), ["ES256", "RS256"]);
+        assert_eq!(oidc.algorithms(), ["ES256", "RS256", "ML-DSA-65"]);
         assert_eq!(oidc.clock_skew(), SignedDuration::from_secs(30));
         assert_eq!(oidc.keys_url(), Some("https://keys.example.com/jwks"));
         assert_eq!(oidc.new_accounts(), NewAccounts::Active);

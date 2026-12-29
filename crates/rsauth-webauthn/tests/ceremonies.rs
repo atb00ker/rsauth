@@ -1,11 +1,14 @@
 //! `WebAuthnVerifier` against ceremonies a software authenticator makes in the test itself
-//! (ECDSA P-256 and Ed25519 keys from ring): `none` and `packed` attestation (self and `x5c`),
+//! (ECDSA P-256, Ed25519, and ML-DSA keys from aws-lc-rs): `none` and `packed` attestation (self and `x5c`),
 //! assertions, and every refusal (origin, relying party id, challenge, type, user presence and
 //! verification, signature, credential id, format, algorithm).
 
-use ring::digest::{SHA256, digest};
-use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
+use aws_lc_rs::digest::{SHA256, digest};
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair, ML_DSA_44_SIGNING,
+    ML_DSA_65_SIGNING, ML_DSA_87_SIGNING, PqdsaKeyPair, PqdsaSigningAlgorithm,
+};
 use rsauth_core::values::base64;
 use rsauth_core::{Assertion, Attestation, Expectation, PasskeyVerifier, Rejection};
 use rsauth_webauthn::WebAuthnVerifier;
@@ -148,6 +151,7 @@ fn certificate(point: &[u8]) -> Vec<u8> {
 enum Key {
     Es256(EcdsaKeyPair),
     EdDsa(Ed25519KeyPair),
+    MlDsa(i64, PqdsaKeyPair),
 }
 
 impl Key {
@@ -156,7 +160,7 @@ impl Key {
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)
             .expect("generated");
         Self::Es256(
-            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &random)
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref())
                 .expect("parsed"),
         )
     }
@@ -166,10 +170,24 @@ impl Key {
         Self::EdDsa(Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("parsed"))
     }
 
+    /// An ML-DSA key of the COSE algorithm `algorithm` (`-48`, `-49`, or `-50`).
+    fn ml_dsa(algorithm: i64) -> Self {
+        let signing: &'static PqdsaSigningAlgorithm = match algorithm {
+            -48 => &ML_DSA_44_SIGNING,
+            -49 => &ML_DSA_65_SIGNING,
+            _ => &ML_DSA_87_SIGNING,
+        };
+        Self::MlDsa(
+            algorithm,
+            PqdsaKeyPair::generate(signing).expect("generated"),
+        )
+    }
+
     fn algorithm(&self) -> i64 {
         match self {
             Self::Es256(_) => -7,
             Self::EdDsa(_) => -8,
+            Self::MlDsa(algorithm, _) => *algorithm,
         }
     }
 
@@ -191,6 +209,11 @@ impl Key {
                 (int(-1), int(6)),
                 (int(-2), bytes(pair.public_key().as_ref())),
             ]),
+            Self::MlDsa(algorithm, pair) => map(&[
+                (int(1), int(7)),
+                (int(3), int(*algorithm)),
+                (int(-1), bytes(pair.public_key().as_ref())),
+            ]),
         }
     }
 
@@ -202,6 +225,11 @@ impl Key {
                 .as_ref()
                 .to_vec(),
             Self::EdDsa(pair) => pair.sign(message).as_ref().to_vec(),
+            Self::MlDsa(_, pair) => {
+                let mut signature = vec![0; pair.algorithm().signature_len()];
+                pair.sign(message, &mut signature).expect("signed");
+                signature
+            }
         }
     }
 }
@@ -687,4 +715,40 @@ fn refuses_assertions_that_do_not_match_the_ceremony_or_the_key() {
             .err(),
         Some(Rejection::Verification)
     );
+}
+
+#[test]
+fn registers_and_verifies_ml_dsa_keys() {
+    let verifier = WebAuthnVerifier::new();
+    let origins = origins();
+    for algorithm in [-48, -49, -50] {
+        let key = Key::ml_dsa(algorithm);
+        for format in [Format::None, Format::SelfPacked] {
+            let credential = verifier
+                .register(
+                    &expected(&origins),
+                    &register(&key, &format, Ceremony::default()),
+                )
+                .expect("registers");
+            assert_eq!(credential.public_key, key.cose());
+            verifier
+                .authenticate(
+                    &expected(&origins),
+                    &assert_with(&key, 1, get()),
+                    &credential.public_key,
+                )
+                .expect("verifies");
+            // Signed by another key of the same set.
+            assert_eq!(
+                verifier
+                    .authenticate(
+                        &expected(&origins),
+                        &assert_with(&Key::ml_dsa(algorithm), 1, get()),
+                        &credential.public_key,
+                    )
+                    .err(),
+                Some(Rejection::Signature)
+            );
+        }
+    }
 }

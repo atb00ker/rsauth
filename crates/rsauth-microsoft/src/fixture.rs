@@ -4,11 +4,11 @@
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rsa::PublicKeyComponents;
+use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use ring::rand::SystemRandom;
-use ring::rsa::PublicKeyComponents;
-use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use rsauth_core::BoxError;
 use serde_json::{Value, json};
 
@@ -48,7 +48,7 @@ pub(crate) struct TestKey(RsaKeyPair);
 impl TestKey {
     /// The RS256 signature of `message`.
     pub(crate) fn sign(&self, message: &[u8]) -> Vec<u8> {
-        let mut signature = vec![0; self.0.public().modulus_len()];
+        let mut signature = vec![0; self.0.public_modulus_len()];
         self.0
             .sign(
                 &RSA_PKCS1_SHA256,
@@ -71,7 +71,7 @@ pub(crate) fn test_key() -> &'static TestKey {
 
 /// The key set entry of the test key under `kid`.
 pub(crate) fn jwks(kid: &str) -> Value {
-    let components: PublicKeyComponents<Vec<u8>> = test_key().0.public().into();
+    let components: PublicKeyComponents<Vec<u8>> = test_key().0.public_key().into();
     json!({
         "kty": "RSA",
         "use": "sig",

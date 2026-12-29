@@ -183,6 +183,7 @@ export default {
         "rsauth-microsoft implements the core identity verifier only: no database, HTTP framework, or other adapter crates",
       from: "rsauth-microsoft",
       to: [
+        "ring",
         "rsauth-axum",
         "rsauth-crypto",
         "rsauth-oidc",
@@ -199,6 +200,7 @@ export default {
         "rsauth-oidc implements the core identity verifier only: no database, HTTP framework, or other adapter crates",
       from: "rsauth-oidc",
       to: [
+        "ring",
         "rsauth-axum",
         "rsauth-crypto",
         "rsauth-microsoft",
@@ -215,6 +217,7 @@ export default {
         "rsauth-webauthn implements the core passkey verifier only: pure checks on bytes, no database, HTTP, OpenAPI, or other adapter crates",
       from: "rsauth-webauthn",
       to: [
+        "ring",
         "rsauth",
         "rsauth-axum",
         "rsauth-contracts",

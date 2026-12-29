@@ -23,8 +23,16 @@ pub const ES256: i64 = -7;
 pub const EDDSA: i64 = -8;
 /// COSE algorithm RS256 (RSASSA-PKCS1-v1_5 with SHA-256).
 pub const RS256: i64 = -257;
-/// The algorithms registration offers, preferred first.
-pub const ALGORITHMS: [i64; 3] = [ES256, EDDSA, RS256];
+/// COSE algorithm ML-DSA-44 (FIPS 204, RFC 9964).
+pub const ML_DSA_44: i64 = -48;
+/// COSE algorithm ML-DSA-65 (FIPS 204, RFC 9964).
+pub const ML_DSA_65: i64 = -49;
+/// COSE algorithm ML-DSA-87 (FIPS 204, RFC 9964).
+pub const ML_DSA_87: i64 = -50;
+/// The algorithms registration offers, preferred first. The classical ones lead: ML-DSA alone is
+/// not preferred while the transition lasts (ADR-018 rule 4), so it is what an authenticator
+/// without a classical algorithm gets.
+pub const ALGORITHMS: [i64; 6] = [ES256, EDDSA, RS256, ML_DSA_44, ML_DSA_65, ML_DSA_87];
 /// The only WebAuthn credential type (`type` of a credential and of its descriptors).
 pub const PUBLIC_KEY: &str = "public-key";
 
@@ -389,8 +397,8 @@ const CLIENT_DATA_BYTES: usize = 16 * 1024;
 const ATTESTATION_BYTES: usize = 64 * 1024;
 /// Longest authenticator data of an assertion accepted.
 const AUTHENTICATOR_DATA_BYTES: usize = 4 * 1024;
-/// Longest signature accepted (an RSA-4096 signature is 512 bytes).
-const SIGNATURE_BYTES: usize = 1024;
+/// Longest signature accepted: an ML-DSA-87 signature.
+const SIGNATURE_BYTES: usize = 4627;
 
 /// Decodes one base64url field of `min` to `max` bytes.
 fn field(text: &str, name: &str, min: usize, max: usize) -> AuthResult<Vec<u8>> {

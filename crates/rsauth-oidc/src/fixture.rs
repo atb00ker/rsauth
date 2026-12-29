@@ -1,5 +1,5 @@
 //! Test fixtures: a fixed RSA key (generated for these tests only; it signs nothing real), an EC
-//! key generated per run, their key set entries, signed tokens, and a local provider that serves
+//! key and ML-DSA keys generated per run, their key set entries, signed tokens, and a local provider that serves
 //! a discovery document and a key set over plain HTTP on the loopback interface.
 
 use std::convert::Infallible;
@@ -7,6 +7,12 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::rsa::PublicKeyComponents;
+use aws_lc_rs::signature::{
+    ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, ML_DSA_44_SIGNING, ML_DSA_65_SIGNING,
+    ML_DSA_87_SIGNING, PqdsaKeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use http_body_util::Full;
@@ -14,11 +20,6 @@ use hyper::body::{Bytes, Incoming};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use ring::rand::SystemRandom;
-use ring::rsa::PublicKeyComponents;
-use ring::signature::{
-    ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256, RsaKeyPair,
-};
 use serde_json::{Value, json};
 
 pub(crate) const CLIENT: &str = "my-app";
@@ -63,19 +64,49 @@ fn ec() -> &'static EcdsaKeyPair {
         let random = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &random)
             .expect("generated");
-        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &random)
+        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref())
             .expect("valid key")
     })
 }
 
+/// The ML-DSA key of the JOSE algorithm `alg`, generated once per test run.
+fn ml_dsa(alg: &str) -> Option<&'static PqdsaKeyPair> {
+    static KEYS: OnceLock<[PqdsaKeyPair; 3]> = OnceLock::new();
+    let index = ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]
+        .iter()
+        .position(|known| *known == alg)?;
+    let keys = KEYS.get_or_init(|| {
+        [&ML_DSA_44_SIGNING, &ML_DSA_65_SIGNING, &ML_DSA_87_SIGNING]
+            .map(|signing| PqdsaKeyPair::generate(signing).expect("generated"))
+    });
+    Some(&keys[index])
+}
+
+/// The key set entry of the ML-DSA key of `alg` under `kid` (RFC 9964).
+pub(crate) fn ml_dsa_jwk(kid: &str, alg: &str) -> Value {
+    let key = ml_dsa(alg).expect("an ML-DSA algorithm");
+    json!({
+        "kty": "AKP",
+        "use": "sig",
+        "alg": alg,
+        "kid": kid,
+        "pub": URL_SAFE_NO_PAD.encode(key.public_key().as_ref()),
+    })
+}
+
+/// A token of `claims` with key id `kid`, signed with the ML-DSA key of `alg`.
+pub(crate) fn ml_dsa_token(kid: &str, alg: &str, claims: &Value) -> String {
+    signed(&json!({ "alg": alg, "kid": kid, "typ": "JWT" }), claims)
+}
+
 /// The RSA public key (DER `RSAPublicKey`), for the HMAC confusion test.
 pub(crate) fn rsa_public_der() -> Vec<u8> {
-    rsa().public().as_ref().to_vec()
+    rsa().public_key().as_ref().to_vec()
 }
 
 /// The key set entry of the RSA key under `kid`.
 pub(crate) fn rsa_jwk(kid: &str) -> Value {
-    let components: PublicKeyComponents<Vec<u8>> = rsa().public().into();
+    let components: PublicKeyComponents<Vec<u8>> = rsa().public_key().into();
     json!({
         "kty": "RSA",
         "use": "sig",
@@ -119,15 +150,15 @@ pub(crate) fn claims(issuer: &str, now: i64) -> Value {
     })
 }
 
-/// A compact JWS of `claims` with `header`, signed with the key `alg` names (`RS256` or
-/// `ES256`; any other algorithm gets a made-up signature).
+/// A compact JWS of `claims` with `header`, signed with the key `alg` names (`RS256`,
+/// `ES256`, or ML-DSA; any other algorithm gets a made-up signature).
 pub(crate) fn signed(header: &Value, claims: &Value) -> String {
     let encode = |value: &Value| URL_SAFE_NO_PAD.encode(serde_json::to_vec(value).expect("json"));
     let message = format!("{}.{}", encode(header), encode(claims));
     let random = SystemRandom::new();
     let signature = match header["alg"].as_str() {
         Some("RS256") => {
-            let mut signature = vec![0; rsa().public().modulus_len()];
+            let mut signature = vec![0; rsa().public_modulus_len()];
             rsa()
                 .sign(
                     &RSA_PKCS1_SHA256,
@@ -143,7 +174,15 @@ pub(crate) fn signed(header: &Value, claims: &Value) -> String {
             .expect("signed")
             .as_ref()
             .to_vec(),
-        _ => b"not a signature".to_vec(),
+        other => match other.and_then(ml_dsa) {
+            Some(key) => {
+                let mut signature = vec![0; key.algorithm().signature_len()];
+                key.sign(message.as_bytes(), &mut signature)
+                    .expect("signed");
+                signature
+            }
+            None => b"not a signature".to_vec(),
+        },
     };
     format!("{message}.{}", URL_SAFE_NO_PAD.encode(signature))
 }

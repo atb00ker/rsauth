@@ -9,6 +9,7 @@ export type WebAuthnCredentialParameters = {
  */
 type: string, 
 /**
- * A COSE algorithm: `-7` (ES256), `-8` (EdDSA), or `-257` (RS256).
+ * A COSE algorithm: `-7` (ES256), `-8` (EdDSA), `-257` (RS256), or `-48`, `-49`, `-50`
+ * (ML-DSA-44, -65, -87).
  */
 alg: number, };

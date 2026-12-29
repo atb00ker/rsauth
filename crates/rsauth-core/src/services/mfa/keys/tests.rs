@@ -146,7 +146,7 @@ async fn registration_makes_a_factor_and_sign_in_takes_the_key() {
     assert_eq!(options.user_handle.len(), 32);
     assert_ne!(options.user_handle, root.user_id.as_uuid().as_bytes());
     assert!(!options.resident_key);
-    assert_eq!(options.algorithms, [-7, -8, -257]);
+    assert_eq!(options.algorithms, [-7, -8, -257, -48, -49, -50]);
     assert!(options.exclude.is_empty());
     assert!(!options.user_verification);
     assert_eq!(options.challenge.len(), 32);

@@ -109,7 +109,7 @@ fn creation_options_ask_for_prf_with_the_slot_salt() {
         .iter()
         .map(|param| param.alg)
         .collect();
-    assert_eq!(algorithms, [-7, -8, -257]);
+    assert_eq!(algorithms, [-7, -8, -257, -48, -49, -50]);
     assert!(json["pubKeyCredParams"][0]["type"] == "public-key");
     assert_eq!(
         json["authenticatorSelection"],

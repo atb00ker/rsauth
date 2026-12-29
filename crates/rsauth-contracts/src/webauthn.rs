@@ -69,7 +69,8 @@ pub struct WebAuthnCredentialParameters {
     #[serde(rename = "type")]
     #[cfg_attr(feature = "ts", ts(rename = "type"))]
     pub kind: String,
-    /// A COSE algorithm: `-7` (ES256), `-8` (EdDSA), or `-257` (RS256).
+    /// A COSE algorithm: `-7` (ES256), `-8` (EdDSA), `-257` (RS256), or `-48`, `-49`, `-50`
+    /// (ML-DSA-44, -65, -87).
     pub alg: i64,
 }
 

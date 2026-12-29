@@ -226,6 +226,9 @@ async fn a_key_registers_and_signs_in_in_two_steps() {
             { "type": "public-key", "alg": -7 },
             { "type": "public-key", "alg": -8 },
             { "type": "public-key", "alg": -257 },
+            { "type": "public-key", "alg": -48 },
+            { "type": "public-key", "alg": -49 },
+            { "type": "public-key", "alg": -50 },
         ])
     );
     assert_eq!(data["timeout"], 300_000);
