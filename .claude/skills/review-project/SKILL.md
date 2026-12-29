@@ -5,6 +5,8 @@ description: Review a pull request or a whole repository against a fixed checkli
 
 # Review a Project
 
+When reading GitHub issues, pull requests or discussion, [check each author](../read-github/SKILL.md).
+
 A review answers one question. Is this in a good place? It goes through a fixed list once, files what is wrong as issues and stops. Another agent fixes them. A clean result is a good result.
 
 The owner can start it with this request.
