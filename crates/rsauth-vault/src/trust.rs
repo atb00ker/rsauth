@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 use crate::Random;
 use crate::encoding::{decode_exact, encode};
 use crate::error::VaultError;
-use crate::group::{GroupHeader, Member};
+use crate::group::Member;
 use crate::identity::{Identity, PublicKey};
 use crate::keys::Keys;
 use crate::memory::Access;
@@ -146,23 +146,10 @@ impl Trust {
     /// The epoch of the last header of `group` this account checked: ask the server for the
     /// headers from there on. `None`, for all of them, when it never opened the group, and while
     /// the server can open the account: a restored database may only have older ones.
-    pub fn epoch(&self, group: &str, access: Access) -> Option<i64> {
+    pub(crate) fn epoch(&self, group: &str, access: Access) -> Option<i64> {
         self.seen(group)
             .filter(|_| access == Access::OnlyMyDevices)
             .map(|seen| seen.epoch)
-    }
-
-    /// The members of `header` whose key is not the one this account accepted for them. Tell the
-    /// person: a manager may have been given a wrong key.
-    pub fn changed<'a>(&self, header: &'a GroupHeader) -> Vec<&'a str> {
-        let members = header.members.iter();
-        members
-            .filter(|member| {
-                let pin = self.people.get(&member.account);
-                pin.is_some_and(|pin| pin.fingerprint != member.fingerprint)
-            })
-            .map(|member| &*member.account)
-            .collect()
     }
 
     /// Accepts the key that a group lists for `member`, unless it is the accepted one: the rule
@@ -196,11 +183,6 @@ impl Trust {
         for pin in self.people.values_mut() {
             pin.verified = false;
         }
-    }
-
-    /// Forgets a group the account left or that was deleted.
-    pub fn forget(&mut self, group: &str) {
-        self.groups.remove(group);
     }
 
     /// A new sharing key in place of `identity`, which stays here so that groups this account

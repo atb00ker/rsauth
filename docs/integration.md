@@ -1641,26 +1641,7 @@ let summary = auth
 
 For work confirmed by the account owner, use `VaultService::open_for_job` and borrow its capability through `SharingService::for_job`. The application still decides whether the requester may schedule the confirmed action, which records it covers, and which token scopes apply. The capability is for one account, one callback, and the same RSAuth service instance. The job can read the account's own sealed sharing key, other accounts' public keys, and its own groups, then create or change a group for the account. Only an accepted manager can change an existing group. Replacing the sharing key, acting on an invitation, leaving or deleting a group on the person's behalf, and changing the vault use the signed-in flow.
 
-```rust,ignore
-auth.vault()
-    .open_for_job(owner, "share scheduled records", async |opened| {
-        let keys = rsauth::vault::keys_of(opened.key())?;
-        let sharing = auth.sharing().for_job(opened);
-        let stored = sharing.get().await?;
-        // Open the account's sharing identity as a Server device.
-        // Build and sign the change with the existing Group::create and Group::change helpers.
-        let (group, input) = build_group(&sharing, &keys, stored).await?;
-        let created = sharing.create(input).await?;
-        if let Err(error) = save_records(&group, created.id).await {
-            auth.sharing().remove(&[created.id]).await?;
-            return Err(error);
-        }
-        Ok(())
-    })
-    .await?;
-```
-
-Save the group first, then save the application records encrypted under its key. If the second step fails, remove the newly created group with `SharingService::remove`; keep the failure visible for retry if cleanup fails. For an update of an existing group, retry or reconcile the record write against the group's committed epoch. Keep the existing group in place.
+Open the account's sharing state with `Access::Server` inside the job. Use `JobSharing::page`, `group`, and `people` for the [key ring](#the-key-ring) and [planner](#changing-groups). Commit the resulting request with `JobSharing::change_groups` or with `sharing_on(&mut tx).change_groups_for(opened, &input)` when the application must commit its own rows in the same PostgreSQL transaction.
 
 A job uses the same data-key proof, header, membership and epoch rules as a signed-in client. PostgreSQL rechecks the account, vault key and epoch, server slot, and manager authorization within the group write. `VaultClosed` means the server must leave the account out. `VaultConflict` means the opened vault changed, so start a fresh job only while the original application authorization is still valid. Each successful job group write logs the account, group, and fixed reason.
 
@@ -1744,7 +1725,8 @@ Open it with the vault's current keys only. Never open it with a retired key: wh
 ```rust
 use rsauth::vault::{Familiarity, PublicKey};
 
-let key: PublicKey = get(&format!("/auth/sharing/people/{person}")).await?;
+// Look up `person` with POST /auth/sharing/people.
+let key: PublicKey = listed_key(person)?;
 match trust.familiarity(person, &key)? {
     Familiarity::New => { /* show key.code(person) and ask the person to accept the key */ }
     Familiarity::Changed => { /* warn: this is not the key accepted before */ }
@@ -1755,50 +1737,15 @@ trust.accept(person, &key, compared)?; // only when the person said so; then sav
 
 Show both codes on a screen of their own: the other person's, and the account's own (`identity.public().code(account)`), so that two people can read them to each other.
 
-**Create the group and change its members.** Send the change, and keep the returned group and `trust` only after the server took it:
-
-```rust
-use rsauth::vault::{Caller, Group, Seat, new_id};
-
-let seat = |account: &str, key, manager| Seat { account: account.to_owned(), key, manager };
-let me = seat(account, identity.public(), true);
-let id = new_id(&mut OsRandom);
-let caller = || Caller { identity: &identity, keys: &keys, access: header.access() };
-let (group, change) =
-    Group::create(&mut OsRandom, caller(), &mut trust, &id, &[me.clone(), seat(person, key, false)])?;
-// POST /auth/sharing/groups, then PUT /auth/sharing with the new trust.
-
-// Everybody who should be in the group from now on. Leaving somebody out replaces the key.
-let (group, change) = group.change(&mut OsRandom, caller(), &mut trust, &[me], false)?;
-// PUT /auth/sharing/groups/{id}
-```
-
-Both bodies hold the vault's proof, as `DELETE /auth/sharing/groups/{id}` does in `{ "proof": keys.proof() }`: keep them out of logs.
-
-`409 SHARING_CONFLICT` means that another device was faster: read again, and repeat the change on what you read.
+**Create and change groups.** Use the [key ring planner](#changing-groups) to create a private group with the collection and share it later. The planner builds the request for `POST /auth/sharing/changes`. Keep its vault proof out of application logs.
 
 **Read group changes.** `GET /auth/sharing/groups` returns `data: { history, kid, position, revision, more, groups, gone }`. Start with `since=0`. Keep `since` fixed through a round, pass the preceding page's `position` as `after` while `more` is true, and keep the final position for the next round. Accounts that only their devices can open can send `seen`, the latest change position through which they know the signed headers. Omit it while the server can open the account. Drop local entries listed in `gone`. If the account key `kid` changed, unlock again before applying the page. If the stored trust `revision` changed, read `GET /auth/sharing` before restarting the round.
 
-Each entry in `groups` has the same form as the response from `GET`, `POST`, and `PUT` for one group. Read the group's key id, epoch, and managers from its signed headers. A single-group read returns all previous keys and accepts `from=0` for the whole header chain. Without `from`, direct members get headers starting at the epoch when they joined, and a member through the parent starts at the newest header. The TypeScript response schemas are `sharingPageBodySchema` and `sharingGroupBodySchema`.
+Each entry in `groups` has the same form as the response from `GET /auth/sharing/groups/{id}`. Read the group's key id, epoch, and managers from its signed headers. A single-group read returns all previous keys and accepts `from=0` for the whole header chain. Without `from`, direct members get headers starting at the epoch when they joined, and a member through the parent starts at the newest header. The TypeScript response schemas are `sharingPageBodySchema` and `sharingGroupBodySchema`.
 
 **Invitations.** A new member is only invited. `GET /auth/sharing/groups` lists the group with `accepted: false`. Ask the person, and on yes send `POST /auth/sharing/groups/{id}/accept`; on no, `POST /auth/sharing/groups/{id}/leave`. Until they accept, `membership` answers `None`. Somebody who declined or left can only be invited again after they send `POST /auth/sharing/groups/{id}/rejoin`. The only accepted manager of a standalone group must make somebody else a manager before leaving, even when nobody else remains.
 
-**Open the group.** Ask for the headers from the last epoch the account checked:
-
-```rust
-let from = trust.epoch(&id, access).map_or(String::new(), |epoch| format!("?from={epoch}"));
-let state: GroupState = get(&format!("/auth/sharing/groups/{id}{from}")).await?;
-let group = identity.open_group(&mut trust, &id, &state, access)?; // then save `trust`
-
-let envelope = group.keys().seal_value(&mut OsRandom, "my-app/record/v1", "task", task_id, &task)?;
-```
-
-- `Untrusted(account)` and `KeyChanged(account)` name the manager whose key the person has to accept.
-- `Seal`, `Rollback`, and `Unproven` mean that the server changed or withheld something. Write nothing to the group and say so.
-- Seal the collection's name under the group key, with the collection's id as the record id, and show the people from `group.header().members`. The server says which group belongs to a collection, and a wrong one is noticed only this way.
-- A record under an earlier key of the group opens with `group.key(&envelope.kid)?`. Seal it again when it is next written.
-- While `group.departed()` is not empty, somebody left or deleted their account, and while `group.needs_renewal(&identity)?` is true a manager's sharing key replaced one the server had. A manager's device changes the group (with `renew`), which replaces the key.
-- `state.members` marks the accounts the server can open with `open: true`. Show this information to a person whose own account only their devices open. The field is unsigned, so a server that lies can hide a member.
+**Open the group.** Read all pages into the [key ring](#the-key-ring). Use `ring.writing(&keys, id)` to choose the key for new writes. Use `ring.admit(id, kid)` for newly received records and `HeldGroup::key` for records already on the device. `Untrusted(account)` and `KeyChanged(account)` identify a sharing key to compare. Report groups that cannot be opened and prevent new writes into them.
 
 **On the application's server**, store the group's id with the collection. With a Postgres-backed `RsAuth`, save the batch and the collection rows in one SQLx transaction at the default `READ COMMITTED` isolation. Run one RSAuth change first, write your rows after, and commit at once.
 
@@ -1830,7 +1777,7 @@ tx.commit().await?;
 - `lock` keeps the group rows stable and returns `SHARING_CONFLICT` when a named group is missing. Use `memberships` to check the account's place before writing. The application still decides viewer and editor roles and who may delete a collection.
 - Roll back on an error. On a database deadlock or serialization failure, return `409 SHARING_CONFLICT` so the device reads again and retries.
 - Remove the groups with their application rows using `sharing.remove(&groups)` in the same transaction. Include every descendant of a removed group.
-- Move the collection's records under the group key before the first member joins.
+- Encrypt records under the group key from the collection’s first write.
 
 **A value for one account.** `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` encrypts something that only that account opens (`identity.open`), also on a server that receives it for the person. It does not prove who sent it.
 

@@ -128,13 +128,16 @@ async fn the_old_account_key_opens_no_renewed_group() {
 async fn closing_the_account_remembers_every_shared_group() {
     let Team { auth, mut a, b, .. } = Team::new(Access::Server).await;
     nested(&auth, &mut a, vec![b.id()]).await;
-    let before = auth
-        .sharing()
-        .group(&a.principal, group_id(ROOT), None)
-        .await
-        .unwrap();
+    let mut before = Vec::new();
+    for group in [ROOT, CHILD] {
+        let found = auth
+            .sharing()
+            .group(&a.principal, group_id(group), None)
+            .await
+            .unwrap();
+        before.push((group.to_owned(), Some(group_of(&found))));
+    }
     let old_revision = a.revision;
-    let grant = group_of(&before);
     a.act(&auth, &[renew(ROOT)]).await;
     assert!(a.read(&auth).await.is_empty());
     rotate(&auth, &mut a, true).await.unwrap();
@@ -142,19 +145,19 @@ async fn closing_the_account_remembers_every_shared_group() {
     let (identity, mut trust) = sharing_of(&stored)
         .open(&a.keys, &a.id(), old_revision, Access::OnlyMyDevices)
         .unwrap();
-    assert_eq!(trust.epoch(ROOT, Access::OnlyMyDevices), Some(2));
-    assert_eq!(trust.epoch(CHILD, Access::OnlyMyDevices), Some(2));
-    let mut second = KeyRing::new();
-    second.begin(Access::OnlyMyDevices, &trust);
     let caller = Caller {
         identity: &identity,
         keys: &a.keys,
         access: Access::OnlyMyDevices,
     };
-    let refused = second
-        .retry(caller, &mut trust, vec![(ROOT.to_owned(), Some(grant))])
-        .unwrap();
-    assert_eq!(refused[ROOT], VaultError::Rollback);
+    for (group, state) in before {
+        let mut second = KeyRing::new();
+        second.begin(Access::OnlyMyDevices, &trust);
+        let refused = second
+            .retry(caller, &mut trust, vec![(group.clone(), state)])
+            .unwrap();
+        assert_eq!(refused[&group], VaultError::Rollback);
+    }
 }
 
 #[tokio::test]

@@ -3,12 +3,12 @@ use std::time::{Duration, Instant};
 use rsauth_core::ports::Digest;
 use rsauth_core::testing::sharing_batches::{input, member, private, shared};
 use rsauth_core::{
-    AuthResult, Changed, ChangesInput, GroupChangeInput, GroupChanges, Since, Update,
+    AuthResult, Changed, ChangesInput, GroupChangeInput, GroupChanges, Since, VaultStatus,
 };
 
 use crate::sharing::{
     AuthError, GroupId, PgPool, SharingRepository, SqlxSharingRepository, UserId, Uuid, at, encode,
-    id, kid, past, people, update,
+    id, kid, past, people,
 };
 
 struct FixtureDigest;
@@ -24,10 +24,18 @@ fn next(offset: u128) -> GroupId {
 }
 
 fn parsed(actor: UserId, input: &ChangesInput) -> GroupChanges {
-    GroupChanges::parse(input, actor, at(7), &FixtureDigest, None).expect("parsed batch")
+    with_job(actor, input, None)
 }
 
-async fn save(
+pub(super) fn with_job(
+    actor: UserId,
+    input: &ChangesInput,
+    job: Option<VaultStatus>,
+) -> GroupChanges {
+    GroupChanges::parse(input, actor, at(7), &FixtureDigest, job).expect("parsed batch")
+}
+
+pub(super) async fn save(
     sharing: &SqlxSharingRepository,
     actor: UserId,
     groups: Vec<GroupChangeInput>,
@@ -547,7 +555,7 @@ async fn a_waiting_batch_checks_the_group_after_the_lock(pool: PgPool) {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
-async fn a_legacy_writer_retries_when_a_waiting_child_becomes_a_parent(pool: PgPool) {
+async fn a_batch_writer_retries_when_a_waiting_child_becomes_a_parent(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     start_parent(&pool, ann, bob).await;
     let mut moving = pool.begin().await.expect("move transaction");
@@ -580,14 +588,22 @@ async fn a_legacy_writer_retries_when_a_waiting_child_becomes_a_parent(pool: PgP
         .expect("backend pid");
 
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let mut legacy = update(2, 10, vec![(ann, true, Update::Keep)]);
-    legacy.id = next(1);
-    let waiter = tokio::spawn(async move { sharing.change_group(&legacy).await });
+    let waiting = shared(
+        next(1),
+        false,
+        ann,
+        (3, 11),
+        None,
+        vec![member(ann, true, false)],
+        &[],
+    );
+    let waiter = tokio::spawn(async move { save(&sharing, ann, vec![waiting]).await });
     let blocked = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let waiting: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-                 WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)))",
+                 WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+                   AND query LIKE '%id <> ALL%')",
             )
             .bind(blocker)
             .fetch_one(&pool)
@@ -601,15 +617,23 @@ async fn a_legacy_writer_retries_when_a_waiting_child_becomes_a_parent(pool: PgP
     })
     .await;
     moving.commit().await.expect("committed move");
-    let result = waiter.await.expect("legacy writer returned");
-    blocked.expect("the legacy writer waited while the group was still a child");
+    let result = waiter.await.expect("batch writer returned");
+    blocked.expect("the batch writer waited while the group was still a child");
     assert!(matches!(result, Err(AuthError::SharingConflict)));
     assert_eq!(counter(&pool).await, saved.position);
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let parent = sharing.group(next(1)).await.expect("read").expect("parent");
-    let child = sharing.group(next(2)).await.expect("read").expect("child");
-    assert_eq!(parent.parent, None);
-    assert_eq!(child.parent, Some(parent.id));
+    let parent = sharing
+        .membership(next(1), ann)
+        .await
+        .expect("read")
+        .expect("parent");
+    let child = sharing
+        .membership(next(2), ann)
+        .await
+        .expect("read")
+        .expect("child");
+    assert_eq!(parent.through, None);
+    assert_eq!(child.through, Some(parent.group));
     no_visible_gone(&pool).await;
 }
 

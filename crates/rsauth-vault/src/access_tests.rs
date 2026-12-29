@@ -5,12 +5,12 @@
 
 use serde_json::json;
 
-use crate::sharing_tests::{ALICE, BOB, GROUP, Person, Server, person, seat};
+use crate::sharing_tests::{ALICE, BOB, GROUP, HISTORY, Person, Server, people, person, share};
 use crate::tests::stream;
 use crate::{
-    Access, Current, DeviceKey, Header, Identity, Keys, Kid, Memory, RecoveryKey, RetiredKey,
-    Rotation, Secret, ServerKey, Slot, SlotKind, Standing, State, Trust, VaultError, hand_over,
-    new_id, standing, unlock,
+    Access, Caller, Current, DeviceKey, Familiarity, GroupPage, GroupState, Header, Identity,
+    KeyRing, Keys, Kid, Memory, Operation, RecoveryKey, RetiredKey, Rotation, Secret, ServerKey,
+    Slot, SlotKind, Standing, State, Trust, VaultError, hand_over, new_id, standing, unlock,
 };
 
 const LABEL: &str = "my-app/record/v1";
@@ -177,13 +177,7 @@ fn close(world: &mut World, device: &mut Device, identity: &Identity) -> Identit
         revision: 1,
     };
     let closing = fresh
-        .only_my_devices(
-            &mut stream(90),
-            current,
-            vec![slot],
-            state,
-            &crate::KeyRing::new(),
-        )
+        .only_my_devices(&mut stream(90), current, vec![slot], state, &KeyRing::new())
         .expect("closed");
     assert!(closing.rotation.server_key.is_none());
     assert_ne!(closing.identity.public(), identity.public());
@@ -241,7 +235,7 @@ fn nothing_asks_while_the_server_can_open_the_account() {
             current,
             vec![],
             state,
-            &crate::KeyRing::new(),
+            &KeyRing::new(),
             Some(server().public()),
         )
         .expect("rotated");
@@ -402,7 +396,7 @@ fn a_closed_account_can_replace_its_key_again() {
             current,
             vec![slot.clone()],
             state,
-            &crate::KeyRing::new(),
+            &KeyRing::new(),
             Some(server().public()),
         );
         assert!(refused.is_err(), "a new key does not open the account");
@@ -412,7 +406,7 @@ fn a_closed_account_can_replace_its_key_again() {
                 current,
                 vec![slot],
                 state,
-                &crate::KeyRing::new(),
+                &KeyRing::new(),
                 None,
             )
             .expect("rotated");
@@ -571,49 +565,79 @@ fn a_memory_belongs_to_what_was_typed() {
 }
 
 fn open_to_server(account: &str, seed: u8) -> Person {
-    Person {
-        access: Access::Server,
-        ..person(account, seed)
-    }
+    let mut device = person(account, seed);
+    device.access = Access::Server;
+    device
+}
+
+fn read_group(
+    reader: &mut Person,
+    ring: &mut KeyRing,
+    keys: &Keys,
+    state: GroupState,
+    position: i64,
+) -> bool {
+    let mut round = ring.begin(reader.access, &reader.trust);
+    round
+        .add(
+            keys,
+            GroupPage {
+                history: HISTORY.to_owned(),
+                kid: keys.kid().to_string(),
+                position,
+                revision: 1,
+                more: false,
+                groups: vec![state],
+                gone: Vec::new(),
+            },
+        )
+        .unwrap();
+    let caller = Caller {
+        identity: &reader.identity,
+        keys,
+        access: reader.access,
+    };
+    ring.apply(caller, &mut reader.trust, round)
+        .unwrap()
+        .is_empty()
 }
 
 #[test]
 fn two_new_accounts_share_without_a_question() {
     let mut alice = open_to_server(ALICE, 1);
     let mut bob = open_to_server(BOB, 2);
-    let seats = [seat(&alice, true), seat(&bob, false)];
-    let (group, change) = alice.create(3, GROUP, &seats).expect("created");
+    let keys = Keys::generate(&mut stream(20));
+    let mut writer = alice.ring();
+    let request = alice
+        .plan(
+            &mut writer,
+            &keys,
+            3,
+            &share(GROUP, vec![BOB.to_owned()]),
+            &people([&bob]),
+        )
+        .unwrap();
     let mut server = Server::default();
-    server.take(&change);
-    let first = server.clone();
-    bob.open(&server.state(BOB, 1)).expect("opened");
-    assert_eq!(alice.trust.uncompared(), [BOB]);
-    assert_eq!(bob.trust.uncompared(), [ALICE]);
-
-    // Bob started over, so his key is another one.
-    let mut again = open_to_server(BOB, 22);
-    let seats = [seat(&alice, true), seat(&again, false)];
-    let (_, change) = alice.change(50, &group, &seats, false).expect("changed");
-    server.take(&change);
-    again.open(&server.state(BOB, 2)).expect("opened");
-    alice.open(&server.state(ALICE, 1)).expect("opened");
-    // A restored database has the group as it was.
-    assert_eq!(alice.trust.epoch(GROUP, Access::Server), None);
-    alice.open(&first.state(ALICE, 1)).expect("opened");
-
-    // From Only My Devices on, the same server gets nowhere with either.
-    alice.access = Access::OnlyMyDevices;
-    let other = person(BOB, 99);
-    let seats = [seat(&alice, true), seat(&other, false)];
+    server.take_edit(&request.groups[0]);
+    let mut ring = bob.ring();
+    assert!(read_group(
+        &mut bob,
+        &mut ring,
+        &keys,
+        server.state(BOB, 1),
+        1
+    ));
     assert_eq!(
-        alice.change(50, &group, &seats, false).unwrap_err(),
-        VaultError::KeyChanged(BOB.to_owned())
+        ring.group(GROUP).unwrap().keys().kid(),
+        writer.group(GROUP).unwrap().keys().kid()
     );
-    alice.open(&first.state(ALICE, 1)).expect("the current one");
     assert_eq!(
-        alice.open(&server.state(ALICE, 2)).unwrap_err(),
-        VaultError::Unproven,
-        "a gap in the headers"
+        bob.trust.familiarity(ALICE, &alice.public()).unwrap(),
+        Familiarity::New
+    );
+    assert_eq!(
+        alice.trust.familiarity(BOB, &bob.public()).unwrap(),
+        Familiarity::New
     );
 }
 
@@ -625,20 +649,32 @@ fn a_renewed_group_is_closed_to_the_server() {
     let mut alice = open_to_server(ALICE, 1);
     let mut bob = person(BOB, 2);
     bob.accept(&alice);
-    let seats = [seat(&alice, true), seat(&bob, false)];
-    let (group, change) = alice.create(3, GROUP, &seats).expect("created");
+    let mut writer = alice.ring();
+    let request = alice
+        .plan(
+            &mut writer,
+            device.keys(),
+            3,
+            &share(GROUP, vec![BOB.to_owned()]),
+            &people([&bob]),
+        )
+        .unwrap();
+    let original = writer.group(GROUP).unwrap().keys().clone();
     let mut server = Server::default();
-    server.take(&change);
-    let mut spy = Person {
+    server.take_edit(&request.groups[0]);
+    let mut former = Person {
         identity: alice.identity.clone(),
         trust: alice.trust.clone(),
         access: Access::Server,
     };
-    spy.open(&server.state(ALICE, 1)).expect("reads it now");
-    alice
-        .trust
-        .accept(BOB, &bob.public(), true)
-        .expect("compared");
+    let mut former_ring = former.ring();
+    assert!(read_group(
+        &mut former,
+        &mut former_ring,
+        device.keys(),
+        server.state(ALICE, 1),
+        1
+    ));
 
     let fresh = Keys::generate(&mut stream(60));
     let slot = recovery_slot(&fresh, 70);
@@ -647,35 +683,14 @@ fn a_renewed_group_is_closed_to_the_server() {
         header: world.header(),
         seen: None,
     };
-    let mut ring = crate::KeyRing::new();
-    let mut round = ring.begin(alice.access, &alice.trust);
-    round
-        .add(
-            device.keys(),
-            crate::GroupPage {
-                history: "0195a2b4-7c1d-7e3f-8a9b-0000000000e1".to_owned(),
-                kid: device.keys().kid().to_string(),
-                position: 1,
-                revision: 1,
-                more: false,
-                groups: vec![server.state(ALICE, 1)],
-                gone: Vec::new(),
-            },
-        )
-        .expect("group page");
-    assert!(
-        ring.apply(
-            crate::Caller {
-                identity: &alice.identity,
-                keys: device.keys(),
-                access: alice.access
-            },
-            &mut alice.trust,
-            round,
-        )
-        .expect("read groups")
-        .is_empty()
-    );
+    let mut ring = alice.ring();
+    assert!(read_group(
+        &mut alice,
+        &mut ring,
+        device.keys(),
+        server.state(ALICE, 1),
+        1
+    ));
     let state = State {
         identity: &alice.identity,
         trust: &alice.trust,
@@ -699,24 +714,35 @@ fn a_renewed_group_is_closed_to_the_server() {
         [BOB],
         "the server could have written that he was compared"
     );
-    let opened = alice.open(&server.state(ALICE, 1)).expect("still opens");
-    assert_eq!(opened.needs_renewal(&alice.identity), Ok(true));
-    let seats = [seat(&alice, true), seat(&bob, false)];
-    let (renewed, change) = alice.change(50, &group, &seats, false).expect("renewed");
-    server.take(&change);
-    assert_eq!(renewed.needs_renewal(&alice.identity), Ok(false));
-    assert_ne!(renewed.keys().kid(), group.keys().kid());
-
-    // The spy has the old sharing key, the old grants, and everything the server stores.
-    assert!(spy.open(&server.state(ALICE, 1)).is_err());
-    assert!(spy.open(&server.state(ALICE, 2)).is_err());
+    let mut ring = closing.ring;
+    let caller = Caller {
+        identity: &alice.identity,
+        keys: device.keys(),
+        access: alice.access,
+    };
+    assert!(ring.due(caller, &alice.trust, GROUP).unwrap());
+    let renew = [Operation::Renew {
+        group: GROUP.to_owned(),
+    }];
+    let request = alice
+        .plan(&mut ring, device.keys(), 50, &renew, &people([&bob]))
+        .unwrap();
+    server.take_edit(&request.groups[0]);
+    let renewed = ring.group(GROUP).unwrap();
+    assert_ne!(renewed.keys().kid(), original.kid());
+    assert!(!read_group(
+        &mut former,
+        &mut former_ring,
+        &world.known[0],
+        server.state(ALICE, 2),
+        2
+    ));
     let note = renewed
         .keys()
         .seal_value(&mut stream(5), LABEL, "note", "1", &json!("after"))
         .expect("sealed");
     assert!(
-        group
-            .keys()
+        original
             .open_value::<String>(LABEL, "note", "1", &note)
             .is_err()
     );

@@ -64,14 +64,6 @@ pub(super) async fn lock_groups(
     Ok(locked)
 }
 
-pub(super) async fn lock_people(
-    conn: &mut PgConnection,
-    users: &[Uuid],
-    key: &'static str,
-) -> AuthResult<usize> {
-    Ok(locked_people(conn, users, key).await?.len())
-}
-
 async fn locked_people(
     conn: &mut PgConnection,
     users: &[Uuid],
@@ -188,31 +180,4 @@ pub(super) async fn lock_manager(
         _ => return Err(AuthError::Unauthorized),
     }
     Ok(())
-}
-
-pub(super) async fn legacy_write(
-    conn: &mut PgConnection,
-    id: Uuid,
-    key: &'static str,
-) -> AuthResult<bool> {
-    let locked = lock_groups(conn, &[id], key).await?;
-    if !locked.contains(&id) {
-        return Ok(false);
-    }
-    if locked.len() != 1 {
-        return Err(AuthError::SharingConflict);
-    }
-    let standalone: bool = sqlx::query_scalar(
-        "SELECT g.parent_id IS NULL AND g.owner_id IS NULL AND NOT EXISTS (
-             SELECT 1 FROM auth.sharing_groups AS child WHERE child.parent_id = g.id
-         ) FROM auth.sharing_groups AS g WHERE g.id = $1",
-    )
-    .bind(id)
-    .fetch_one(conn)
-    .await
-    .map_err(internal(key))?;
-    if !standalone {
-        return Err(AuthError::SharingConflict);
-    }
-    Ok(true)
 }

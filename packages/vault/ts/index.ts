@@ -912,7 +912,7 @@ export async function openFile(
 /** The private half of an account's sharing key, as `account.seed` (ADR-024). A secret. */
 export type Identity = string;
 
-/** An account's public sharing key: `GET /auth/sharing/people/{id}` (`data`). */
+/** An account's public sharing key, returned by `POST /auth/sharing/people`. */
 export type PublicKey = { scheme: string; encryption: string; signing: string };
 
 /**
@@ -948,59 +948,6 @@ export type Sharing = {
   publicKey: PublicKey;
   sealed: string;
   trust: string;
-};
-
-/** Somebody a group should have as a member. */
-export type Seat = { account: string; key: PublicKey; manager: boolean };
-
-/** The content of a group header. */
-export type GroupHeader = {
-  scheme: string;
-  group: string;
-  epoch: number;
-  kid: string;
-  check: string;
-  previous?: string;
-  parent?: { group: string; kid: string };
-  signer: string;
-  members: {
-    account: string;
-    fingerprint: string;
-    signing: string;
-    manager: boolean;
-    inherited: boolean;
-  }[];
-};
-
-/**
- * The body of `POST /auth/sharing/groups` and `PUT /auth/sharing/groups/{id}`. Holds the proof of
- * key possession: keep it out of logs.
- */
-export type GroupChange = {
-  header: string;
-  signature: string;
-  proof: string;
-  grants: { account: string; sealed: string }[];
-  wrap?: string;
-};
-
-/** The part of a group response that `openGroup` reads. */
-export type GroupState = {
-  headers: { header: string; signature: string }[];
-  grant?: string;
-  past: { kid: string; nextKid: string; wrap: string }[];
-  members: { account: string; accepted: boolean; open: boolean; signing: string }[];
-};
-
-/** An opened group. A secret: `keys` seals and opens what the group shares. */
-export type Group = {
-  /** Use it with `sealValue`, `openValue`, `sealFile`, `openFile`, `encrypt`, and `decrypt`. */
-  readonly keys: Keys;
-  readonly header: GroupHeader;
-  readonly digest: string;
-  readonly past: GroupState["past"];
-  /** Who is in the group now. */
-  readonly members: string[];
 };
 
 /** The account an `Untrusted` or `KeyChanged` error is about, `undefined` for other errors. */
@@ -1084,102 +1031,12 @@ export function acceptKey(trust: Trust, account: string, key: PublicKey, verifie
   return wasm.acceptKey(trust, account, key, verified);
 }
 
-/** The members of a group whose key is not the accepted one. Tell the person. */
-export function changedMembers(trust: Trust, header: GroupHeader): string[] {
-  return wasm.changedMembers(trust, header);
-}
-
-/** Forgets a group the account left or that was deleted. */
-export function forgetGroup(trust: Trust, group: string): Trust {
-  return wasm.forgetGroup(trust, group);
-}
-
-/**
- * A new sharing key, for after a device was stolen. Groups the account knows under the old one
- * still open, so open every group first (`openGroup`): one that the old key signed and `trust` does
- * not know is refused afterwards. Save both, then change every group the account manages
- * (`changeGroup` with the new key in its seat).
- */
+/** Replaces an account's sharing key after a stolen device. Save the new identity and trust. */
 export function replaceIdentity(
   trust: Trust,
   identity: Identity
 ): { identity: Identity; trust: Trust } {
   return wasm.replaceIdentity(trust, identity);
-}
-
-/**
- * A new group with the id `id` (a new UUID) and `seats`, the caller among them as a manager.
- * `keys` are the account's own, whose proof the server asks for, and `access` who can open the
- * account. Once the server took `change`, keep `group` and save `trust`. While the server can open
- * the account, the server's keys are taken as they are. Otherwise throws `Untrusted` or
- * `KeyChanged` for a member whose key the person has to accept first (`errorAccount`).
- */
-export function createGroup(
-  identity: Identity,
-  keys: Keys,
-  trust: Trust,
-  access: Access,
-  id: string,
-  seats: Seat[]
-): { group: Group; change: GroupChange; trust: Trust } {
-  return wasm.createGroup(identity, keys, trust, access, id, seats);
-}
-
-/**
- * Opens a group after checking that managers signed every header. Ask the server for the headers
- * from `trust.groups[id]?.epoch` on, and save `trust` after. Throws `Untrusted` or `KeyChanged`
- * when the person has to accept the manager who signed (`errorAccount`); `Seal`, `Rollback`, or
- * `Unproven` when the server changed, turned back, or withheld something: write nothing then.
- */
-export function openGroup(
-  identity: Identity,
-  trust: Trust,
-  id: string,
-  state: GroupState,
-  access: Access
-): { group: Group; trust: Trust } {
-  return wasm.openGroup(identity, trust, id, state, access);
-}
-
-/**
- * Makes `seats` the members of a group the caller manages. The group gets a new key when somebody
- * is gone, when a member's key changed, or with `renew`. Errors as for `createGroup`. On
- * `409 SHARING_CONFLICT`, open the group again and repeat the change on it.
- */
-export function changeGroup(
-  group: Group,
-  identity: Identity,
-  keys: Keys,
-  trust: Trust,
-  access: Access,
-  seats: Seat[],
-  renew = false
-): { group: Group; change: GroupChange; trust: Trust } {
-  return wasm.changeGroup(group, identity, keys, trust, access, seats, renew);
-}
-
-/**
- * Whether the group needs a new key before anything more goes into it: a member left, or the
- * caller's sharing key `identity` replaced one the server had.
- */
-export function needsRenewal(group: Group, identity: Identity): boolean {
-  return wasm.needsRenewal(group, identity);
-}
-
-/**
- * The group's key with the id `kid`, for a record that an earlier key sealed. Throws `OtherKey`
- * when the group never had it.
- */
-export function groupKeys(group: Group, kid: string): Keys {
-  return wasm.groupKeys(group, kid);
-}
-
-/**
- * The members who left or whose account is gone since the last header. While there are any, a
- * manager's device calls `changeGroup` without them, which replaces the key they know.
- */
-export function departedMembers(group: Group): string[] {
-  return wasm.departedMembers(group);
 }
 
 /**

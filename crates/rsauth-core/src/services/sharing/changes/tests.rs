@@ -1059,6 +1059,23 @@ fn submitted_headers_use_the_vaults_wire_shape() {
     valid["previous"] = json!(text(23, 32));
     let mut input = request(vec![shared(&valid, true, &[])]);
     parse(&input).unwrap();
+    input.groups[0].headers[0].0 = "{".to_owned();
+    validate(&input, "header");
+
+    let mut duplicate = valid.clone();
+    let members = duplicate["members"].as_array_mut().unwrap();
+    members.insert(0, members[0].clone());
+    input.groups[0].headers[0] = signed(&duplicate);
+    validate(&input, "header");
+    input.groups[0].headers[0] = signed(&valid);
+    let sealed = text(5, 1193);
+    input.groups[0].grants = vec![
+        (account_id(ANN).to_string(), sealed.clone()),
+        (account_id(ANN).to_string(), sealed),
+    ];
+    validate(&input, "grants");
+    input.groups[0].grants.clear();
+
     let mut missing_check = valid.clone();
     missing_check.as_object_mut().unwrap().remove("check");
     input.groups[0].headers[0] = signed(&missing_check);

@@ -58,11 +58,10 @@ pub use crate::opaque::{
     OpaqueRegisterStartResponse, OpaqueRekeyFinishRequest, OpaqueRekeyStartRequest,
 };
 pub use crate::sharing::{
-    DeleteSharingGroupRequest, SaveSharingRequest, SharingChanged, SharingChangesRequest,
-    SharingGrant, SharingGroup, SharingGroupChange, SharingGroupQuery, SharingGroupRequest,
-    SharingGroupsQuery, SharingHeader, SharingMember, SharingOwnSlot, SharingPage, SharingPastKey,
-    SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingReplacedKey, SharingResponse,
-    SharingTrust,
+    SaveSharingRequest, SharingChanged, SharingChangesRequest, SharingGrant, SharingGroup,
+    SharingGroupChange, SharingGroupQuery, SharingGroupsQuery, SharingHeader, SharingMember,
+    SharingOwnSlot, SharingPage, SharingPastKey, SharingPeopleRequest, SharingPerson,
+    SharingPublicKey, SharingReplacedKey, SharingResponse, SharingTrust,
 };
 pub use crate::signup::{
     SignupDecisionResponse, SignupReviewResponse, SignupSubmitRequest, SignupTokenRequest,

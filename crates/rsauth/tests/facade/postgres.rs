@@ -1014,108 +1014,99 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
-    use rsauth::contracts::SharingPage;
     use rsauth::vault::{
-        Access, Caller, Current, Familiarity, Group, GroupState, Header, Keys, OsRandom, PublicKey,
-        RecoveryKey, Seat, Sharing, State, Trust, VaultError, new_id,
+        Access, Current, Familiarity, GroupPage, GroupState, Header, KeyRing, Keys, Operation,
+        OsRandom, People, RecoveryKey, Sharing, State, Trust, VaultError, new_id,
     };
 
     rsauth::migrate(&pool).await.expect("migrated");
-    let config = AuthConfig::builder()
-        .public_url(SERVER)
-        .setup_token(SETUP)
-        .opaque_setup(generate_setup())
-        .encryption(encryption())
+    let auth = RsAuth::builder()
+        .pool(pool)
+        .config(config())
         .build()
-        .expect("valid config");
-    let builder = RsAuth::builder().pool(pool.clone()).config(config);
-    let auth = builder.build().await.expect("built");
+        .await
+        .expect("built");
     let router = app(&auth);
     let (_, root) = register(&router, "ann", Some(SETUP)).await;
-    let ann_id = root["data"]["user"]["id"].as_str().expect("id").to_owned();
-    let root = root["data"]["token"].as_str().expect("token").to_owned();
-    let bob_id = create(&router, &root, "bob").await;
-    let mut ann = sharing_person(&router, &ann_id, "ann", None).await;
+    let ann_id = root["data"]["user"]["id"].as_str().expect("id");
+    let root_token = root["data"]["token"].as_str().expect("token");
+    let bob_id = create(&router, root_token, "bob").await;
+    let mut ann = sharing_person(&router, ann_id, "ann", None).await;
     let mut bob = sharing_person(&router, &bob_id, "bob", None).await;
+    let access = Access::OnlyMyDevices;
     let source = &mut OsRandom;
 
-    // Ann compares Bob's code, accepts his key, and shares with him.
-    let uri = format!("/api/auth/sharing/people/{bob_id}");
-    let (_, answer) = send(&router, "GET", &uri, Some(&ann.token), None).await;
-    let key: PublicKey = sharing_data(&answer);
+    let key = sharing_person_key(&router, &ann.token, &bob_id).await;
     assert_eq!(key.code(&bob_id), bob.identity.public().code(&bob_id));
-    let known = ann.trust.familiarity(&bob_id, &key).expect("a key");
-    assert_eq!(known, Familiarity::New);
-    ann.trust.accept(&bob_id, &key, true).expect("accepted");
+    assert_eq!(
+        ann.trust.familiarity(&bob_id, &key).unwrap(),
+        Familiarity::New
+    );
+    ann.trust.accept(&bob_id, &key, true).unwrap();
+    let people = People::from([(bob_id.clone(), Some(key))]);
     let id = new_id(source);
-    let seats = |bob: bool| {
-        let mut seats = vec![Seat {
-            account: ann_id.clone(),
-            key: ann.identity.public(),
-            manager: true,
-        }];
-        if bob {
-            let (account, key) = (bob_id.clone(), key.clone());
-            seats.push(Seat {
-                account,
-                key,
-                manager: false,
-            });
-        }
-        seats
-    };
-    let caller = Caller {
-        identity: &ann.identity,
-        keys: &ann.keys,
-        access: Access::OnlyMyDevices,
-    };
-    let (group, change) =
-        Group::create(source, caller, &mut ann.trust, &id, &seats(true)).expect("group");
+    let mut ann_ring = KeyRing::new();
+    ann.read_ring(&router, access, &mut ann_ring).await;
+    let created = ann
+        .share_changes(
+            &router,
+            access,
+            &mut ann_ring,
+            1,
+            &[
+                Operation::Create {
+                    group: id.clone(),
+                    parent: None,
+                },
+                Operation::Share {
+                    group: id.clone(),
+                    people: vec![bob_id.clone()],
+                    inside: Vec::new(),
+                },
+            ],
+            &people,
+        )
+        .await;
     let groups = "/api/auth/sharing/groups";
-    let (status, answer) = send(
-        &router,
-        "POST",
-        groups,
-        Some(&ann.token),
-        sharing_json(change),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{answer}");
-
     let (status, answer) = send(&router, "GET", groups, Some(&bob.token), None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let page: SharingPage = sharing_data(&answer);
+    let page: GroupPage = sharing_data(&answer);
     assert_eq!(page.groups.len(), 1);
     assert_eq!(page.groups[0].id, id);
     assert!(!page.groups[0].accepted);
-    let accept = format!("{groups}/{id}/accept");
-    let (status, answer) = send(&router, "POST", &accept, Some(&bob.token), None).await;
+    let one = format!("{groups}/{id}");
+    let (status, answer) = send(
+        &router,
+        "POST",
+        &format!("{one}/accept"),
+        Some(&bob.token),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
 
-    // Bob accepts Ann's key, opens the group, and reads her record. His devices share the trust.
-    let uri = format!("/api/auth/sharing/people/{ann_id}");
-    let (_, answer) = send(&router, "GET", &uri, Some(&bob.token), None).await;
-    bob.trust
-        .accept(&ann_id, &sharing_data(&answer), true)
-        .expect("accepted");
-    let record = group
+    let ann_key = sharing_person_key(&router, &bob.token, ann_id).await;
+    bob.trust.accept(ann_id, &ann_key, true).unwrap();
+    let record = ann_ring
+        .group(&id)
+        .unwrap()
         .keys()
         .seal_record(source, "my-app/note/v1", "note", "1", b"milk")
-        .expect("sealed");
-    let one = format!("{groups}/{id}");
+        .unwrap();
     let (_, answer) = send(&router, "GET", &one, Some(&bob.token), None).await;
     let state: GroupState = sharing_data(&answer);
     assert!(state.members.iter().all(|member| !member.open), "{answer}");
-    let shared: Group = bob
-        .identity
-        .open_group(&mut bob.trust, &id, &state, Access::OnlyMyDevices)
-        .expect("opened");
-    let note = shared
-        .keys()
-        .open_record("my-app/note/v1", "note", "1", &record);
-    assert_eq!(note.expect("read").as_slice(), b"milk");
-    let save = bob.identity.save(source, &bob.keys, &bob.trust, 1);
-    let save = sharing_json(save.expect("saved"));
+    let mut bob_ring = KeyRing::new();
+    bob.read_ring(&router, access, &mut bob_ring).await;
+    let old_key = bob_ring.group(&id).unwrap().keys().clone();
+    assert_eq!(
+        old_key
+            .open_record("my-app/note/v1", "note", "1", &record)
+            .unwrap()
+            .as_slice(),
+        b"milk"
+    );
+    let save = sharing_json(bob.identity.save(source, &bob.keys, &bob.trust, 1).unwrap());
     let sharing = "/api/auth/sharing";
     let (status, answer) = send(&router, "PUT", sharing, Some(&bob.token), save.clone()).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1124,64 +1115,87 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(answer["code"], "SHARING_CONFLICT");
     let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
     let stored: Sharing = sharing_data(&answer);
-    let (_, trust) = stored
-        .open(&bob.keys, &bob_id, 2, Access::OnlyMyDevices)
-        .expect("opened");
-    assert_eq!(trust.epoch(&id, Access::OnlyMyDevices), Some(1));
+    let (_, trust) = stored.open(&bob.keys, &bob_id, 2, access).unwrap();
+    assert_eq!(trust, bob.trust);
 
-    // Bob does not manage the group and cannot be left with its key after his removal.
-    let proof = Some(serde_json::json!({ "proof": bob.keys.proof() }));
-    let (status, _) = send(&router, "DELETE", &one, Some(&bob.token), proof).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let caller = Caller {
-        identity: &ann.identity,
-        keys: &ann.keys,
-        access: Access::OnlyMyDevices,
-    };
-    let (group, change) = group
-        .change(source, caller, &mut ann.trust, &seats(false), false)
-        .expect("removed");
-    let (status, answer) = send(&router, "PUT", &one, Some(&ann.token), sharing_json(change)).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    let bob_user = auth.service().verify(&bob.token).await.unwrap().user_id;
+    let attempted = rsauth_core::testing::sharing_batches::shared(
+        rsauth::GroupId::parse(&id, "group").unwrap(),
+        false,
+        bob_user,
+        (2, 10),
+        None,
+        vec![rsauth_core::testing::sharing_batches::member(
+            bob_user, true, false,
+        )],
+        &[],
+    );
+    let (header, signature) = &attempted.headers[0];
+    let (status, answer) = send(
+        &router, "POST", SHARING_CHANGES, Some(&bob.token),
+        Some(json!({
+            "proof": bob.keys.proof(),
+            "groups": [{ "id": id, "new": false, "headers": [{ "header": header, "signature": signature }] }],
+        })),
+    ).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    let freshened = ann
+        .share_changes(
+            &router,
+            access,
+            &mut ann_ring,
+            created.revision.unwrap(),
+            &[Operation::Remove {
+                group: id.clone(),
+                people: vec![bob_id.clone()],
+            }],
+            &people,
+        )
+        .await;
+    assert!(freshened.position > created.position);
     let (status, _) = send(&router, "GET", &one, Some(&bob.token), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let later = group
+    let later = ann_ring
+        .group(&id)
+        .unwrap()
         .keys()
         .seal_record(source, "my-app/note/v1", "note", "2", b"bread")
-        .expect("sealed");
-    let refused = shared
-        .keys()
-        .open_record("my-app/note/v1", "note", "2", &later);
-    assert!(matches!(refused, Err(VaultError::Damaged)), "{refused:?}");
+        .unwrap();
+    let refusal = old_key.open_record("my-app/note/v1", "note", "2", &later);
+    assert!(matches!(refusal, Err(VaultError::Damaged)), "{refusal:?}");
 
-    // Another device of Ann reads both from what the server has.
-    let uri = format!("{one}?from=1");
-    let (_, answer) = send(&router, "GET", &uri, Some(&ann.token), None).await;
-    let group = ann
-        .identity
-        .open_group(
-            &mut Trust::new(),
-            &id,
-            &sharing_data(&answer),
-            Access::OnlyMyDevices,
-        )
-        .expect("opened");
-    let before = group.key(&shared.keys().kid().to_string()).expect("kept");
-    let note = before.open_record("my-app/note/v1", "note", "1", &record);
-    assert_eq!(note.expect("read").as_slice(), b"milk");
-    let note = group
-        .keys()
-        .open_record("my-app/note/v1", "note", "2", &later);
-    assert_eq!(note.expect("read").as_slice(), b"bread");
-    // Bob replaces his data key: the sharing key moves to the new one in the same request.
+    let mut second = ann.clone();
+    second.trust = Trust::new();
+    let mut second_ring = KeyRing::new();
+    second.read_ring(&router, access, &mut second_ring).await;
+    let group = second_ring
+        .group(&id)
+        .expect("a new device opens the group");
+    let before = group.key(&old_key.kid().to_string()).unwrap();
+    assert_eq!(
+        before
+            .open_record("my-app/note/v1", "note", "1", &record)
+            .unwrap()
+            .as_slice(),
+        b"milk"
+    );
+    assert_eq!(
+        group
+            .keys()
+            .open_record("my-app/note/v1", "note", "2", &later)
+            .unwrap()
+            .as_slice(),
+        b"bread"
+    );
+
+    bob.read_ring(&router, access, &mut bob_ring).await;
+    assert!(bob_ring.group(&id).is_none());
     let (_, answer) = send(&router, "GET", "/api/auth/vault", Some(&bob.token), None).await;
     let header: Header = sharing_data(&answer);
     let fresh = Keys::generate(source);
     let slot = new_id(source);
     let paper = RecoveryKey::generate(source);
-    let slot = fresh
-        .recovery(source, &slot, "Paper", &paper)
-        .expect("slot");
+    let slot = fresh.recovery(source, &slot, "Paper", &paper).unwrap();
     let current = Current {
         keys: &bob.keys,
         header: &header,
@@ -1193,20 +1207,12 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         revision: 2,
     };
     let (rotation, _) = fresh
-        .rotate(
-            source,
-            current,
-            vec![slot],
-            state,
-            &rsauth::vault::KeyRing::new(),
-            None,
-        )
-        .expect("rotation");
-    let rotate = "/api/auth/vault/rotate";
+        .rotate(source, current, vec![slot], state, &bob_ring, None)
+        .unwrap();
     let (status, answer) = send(
         &router,
         "POST",
-        rotate,
+        "/api/auth/vault/rotate",
         Some(&bob.token),
         sharing_json(rotation),
     )
@@ -1214,30 +1220,164 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
     let stored: Sharing = sharing_data(&answer);
-    let opened = stored.open(&fresh, &bob_id, 3, Access::OnlyMyDevices);
-    opened.expect("under the new key");
-    let refused = stored.open(&bob.keys, &bob_id, 3, Access::OnlyMyDevices);
-    assert!(matches!(refused, Err(VaultError::OtherKey)));
+    stored
+        .open(&fresh, &bob_id, 3, access)
+        .expect("under the new key");
+    assert!(matches!(
+        stored.open(&bob.keys, &bob_id, 3, access),
+        Err(VaultError::OtherKey)
+    ));
 
-    let uri = format!("{one}/leave");
-    let (status, answer) = send(&router, "POST", &uri, Some(&ann.token), None).await;
+    let (status, answer) = send(
+        &router,
+        "POST",
+        &format!("{one}/leave"),
+        Some(&ann.token),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
     assert_eq!(answer["code"], "LAST_MANAGER");
-    let proof = Some(json!({ "proof": ann.keys.proof() }));
-    let (status, answer) = send(&router, "DELETE", &one, Some(&ann.token), proof).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let (status, answer) = send(
+        &router,
+        "POST",
+        SHARING_CHANGES,
+        Some(&ann.token),
+        Some(json!({ "proof": ann.keys.proof(), "delete": [id] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(
+        auth.sharing()
+            .remove(&[rsauth::GroupId::parse(&id, "group").unwrap()])
+            .await
+            .unwrap(),
+        1
+    );
     let (status, answer) = send(&router, "GET", groups, Some(&ann.token), None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let page: SharingPage = sharing_data(&answer);
-    assert!(page.groups.is_empty());
+    assert!(sharing_data::<GroupPage>(&answer).groups.is_empty());
 }
 
 #[cfg(feature = "vault-os")]
+#[derive(Clone)]
 struct SharingPerson {
     token: String,
     keys: rsauth::vault::Keys,
     identity: rsauth::vault::Identity,
     trust: rsauth::vault::Trust,
+}
+
+#[cfg(feature = "vault-os")]
+const SHARING_CHANGES: &str = "/api/auth/sharing/changes";
+
+#[cfg(feature = "vault-os")]
+async fn sharing_person_key(
+    router: &Router,
+    token: &str,
+    account: &str,
+) -> rsauth::vault::PublicKey {
+    let (status, answer) = send(
+        router,
+        "POST",
+        "/api/auth/sharing/people",
+        Some(token),
+        Some(json!({ "accounts": [account] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let person = &answer["items"][0];
+    assert_eq!(person["account"], account);
+    serde_json::from_value(person["publicKey"].clone()).unwrap()
+}
+
+#[cfg(feature = "vault-os")]
+impl SharingPerson {
+    async fn read_ring(
+        &mut self,
+        router: &Router,
+        access: rsauth::vault::Access,
+        ring: &mut rsauth::vault::KeyRing,
+    ) {
+        use rsauth::vault::{Caller, GroupPage, GroupState};
+
+        let mut round = ring.begin(access, &self.trust);
+        loop {
+            let path = format!("/api/auth/sharing/groups?{}", round.query());
+            let (status, answer) = send(router, "GET", &path, Some(&self.token), None).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            if !round
+                .add(&self.keys, sharing_data::<GroupPage>(&answer))
+                .unwrap()
+            {
+                break;
+            }
+        }
+        let caller = Caller {
+            identity: &self.identity,
+            keys: &self.keys,
+            access,
+        };
+        let waiting = ring.apply(caller, &mut self.trust, round).unwrap();
+        let mut answers = Vec::new();
+        for (id, from) in waiting {
+            let path = format!("/api/auth/sharing/groups/{id}?from={from}");
+            let (status, answer) = send(router, "GET", &path, Some(&self.token), None).await;
+            let state = match status {
+                StatusCode::OK => Some(sharing_data::<GroupState>(&answer)),
+                StatusCode::NOT_FOUND => None,
+                _ => panic!("{status} {answer}"),
+            };
+            answers.push((id, state));
+        }
+        assert!(
+            ring.retry(caller, &mut self.trust, answers)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    async fn share_changes(
+        &mut self,
+        router: &Router,
+        access: rsauth::vault::Access,
+        ring: &mut rsauth::vault::KeyRing,
+        revision: i64,
+        operations: &[rsauth::vault::Operation],
+        people: &rsauth::vault::People,
+    ) -> rsauth::vault::Changed {
+        use rsauth::vault::{Caller, OsRandom, Planned};
+
+        let caller = Caller {
+            identity: &self.identity,
+            keys: &self.keys,
+            access,
+        };
+        let Planned::Ready(plan) = ring
+            .plan(
+                &mut OsRandom,
+                caller,
+                (&self.trust, revision),
+                operations,
+                people,
+            )
+            .unwrap()
+        else {
+            panic!("the group change must be ready");
+        };
+        let (status, answer) = send(
+            router,
+            "POST",
+            SHARING_CHANGES,
+            Some(&self.token),
+            sharing_json(plan.request()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let changed = sharing_data(&answer);
+        ring.done(&mut self.trust, *plan, &changed);
+        changed
+    }
 }
 
 #[cfg(feature = "vault-os")]
@@ -1292,7 +1432,7 @@ async fn sharing_person(
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn server_job_shares_on_postgres(pool: PgPool) {
-    use rsauth::vault::{Access, GroupState, OsRandom, Seat, Trust, new_id};
+    use rsauth::vault::{Access, GroupState, KeyRing, OsRandom, Trust, new_id};
 
     rsauth::migrate(&pool).await.expect("migrated");
     let config = AuthConfig::builder()
@@ -1308,13 +1448,13 @@ async fn server_job_shares_on_postgres(pool: PgPool) {
         .config(config.clone())
         .build()
         .await
-        .expect("built");
+        .unwrap();
     let other = RsAuth::builder()
         .pool(pool)
         .config(config)
         .build()
         .await
-        .expect("second instance");
+        .unwrap();
     let router = app(&auth);
     let (_, root) = register(&router, "ann", Some(SETUP)).await;
     let ann_id = root["data"]["user"]["id"].as_str().expect("id");
@@ -1323,28 +1463,7 @@ async fn server_job_shares_on_postgres(pool: PgPool) {
     let ann = sharing_person(&router, ann_id, "ann", Some(auth.vault().server_key())).await;
     let mut bob = sharing_person(&router, &bob_id, "bob", None).await;
     let id = new_id(&mut OsRandom);
-    let seats = [
-        Seat {
-            account: ann_id.to_owned(),
-            key: ann.identity.public(),
-            manager: true,
-        },
-        Seat {
-            account: bob_id.clone(),
-            key: bob.identity.public(),
-            manager: false,
-        },
-    ];
-    let group = group_from_job(
-        (&auth, &other),
-        &router,
-        root,
-        &ann.token,
-        &bob.token,
-        &id,
-        &seats,
-    )
-    .await;
+    let keys = group_from_job((&auth, &other), &router, root, &ann, &bob, &id).await;
     let path = format!("/api/auth/sharing/groups/{id}");
     let (status, body) = send(
         &router,
@@ -1357,11 +1476,10 @@ async fn server_job_shares_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     bob.trust
         .accept(ann_id, &ann.identity.public(), true)
-        .expect("Bob trusts Ann");
-    let record = group
-        .keys()
+        .unwrap();
+    let record = keys
         .seal_record(&mut OsRandom, "my-app/note/v1", "note", "1", b"milk")
-        .expect("sealed");
+        .unwrap();
 
     let (_, answer) = send(&router, "GET", &path, Some(&bob.token), None).await;
     let state: GroupState = sharing_data(&answer);
@@ -1372,35 +1490,34 @@ async fn server_job_shares_on_postgres(pool: PgPool) {
             .filter(|member| member.open)
             .map(|member| member.account.as_str())
             .collect::<Vec<_>>(),
-        [ann_id]
+        [ann_id],
     );
-    let opened = bob
-        .identity
-        .open_group(&mut bob.trust, &id, &state, Access::OnlyMyDevices)
-        .expect("opened");
-    let note = opened
+    let mut bob_ring = KeyRing::new();
+    bob.read_ring(&router, Access::OnlyMyDevices, &mut bob_ring)
+        .await;
+    let note = bob_ring
+        .group(&id)
+        .unwrap()
         .keys()
         .open_record("my-app/note/v1", "note", "1", &record)
-        .expect("read");
+        .unwrap();
     assert_eq!(note.as_slice(), b"milk");
 
-    let new_owner = token(&router, "ann", PASSWORD).await;
-    let (_, answer) = send(&router, "GET", &path, Some(&new_owner), None).await;
-    let opened = ann
-        .identity
-        .open_group(
-            &mut Trust::new(),
-            &id,
-            &sharing_data(&answer),
-            Access::Server,
-        )
-        .expect("a new owner device opens the job's group without a warning");
-    let note = opened
+    let mut new_owner = ann.clone();
+    new_owner.token = token(&router, "ann", PASSWORD).await;
+    new_owner.trust = Trust::new();
+    let mut owner_ring = KeyRing::new();
+    new_owner
+        .read_ring(&router, Access::Server, &mut owner_ring)
+        .await;
+    let note = owner_ring
+        .group(&id)
+        .unwrap()
         .keys()
         .open_record("my-app/note/v1", "note", "1", &record)
-        .expect("read");
+        .unwrap();
     assert_eq!(note.as_slice(), b"milk");
-    sharing_rejects_personal_tokens(&router, &new_owner, &bob_id, &path).await;
+    sharing_rejects_personal_tokens(&router, &new_owner, &bob_id, &path, &id).await;
 }
 
 #[cfg(feature = "vault-os")]
@@ -1408,40 +1525,19 @@ async fn group_from_job(
     (auth, other): (&RsAuth, &RsAuth),
     router: &Router,
     setup_session: &str,
-    owner_session: &str,
-    recipient_session: &str,
+    ann: &SharingPerson,
+    bob: &SharingPerson,
     id: &str,
-    seats: &[rsauth::vault::Seat],
-) -> rsauth::vault::Group {
-    use rsauth::vault::{Access, Caller, Group, GroupChange, OsRandom, PublicKey, Sharing};
-    use rsauth::{AuthError, GroupInput};
+) -> rsauth::vault::Keys {
+    use rsauth::vault::{
+        Access, Caller, KeyRing, Operation, OsRandom, People, Planned, changed_of, changes_of,
+        keys_of, page_of, public_key_of, sharing_of,
+    };
+    use rsauth::{AuthError, GroupId, Since};
 
-    fn input(change: GroupChange) -> GroupInput {
-        let grants = change
-            .grants
-            .into_iter()
-            .map(|grant| (grant.account, grant.sealed))
-            .collect();
-        let input = GroupInput::new(change.header, change.signature, change.proof, grants);
-        match change.wrap {
-            Some(wrap) => input.wrap(wrap),
-            None => input,
-        }
-    }
-
-    let owner = auth
-        .service()
-        .verify(owner_session)
-        .await
-        .expect("owner session")
-        .user_id;
-    let recipient = auth
-        .service()
-        .verify(recipient_session)
-        .await
-        .expect("recipient session")
-        .user_id;
-    for session in [setup_session, owner_session] {
+    let owner = auth.service().verify(&ann.token).await.unwrap().user_id;
+    let recipient = auth.service().verify(&bob.token).await.unwrap().user_id;
+    for session in [setup_session, &ann.token] {
         let (status, _) = send(router, "POST", "/api/auth/logout", Some(session), None).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
     }
@@ -1461,71 +1557,89 @@ async fn group_from_job(
                 "{refused:?}"
             );
             let sharing = auth.sharing().for_job(job);
-            let keys = rsauth::vault::keys_of(job.key()).expect("job data key");
+            let keys = keys_of(job.key()).unwrap();
             let stored = sharing.get().await?;
             assert_eq!(stored.user_id, owner);
-            let key = stored.public_key;
-            let identity = Sharing {
-                revision: stored.revision,
-                kid: stored.kid.as_str().to_owned(),
-                public_key: PublicKey {
-                    scheme: key.scheme,
-                    encryption: key.encryption.as_str().to_owned(),
-                    signing: key.signing.as_str().to_owned(),
-                },
-                sealed: stored.sealed.as_str().to_owned(),
-                trust: stored.trust.as_str().to_owned(),
-            };
-            let (identity, mut trust) = identity
+            let (identity, mut trust) = sharing_of(&stored)
                 .open(&keys, &owner.to_string(), 0, Access::Server)
-                .expect("opened");
-            let recipient_key = sharing.person(recipient).await?;
-            assert_eq!(recipient_key.signing.as_str(), seats[1].key.signing);
-            assert!(
-                sharing
-                    .page(rsauth::Since::default())
-                    .await?
-                    .groups
-                    .is_empty()
-            );
-            let (created, change) = Group::create(
-                &mut OsRandom,
-                Caller {
-                    identity: &identity,
-                    keys: &keys,
-                    access: Access::Server,
-                },
-                &mut trust,
-                id,
-                seats,
-            )
-            .expect("group");
-            let mut invalid = input(change.clone());
+                .unwrap();
+            let recipient_keys = sharing.people(&[recipient]).await?;
+            assert_eq!(recipient_keys.len(), 1);
+            assert_eq!(recipient_keys[0].0, recipient);
+            let recipient_key = public_key_of(&recipient_keys[0].1);
+            assert_eq!(recipient_key, bob.identity.public());
+            let people = People::from([(recipient.to_string(), Some(recipient_key))]);
+            let caller = Caller {
+                identity: &identity,
+                keys: &keys,
+                access: Access::Server,
+            };
+            let page = sharing.page(Since::default()).await?;
+            assert!(page.groups.is_empty());
+            let mut ring = KeyRing::new();
+            let mut round = ring.begin(Access::Server, &trust);
+            assert!(!round.add(&keys, page_of(&page)).unwrap());
+            assert!(ring.apply(caller, &mut trust, round).unwrap().is_empty());
+
+            let Planned::Ready(plan) = ring
+                .plan(
+                    &mut OsRandom,
+                    caller,
+                    (&trust, stored.revision),
+                    &[
+                        Operation::Create {
+                            group: id.to_owned(),
+                            parent: None,
+                        },
+                        Operation::Share {
+                            group: id.to_owned(),
+                            people: vec![recipient.to_string()],
+                            inside: Vec::new(),
+                        },
+                    ],
+                    &people,
+                )
+                .unwrap()
+            else {
+                panic!("ready first share");
+            };
+            let input = changes_of(plan.request().clone());
+            let mut invalid = input.clone();
             invalid.proof = encode(&[0; 32]);
             assert!(matches!(
-                sharing.create(invalid).await,
+                sharing.change_groups(&invalid).await,
                 Err(AuthError::ProofInvalid)
             ));
-            let view = sharing.create(input(change)).await?;
+            let created = sharing.change_groups(&input).await?;
+            ring.done(&mut trust, *plan, &changed_of(&created));
+            let group = GroupId::parse(id, "group")?;
+            let view = sharing.group(group, None).await?;
             assert_eq!(view.headers.len(), 1);
-            assert_eq!(sharing.group(view.id, None).await?, view);
-            let (changed, change) = created
-                .change(
+            assert_eq!(view.headers[0].header, input.groups[0].headers[0].0);
+            let before = *ring.group(id).unwrap().keys().kid();
+
+            let Planned::Ready(plan) = ring
+                .plan(
                     &mut OsRandom,
-                    Caller {
-                        identity: &identity,
-                        keys: &keys,
-                        access: Access::Server,
-                    },
-                    &mut trust,
-                    seats,
-                    true,
+                    caller,
+                    (&trust, stored.revision),
+                    &[Operation::Renew {
+                        group: id.to_owned(),
+                    }],
+                    &people,
                 )
-                .expect("changed");
-            let header = change.header.clone();
-            let view = sharing.change(view.id, input(change)).await?;
-            assert_eq!(view.headers[0].header, header);
-            Ok::<_, AuthError>(changed)
+                .unwrap()
+            else {
+                panic!("ready renewal");
+            };
+            let input = changes_of(plan.request().clone());
+            let changed = sharing.change_groups(&input).await?;
+            ring.done(&mut trust, *plan, &changed_of(&changed));
+            let view = sharing.group(group, Some(2)).await?;
+            assert_eq!(view.headers[0].header, input.groups[0].headers[0].0);
+            let renewed = ring.group(id).unwrap().keys().clone();
+            assert_ne!(*renewed.kid(), before);
+            Ok::<_, AuthError>(renewed)
         })
         .await
         .expect("server job shares")
@@ -1534,37 +1648,50 @@ async fn group_from_job(
 #[cfg(feature = "vault-os")]
 async fn sharing_rejects_personal_tokens(
     router: &Router,
-    owner_session: &str,
+    owner: &SharingPerson,
     recipient: &str,
     one: &str,
+    id: &str,
 ) {
+    use rsauth::vault::OsRandom;
+
     let sharing = "/api/auth/sharing";
     let groups = "/api/auth/sharing/groups";
     let (status, answer) = send(
         router,
         "POST",
         "/api/auth/tokens",
-        Some(owner_session),
+        Some(&owner.token),
         Some(json!({ "name": "Records", "scopes": ["read", "write"], "expiresInDays": 7 })),
     )
     .await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
     let access = answer["data"]["token"].as_str().expect("access token");
-    for (method, route) in [
-        ("GET", sharing.to_owned()),
-        ("PUT", sharing.to_owned()),
-        ("GET", format!("{sharing}/people/{recipient}")),
-        ("GET", groups.to_owned()),
-        ("POST", groups.to_owned()),
-        ("GET", one.to_owned()),
-        ("PUT", one.to_owned()),
-        ("DELETE", one.to_owned()),
-        ("POST", format!("{one}/accept")),
-        ("POST", format!("{one}/rejoin")),
-        ("POST", format!("{one}/leave")),
+    let trust = owner
+        .identity
+        .save(&mut OsRandom, &owner.keys, &owner.trust, 1)
+        .unwrap();
+    let people = format!("{sharing}/people");
+    let accept = format!("{one}/accept");
+    let rejoin = format!("{one}/rejoin");
+    let leave = format!("{one}/leave");
+    for (method, route, body) in [
+        ("GET", sharing, None),
+        ("PUT", sharing, sharing_json(trust)),
+        ("POST", &people, Some(json!({ "accounts": [recipient] }))),
+        ("GET", groups, None),
+        ("GET", one, None),
+        (
+            "POST",
+            SHARING_CHANGES,
+            Some(json!({ "proof": owner.keys.proof(), "delete": [id] })),
+        ),
+        ("POST", &accept, None),
+        ("POST", &rejoin, None),
+        ("POST", &leave, None),
     ] {
-        let (status, _) = send(router, method, &route, Some(access), None).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {route}");
+        let (status, body) = send(router, method, route, Some(access), body).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {route}: {body}");
     }
 }
 
