@@ -23,8 +23,8 @@ use jiff::Timestamp;
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    Group, GroupItem, GroupMember, GroupPage, GroupUpdate, MAX_GROUPS, MAX_MEMBERS, Membership,
-    PastKey, Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, Update,
+    Group, GroupItem, GroupMember, GroupPage, GroupUpdate, MAX_MEMBERS, Membership, PastKey,
+    Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, Update,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -211,10 +211,9 @@ impl SharingService {
         Ok(place.filter(|place| place.accepted))
     }
 
-    /// Deletes a group for the application, for example with the collection it belongs to.
-    /// `false` when it does not exist.
-    pub async fn remove(&self, group: GroupId) -> AuthResult<bool> {
-        self.sharing.delete_group(group).await
+    /// Deletes the named groups for the application. Include all their descendants.
+    pub async fn remove(&self, groups: &[GroupId]) -> AuthResult<usize> {
+        self.sharing.remove(groups).await
     }
 
     /// The caller's own sharing key, which the vault came with. `VaultMissing` when there is none.
@@ -376,16 +375,6 @@ impl SharingService {
         if header.epoch != 1 {
             return Err(AuthError::validation("header", "A new group has epoch 1."));
         }
-        let groups = self.sharing.memberships(user).await?;
-        let managed = groups
-            .iter()
-            .filter(|group| group.manager && group.accepted);
-        if managed.count() >= MAX_GROUPS {
-            return Err(AuthError::validation(
-                "header",
-                format!("You manage {MAX_GROUPS} groups already."),
-            ));
-        }
         if input.wrap.is_some() {
             return Err(AuthError::validation(
                 "wrap",
@@ -473,26 +462,31 @@ impl SharingService {
         self.view_for(user, id, Some(update.epoch)).await
     }
 
-    /// Accepts the invitation to a group: from then on the caller is a member. `NotFound` when there is no invitation or membership.
-    pub async fn accept(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+    /// Checks the caller of an invitation or membership change.
+    pub fn authorize_member_action(principal: &Principal) -> AuthResult<UserId> {
         principal.require_sign_in()?;
         approved(principal)?;
-        if !self.sharing.accept(id, principal.user_id).await? {
+        Ok(principal.user_id)
+    }
+
+    /// Accepts the invitation to a group: from then on the caller is a member. `NotFound` when there is no invitation or membership.
+    pub async fn accept(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
+        let user = Self::authorize_member_action(principal)?;
+        if !self.sharing.accept(id, user).await? {
             return Err(AuthError::not_found("Group"));
         }
-        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-joined");
+        tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.group-joined");
         Ok(())
     }
 
     /// Allows a manager to invite the caller again to a group they left. `NotFound` when they did
     /// not leave it.
     pub async fn rejoin(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        if !self.sharing.rejoin(id, principal.user_id).await? {
+        let user = Self::authorize_member_action(principal)?;
+        if !self.sharing.rejoin(id, user).await? {
             return Err(AuthError::not_found("Group"));
         }
-        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.rejoin-asked");
+        tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.rejoin-asked");
         Ok(())
     }
 
@@ -501,12 +495,11 @@ impl SharingService {
     /// The only accepted manager of a standalone group gets `LastManager`. A caller who left
     /// can only be invited again after calling [`SharingService::rejoin`].
     pub async fn leave(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
-        principal.require_sign_in()?;
-        approved(principal)?;
-        if !self.sharing.leave(id, principal.user_id).await? {
+        let user = Self::authorize_member_action(principal)?;
+        if !self.sharing.leave(id, user).await? {
             return Err(AuthError::not_found("Group"));
         }
-        tracing::info!(user_id = %principal.user_id, group_id = %id, "rsauth.sharing.group-left");
+        tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.group-left");
         Ok(())
     }
 

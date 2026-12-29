@@ -219,6 +219,8 @@ pub struct Membership {
     pub group: GroupId,
     pub kid: Kid,
     pub epoch: i64,
+    /// The parent through which the account also has accepted access.
+    pub through: Option<GroupId>,
     pub manager: bool,
     /// `false` for an invitation the account has not accepted.
     pub accepted: bool,

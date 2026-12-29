@@ -137,16 +137,6 @@ impl StoredGroup {
         }
     }
 
-    fn membership(&self, group: GroupId, user: UserId) -> Option<Membership> {
-        self.members.get(&user).map(|member| Membership {
-            group,
-            kid: self.kid.clone(),
-            epoch: self.epoch,
-            manager: member.manager,
-            accepted: member.accepted,
-        })
-    }
-
     /// Applies the members, header, and key of `update`.
     fn apply(&mut self, update: &GroupUpdate, position: i64) {
         let mut before = std::mem::take(&mut self.members);
@@ -1542,6 +1532,33 @@ impl State {
         });
     }
 
+    fn place(&self, id: GroupId, user: UserId) -> Option<Membership> {
+        let group = self.groups.get(&id)?;
+        let owner = group.owner == Some(user);
+        let direct = group.members.get(&user);
+        let parent = group.parent.and_then(|id| {
+            let member = self.groups.get(&id)?.members.get(&user)?;
+            member.accepted.then_some((id, member))
+        });
+        if !owner && direct.is_none() && parent.is_none() {
+            return None;
+        }
+        let manager = owner
+            || if group.parent.is_none() {
+                direct.is_some_and(|member| member.manager && member.accepted)
+            } else {
+                parent.is_some_and(|(_, member)| member.manager)
+            };
+        Some(Membership {
+            group: id,
+            kid: group.kid.clone(),
+            epoch: group.epoch,
+            through: parent.map(|(id, _)| id),
+            manager,
+            accepted: owner || parent.is_some() || direct.is_some_and(|member| member.accepted),
+        })
+    }
+
     fn access(&self, id: GroupId, user: UserId) -> Option<(i64, GroupAccess)> {
         let group = self.groups.get(&id)?;
         if let Some(owner) = group.owner {
@@ -1875,20 +1892,18 @@ impl SharingRepository for MemoryStore {
         Ok(keys.collect())
     }
 
-    async fn memberships(&self, user: UserId) -> AuthResult<Vec<Membership>> {
+    async fn memberships(&self, user: UserId, groups: &[GroupId]) -> AuthResult<Vec<Membership>> {
         let state = self.open()?;
-        let groups = state.groups.iter();
-        let mut found: Vec<_> = groups
-            .filter_map(|(&id, group)| group.membership(id, user))
-            .collect();
-        found.sort_by_key(|membership| membership.group);
-        Ok(found)
+        let ids: BTreeSet<_> = groups.iter().copied().collect();
+        Ok(ids
+            .into_iter()
+            .filter_map(|id| state.place(id, user))
+            .filter(|place| place.accepted)
+            .collect())
     }
 
     async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>> {
-        let state = self.open()?;
-        let found = state.groups.get(&group);
-        Ok(found.and_then(|stored| stored.membership(group, user)))
+        Ok(self.open()?.place(group, user))
     }
 
     async fn group(&self, id: GroupId) -> AuthResult<Option<Group>> {
@@ -2044,6 +2059,49 @@ impl SharingRepository for MemoryStore {
         }
         state.delete_unreachable(&affected, None);
         Ok(true)
+    }
+
+    async fn remove(&self, groups: &[GroupId]) -> AuthResult<usize> {
+        let mut state = self.open()?;
+        let named: BTreeSet<_> = groups.iter().copied().collect();
+        if state.groups.iter().any(|(id, group)| {
+            group.parent.is_some_and(|parent| named.contains(&parent)) && !named.contains(id)
+        }) {
+            return Err(AuthError::SharingConflict);
+        }
+        let affected: Vec<_> = named
+            .into_iter()
+            .filter_map(|id| state.groups.get(&id).map(|row| (id, row)))
+            .collect();
+        if affected.is_empty() {
+            return Ok(0);
+        }
+        let gone: Vec<_> = affected
+            .iter()
+            .flat_map(|&(id, row)| {
+                let through = row.parent.and_then(|parent| state.groups.get(&parent));
+                row.owner
+                    .into_iter()
+                    .chain(row.members.keys().copied())
+                    .chain(through.into_iter().flat_map(|parent| {
+                        parent
+                            .members
+                            .iter()
+                            .filter(|(_, member)| member.accepted)
+                            .map(|(&user, _)| user)
+                    }))
+                    .map(move |user| (user, id))
+            })
+            .collect();
+        let ids: Vec<_> = affected.into_iter().map(|(id, _)| id).collect();
+        let position = state.tick_sharing();
+        for lost in gone {
+            state.gone.insert(lost, position);
+        }
+        for id in &ids {
+            state.groups.remove(id);
+        }
+        Ok(ids.len())
     }
 
     async fn delete_group(&self, id: GroupId) -> AuthResult<bool> {

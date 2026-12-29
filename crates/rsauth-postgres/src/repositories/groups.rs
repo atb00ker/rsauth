@@ -2,15 +2,29 @@
 
 mod batch;
 mod batch_writes;
+pub(super) mod transaction;
 
 pub use crate::repositories::groups::batch::change_groups;
 pub(super) use crate::repositories::groups::batch::save as save_group_changes;
+pub use crate::repositories::groups::transaction::{
+    accept, leave, lock, memberships, rejoin, remove,
+};
 
 use rsauth_core::{AuthError, AuthResult, PublicKey, UserId};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 use crate::repositories::shared::internal;
+
+fn require_transaction(conn: &PgConnection, key: &'static str) -> AuthResult<()> {
+    if !conn.is_in_transaction() {
+        return Err(AuthError::internal(
+            key,
+            "sharing requires a SQLx transaction",
+        ));
+    }
+    Ok(())
+}
 
 pub(super) async fn write(conn: &mut PgConnection, key: &'static str) -> AuthResult<()> {
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")

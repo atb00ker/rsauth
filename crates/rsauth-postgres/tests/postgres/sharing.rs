@@ -192,7 +192,13 @@ async fn groups_round_trip(pool: PgPool) {
     assert!(sharing.change_group(&third).await.expect("bob removed"));
     let place = sharing.membership(id(), bob).await.expect("read");
     assert_eq!(place, None);
-    assert!(sharing.memberships(bob).await.expect("read").is_empty());
+    assert!(
+        sharing
+            .memberships(bob, &[id()])
+            .await
+            .expect("read")
+            .is_empty()
+    );
     let view = sharing.view(id(), ann, Some(99)).await.expect("read");
     let view = view.expect("member");
     assert!(view.headers.is_empty());
@@ -206,7 +212,10 @@ async fn groups_round_trip(pool: PgPool) {
         (place.kid.clone(), place.epoch, place.manager),
         (kid(11), 3, true)
     );
-    assert_eq!(sharing.memberships(ann).await.expect("read"), [place]);
+    assert_eq!(
+        sharing.memberships(ann, &[id()]).await.expect("read"),
+        [place]
+    );
 
     let mut reused = update(4, 10, vec![(ann, true, Update::Renew(grant(4)))]);
     reused.past = Some(past(11, 10));
@@ -400,8 +409,19 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
         ),
         "{outcomes:?}"
     );
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT group_id FROM auth.sharing_members WHERE user_id = $1")
+            .bind(ann.as_uuid())
+            .fetch_all(&pool)
+            .await
+            .expect("group ids");
+    let ids: Vec<_> = ids.into_iter().map(GroupId::from).collect();
     assert_eq!(
-        sharing.memberships(ann).await.expect("memberships").len(),
+        sharing
+            .memberships(ann, &ids)
+            .await
+            .expect("memberships")
+            .len(),
         rsauth_core::MAX_GROUPS
     );
 }

@@ -26,8 +26,8 @@ pub use crate::migrate::{MIGRATIONS_TABLE, MIGRATOR, SCHEMA, migrate};
 pub use crate::repositories::{
     SqlxAccessTokenRepository, SqlxEmailRepository, SqlxIdentityRepository, SqlxMfaRepository,
     SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxReplayRepository, SqlxSessionRepository,
-    SqlxSharingRepository, SqlxSignupRepository, SqlxUserRepository, SqlxVaultRepository,
-    change_groups,
+    SqlxSharingRepository, SqlxSignupRepository, SqlxUserRepository, SqlxVaultRepository, accept,
+    change_groups, leave, lock, memberships, rejoin, remove,
 };
 pub use crate::reseal::{Resealed, SealedColumn, reseal};
 pub use crate::schema::{SchemaStatus, schema_status};

@@ -317,3 +317,45 @@ async fn a_legacy_change_cannot_bypass_the_child_policy() {
     assert!(matches!(result, Err(AuthError::SharingConflict)));
     assert_eq!(page(&setup, ann, 0).await, before);
 }
+
+#[tokio::test]
+async fn places_include_the_private_owner_and_accepted_parent() {
+    let setup = setup().await;
+    let ann = setup.ann.user_id;
+    let bob = setup.bob.user_id;
+    start_parent(&setup).await;
+    setup
+        .sharing
+        .change_groups(&setup.ann, &input(vec![private(next(2), true, None)]))
+        .await
+        .expect("private group");
+    let own = setup
+        .sharing
+        .membership(next(2), ann)
+        .await
+        .expect("read")
+        .expect("own");
+    assert!(own.manager && own.accepted);
+    assert_eq!(own.epoch, 0);
+    assert!(
+        setup
+            .sharing
+            .membership(next(1), bob)
+            .await
+            .expect("read")
+            .is_none()
+    );
+    setup
+        .sharing
+        .accept(&setup.bob, id())
+        .await
+        .expect("accepted");
+    let inherited = setup
+        .sharing
+        .membership(next(1), bob)
+        .await
+        .expect("read")
+        .expect("parent place");
+    assert_eq!(inherited.through, Some(id()));
+    assert!(inherited.accepted && !inherited.manager);
+}

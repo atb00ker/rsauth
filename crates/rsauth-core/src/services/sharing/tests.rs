@@ -540,12 +540,13 @@ async fn after_somebody_leaves_the_next_change_needs_a_new_key() {
         setup.sharing.leave(ann, id()).await,
         Err(AuthError::LastManager)
     ));
-    assert!(
+    assert_eq!(
         setup
             .sharing
-            .remove(id())
+            .remove(&[id()])
             .await
-            .expect("server removed the group")
+            .expect("server removed the group"),
+        1,
     );
 }
 
@@ -565,7 +566,10 @@ async fn starting_over_leaves_every_group() {
     assert!(!kept.expect("kept").members.is_empty());
     let over = vaults.start_over(&setup.ann, &kid(1)).await;
     over.expect("ann started over");
-    assert!(!setup.sharing.remove(id()).await.expect("gone with ann"));
+    assert_eq!(
+        setup.sharing.remove(&[id()]).await.expect("gone with ann"),
+        0
+    );
 }
 
 #[tokio::test]

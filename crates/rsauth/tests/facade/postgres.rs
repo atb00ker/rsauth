@@ -7,6 +7,8 @@
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
 mod device_browser;
+#[cfg(feature = "vault-os")]
+mod sharing_transaction;
 
 use rsauth_core::testing::SERVER;
 use std::net::SocketAddr;

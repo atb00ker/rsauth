@@ -4,33 +4,19 @@ use rsauth_core::{
     AuthError, AuthResult, Changed, GroupChanges, GroupId, Kid, StoredGroup, StoredGroups,
     StoredVault, UserId, Verifier,
 };
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::groups::batch_writes::apply;
-use crate::repositories::groups::{lock_groups, lock_manager, locked_people, write};
-use crate::repositories::shared::retry;
+use crate::repositories::groups::{
+    lock_groups, lock_manager, locked_people, require_transaction, write,
+};
+use crate::repositories::shared::{retry_auth, retryable};
 
 const FAILED: &str = "rsauth.sharing.change-groups.failed";
 
 pub(super) fn database_error(error: sqlx::Error) -> AuthError {
-    if retry(&error) {
-        AuthError::SharingConflict
-    } else {
-        AuthError::internal(FAILED, error)
-    }
-}
-
-fn lock_error(error: AuthError) -> AuthError {
-    if let AuthError::Internal {
-        source: Some(source),
-        ..
-    } = &error
-        && source.downcast_ref::<sqlx::Error>().is_some_and(retry)
-    {
-        return AuthError::SharingConflict;
-    }
-    error
+    retryable(FAILED)(error)
 }
 
 pub(in crate::repositories) async fn save(
@@ -38,7 +24,7 @@ pub(in crate::repositories) async fn save(
     changes: &GroupChanges,
 ) -> AuthResult<Changed> {
     let mut tx = pool.begin().await.map_err(database_error)?;
-    write(&mut tx, FAILED).await.map_err(lock_error)?;
+    write(&mut tx, FAILED).await.map_err(retry_auth)?;
     let result = change_groups(&mut tx, changes).await?;
     tx.commit().await.map_err(database_error)?;
     Ok(result)
@@ -47,29 +33,24 @@ pub(in crate::repositories) async fn save(
 /// Checks and saves a batch inside a read-committed transaction opened with SQLx.
 /// Roll back the transaction if the batch fails.
 pub async fn change_groups(conn: &mut PgConnection, changes: &GroupChanges) -> AuthResult<Changed> {
-    if !conn.is_in_transaction() {
-        return Err(AuthError::internal(
-            FAILED,
-            "a group batch requires a SQLx transaction",
-        ));
-    }
+    require_transaction(conn, FAILED)?;
     let actor = changes.actor();
     let accounts: Vec<_> = changes.accounts().iter().map(UserId::as_uuid).collect();
     let named: Vec<_> = changes.named().iter().map(GroupId::as_uuid).collect();
 
     let people: BTreeSet<_> = locked_people(conn, &accounts, FAILED)
         .await
-        .map_err(lock_error)?
+        .map_err(retry_auth)?
         .into_iter()
         .collect();
     let locked: BTreeSet<_> = lock_groups(conn, &named, FAILED)
         .await
-        .map_err(lock_error)?
+        .map_err(retry_auth)?
         .into_iter()
         .collect();
     lock_manager(conn, actor, FAILED)
         .await
-        .map_err(lock_error)?;
+        .map_err(retry_auth)?;
 
     let stored = snapshot(conn, changes, &named, &accounts).await?;
     let writes = changes.check(&stored)?;
