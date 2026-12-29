@@ -30,6 +30,7 @@ const SIGNATURE: &str = "rsauth/group/signature/v1";
 const DIGEST: &str = "rsauth/group/digest/v1";
 const CHECK: &str = "rsauth/group/check/v1";
 const GRANT: &str = "rsauth/group/grant/v1";
+const OPEN_WITH_RING: &str = "a group inside another one opens with the key ring";
 
 /// A member as the header lists it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -42,6 +43,16 @@ pub struct Member {
     pub signing: String,
     /// May change the group.
     pub manager: bool,
+    /// Belongs to this group solely as a manager of its parent.
+    pub inherited: bool,
+}
+
+/// The group another group lies in, and its key when this header was signed.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Parent {
+    pub group: String,
+    pub kid: String,
 }
 
 /// The content of a header: who is in the group, and which key is current.
@@ -60,6 +71,8 @@ pub struct GroupHeader {
     /// The hash of the header before this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Parent>,
     /// The manager who signed.
     pub signer: String,
     /// Sorted by account.
@@ -70,6 +83,16 @@ impl GroupHeader {
     /// The entry of `account`.
     pub fn member(&self, account: &str) -> Option<&Member> {
         self.members.iter().find(|member| member.account == account)
+    }
+
+    /// The entries that may change the group.
+    pub fn managers(&self) -> impl Iterator<Item = &Member> {
+        self.members.iter().filter(|member| member.manager)
+    }
+
+    /// The group's direct members, including managers with their own place.
+    pub fn own_people(&self) -> impl Iterator<Item = &Member> {
+        self.members.iter().filter(|member| !member.inherited)
     }
 
     fn manager(&self, account: &str) -> Option<&Member> {
@@ -87,7 +110,7 @@ pub struct SignedHeader {
 }
 
 impl SignedHeader {
-    fn new(header: &GroupHeader, signer: &Identity) -> Result<Self, VaultError> {
+    pub(crate) fn new(header: &GroupHeader, signer: &Identity) -> Result<Self, VaultError> {
         let header = serde_json::to_string(header)
             .map_err(|error| VaultError::invalid(format!("header: {error}")))?;
         let signature = signer.sign(&message(&header));
@@ -99,7 +122,7 @@ impl SignedHeader {
     }
 
     /// The content for group `group`, before its signature is checked.
-    fn read(&self, group: &str) -> Result<GroupHeader, VaultError> {
+    pub(crate) fn read(&self, group: &str) -> Result<GroupHeader, VaultError> {
         let header: GroupHeader =
             serde_json::from_str(&self.header).map_err(|_| VaultError::Seal)?;
         if header.scheme != GROUP_SCHEME {
@@ -109,13 +132,28 @@ impl SignedHeader {
             .members
             .windows(2)
             .all(|pair| pair[0].account < pair[1].account);
-        if header.group != group || !sorted || header.manager(&header.signer).is_none() {
+        let invalid_parent = header.parent.as_ref().is_some_and(|parent| {
+            parent.group == group
+                || check_id(&parent.group).is_err()
+                || Kid::parse(&parent.kid).is_err()
+        });
+        let invalid_member = header
+            .members
+            .iter()
+            .any(|member| member.inherited && (!member.manager || header.parent.is_none()));
+        if header.group != group
+            || !sorted
+            || header.manager(&header.signer).is_none()
+            || header.members.len() > MAX_MEMBERS
+            || invalid_parent
+            || invalid_member
+        {
             return Err(VaultError::Seal);
         }
         Ok(header)
     }
 
-    fn check(&self, signing: &str) -> Result<(), VaultError> {
+    pub(crate) fn check(&self, signing: &str) -> Result<(), VaultError> {
         if signed_by(signing, &message(&self.header), &self.signature) {
             Ok(())
         } else {
@@ -333,6 +371,11 @@ impl Group {
         seats: &[Seat],
         renew: bool,
     ) -> Result<(Self, GroupChange), VaultError> {
+        if self.header.parent.is_some() {
+            return Err(VaultError::invalid(
+                "a group inside another one changes with the key ring",
+            ));
+        }
         let identity = caller.identity;
         let account = identity.account();
         let own = self
@@ -378,6 +421,7 @@ impl Group {
             kid: keys.kid().to_string(),
             check: encode(check(&keys).as_ref()),
             previous: Some(self.digest.clone()),
+            parent: None,
             signer: account.to_owned(),
             members,
         };
@@ -464,6 +508,7 @@ fn seated(
             fingerprint,
             signing: seat.key.signing.clone(),
             manager: seat.manager,
+            inherited: false,
         });
     }
     members.sort_by(|left, right| left.account.cmp(&right.account));
@@ -537,6 +582,7 @@ impl Group {
             kid: keys.kid().to_string(),
             check: encode(check(&keys).as_ref()),
             previous: None,
+            parent: None,
             signer: caller.identity.account().to_owned(),
             members,
         };
@@ -565,7 +611,17 @@ impl Identity {
         state: &GroupState,
         access: Access,
     ) -> Result<Group, VaultError> {
-        let grant = state.grant.as_deref().ok_or(VaultError::Unproven)?;
+        let Some(grant) = state.grant.as_deref() else {
+            if state
+                .headers
+                .last()
+                .and_then(|signed| signed.read(group).ok())
+                .is_some_and(|header| header.parent.is_some())
+            {
+                return Err(VaultError::invalid(OPEN_WITH_RING));
+            }
+            return Err(VaultError::Unproven);
+        };
         let (header, digest) = self.verify(trust, group, &state.headers, access)?;
         let entry = header.member(self.account()).ok_or(VaultError::Seal)?;
         let holder = trust.own(self, &entry.fingerprint)?;
@@ -610,6 +666,9 @@ impl Identity {
         let mut last: Option<(GroupHeader, String)> = None;
         for signed in headers {
             let header = signed.read(group)?;
+            if header.parent.is_some() {
+                return Err(VaultError::invalid(OPEN_WITH_RING));
+            }
             let digest = signed.digest();
             match (&last, seen) {
                 (Some((before, hash)), _) => {

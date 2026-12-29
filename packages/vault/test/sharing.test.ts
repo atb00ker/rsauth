@@ -54,6 +54,7 @@ type Vectors = {
   group: string;
   groupKeys: string;
   state: GroupState;
+  nestedHeader: GroupState["headers"][number];
   record: { label: string; kind: string; id: string; json: string; envelope: Envelope };
   box: { label: string; fields: string[]; plaintext: string; sealed: string };
 };
@@ -87,10 +88,25 @@ test("the vectors of the Rust crate open", () => {
   const { account, sharing } = vectors;
   const { identity, trust } = openSharing(sharing, vectors.keys, account, 1, "only_my_devices");
   assert.equal(identity, vectors.identity);
+  assert.equal(newTrust().position, 0);
+  assert.equal(trust.position, 0);
   assert.deepEqual(publicKey(identity), sharing.publicKey);
   assert.equal(keyCode(account, sharing.publicKey), vectors.code);
   const { group } = openGroup(identity, trust, vectors.group, vectors.state, "only_my_devices");
   assert.equal(group.keys, vectors.groupKeys);
+  assert.equal(group.header.parent, undefined);
+  assert.ok(group.header.members.every((member) => member.inherited === false));
+  assert.throws(
+    () =>
+      openGroup(
+        identity,
+        trust,
+        vectors.group,
+        { ...vectors.state, headers: [vectors.nestedHeader] },
+        "only_my_devices"
+      ),
+    (error) => isVaultError(error, "Invalid")
+  );
   const { label, kind, id, json, envelope } = vectors.record;
   const old = groupKeys(group, envelope.kid);
   assert.deepEqual(openValue(old, label, kind, id, envelope), JSON.parse(json));
