@@ -233,6 +233,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/vault/slots/{id}/used` | vault | user | Record that a slot was used |
 | `GET /auth/sharing` | vault | user | The caller's sharing key and trust, sealed |
 | `PUT /auth/sharing` | vault | user, proof | Store the next revision of the sharing key |
+| `POST /auth/sharing/changes` | vault | user, proof | Save group changes, private group deletions, and optional trust in one batch. Returns the history, committed position, and next trust revision when supplied |
 | `GET /auth/sharing/people/{id}` | vault | user | Another account's public sharing key |
 | `POST /auth/sharing/people` | vault | user | Public sharing keys for 1 to 100 canonical lowercase, non-nil account UUIDs, sorted and deduplicated. Omits accounts without an active key |
 | `GET /auth/sharing/groups` | vault | user | A page of changed groups, including invitations, and groups the caller lost. Query with `since`, `after`, and `seen`. |
@@ -250,6 +251,8 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 With Microsoft sign-in, clients send the Microsoft access token as `Authorization: Bearer` on every request; there is no sign-in route. With OpenID Connect, Google, Apple, Okta, and Auth0 sign-in, clients exchange the provider's ID token once at `POST /auth/oidc/session`, `POST /auth/google/session`, `POST /auth/apple/session`, `POST /auth/okta/session`, or `POST /auth/auth0/session` and then send the session token. With forward auth, the web client exchanges the identity the reverse proxy asserts once at `POST /auth/forward/session`. The methods with sessions are `password`, `oidc`, `google`, `apple`, `okta`, `auth0`, `email`, `passkey`, and `forward`.
 
 Bodies use the RustInit template envelopes: `{ "data": ... }`, `{ "items": [...], "total": n }`, and on failure `{ "error", "code", "field"?, "details"?, "requestId"? }`. `429` responses carry `Retry-After` (and `details.retryAfterSecs`); `requestId` echoes the `X-Request-Id` request header. Every answer of the router carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (`RESPONSE_HEADERS`).
+
+Group batches contain 1 to 2,000 group changes and deletions combined. Sealed trust may be up to 4 MiB before base64url encoding. The router accepts bodies up to 8 MiB for `POST /auth/sharing/changes`, `PUT /auth/sharing`, and `POST /auth/vault/rotate`. Other routes retain their usual body limits. Oversized bodies return `413 PAYLOAD_TOO_LARGE`.
 
 ## Configuration
 

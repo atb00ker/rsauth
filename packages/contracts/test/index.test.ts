@@ -65,6 +65,8 @@ import {
   sessionListBodySchema,
   setupStatusBodySchema,
   setupStatusResponseSchema,
+  sharingChangedBodySchema,
+  sharingChangesRequestSchema,
   sharingPageBodySchema,
   sharingPeopleRequestSchema,
   sharingPersonListBodySchema,
@@ -1258,4 +1260,45 @@ test("a sharing page parses shared and private groups and rejects unknown own-sl
     sharingPageBodySchema.safeParse({ data: { ...data, groups: [unknown] } }).success,
     false
   );
+});
+
+test("a sharing batch parses private and shared changes and its receipt", () => {
+  const parent = "0195a2b4-7c1d-7e3f-8a9b-000000000221";
+  const child = "0195a2b4-7c1d-7e3f-8a9b-000000000222";
+  const removed = "0195a2b4-7c1d-7e3f-8a9b-000000000223";
+  const shared = {
+    id: parent,
+    new: false,
+    headers: [{ header: "{}", signature: "c2ln" }],
+    grants: [{ account: child, sealed: "Z3JhbnQ" }],
+    past: { kid: "a2lk", wrap: "d3JhcA" },
+  };
+  const request = {
+    proof: "cHJvb2Y",
+    groups: [{ id: child, new: true, own: { kid: "a2lk", sealed: "c2VhbGVk", parent } }, shared],
+    delete: [removed],
+    trust: { revision: 1, sealed: "c2VhbGVk" },
+  };
+  assert.equal(authRoutes.sharingChanges, "/auth/sharing/changes");
+  assert.deepEqual(sharingChangesRequestSchema.parse(request), request);
+  assert.equal(sharingChangesRequestSchema.safeParse({ proof: request.proof }).success, false);
+  assert.equal(
+    sharingChangesRequestSchema.safeParse({ ...request, delete: Array(1999).fill(removed) })
+      .success,
+    false
+  );
+  for (const invalid of [
+    { ...request, extra: true },
+    { ...request, trust: { ...request.trust, extra: true } },
+    {
+      ...request,
+      groups: [{ ...shared, past: { ...shared.past, extra: true } }],
+    },
+  ]) {
+    assert.equal(sharingChangesRequestSchema.safeParse(invalid).success, false);
+  }
+  for (const revision of [{ revision: 2 }, {}]) {
+    const answer = { data: { history: parent, position: 11, ...revision } };
+    assert.deepEqual(sharingChangedBodySchema.parse(answer), answer);
+  }
 });

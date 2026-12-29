@@ -11,6 +11,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 ### Added
 
 - Save a batch of sharing changes atomically with `SharingService::change_groups` or `JobSharing::change_groups` ([#227](https://github.com/atb00ker/rsauth/issues/227)). A custom `SharingRepository` implements `change_groups`. Single-group writes now require a standalone shared group without children.
+- `POST /auth/sharing/changes` saves group edits, private group deletions, and optional trust together ([#228](https://github.com/atb00ker/rsauth/issues/228)). The receipt carries the committed history and position, and the next trust revision when supplied. This route, `PUT /auth/sharing`, and `POST /auth/vault/rotate` accept bodies up to 8 MiB. Sealed trust can be up to 4 MiB.
 
 - `SharingService::page` and `JobSharing::page` read a snapshot of visible group changes and lost access ([#223](https://github.com/atb00ker/rsauth/issues/223)). Applications with a custom `SharingRepository` implement the new `page` method.
 

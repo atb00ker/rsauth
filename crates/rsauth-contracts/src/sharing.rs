@@ -143,6 +143,92 @@ impl fmt::Debug for SharingGroupRequest {
     }
 }
 
+/// `POST /auth/sharing/changes`: one batch of changes and an optional trust update.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::SharingChangesRequest)]
+pub struct SharingChangesRequest {
+    /// The vault's proof of key possession.
+    pub proof: String,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SharingGroupChange>>", optional))]
+    #[schema(max_items = 2000)]
+    pub groups: Vec<SharingGroupChange>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    #[schema(max_items = 2000)]
+    pub delete: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<SharingTrust>,
+}
+
+impl fmt::Debug for SharingChangesRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SharingChangesRequest")
+            .field("proof", &REDACTED)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::SharingGroupChange)]
+pub struct SharingGroupChange {
+    pub id: String,
+    /// True when the device believes that the group does not exist on the server.
+    pub new: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<SharingOwnSlot>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SharingHeader>>", optional))]
+    #[schema(max_items = 2)]
+    pub headers: Vec<SharingHeader>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SharingGrant>>", optional))]
+    #[schema(max_items = 100)]
+    pub grants: Vec<SharingGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub past: Option<SharingReplacedKey>,
+}
+
+/// The stored group key, wrapped under its replacement.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::SharingReplacedKey)]
+pub struct SharingReplacedKey {
+    pub kid: String,
+    pub wrap: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::SharingTrust)]
+pub struct SharingTrust {
+    /// The revision the device read before planning the change.
+    pub revision: i64,
+    pub sealed: String,
+}
+
+/// Receipt for a committed batch. Other devices read changed groups through their next page.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::SharingChanged)]
+pub struct SharingChanged {
+    pub history: String,
+    pub position: i64,
+    /// The next revision when the batch updated trust.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+}
+
 /// `DELETE /auth/sharing/groups/{id}`.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

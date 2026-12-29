@@ -650,3 +650,123 @@ async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
     let hidden = app.send(get(&path).token(&bob)).await;
     hidden.assert_error(StatusCode::NOT_FOUND, "ENTITY_NOT_FOUND");
 }
+
+#[tokio::test]
+async fn sharing_batch_creates_a_private_group_and_performs_its_first_share() {
+    const CHANGES: &str = "/auth/sharing/changes";
+    const GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000230";
+    let (app, token) = vault_app().await;
+    let vault = app
+        .send(post("/auth/vault").token(&token).json(body(&app)))
+        .await;
+    assert_eq!(vault.status, StatusCode::CREATED, "{}", vault.body);
+
+    let own = json!({ "kid": encode(&[2; 16]), "sealed": encode(&[1; 105]) });
+    let mut create = json!({
+        "proof": proof(1),
+        "groups": [{ "id": GROUP, "new": true, "own": own }],
+    });
+    let mut invalid = create.clone();
+    invalid["groups"][0]["unexpected"] = json!(true);
+    let response = app.send(post(CHANGES).token(&token).json(invalid)).await;
+    response.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
+    create["proof"] = json!(proof(2));
+    let response = app
+        .send(post(CHANGES).token(&token).json(create.clone()))
+        .await;
+    response.assert_error(StatusCode::FORBIDDEN, "PROOF_INVALID");
+
+    create["proof"] = json!(proof(1));
+    let created = app.send(post(CHANGES).token(&token).json(create)).await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.body);
+    let receipt = &created.body["data"];
+    assert_eq!(receipt.as_object().expect("receipt").len(), 2);
+
+    let listed = app.send(get("/auth/sharing/groups").token(&token)).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    let page = &listed.body["data"];
+    assert_eq!(page["history"], receipt["history"]);
+    assert_eq!(page["position"], receipt["position"]);
+    assert_eq!(page["groups"].as_array().expect("groups").len(), 1);
+    assert_eq!(page["groups"][0]["id"], GROUP);
+    assert_eq!(page["groups"][0]["own"], own);
+
+    let actor = account(&app, &token).await.to_string();
+    let header = json!({
+        "scheme": "rsauth/group/v1",
+        "group": GROUP,
+        "epoch": 1,
+        "kid": own["kid"],
+        "check": encode(&[4; 32]),
+        "signer": actor,
+        "members": [{
+            "account": actor, "manager": true, "inherited": false,
+            "fingerprint": encode(&[5; 32]), "signing": encode(&[1; 32]),
+        }],
+    })
+    .to_string();
+    let grant = encode(&[1; 1193]);
+    let shared = json!({
+        "proof": proof(1),
+        "groups": [{
+            "id": GROUP,
+            "new": false,
+            "headers": [{ "header": header, "signature": encode(&[1; 64]) }],
+            "grants": [{ "account": actor, "sealed": grant }],
+        }],
+        "trust": { "revision": page["revision"], "sealed": encode(&[3; 80]) },
+    });
+    let saved = app
+        .send(post(CHANGES).token(&token).json(shared.clone()))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["data"]["history"], receipt["history"]);
+    assert_eq!(
+        saved.body["data"]["position"],
+        page["position"].as_i64().expect("position") + 1
+    );
+    assert_eq!(
+        saved.body["data"]["revision"],
+        page["revision"].as_i64().expect("revision") + 1
+    );
+    assert_eq!(saved.body["data"].as_object().expect("receipt").len(), 3);
+
+    let replayed = app.send(post(CHANGES).token(&token).json(shared)).await;
+    replayed.assert_error(StatusCode::CONFLICT, "SHARING_CONFLICT");
+
+    let group = app
+        .send(get(&format!("/auth/sharing/groups/{GROUP}")).token(&token))
+        .await;
+    assert_eq!(group.status, StatusCode::OK, "{}", group.body);
+    assert!(group.body["data"].get("own").is_none());
+    assert_eq!(group.body["data"]["headers"][0]["header"], header);
+    assert_eq!(group.body["data"]["grant"], grant);
+    assert_eq!(group.body["data"]["accepted"], true);
+}
+
+#[tokio::test]
+async fn a_large_trust_fits() {
+    let (app, token) = vault_app().await;
+    let vault = app
+        .send(post("/auth/vault").token(&token).json(body(&app)))
+        .await;
+    assert_eq!(vault.status, StatusCode::CREATED, "{}", vault.body);
+    let current = app.send(get("/auth/sharing").token(&token)).await;
+    let revision = current.body["data"]["revision"].as_i64().expect("revision");
+    let mut request = sharing(1, revision);
+    request["trust"] = json!(encode(&vec![4; 3 * 1024 * 1024]));
+    let unauthorized = app.send(put("/auth/sharing").json(request.clone())).await;
+    unauthorized.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    let saved = app
+        .send(put("/auth/sharing").token(&token).json(request.clone()))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(saved.body["data"]["revision"], revision + 1);
+    let stored = app.send(get("/auth/sharing").token(&token)).await;
+    assert_eq!(stored.status, StatusCode::OK);
+    assert_eq!(stored.body["data"]["trust"], request["trust"]);
+    let refused = app
+        .send(patch("/auth/vault").token(&token).json(request))
+        .await;
+    refused.assert_error(StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE");
+}

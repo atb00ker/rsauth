@@ -6,12 +6,13 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
     DeleteSharingGroupRequest, DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest,
-    SharingGroup, SharingGroupQuery, SharingGroupRequest, SharingGroupsQuery, SharingHeader,
-    SharingMember, SharingOwnSlot, SharingPage, SharingPastKey, SharingPeopleRequest,
-    SharingPerson, SharingPublicKey, SharingResponse,
+    SharingChanged, SharingChangesRequest, SharingGroup, SharingGroupQuery, SharingGroupRequest,
+    SharingGroupsQuery, SharingHeader, SharingMember, SharingOwnSlot, SharingPage, SharingPastKey,
+    SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{
-    GroupId, GroupInput, GroupItem, PublicKey, SharingInput, SharingKey, Since, UserId,
+    ChangesInput, GroupChangeInput, GroupId, GroupInput, GroupItem, PublicKey, SharingInput,
+    SharingKey, Since, UserId,
 };
 
 use crate::error::HttpError;
@@ -48,6 +49,33 @@ fn to_input(body: SharingGroupRequest) -> GroupInput {
         Some(wrap) => input.wrap(wrap),
         None => input,
     }
+}
+
+fn batch_input(body: SharingChangesRequest) -> ChangesInput {
+    let groups = body
+        .groups
+        .into_iter()
+        .map(|group| {
+            let mut input = GroupChangeInput::new(group.id, group.new);
+            input.own = group.own.map(|own| (own.kid, own.sealed, own.parent));
+            input.headers = group
+                .headers
+                .into_iter()
+                .map(|header| (header.header, header.signature))
+                .collect();
+            input.grants = group
+                .grants
+                .into_iter()
+                .map(|grant| (grant.account, grant.sealed))
+                .collect();
+            input.slot = group.slot;
+            input.past = group.past.map(|past| (past.kid, past.wrap));
+            input
+        })
+        .collect();
+    let mut input = ChangesInput::new(body.proof, groups, body.delete);
+    input.trust = body.trust.map(|trust| (trust.revision, trust.sealed));
+    input
 }
 
 pub(crate) fn sharing_input(body: SaveSharingRequest) -> SharingInput {
@@ -296,6 +324,42 @@ pub(crate) async fn group(
     let view = sharing.group(&user, GroupId::from(id), query.from).await?;
     Ok(Json(DetailsResponse {
         data: to_group(view),
+    }))
+}
+
+/// Saves a batch of group changes and an optional trust update in one transaction.
+#[utoipa::path(
+    post,
+    path = "/auth/sharing/changes",
+    operation_id = "rsauth_sharing_changes",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = SharingChangesRequest,
+    responses(
+        (status = 200, description = "The committed history, position and any new trust revision", body = DetailsResponse<SharingChanged>),
+        (status = 400, description = "Invalid value (`VALIDATION_ERROR`) or a former member has not asked to rejoin (`LEFT_GROUP`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "The caller lacks permission (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
+        (status = 404, description = "No such group visible to the caller (`ENTITY_NOT_FOUND`), or the vault is missing (`VAULT_MISSING`)", body = ErrorResponse),
+        (status = 409, description = "The request conflicts with stored state (`SHARING_CONFLICT`)", body = ErrorResponse),
+        (status = 413, description = "The body exceeds 8 MiB (`PAYLOAD_TOO_LARGE`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn changes(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<SharingChangesRequest>,
+) -> Result<Json<DetailsResponse<SharingChanged>>, HttpError> {
+    let changed = state
+        .sharing()
+        .change_groups(&user, &batch_input(body))
+        .await?;
+    Ok(Json(DetailsResponse {
+        data: SharingChanged {
+            history: changed.history.to_string(),
+            position: changed.position,
+            revision: changed.revision,
+        },
     }))
 }
 
