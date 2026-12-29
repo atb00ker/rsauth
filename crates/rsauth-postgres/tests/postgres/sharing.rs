@@ -435,6 +435,9 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
 async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) {
+    use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
+    use rsauth_core::testing::sharing_batches::{member, shared};
+
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let owner = SqlxVaultRepository::new(pool.clone())
@@ -450,9 +453,6 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
     .execute(&pool)
     .await
     .expect("server slot");
-    use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
-    use rsauth_core::testing::sharing_batches::{member, shared};
-
     let ids = (0..MAX_MANAGED_GROUPS - 1)
         .map(|index| {
             GroupId::from(Uuid::from_u128(
@@ -730,10 +730,9 @@ async fn change_while_people_join(
     );
     next.id = group;
     // A concurrent departure can temporarily refuse an invitation.
-    match write(&sharing, &next).await {
+    match write(sharing, &next).await {
         Ok(_)
         | Err(AuthError::Validation { .. } | AuthError::SharingConflict | AuthError::LeftGroup) => {
-            ()
         }
         Err(error) => panic!("unexpected concurrent change error: {error:?}"),
     }
