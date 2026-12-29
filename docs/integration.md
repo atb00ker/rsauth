@@ -1883,6 +1883,16 @@ The example's `get_data` unwraps the `data` response envelope. `get_data_or_404`
 
 On `OtherKey` from the round, unlock the current account key and start a fresh read. On `Restored`, stop synchronization and ask the server operator about the history change or older position. Use `ring.writing(&keys, id)` for new writes. A private group made under an earlier account key and a group awaiting retry can still have keys for reading through `HeldGroup::key`.
 
+#### Changing Groups
+
+Describe the collection changes as `Operation` values and start with a current read round. `KeyRing::plan` returns `Planned::Nothing` for an up-to-date state, `Planned::People` for public sharing keys it still needs, or `Planned::Ready` with the request and its proposed group keys. Query `POST /auth/sharing/people` in chunks of at most 100. Put every requested account in `People`, with `None` for accounts absent from a successful lookup. A disabled account cannot join a group and is removed from groups that change.
+
+For Only My Devices, a fetched key may conflict with the accepted one. For a change that grants access, show the person the changed key and let them decide whether to accept it. When removing access or renewing, record a changed account as `None` and plan the removal again. The account can come back after its new key is accepted. Server-access accounts can use the fetched key. Existing grants are renewed when their recipients' keys change.
+
+Send `plan.request()` to `POST /auth/sharing/changes` to commit the whole batch. A native application can pass `rsauth::vault::changes_of(plan.request().clone())` to `SharingService::change_groups` or to the transaction helpers for an application-owned write. Use `plan.group(id)` when that transaction needs the proposed key for its encrypted records. Pass the successful receipt to `ring.done` and keep its trust revision. The ring advances its marker when the receipt follows the completed round directly. On `SHARING_CONFLICT`, discard the plan and public-key lookup results, read again, and rebuild the plan. After an interrupted reply, a new read shows what the server committed.
+
+Use `ring.chores(caller, &trust)` to find bounded renewals for the groups the device manages. Refresh the ring between batches.
+
 ### After Restoring a Backup
 
 After restoring PostgreSQL and before restarting the application, run:

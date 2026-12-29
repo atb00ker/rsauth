@@ -530,7 +530,7 @@ fn seated(
 }
 
 /// Wraps the group key for `members`, whose keys are in `seats`.
-fn grant(
+pub(crate) fn grant(
     source: &mut dyn Random,
     keys: &Keys,
     group: &str,

@@ -1,4 +1,6 @@
 mod opening;
+mod plan;
+mod request;
 mod round;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +14,9 @@ use crate::memory::Access;
 use crate::slot::check_id;
 use crate::trust::Trust;
 
+pub use crate::ring::request::{
+    Changed, GroupEdit, Operation, People, Plan, Planned, ReplacedKey, SealedTrust, SharingChanges,
+};
 pub use crate::ring::round::{GroupPage, Round};
 
 /// The keys and synchronization state for the groups one account can open on this device.

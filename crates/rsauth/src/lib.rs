@@ -414,10 +414,11 @@ pub mod vault {
     };
 
     pub use rsauth_vault::{
-        BOX_ALGORITHM, Caller, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport,
-        GroupHeader, GroupPage, GroupState, HeldGroup, Identity, KeyRing, MAX_MEMBERS, Member,
-        Parent, PastKey, Person, PublicKey, Round, SHARING_SCHEME, SaveSharing, Seat, Sharing,
-        SignedHeader, Trust,
+        BOX_ALGORITHM, Caller, Changed, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange,
+        GroupEdit, GroupExport, GroupHeader, GroupPage, GroupState, HeldGroup, Identity, KeyRing,
+        MAX_MEMBERS, Member, Operation, OwnSlot, Parent, PastKey, People, Person, Plan, Planned,
+        PublicKey, ReplacedKey, Round, SHARING_SCHEME, SaveSharing, SealedTrust, Seat, Sharing,
+        SharingChanges, SignedHeader, Trust,
     };
 
     #[cfg(feature = "vault-os")]
@@ -428,6 +429,118 @@ pub mod vault {
     pub fn keys_of(key: &crate::AccountKey) -> Result<Keys, VaultError> {
         let kid = Kid::parse(key.kid().as_str())?;
         Ok(Keys::new(DataKey::new(*key.bytes()), kid))
+    }
+
+    /// A sharing page as the client key ring reads it.
+    pub fn page_of(page: &crate::GroupPage) -> GroupPage {
+        GroupPage {
+            history: page.history.to_string(),
+            kid: page.kid.to_string(),
+            position: page.position,
+            revision: page.revision,
+            more: page.more,
+            groups: page.groups.iter().map(group_of).collect(),
+            gone: page.gone.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    /// The client representation of a group fetched for one account.
+    pub fn group_of(item: &crate::GroupItem) -> GroupState {
+        GroupState {
+            id: item.id.to_string(),
+            own: item.own.as_ref().map(|own| OwnSlot {
+                kid: own.kid.to_string(),
+                sealed: own.sealed.to_string(),
+                parent: own.parent.as_ref().map(ToString::to_string),
+            }),
+            headers: item
+                .headers
+                .iter()
+                .map(|header| SignedHeader {
+                    header: header.header.clone(),
+                    signature: header.signature.to_string(),
+                })
+                .collect(),
+            grant: item.grant.as_ref().map(ToString::to_string),
+            slot: item.slot.as_ref().map(ToString::to_string),
+            past: item
+                .past
+                .iter()
+                .map(|past| PastKey {
+                    kid: past.kid.to_string(),
+                    next_kid: past.next_kid.to_string(),
+                    wrap: past.wrap.to_string(),
+                })
+                .collect(),
+            accepted: item.accepted,
+            members: item
+                .members
+                .iter()
+                .map(|person| Person {
+                    account: person.account.to_string(),
+                    accepted: person.accepted,
+                    open: person.open,
+                    signing: person.signing.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The sealed sharing key and trust as the client opens them.
+    pub fn sharing_of(key: &crate::SharingKey) -> Sharing {
+        Sharing {
+            revision: key.revision,
+            kid: key.kid.to_string(),
+            public_key: public_key_of(&key.public_key),
+            sealed: key.sealed.to_string(),
+            trust: key.trust.to_string(),
+        }
+    }
+
+    /// A public key from the sharing service, in the planner lookup format.
+    pub fn public_key_of(key: &crate::PublicKey) -> PublicKey {
+        PublicKey {
+            scheme: key.scheme.clone(),
+            encryption: key.encryption.to_string(),
+            signing: key.signing.to_string(),
+        }
+    }
+
+    /// Converts the client's batch into input for the sharing service.
+    pub fn changes_of(changes: SharingChanges) -> crate::ChangesInput {
+        let groups = changes
+            .groups
+            .into_iter()
+            .map(|edit| {
+                let mut input = crate::GroupChangeInput::new(edit.id, edit.new);
+                input.own = edit.own.map(|own| (own.kid, own.sealed, own.parent));
+                input.headers = edit
+                    .headers
+                    .into_iter()
+                    .map(|header| (header.header, header.signature))
+                    .collect();
+                input.grants = edit
+                    .grants
+                    .into_iter()
+                    .map(|grant| (grant.account, grant.sealed))
+                    .collect();
+                input.slot = edit.slot;
+                input.past = edit.past.map(|past| (past.kid, past.wrap));
+                input
+            })
+            .collect();
+        let mut input = crate::ChangesInput::new(changes.proof, groups, changes.delete);
+        input.trust = changes.trust.map(|trust| (trust.revision, trust.sealed));
+        input
+    }
+
+    /// The committed receipt passed to [`KeyRing::done`].
+    pub fn changed_of(changed: &crate::Changed) -> Changed {
+        Changed {
+            history: changed.history.to_string(),
+            position: changed.position,
+            revision: changed.revision,
+        }
     }
 }
 

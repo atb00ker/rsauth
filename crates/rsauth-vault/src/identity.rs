@@ -19,7 +19,7 @@ use crate::key::{DataKey, KEY_BYTES, NONCE_BYTES, hkdf};
 use crate::keys::Keys;
 use crate::memory::Access;
 use crate::slot::check_id;
-use crate::trust::Trust;
+use crate::trust::{TRUST, Trust};
 use crate::{Random, random};
 
 /// The scheme of a [`PublicKey`]: X-Wing and Ed25519.
@@ -30,7 +30,6 @@ pub const BOX_ALGORITHM: u8 = 1;
 const ENCRYPTION: &str = "rsauth/sharing/encryption/v1";
 const SIGNING: &str = "rsauth/sharing/signing/v1";
 const SEED: &str = "rsauth/sharing/seed/v1";
-const TRUST: &str = "rsauth/sharing/trust/v1";
 const BOX: &str = "rsauth/sharing/box/v1";
 
 /// An account's public sharing key. The server hands it out, so it could hand out another one:
@@ -254,22 +253,14 @@ impl Identity {
     ) -> Result<SaveSharing, VaultError> {
         let fields = [keys.kid().bytes(), self.account.as_bytes()];
         let sealed = keys.encrypt(source, SEED, &fields, self.seed.as_ref())?;
-        let json = serde_json::to_vec(trust)
-            .map(Zeroizing::new)
-            .map_err(|error| VaultError::invalid(format!("trust: {error}")))?;
-        let next = revision
-            .checked_add(1)
-            .ok_or_else(|| VaultError::invalid("revision is out of range"))?;
-        let next = next.to_be_bytes();
-        let fields = [keys.kid().bytes(), self.account.as_bytes(), &next];
-        let book = keys.encrypt(source, TRUST, &fields, &json)?;
+        let book = trust.seal(source, keys, &self.account, revision)?;
         Ok(SaveSharing {
             revision,
             proof: keys.proof(),
             kid: keys.kid().to_string(),
             public_key: self.public(),
             sealed: encode(&sealed),
-            trust: encode(&book),
+            trust: book,
         })
     }
 }
