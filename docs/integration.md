@@ -1883,7 +1883,20 @@ if trust.worth_saving(&saved_trust) {
 
 The example's `get_data` unwraps the `data` response envelope. `get_data_or_404` maps a missing group to `None` and propagates other HTTP failures. A retry reads the whole group material requested by the ring, including its past keys. Report the remaining `problems` by group. Keep `saved_trust` and `revision` across rounds, including after an interrupted retry or trust write. An account the server can open records no header trust in the ring's read path.
 
-On `OtherKey` from the round, unlock the current account key and start a fresh read. On `Restored`, stop synchronization and ask the server operator about the history change or older position. Use `ring.writing(&keys, id)` for new writes. A private group made under an earlier account key and a group awaiting retry can still have keys for reading through `HeldGroup::key`.
+On `OtherKey` from the round, unlock the current account key and start a fresh read. Use `ring.writing(&keys, id)` for new writes. A private group made under an earlier account key and a group awaiting retry can still have keys for reading through `HeldGroup::key`.
+
+Seal the ring with the current account key and account ID after every round and after every change the server accepts. Store it with the local records and their synchronization position in one storage transaction, such as an IndexedDB transaction. If the writes must be separate, write the records and their position first. A crash before writing the ring then only repeats a read.
+
+On startup, try `KeyRing::unseal` with the current account key and then earlier account keys recovered with `open_retired`. Use `KeyRing::new()` if none opens it. The next group round reads everything again. After rotating the account key on this device, seal the ring already in memory under the new key.
+
+Read the groups and call `ring.before_records()` before asking for the latest record position. Then read all record pages through that position. For records that are new or newer than the local copy, call `ring.admit(group, kid)`. Report `OtherKey` and skip storing the record. After reading all records for a group, pass its ID and the original snapshot to `ring.after_records(&before, &read)`. The snapshot keeps a key rotated during the record round from becoming the mark. For records already on the device or a complete reread of a collection after losing the local copy or changing history, use `HeldGroup::key` to open records with any available historical key.
+
+The application server checks that new records use the current key while holding the relevant group lock. Serve every record encrypted under a group's key to all of its members. Give records with a smaller audience their own key.
+
+When a round returns `Restored`:
+
+- For an account the server can open, start with `KeyRing::new()` and resend any records from this device that the server lacks.
+- For an Only My Devices account, stop syncing and ask the person before continuing. For example, “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After they confirm, start with `KeyRing::new()` and reload the server's sealed trust with `seen` set to zero in `Sharing::open`. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
 
 #### Changing Groups
 

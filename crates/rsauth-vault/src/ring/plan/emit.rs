@@ -93,7 +93,15 @@ impl<'a> Emitter<'a> {
                 parent: want.parent.clone(),
             }
         };
-        Ok((edit, HeldGroup { keys, past, place }))
+        Ok((
+            edit,
+            HeldGroup {
+                keys,
+                past,
+                mark: None,
+                place,
+            },
+        ))
     }
 
     fn shared(

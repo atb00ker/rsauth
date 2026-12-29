@@ -2,6 +2,7 @@ mod opening;
 mod plan;
 mod request;
 mod round;
+mod storage;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,6 +61,7 @@ pub struct ResealedSlot {
 pub struct HeldGroup {
     keys: Keys,
     past: Vec<PastKey>,
+    mark: Option<String>,
     place: Place,
 }
 
@@ -94,7 +96,14 @@ impl HeldGroup {
 
     /// The current or an earlier key for reading an existing record.
     pub fn key(&self, kid: &str) -> Result<Keys, VaultError> {
-        group_key(&self.keys, &self.past, kid)
+        group_key(&self.keys, &self.past, kid, None)
+    }
+
+    fn check_mark(&self) -> Result<(), VaultError> {
+        if let Some(mark) = &self.mark {
+            self.key(mark).map_err(|_| VaultError::Rollback)?;
+        }
+        Ok(())
     }
 
     pub fn header(&self) -> Option<&GroupHeader> {
@@ -289,6 +298,42 @@ impl KeyRing {
 
     pub fn groups(&self) -> impl Iterator<Item = (&str, &HeldGroup)> {
         self.groups.iter().map(|(id, group)| (id.as_str(), group))
+    }
+
+    /// The current key IDs for groups that opened, captured before reading records.
+    pub fn before_records(&self) -> BTreeMap<String, String> {
+        self.groups
+            .iter()
+            .filter(|(id, _)| !self.waiting.contains_key(*id))
+            .map(|(id, group)| (id.clone(), group.keys.kid().to_string()))
+            .collect()
+    }
+
+    /// Advances the marks for groups whose complete records were read using this round's snapshot.
+    pub fn after_records(&mut self, before: &BTreeMap<String, String>, read: &[String]) {
+        for id in read {
+            if self.waiting.contains_key(id) {
+                continue;
+            }
+            let (Some(kid), Some(group)) = (before.get(id), self.groups.get_mut(id)) else {
+                continue;
+            };
+            let mark = group.mark.as_deref();
+            if mark == Some(kid.as_str()) {
+                continue;
+            }
+            if let Ok(candidate) = group_key(&group.keys, &group.past, kid, mark)
+                && mark.is_none_or(|mark| group_key(&candidate, &group.past, mark, None).is_ok())
+            {
+                group.mark = Some(kid.clone());
+            }
+        }
+    }
+
+    /// Opens a new or updated record's key if it is at or after the device's mark.
+    pub fn admit(&self, group: &str, kid: &str) -> Result<Keys, VaultError> {
+        let group = self.group(group).ok_or(VaultError::OtherKey)?;
+        group_key(&group.keys, &group.past, kid, group.mark.as_deref())
     }
 
     /// Keys for writing new records. A private group must originate under the current account key.
