@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 
 use crate::entities::{
-    Group, GroupUpdate, GroupView, Membership, PublicKey, SharingKey, VaultStatus,
+    Group, GroupPage, GroupUpdate, GroupView, Membership, PublicKey, SharingKey, Since, VaultStatus,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::values::{GroupId, UserId};
@@ -22,6 +22,11 @@ pub trait SharingRepository: Send + Sync {
 
     /// The public keys of those of `users` who have one and whose account is active.
     async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>>;
+
+    /// Reads up to `limit` groups, including any ties at the last change number, in one snapshot.
+    /// Returns a validation error for a nonpositive limit.
+    /// `None` if the caller has no vault with a sharing key.
+    async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>>;
 
     /// The account's groups and invitations, by id.
     async fn memberships(&self, user: UserId) -> AuthResult<Vec<Membership>>;

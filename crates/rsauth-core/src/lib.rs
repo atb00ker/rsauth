@@ -59,8 +59,9 @@ pub use crate::entities::{
     admit,
 };
 pub use crate::entities::{
-    Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
-    PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Update,
+    Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate, GroupView,
+    MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey,
+    SignedHeader, Since, Update,
 };
 pub use crate::entities::{code_tag, read_tagged_code};
 pub use crate::error::{AuthError, AuthResult, BoxError};
@@ -100,7 +101,8 @@ pub use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName,
     Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label, Page, PasskeyId,
     Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt, Scheme, Scope, Seal, SealedGrant,
-    SealedIdentity, SealedTrust, SessionId, SessionToken, Signature, SigningKey, SlotId, SlotKind,
-    TokenHash, UserId, Username, VaultScheme, Verifier, Wrap,
+    SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust, SessionId, SessionToken,
+    Signature, SigningKey, SlotId, SlotKind, TokenHash, UserId, Username, VaultScheme, Verifier,
+    Wrap,
 };
 pub use crate::vault_keys::{AccountKey, VaultKeys};

@@ -9,14 +9,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey, Ended,
-    Factors, Group, GroupMember, GroupUpdate, GroupView, IdentityKey, Lockout, MAX_DEVICES,
-    Membership, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord,
-    OpaqueState, Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RegisterPolicy, Removal,
-    Reservation, RetiredKey, ServerCopy, Session, SharingKey, SignedHeader, SignupRequest,
-    StartedOver, Subject, TotpFactor, Update, User, UserPatch, Vault, VaultStatus, Verdict,
+    Factors, Group, GroupAccess, GroupItem, GroupMember, GroupPage, GroupPerson, GroupUpdate,
+    GroupView, IdentityKey, Lockout, MAX_DEVICES, Membership, MfaChallenge, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, Passkey, PasskeyChallenge,
+    PastKey, PublicKey, Purpose, RegisterPolicy, Removal, Reservation, RetiredKey, ServerCopy,
+    Session, SharingKey, SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor,
+    Update, User, UserPatch, Vault, VaultStatus, Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -26,7 +28,7 @@ use crate::ports::{
 };
 use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, GroupId, Kid, Page, PasskeyId, Role,
-    SealedGrant, SessionId, SlotId, TokenHash, UserId, Username,
+    SealedGrant, SealedOwnSlot, SealedParentSlot, SessionId, SlotId, TokenHash, UserId, Username,
 };
 
 #[derive(Debug, Default)]
@@ -51,6 +53,9 @@ struct State {
     sharing: HashMap<UserId, SharingKey>,
     /// Sharing groups.
     groups: HashMap<GroupId, StoredGroup>,
+    position: i64,
+    history: Uuid,
+    gone: BTreeMap<(UserId, GroupId), i64>,
     /// Authenticators, by account.
     totp: HashMap<UserId, TotpFactor>,
     /// Recovery codes: account, hash, and when it was used.
@@ -87,14 +92,27 @@ struct State {
 struct StoredGroup {
     epoch: i64,
     kid: Kid,
-    /// With their epochs, oldest first.
-    headers: Vec<(i64, SignedHeader)>,
-    /// Whether the member manages the group and accepted it, the epoch that added them, and
-    /// their grant.
-    members: BTreeMap<UserId, (bool, bool, i64, SealedGrant)>,
+    position: i64,
+    placed: i64,
+    parent: Option<GroupId>,
+    owner: Option<UserId>,
+    own: Option<SealedOwnSlot>,
+    slot: Option<SealedParentSlot>,
+    /// With their epochs and positions, oldest first.
+    headers: Vec<(i64, i64, SignedHeader)>,
+    members: BTreeMap<UserId, StoredMember>,
     /// Who left and has not asked to rejoin.
     left: BTreeSet<UserId>,
-    past: Vec<PastKey>,
+    past: Vec<(i64, PastKey)>,
+}
+
+#[derive(Debug)]
+struct StoredMember {
+    manager: bool,
+    accepted: bool,
+    joined: i64,
+    grant: SealedGrant,
+    position: i64,
 }
 
 impl StoredGroup {
@@ -104,57 +122,74 @@ impl StoredGroup {
             id,
             epoch: self.epoch,
             kid: self.kid.clone(),
-            header: self.headers.last().expect("a group has a header").1.clone(),
+            header: self.headers.last().expect("a group has a header").2.clone(),
             members: members
-                .map(|(&user_id, &(manager, accepted, ..))| GroupMember {
+                .map(|(&user_id, member)| GroupMember {
                     user_id,
-                    manager,
-                    accepted,
+                    manager: member.manager,
+                    accepted: member.accepted,
                 })
                 .collect(),
         }
     }
 
     fn membership(&self, group: GroupId, user: UserId) -> Option<Membership> {
-        self.members
-            .get(&user)
-            .map(|&(manager, accepted, ..)| Membership {
-                group,
-                kid: self.kid.clone(),
-                epoch: self.epoch,
-                manager,
-                accepted,
-            })
+        self.members.get(&user).map(|member| Membership {
+            group,
+            kid: self.kid.clone(),
+            epoch: self.epoch,
+            manager: member.manager,
+            accepted: member.accepted,
+        })
     }
 
     /// Applies the members, header, and key of `update`.
-    fn apply(&mut self, update: &GroupUpdate) {
+    fn apply(&mut self, update: &GroupUpdate, position: i64) {
         let mut before = std::mem::take(&mut self.members);
         for (member, change) in &update.members {
             let stored = before.remove(&member.user_id);
-            let (accepted, since) = stored.as_ref().map_or(
-                (member.accepted, update.epoch),
-                |&(_, accepted, since, _)| (accepted, since),
-            );
+            let (accepted, joined, began) = stored
+                .as_ref()
+                .map_or((member.accepted, update.epoch, position), |member| {
+                    (member.accepted, member.joined, member.position)
+                });
             let grant = match change {
                 Update::Add(grant) | Update::Renew(grant) => Some(grant.clone()),
-                Update::Keep => stored.map(|(.., grant)| grant),
+                Update::Keep => stored.map(|member| member.grant),
             };
             if let Some(grant) = grant {
-                self.members
-                    .insert(member.user_id, (member.manager, accepted, since, grant));
+                self.members.insert(
+                    member.user_id,
+                    StoredMember {
+                        manager: member.manager,
+                        accepted,
+                        joined,
+                        grant,
+                        position: began,
+                    },
+                );
             }
         }
         self.epoch = update.epoch;
         self.kid = update.kid.clone();
-        self.headers.push((update.epoch, update.header.clone()));
-        self.past.extend(update.past.clone());
+        self.position = position;
+        self.headers
+            .push((update.epoch, position, update.header.clone()));
+        self.past
+            .extend(update.past.clone().map(|past| (position, past)));
     }
 }
 
 impl State {
     /// Deletes an account's vault with its sharing key and memberships.
     fn delete_vault(&mut self, user: UserId) {
+        let owned = self
+            .groups
+            .iter()
+            .filter_map(|(&id, group)| (group.owner == Some(user)).then_some(id))
+            .collect();
+        self.remove_groups(&owned);
+        self.gone.retain(|(account, _), _| *account != user);
         self.vaults.remove(&user);
         self.sharing.remove(&user);
         for group in self.groups.values_mut() {
@@ -276,6 +311,13 @@ impl State {
             return Ok(false);
         }
         user.ensure_admin_remains(None, others)?;
+        if self
+            .groups
+            .values()
+            .any(|group| group.owner == Some(id) || group.members.contains_key(&id))
+        {
+            self.account_lost_groups(id);
+        }
         self.users.remove(&id);
         self.sessions.retain(|_, session| session.user_id != id);
         self.access_tokens.retain(|_, token| token.user_id != id);
@@ -360,10 +402,22 @@ impl State {
 /// Implements `UserRepository` and `SessionRepository` over one shared state, the way the
 /// Postgres adapter shares one database. One mutex serializes every call, which stands in for
 /// the advisory lock and transactions.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MemoryStore {
     state: Mutex<State>,
     failing: AtomicBool,
+}
+
+impl Default for MemoryStore {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(State {
+                history: UserId::generate().as_uuid(),
+                ..State::default()
+            }),
+            failing: AtomicBool::default(),
+        }
+    }
 }
 
 impl MemoryStore {
@@ -1414,6 +1468,227 @@ impl ReplayRepository for MemoryStore {
 }
 
 impl State {
+    fn tick_sharing(&mut self) -> i64 {
+        self.position += 1;
+        self.position
+    }
+
+    fn stamp_memberships(&mut self, user: UserId, position: i64) {
+        for group in self
+            .groups
+            .values_mut()
+            .filter(|group| group.members.contains_key(&user))
+        {
+            group.position = position;
+        }
+    }
+
+    fn account_lost_groups(&mut self, user: UserId) {
+        let accounts_groups: BTreeSet<_> = self
+            .groups
+            .iter()
+            .filter_map(|(&id, group)| {
+                (group.owner == Some(user) || group.members.contains_key(&user)).then_some(id)
+            })
+            .collect();
+        let affected: Vec<_> = self
+            .groups
+            .iter()
+            .filter_map(|(&id, group)| {
+                (accounts_groups.contains(&id)
+                    || group
+                        .parent
+                        .is_some_and(|parent| accounts_groups.contains(&parent)))
+                .then_some(id)
+            })
+            .collect();
+        let position = self.tick_sharing();
+        self.stamp_memberships(user, position);
+        self.delete_unreachable(&affected, Some(user));
+    }
+
+    fn delete_unreachable(&mut self, ids: &[GroupId], except: Option<UserId>) {
+        let has_people =
+            |group: &StoredGroup| group.members.keys().any(|&user| Some(user) != except);
+        let empty = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                let group = &self.groups[id];
+                group.epoch > 0
+                    && !has_people(group)
+                    && !group
+                        .parent
+                        .and_then(|id| self.groups.get(&id))
+                        .is_some_and(has_people)
+            })
+            .collect();
+        self.remove_groups(&empty);
+    }
+
+    fn remove_groups(&mut self, removed: &BTreeSet<GroupId>) {
+        if removed.is_empty() {
+            return;
+        }
+        self.groups.retain(|id, group| {
+            if group.parent.is_some_and(|parent| removed.contains(&parent)) {
+                group.parent = None;
+            }
+            !removed.contains(id)
+        });
+    }
+
+    fn access(&self, id: GroupId, user: UserId) -> Option<(i64, GroupAccess)> {
+        let group = self.groups.get(&id)?;
+        if let Some(owner) = group.owner {
+            return (owner == user).then_some((
+                group.position,
+                GroupAccess {
+                    began: group.position,
+                    through: false,
+                    joined: None,
+                    epoch: group.epoch,
+                },
+            ));
+        }
+        let own = group.members.get(&user);
+        let through = group
+            .parent
+            .and_then(|id| self.groups.get(&id))
+            .and_then(|parent| parent.members.get(&user))
+            .filter(|member| member.accepted)
+            .map(|member| member.position);
+        let began = own
+            .map(|member| member.position)
+            .into_iter()
+            .chain(through.map(|number| group.placed.max(number)))
+            .min()?;
+        let latest = through.map_or(group.position, |number| group.position.max(number));
+        Some((
+            latest,
+            GroupAccess {
+                began,
+                through: through.is_some(),
+                joined: own.map(|member| member.joined),
+                epoch: group.epoch,
+            },
+        ))
+    }
+
+    fn sharing_page(&self, user: UserId, since: Since, limit: usize) -> Option<GroupPage> {
+        let vault = self.vaults.get(&user)?;
+        let key = self.sharing.get(&user)?;
+        let start = since.start();
+        let mut visible: Vec<_> = self
+            .groups
+            .keys()
+            .filter_map(|&id| {
+                let (latest, access) = self.access(id, user)?;
+                (latest > start).then_some((latest, id, access))
+            })
+            .collect();
+        visible.sort_unstable_by_key(|&(latest, id, _)| (latest, id));
+        let next = visible
+            .get(limit.saturating_sub(1))
+            .and_then(|&(last, _, _)| {
+                let next = visible.partition_point(|&(latest, _, _)| latest <= last);
+                (next < visible.len()).then_some((next, last))
+            });
+        let (position, more) = if let Some((next, last)) = next {
+            visible.truncate(next);
+            (last, true)
+        } else {
+            (self.position, false)
+        };
+        let groups = visible
+            .into_iter()
+            .map(|(_, id, access)| self.page_group(id, user, since, access))
+            .collect();
+        let gone = self
+            .gone
+            .iter()
+            .filter_map(|(&(owner, id), &number)| {
+                (owner == user && number > start && number <= position).then_some(id)
+            })
+            .collect();
+        Some(GroupPage {
+            position,
+            history: self.history,
+            kid: vault.kid.clone(),
+            revision: key.revision,
+            more,
+            groups,
+            gone,
+        })
+    }
+
+    fn page_group(
+        &self,
+        id: GroupId,
+        user: UserId,
+        since: Since,
+        access: GroupAccess,
+    ) -> GroupItem {
+        let group = &self.groups[&id];
+        let own = group.own.as_ref().map(|sealed| OwnSlot {
+            kid: group.kid.clone(),
+            sealed: sealed.clone(),
+            parent: group.parent,
+        });
+        let seat = group.members.get(&user);
+        let (headers, members) = if own.is_some() {
+            (Vec::new(), Vec::new())
+        } else {
+            let known = since.seen.and_then(|seen| {
+                group
+                    .headers
+                    .iter()
+                    .rfind(|(_, position, _)| *position <= seen)
+                    .map(|row| row.0)
+            });
+            let first = since.first_header(&access, known);
+            let headers = group
+                .headers
+                .iter()
+                .filter(|(epoch, ..)| *epoch >= first)
+                .map(|(.., header)| header.clone())
+                .collect();
+            let members = group
+                .members
+                .iter()
+                .filter_map(|(&account, member)| {
+                    let key = self.sharing.get(&account)?;
+                    Some(GroupPerson {
+                        account,
+                        accepted: member.accepted,
+                        open: self
+                            .vaults
+                            .get(&account)
+                            .is_some_and(Vault::server_can_open),
+                        signing: key.public_key.signing.clone(),
+                    })
+                })
+                .collect();
+            (headers, members)
+        };
+        let after = since.past_after(access.began);
+        GroupItem {
+            id,
+            own,
+            headers,
+            grant: seat.map(|member| member.grant.clone()),
+            slot: group.slot.clone().filter(|_| access.through),
+            past: group
+                .past
+                .iter()
+                .filter(|(number, _)| *number > after)
+                .map(|(_, past)| past.clone())
+                .collect(),
+            accepted: seat.is_none_or(|member| member.accepted),
+            members,
+        }
+    }
+
     fn check_sharing_job(&self, user: UserId, expected: &VaultStatus) -> AuthResult<()> {
         let account = self.users.get(&user).ok_or(AuthError::Unauthorized)?;
         if account.is_disabled() {
@@ -1437,7 +1712,7 @@ impl State {
             group
                 .members
                 .get(&user)
-                .is_some_and(|(manager, accepted, ..)| *manager && *accepted)
+                .is_some_and(|member| member.manager && member.accepted)
         });
         if managed.count() >= crate::MAX_GROUPS {
             return Err(AuthError::validation(
@@ -1455,22 +1730,36 @@ impl State {
         {
             return Ok(false);
         }
+        let position = self.tick_sharing();
         let mut group = StoredGroup {
             epoch: 0,
+            position,
+            placed: position,
+            parent: None,
+            owner: None,
+            own: None,
+            slot: None,
             kid: update.kid.clone(),
             headers: Vec::new(),
             members: BTreeMap::new(),
             past: Vec::new(),
             left: BTreeSet::new(),
         };
-        group.apply(update);
+        for (member, _) in &update.members {
+            self.gone.remove(&(member.user_id, update.id));
+        }
+        group.apply(update, position);
         self.groups.insert(update.id, group);
         Ok(true)
     }
 
     fn update_group(&mut self, update: &GroupUpdate) -> AuthResult<bool> {
         let Self {
-            groups, sharing, ..
+            groups,
+            sharing,
+            position,
+            gone,
+            ..
         } = self;
         let Some(group) = groups.get_mut(&update.id) else {
             return Ok(false);
@@ -1483,20 +1772,45 @@ impl State {
         let invited_again = update.members.iter().any(|(member, change)| {
             matches!(change, Update::Add(_)) && group.left.contains(&member.user_id)
         });
-        let reused = group.past.iter().any(|past| past.kid == update.kid);
+        let reused = group.past.iter().any(|(_, past)| past.kid == update.kid);
         if group.epoch + 1 != update.epoch || !as_expected || reused {
             return Ok(false);
         }
         if invited_again {
             return Err(AuthError::validation("header", AuthError::LEFT_GROUP));
         }
-        group.apply(update);
+        *position += 1;
+        let before: Vec<_> = group.members.keys().copied().collect();
+        group.apply(update, *position);
+        let parent = group.parent;
+        let after: Vec<_> = group.members.keys().copied().collect();
+        for user in before {
+            if after.binary_search(&user).is_err()
+                && parent
+                    .and_then(|id| groups.get(&id))
+                    .and_then(|parent| parent.members.get(&user))
+                    .is_none_or(|member| !member.accepted)
+            {
+                gone.insert((user, update.id), *position);
+            }
+        }
+        for user in after {
+            gone.remove(&(user, update.id));
+        }
         Ok(true)
     }
 }
 
 #[async_trait]
 impl SharingRepository for MemoryStore {
+    async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>> {
+        if limit <= 0 {
+            return Err(AuthError::validation("limit", "Must be greater than zero."));
+        }
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(self.open()?.sharing_page(user, since, limit))
+    }
+
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
         Ok(self.open()?.sharing.get(&user).cloned())
     }
@@ -1505,9 +1819,15 @@ impl SharingRepository for MemoryStore {
         let mut state = self.open()?;
         let stored = state.sharing.get(&key.user_id);
         let kid = state.vaults.get(&key.user_id).map(|vault| &vault.kid);
-        if stored.is_none_or(|stored| stored.revision + 1 != key.revision) || kid != Some(&key.kid)
+        if stored.is_none_or(|stored| {
+            stored.created_at != key.created_at || stored.revision + 1 != key.revision
+        }) || kid != Some(&key.kid)
         {
             return Ok(false);
+        }
+        if stored.is_some_and(|stored| stored.public_key != key.public_key) {
+            let position = state.tick_sharing();
+            state.stamp_memberships(key.user_id, position);
         }
         state.sharing.insert(key.user_id, key.clone());
         Ok(true)
@@ -1553,16 +1873,16 @@ impl SharingRepository for MemoryStore {
         let Some(group) = state.groups.get(&id) else {
             return Ok(None);
         };
-        let Some((.., since, grant)) = group.members.get(&user) else {
+        let Some(member) = group.members.get(&user) else {
             return Ok(None);
         };
-        let from = from.unwrap_or(*since);
-        let headers = group.headers.iter().filter(|(epoch, _)| *epoch >= from);
+        let from = from.unwrap_or(member.joined);
+        let headers = group.headers.iter().filter(|(epoch, ..)| *epoch >= from);
         Ok(Some(GroupView {
             group: group.entity(id),
-            headers: headers.map(|(_, header)| header.clone()).collect(),
-            grant: grant.clone(),
-            past: group.past.clone(),
+            headers: headers.map(|(.., header)| header.clone()).collect(),
+            grant: member.grant.clone(),
+            past: group.past.iter().map(|(_, past)| past.clone()).collect(),
             open_to_server: group
                 .members
                 .keys()
@@ -1617,7 +1937,7 @@ impl SharingRepository for MemoryStore {
             .groups
             .get(&update.id)
             .and_then(|group| group.members.get(&user))
-            .is_some_and(|(manager, accepted, ..)| *manager && *accepted);
+            .is_some_and(|member| member.manager && member.accepted);
         if !managed {
             return Err(AuthError::forbidden(AuthError::FORBIDDEN));
         }
@@ -1626,9 +1946,31 @@ impl SharingRepository for MemoryStore {
 
     async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
         let mut state = self.open()?;
-        let stored = state.groups.get_mut(&group);
-        let member = stored.and_then(|stored| stored.members.get_mut(&user));
-        Ok(member.map(|member| member.1 = true).is_some())
+        let State {
+            groups,
+            position,
+            gone,
+            ..
+        } = &mut *state;
+        let Some(stored) = groups.get_mut(&group) else {
+            return Ok(false);
+        };
+        let Some(member) = stored.members.get_mut(&user) else {
+            return Ok(false);
+        };
+        if !member.accepted {
+            *position += 1;
+            member.accepted = true;
+            member.position = *position;
+            stored.position = *position;
+            for (&id, _) in groups
+                .iter()
+                .filter(|(_, inside)| inside.parent == Some(group))
+            {
+                gone.remove(&(user, id));
+            }
+        }
+        Ok(true)
     }
 
     async fn rejoin(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
@@ -1639,28 +1981,57 @@ impl SharingRepository for MemoryStore {
 
     async fn leave(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
         let mut state = self.open()?;
-        let Some(stored) = state.groups.get_mut(&group) else {
+        let Some(stored) = state.groups.get(&group) else {
             return Ok(false);
         };
-        let Some(&(manager, accepted, ..)) = stored.members.get(&user) else {
+        let Some(member) = stored.members.get(&user) else {
             return Ok(false);
         };
+        let accepted = member.accepted;
         let mut others = stored.members.iter().filter(|(id, _)| **id != user);
-        if manager && accepted && !others.any(|(_, (manager, accepted, ..))| *manager && *accepted)
+        if stored.parent.is_none()
+            && member.manager
+            && accepted
+            && !others.any(|(_, member)| member.manager && member.accepted)
         {
             return Err(AuthError::LastManager);
         }
-        if stored.members.len() == 1 {
-            state.groups.remove(&group);
-            return Ok(true);
-        }
+        let affected: Vec<_> = state
+            .groups
+            .iter()
+            .filter_map(|(&id, stored)| (id == group || stored.parent == Some(group)).then_some(id))
+            .collect();
+        let position = state.tick_sharing();
+        let stored = state.groups.get_mut(&group).expect("group is locked");
         stored.members.remove(&user);
         stored.left.insert(user);
+        stored.position = position;
+        for id in affected
+            .iter()
+            .copied()
+            .filter(|id| accepted || *id == group)
+        {
+            if state.access(id, user).is_none() {
+                state.gone.insert((user, id), position);
+            }
+        }
+        state.delete_unreachable(&affected, None);
         Ok(true)
     }
 
     async fn delete_group(&self, id: GroupId) -> AuthResult<bool> {
-        Ok(self.open()?.groups.remove(&id).is_some())
+        let mut state = self.open()?;
+        if state.groups.values().any(|group| group.parent == Some(id)) {
+            return Err(AuthError::SharingConflict);
+        }
+        let Some(group) = state.groups.remove(&id) else {
+            return Ok(false);
+        };
+        let position = state.tick_sharing();
+        for user in group.members.into_keys() {
+            state.gone.insert((user, id), position);
+        }
+        Ok(true)
     }
 }
 
@@ -1707,8 +2078,15 @@ impl VaultRepository for MemoryStore {
                 return Ok(false);
             }
         }
+        let different_key = replaced.as_ref().is_some_and(|replaced| {
+            state
+                .sharing
+                .get(&vault.user_id)
+                .is_some_and(|key| key.public_key != replaced.sharing.public_key)
+        });
         match state.vaults.get_mut(&vault.user_id) {
             Some(stored) if stored.epoch == epoch && stored.created_at == vault.created_at => {
+                let different_server_slot = stored.server_can_open() != vault.server_can_open();
                 *stored = vault.clone();
                 stored.slots.sort_by_key(|slot| slot.id);
                 if let Some(Replaced { retired, sharing }) = replaced {
@@ -1720,6 +2098,10 @@ impl VaultRepository for MemoryStore {
                     state.server_keys.insert(vault.user_id, sealed.to_vec());
                 } else if !vault.server_can_open() {
                     state.server_keys.remove(&vault.user_id);
+                }
+                if different_key || different_server_slot {
+                    let position = state.tick_sharing();
+                    state.stamp_memberships(vault.user_id, position);
                 }
                 Ok(true)
             }
@@ -1735,9 +2117,7 @@ impl VaultRepository for MemoryStore {
             .is_some_and(|stored| stored.epoch == retired.epoch && stored.created_at == created_at)
         {
             let user = retired.user_id;
-            state
-                .groups
-                .retain(|_, group| group.members.keys().any(|member| *member != user));
+            state.account_lost_groups(user);
             state.delete_vault(user);
             let keys = state.retired.entry(retired.user_id).or_default();
             keys.push(retired.clone());
@@ -2302,6 +2682,48 @@ mod tests {
     use super::*;
     use crate::config::Signups;
     use crate::values::DisplayName;
+
+    #[test]
+    fn a_reachable_group_remains_when_its_parent_is_removed() {
+        let parent = GroupId::from(Uuid::from_u128(1));
+        let child = GroupId::from(Uuid::from_u128(2));
+        let granted = UserId::generate();
+        let make_group = |parent, members| StoredGroup {
+            epoch: 1,
+            kid: Kid::parse("AQEBAQEBAQEBAQEBAQEBAQ", "kid").expect("kid"),
+            position: 1,
+            placed: 1,
+            parent,
+            owner: None,
+            own: None,
+            slot: None,
+            headers: Vec::new(),
+            members,
+            left: BTreeSet::new(),
+            past: Vec::new(),
+        };
+        let member = StoredMember {
+            manager: false,
+            accepted: true,
+            joined: 1,
+            grant: SealedGrant::parse(&crate::values::base64::encode(&[1; 1136]), "grant")
+                .expect("grant"),
+            position: 1,
+        };
+        let mut state = State::default();
+        state
+            .groups
+            .insert(parent, make_group(None, BTreeMap::new()));
+        state.groups.insert(
+            child,
+            make_group(Some(parent), BTreeMap::from([(granted, member)])),
+        );
+        state.delete_unreachable(&[parent, child], None);
+        assert!(!state.groups.contains_key(&parent));
+        let child = &state.groups[&child];
+        assert_eq!(child.parent, None);
+        assert!(child.members.contains_key(&granted));
+    }
 
     fn new_user(username: &str) -> NewUser {
         NewUser {

@@ -3,11 +3,12 @@
 //! nor forge a member.
 
 use jiff::Timestamp;
+use uuid::Uuid;
 
 use crate::entities::VaultStatus;
 use crate::values::{
-    EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedTrust, Signature,
-    SigningKey, UserId,
+    EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedOwnSlot,
+    SealedParentSlot, SealedTrust, Signature, SigningKey, UserId,
 };
 
 /// The scheme of the sharing keys this version knows.
@@ -55,6 +56,105 @@ pub struct PastKey {
     pub kid: Kid,
     pub next_kid: Kid,
     pub wrap: RetiredWrap,
+}
+
+/// What a device has already read.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Since {
+    /// The last complete position. Keep it fixed across the pages of a read.
+    pub since: i64,
+    /// The position of the previous page.
+    pub after: Option<i64>,
+    /// The last position at which the device knows the headers.
+    pub seen: Option<i64>,
+}
+
+/// How the caller gets access to the group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroupAccess {
+    /// The change position at which the caller's current access began.
+    pub began: i64,
+    /// Whether the caller has accepted membership in the parent group.
+    pub through: bool,
+    /// The epoch at which the caller joined this group directly.
+    pub joined: Option<i64>,
+    pub epoch: i64,
+}
+
+impl Since {
+    /// The exclusive lower bound. A previous page cannot move it behind `since`.
+    pub fn start(&self) -> i64 {
+        self.after.unwrap_or(self.since).max(self.since)
+    }
+
+    /// A device with new access needs every past key, even on a later page of the round.
+    pub fn past_after(&self, began: i64) -> i64 {
+        if began <= self.since { self.since } else { 0 }
+    }
+
+    /// The first epoch to send. `known` is the latest header at or before `seen`.
+    pub fn first_header(&self, access: &GroupAccess, known: Option<i64>) -> i64 {
+        let Some(seen) = self.seen else {
+            return access.epoch;
+        };
+        match known {
+            Some(known) if access.began <= seen => known,
+            _ if access.through => access.epoch,
+            _ => access.joined.unwrap_or(access.epoch),
+        }
+    }
+}
+
+/// One page of a caller's visible group changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroupPage {
+    /// Identifies the database history to which these positions belong.
+    pub history: Uuid,
+    /// The key id of the caller's vault.
+    pub kid: Kid,
+    /// Where the next page or the next round starts.
+    pub position: i64,
+    /// The revision of the caller's stored trust.
+    pub revision: i64,
+    /// Whether this snapshot contains a later visible group change.
+    pub more: bool,
+    pub groups: Vec<GroupItem>,
+    pub gone: Vec<GroupId>,
+}
+
+/// The material this caller can see for a group.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroupItem {
+    pub id: GroupId,
+    /// Only for a private group.
+    pub own: Option<OwnSlot>,
+    /// Oldest first, up to the current header. Empty for a private group.
+    pub headers: Vec<SignedHeader>,
+    pub grant: Option<SealedGrant>,
+    /// Only for somebody who accepted their place in the parent.
+    pub slot: Option<SealedParentSlot>,
+    pub past: Vec<PastKey>,
+    pub accepted: bool,
+    /// The group's current own people, sorted by account.
+    pub members: Vec<GroupPerson>,
+}
+
+/// The sealed key for a private group.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnSlot {
+    pub kid: Kid,
+    pub sealed: SealedOwnSlot,
+    pub parent: Option<GroupId>,
+}
+
+/// One own member and their current signing key.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GroupPerson {
+    pub account: UserId,
+    pub accepted: bool,
+    /// Whether the server can open this account's vault.
+    pub open: bool,
+    pub signing: SigningKey,
 }
 
 /// Somebody who is in a group now, or invited to it.
@@ -144,4 +244,59 @@ pub struct GroupUpdate {
     /// The key that `kid` replaces.
     pub past: Option<PastKey>,
     pub at: Timestamp,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entities::{GroupAccess, Since};
+
+    #[test]
+    fn a_page_selects_headers_at_the_known_epoch_or_the_start_of_access() {
+        let access = GroupAccess {
+            began: 8,
+            through: false,
+            joined: Some(2),
+            epoch: 5,
+        };
+        let cases = [
+            (None, false, Some(4), 5),
+            (Some(8), false, Some(4), 4),
+            (Some(8), true, Some(4), 4),
+            (Some(8), false, None, 2),
+            (Some(7), false, Some(3), 2),
+            (Some(7), true, Some(3), 5),
+            (Some(8), true, None, 5),
+        ];
+        for (seen, through, known, first) in cases {
+            let since = Since {
+                seen,
+                ..Since::default()
+            };
+            assert_eq!(
+                since.first_header(&GroupAccess { through, ..access }, known),
+                first
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_uses_the_complete_position_for_past_keys() {
+        let cursor = Since {
+            since: 10,
+            after: Some(15),
+            seen: None,
+        };
+        assert_eq!(cursor.start(), 15);
+        for (began, after) in [(9, 10), (10, 10), (11, 0), (15, 0)] {
+            assert_eq!(cursor.past_after(began), after);
+        }
+        assert_eq!(
+            Since {
+                after: Some(9),
+                ..cursor
+            }
+            .start(),
+            10
+        );
+    }
 }
