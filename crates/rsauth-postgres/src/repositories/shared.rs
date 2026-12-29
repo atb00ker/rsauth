@@ -75,6 +75,28 @@ pub(crate) async fn advisory_lock(conn: &mut PgConnection, key: &'static str) ->
     Ok(())
 }
 
+/// Holds an active account stable through the surrounding transaction.
+pub(super) async fn lock_active_account(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<()> {
+    let account: Option<(bool, bool)> = sqlx::query_as(
+        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
+         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(user.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    match account {
+        Some((false, false)) => (),
+        Some((false, true)) => return Err(AuthError::AccountPending),
+        _ => return Err(AuthError::Unauthorized),
+    }
+    Ok(())
+}
+
 /// Checks `caller` again inside the transaction of a write ([`Caller::admit`]): the account and
 /// the session are locked until the commit, so a change of the role, a sign-out, or a reset
 /// either shows here or waits for the write. Call it after the transaction holds the lock of the
@@ -259,28 +281,6 @@ impl FromSql for Option<jiff_sqlx::Timestamp> {
     fn jiff(self) -> Self::Jiff {
         self.map(jiff_sqlx::Timestamp::to_jiff)
     }
-}
-
-/// Holds an active account stable through the surrounding transaction.
-pub(super) async fn lock_active_account(
-    conn: &mut PgConnection,
-    user: UserId,
-    key: &'static str,
-) -> AuthResult<()> {
-    let account: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
-         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(user.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal(key))?;
-    match account {
-        Some((false, false)) => (),
-        Some((false, true)) => return Err(AuthError::AccountPending),
-        _ => return Err(AuthError::Unauthorized),
-    }
-    Ok(())
 }
 
 #[cfg(test)]

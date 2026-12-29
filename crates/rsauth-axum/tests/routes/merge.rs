@@ -340,6 +340,17 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         .map(|operation| operation["operationId"].as_str().expect("operation id"))
         .collect();
     assert_eq!(operations.len(), 48);
+    for retired in [
+        "rsauth_sharing_person",
+        "rsauth_sharing_group_create",
+        "rsauth_sharing_group_change",
+        "rsauth_sharing_group_delete",
+    ] {
+        assert!(
+            !operations.contains(&retired),
+            "{retired} remains documented"
+        );
+    }
     assert!(operations.contains(&"rsauth_sharing_people"));
     let changes = &json["paths"]["/api/auth/sharing/changes"]["post"];
     assert_eq!(changes["operationId"], "rsauth_sharing_changes");

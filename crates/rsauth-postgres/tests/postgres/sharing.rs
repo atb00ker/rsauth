@@ -7,8 +7,6 @@ mod pages;
 
 use std::sync::Arc;
 
-use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
-use rsauth_core::testing::sharing_batches::{member, shared};
 use rsauth_core::{
     AuthError, AuthResult, Changed, EncryptionKey, GroupChangeInput, GroupId, KeySlot, Kid, Label,
     PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Scheme, Seal,
@@ -437,6 +435,9 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
 async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) {
+    use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
+    use rsauth_core::testing::sharing_batches::{member, shared};
+
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let owner = SqlxVaultRepository::new(pool.clone())
@@ -452,7 +453,6 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
     .execute(&pool)
     .await
     .expect("server slot");
-
     let ids = (0..MAX_MANAGED_GROUPS - 1)
         .map(|index| {
             GroupId::from(Uuid::from_u128(
