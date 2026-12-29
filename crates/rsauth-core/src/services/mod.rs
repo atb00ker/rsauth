@@ -83,8 +83,8 @@ pub use crate::services::opaque::OpaqueService;
 #[cfg(feature = "passkey")]
 pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
-pub use crate::services::sharing::{GroupInput, SharingInput, SharingService};
+pub use crate::services::sharing::{GroupInput, JobSharing, SharingInput, SharingService};
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};
 pub use crate::services::vault::{
-    KdfInput, NewVault, Rotation, SlotInput, VaultChange, VaultService,
+    JobVault, KdfInput, NewVault, Rotation, SlotInput, VaultChange, VaultService,
 };

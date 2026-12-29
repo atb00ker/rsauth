@@ -225,8 +225,9 @@ pub use rsauth_core::{
 /// `auth.vault()`, its inputs, and what it returns. [`VaultService::open_for`] opens an account
 /// that the server can open for one job, with an [`AccountKey`].
 pub use rsauth_core::{
-    AccountKey, KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput, SlotKind,
-    StartedOver, Successor, Vault, VaultChange, VaultScheme, VaultService, VaultStatus, admit,
+    AccountKey, JobVault, KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput,
+    SlotKind, StartedOver, Successor, Vault, VaultChange, VaultScheme, VaultService, VaultStatus,
+    admit,
 };
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
@@ -242,8 +243,9 @@ pub use rsauth_core::{
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
-    Group, GroupId, GroupInput, GroupMember, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership,
-    PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader,
+    Group, GroupId, GroupInput, GroupMember, GroupView, JobSharing, MAX_GROUPS, MAX_MEMBERS,
+    Membership, PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey, SharingService,
+    SignedHeader,
 };
 
 #[cfg(feature = "axum")]

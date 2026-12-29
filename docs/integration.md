@@ -1635,6 +1635,33 @@ let summary = auth
 
 `reason` is a fixed text that names the job, logged as `rsauth.vault.opened-for-job` with the account id; it never holds content. Keep no copy of the key.
 
+### Share From a Server Job
+
+For work confirmed by the account owner, use `VaultService::open_for_job` and borrow its capability through `SharingService::for_job`. The application still decides whether the requester may schedule the confirmed action, which records it covers, and which token scopes apply. The capability is for one account, one callback, and the same RSAuth service instance. The job can read the account's own sealed sharing key, other accounts' public keys, and its own groups, then create or change a group for the account. Only an accepted manager can change an existing group. Replacing the sharing key, acting on an invitation, leaving or deleting a group on the person's behalf, and changing the vault use the signed-in flow.
+
+```rust,ignore
+auth.vault()
+    .open_for_job(owner, "share scheduled records", async |opened| {
+        let keys = rsauth::vault::keys_of(opened.key())?;
+        let sharing = auth.sharing().for_job(opened);
+        let stored = sharing.get().await?;
+        // Open the account's sharing identity as a Server device.
+        // Build and sign the change with the existing Group::create and Group::change helpers.
+        let (group, input) = build_group(&sharing, &keys, stored).await?;
+        let created = sharing.create(input).await?;
+        if let Err(error) = save_records(&group, created.group.id).await {
+            auth.sharing().remove(created.group.id).await?;
+            return Err(error);
+        }
+        Ok(())
+    })
+    .await?;
+```
+
+Save the group first, then save the application records encrypted under its key. If the second step fails, remove the newly created group with `SharingService::remove`; keep the failure visible for retry if cleanup fails. For an update of an existing group, retry or reconcile the record write against the group's committed epoch. Keep the existing group in place.
+
+A job uses the same data-key proof, header, membership and epoch rules as a signed-in client. PostgreSQL rechecks the account, vault key and epoch, server slot, and manager authorization within the group write. `VaultClosed` means the server must leave the account out. `VaultConflict` means the opened vault changed, so start a fresh job only while the original application authorization is still valid. Each successful job group write logs the account, group, and fixed reason.
+
 ### Encrypt Records
 
 `Keys::seal_value` encrypts a record as an envelope `{ kid, sealed }`, to store in place of its JSON. It is bound to a label of the application's choosing, the key id, the record's kind, and its id, so it never opens as another record, and its size is padded:

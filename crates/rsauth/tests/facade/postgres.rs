@@ -1011,48 +1011,9 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     use rsauth::vault::{
-        Access, Caller, Current, Familiarity, Group, GroupState, Header, Identity, Keys, OsRandom,
-        PublicKey, RecoveryKey, Seat, Sharing, State, Trust, VaultError, new_id,
+        Access, Caller, Current, Familiarity, Group, GroupState, Header, Keys, OsRandom, PublicKey,
+        RecoveryKey, Seat, Sharing, State, Trust, VaultError, new_id,
     };
-
-    struct Person {
-        token: String,
-        keys: Keys,
-        identity: Identity,
-        trust: Trust,
-    }
-
-    fn body(value: impl serde::Serialize) -> Option<Value> {
-        Some(serde_json::to_value(value).expect("json"))
-    }
-
-    fn read<T: serde::de::DeserializeOwned>(body: &Value) -> T {
-        serde_json::from_value(body["data"].clone()).expect("the client's type")
-    }
-
-    /// Signs in and makes a vault that only the person's devices open, with the sharing key.
-    async fn person(router: &Router, account: &str, name: &str) -> Person {
-        let token = token(router, name, PASSWORD).await;
-        let source = &mut OsRandom;
-        let keys = Keys::generate(source);
-        let id = new_id(source);
-        let paper = RecoveryKey::generate(source);
-        let slot = keys.recovery(source, &id, "Paper", &paper).expect("slot");
-        let identity = Identity::generate(source, account).expect("identity");
-        let vault = keys
-            .create(source, &identity, vec![slot], None, 1)
-            .expect("vault");
-        let (status, answer) =
-            send(router, "POST", "/api/auth/vault", Some(&token), body(vault)).await;
-        assert_eq!(status, StatusCode::CREATED, "{answer}");
-        let trust = Trust::new();
-        Person {
-            token,
-            keys,
-            identity,
-            trust,
-        }
-    }
 
     rsauth::migrate(&pool).await.expect("migrated");
     let config = AuthConfig::builder()
@@ -1069,14 +1030,14 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let ann_id = root["data"]["user"]["id"].as_str().expect("id").to_owned();
     let root = root["data"]["token"].as_str().expect("token").to_owned();
     let bob_id = create(&router, &root, "bob").await;
-    let mut ann = person(&router, &ann_id, "ann").await;
-    let mut bob = person(&router, &bob_id, "bob").await;
+    let mut ann = sharing_person(&router, &ann_id, "ann", None).await;
+    let mut bob = sharing_person(&router, &bob_id, "bob", None).await;
     let source = &mut OsRandom;
 
     // Ann compares Bob's code, accepts his key, and shares with him.
     let uri = format!("/api/auth/sharing/people/{bob_id}");
     let (_, answer) = send(&router, "GET", &uri, Some(&ann.token), None).await;
-    let key: PublicKey = read(&answer);
+    let key: PublicKey = sharing_data(&answer);
     assert_eq!(key.code(&bob_id), bob.identity.public().code(&bob_id));
     let known = ann.trust.familiarity(&bob_id, &key).expect("a key");
     assert_eq!(known, Familiarity::New);
@@ -1106,7 +1067,14 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let (group, change) =
         Group::create(source, caller, &mut ann.trust, &id, &seats(true)).expect("group");
     let groups = "/api/auth/sharing/groups";
-    let (status, answer) = send(&router, "POST", groups, Some(&ann.token), body(change)).await;
+    let (status, answer) = send(
+        &router,
+        "POST",
+        groups,
+        Some(&ann.token),
+        sharing_json(change),
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
 
     // Bob is invited until he accepts.
@@ -1120,7 +1088,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let uri = format!("/api/auth/sharing/people/{ann_id}");
     let (_, answer) = send(&router, "GET", &uri, Some(&bob.token), None).await;
     bob.trust
-        .accept(&ann_id, &read(&answer), true)
+        .accept(&ann_id, &sharing_data(&answer), true)
         .expect("accepted");
     let record = group
         .keys()
@@ -1128,7 +1096,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         .expect("sealed");
     let one = format!("{groups}/{id}");
     let (_, answer) = send(&router, "GET", &one, Some(&bob.token), None).await;
-    let state: GroupState = read(&answer);
+    let state: GroupState = sharing_data(&answer);
     assert!(state.open_to_server.is_empty(), "{answer}");
     let shared: Group = bob
         .identity
@@ -1139,7 +1107,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         .open_record("my-app/note/v1", "note", "1", &record);
     assert_eq!(note.expect("read").as_slice(), b"milk");
     let save = bob.identity.save(source, &bob.keys, &bob.trust, 1);
-    let save = body(save.expect("saved"));
+    let save = sharing_json(save.expect("saved"));
     let sharing = "/api/auth/sharing";
     let (status, answer) = send(&router, "PUT", sharing, Some(&bob.token), save.clone()).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -1147,7 +1115,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     assert_eq!(answer["code"], "SHARING_CONFLICT");
     let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
-    let stored: Sharing = read(&answer);
+    let stored: Sharing = sharing_data(&answer);
     let (_, trust) = stored
         .open(&bob.keys, &bob_id, 2, Access::OnlyMyDevices)
         .expect("opened");
@@ -1165,7 +1133,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let (group, change) = group
         .change(source, caller, &mut ann.trust, &seats(false), false)
         .expect("removed");
-    let (status, answer) = send(&router, "PUT", &one, Some(&ann.token), body(change)).await;
+    let (status, answer) = send(&router, "PUT", &one, Some(&ann.token), sharing_json(change)).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (status, _) = send(&router, "GET", &one, Some(&bob.token), None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -1186,7 +1154,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         .open_group(
             &mut Trust::new(),
             &id,
-            &read(&answer),
+            &sharing_data(&answer),
             Access::OnlyMyDevices,
         )
         .expect("opened");
@@ -1199,7 +1167,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(note.expect("read").as_slice(), b"bread");
     // Bob replaces his data key: the sharing key moves to the new one in the same request.
     let (_, answer) = send(&router, "GET", "/api/auth/vault", Some(&bob.token), None).await;
-    let header: Header = read(&answer);
+    let header: Header = sharing_data(&answer);
     let fresh = Keys::generate(source);
     let slot = new_id(source);
     let paper = RecoveryKey::generate(source);
@@ -1220,10 +1188,17 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         .rotate(source, current, vec![slot], state, None)
         .expect("rotation");
     let rotate = "/api/auth/vault/rotate";
-    let (status, answer) = send(&router, "POST", rotate, Some(&bob.token), body(rotation)).await;
+    let (status, answer) = send(
+        &router,
+        "POST",
+        rotate,
+        Some(&bob.token),
+        sharing_json(rotation),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     let (_, answer) = send(&router, "GET", sharing, Some(&bob.token), None).await;
-    let stored: Sharing = read(&answer);
+    let stored: Sharing = sharing_data(&answer);
     let opened = stored.open(&fresh, &bob_id, 3, Access::OnlyMyDevices);
     opened.expect("under the new key");
     let refused = stored.open(&bob.keys, &bob_id, 3, Access::OnlyMyDevices);
@@ -1234,6 +1209,333 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
     let (_, answer) = send(&router, "GET", groups, Some(&ann.token), None).await;
     assert_eq!(answer["total"], 0);
+}
+
+#[cfg(feature = "vault-os")]
+struct SharingPerson {
+    token: String,
+    keys: rsauth::vault::Keys,
+    identity: rsauth::vault::Identity,
+    trust: rsauth::vault::Trust,
+}
+
+#[cfg(feature = "vault-os")]
+fn sharing_json(value: impl serde::Serialize) -> Option<Value> {
+    Some(serde_json::to_value(value).expect("json"))
+}
+
+#[cfg(feature = "vault-os")]
+fn sharing_data<T: serde::de::DeserializeOwned>(body: &Value) -> T {
+    serde_json::from_value(body["data"].clone()).expect("the client's type")
+}
+
+#[cfg(feature = "vault-os")]
+async fn sharing_person(
+    router: &Router,
+    account: &str,
+    name: &str,
+    server: Option<&str>,
+) -> SharingPerson {
+    use rsauth::vault::{Identity, Keys, OsRandom, RecoveryKey, Trust, new_id};
+
+    let token = token(router, name, PASSWORD).await;
+    let source = &mut OsRandom;
+    let keys = Keys::generate(source);
+    let id = new_id(source);
+    let paper = RecoveryKey::generate(source);
+    let slot = keys.recovery(source, &id, "Paper", &paper).expect("slot");
+    let identity = Identity::generate(source, account).expect("identity");
+    let vault = keys
+        .create(source, &identity, vec![slot], server, 1)
+        .expect("vault");
+    let (status, answer) = send(
+        router,
+        "POST",
+        "/api/auth/vault",
+        Some(&token),
+        sharing_json(vault),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    SharingPerson {
+        token,
+        keys,
+        identity,
+        trust: Trust::new(),
+    }
+}
+
+/// The owner signs out before the job creates a group and changes it. The invitee and the
+/// next owner device can both read the shared record.
+#[cfg(feature = "vault-os")]
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn server_job_shares_on_postgres(pool: PgPool) {
+    use rsauth::vault::{Access, GroupState, OsRandom, Seat, Trust, new_id};
+
+    rsauth::migrate(&pool).await.expect("migrated");
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP)
+        .opaque_setup(generate_setup())
+        .encryption(encryption())
+        .access_tokens(true)
+        .build()
+        .expect("config");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config.clone())
+        .build()
+        .await
+        .expect("built");
+    let other = RsAuth::builder()
+        .pool(pool)
+        .config(config)
+        .build()
+        .await
+        .expect("second instance");
+    let router = app(&auth);
+    let (_, root) = register(&router, "ann", Some(SETUP)).await;
+    let ann_id = root["data"]["user"]["id"].as_str().expect("id");
+    let root = root["data"]["token"].as_str().expect("session");
+    let bob_id = create(&router, root, "bob").await;
+    let ann = sharing_person(&router, ann_id, "ann", Some(auth.vault().server_key())).await;
+    let mut bob = sharing_person(&router, &bob_id, "bob", None).await;
+    let id = new_id(&mut OsRandom);
+    let seats = [
+        Seat {
+            account: ann_id.to_owned(),
+            key: ann.identity.public(),
+            manager: true,
+        },
+        Seat {
+            account: bob_id.clone(),
+            key: bob.identity.public(),
+            manager: false,
+        },
+    ];
+    let group = group_from_job(
+        (&auth, &other),
+        &router,
+        root,
+        &ann.token,
+        &bob.token,
+        &id,
+        &seats,
+    )
+    .await;
+    let path = format!("/api/auth/sharing/groups/{id}");
+    let (status, body) = send(
+        &router,
+        "POST",
+        &format!("{path}/accept"),
+        Some(&bob.token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    bob.trust
+        .accept(ann_id, &ann.identity.public(), true)
+        .expect("Bob trusts Ann");
+    let record = group
+        .keys()
+        .seal_record(&mut OsRandom, "my-app/note/v1", "note", "1", b"milk")
+        .expect("sealed");
+
+    let (_, answer) = send(&router, "GET", &path, Some(&bob.token), None).await;
+    let state: GroupState = sharing_data(&answer);
+    assert_eq!(state.open_to_server, [ann_id]);
+    let opened = bob
+        .identity
+        .open_group(&mut bob.trust, &id, &state, Access::OnlyMyDevices)
+        .expect("opened");
+    let note = opened
+        .keys()
+        .open_record("my-app/note/v1", "note", "1", &record)
+        .expect("read");
+    assert_eq!(note.as_slice(), b"milk");
+
+    let new_owner = token(&router, "ann", PASSWORD).await;
+    let (_, answer) = send(&router, "GET", &path, Some(&new_owner), None).await;
+    let opened = ann
+        .identity
+        .open_group(
+            &mut Trust::new(),
+            &id,
+            &sharing_data(&answer),
+            Access::Server,
+        )
+        .expect("a new owner device opens the job's group without a warning");
+    let note = opened
+        .keys()
+        .open_record("my-app/note/v1", "note", "1", &record)
+        .expect("read");
+    assert_eq!(note.as_slice(), b"milk");
+    sharing_rejects_personal_tokens(&router, &new_owner, &bob_id, &path).await;
+}
+
+#[cfg(feature = "vault-os")]
+async fn group_from_job(
+    (auth, other): (&RsAuth, &RsAuth),
+    router: &Router,
+    setup_session: &str,
+    owner_session: &str,
+    recipient_session: &str,
+    id: &str,
+    seats: &[rsauth::vault::Seat],
+) -> rsauth::vault::Group {
+    use rsauth::vault::{Access, Caller, Group, GroupChange, OsRandom, PublicKey, Sharing};
+    use rsauth::{AuthError, GroupInput};
+
+    fn input(change: GroupChange) -> GroupInput {
+        let grants = change
+            .grants
+            .into_iter()
+            .map(|grant| (grant.account, grant.sealed))
+            .collect();
+        let input = GroupInput::new(change.header, change.signature, change.proof, grants);
+        match change.wrap {
+            Some(wrap) => input.wrap(wrap),
+            None => input,
+        }
+    }
+
+    let owner = auth
+        .service()
+        .verify(owner_session)
+        .await
+        .expect("owner session")
+        .user_id;
+    let recipient = auth
+        .service()
+        .verify(recipient_session)
+        .await
+        .expect("recipient session")
+        .user_id;
+    for session in [setup_session, owner_session] {
+        let (status, _) = send(router, "POST", "/api/auth/logout", Some(session), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let refused = auth
+        .vault()
+        .open_for_job(recipient, "share note", async |_| Ok::<_, AuthError>(()))
+        .await;
+    assert!(
+        matches!(refused, Err(AuthError::VaultClosed)),
+        "{refused:?}"
+    );
+    auth.vault()
+        .open_for_job(owner, "share note", async |job| {
+            let refused = other.sharing().for_job(job).get().await;
+            assert!(
+                matches!(refused, Err(AuthError::Unauthorized)),
+                "{refused:?}"
+            );
+            let sharing = auth.sharing().for_job(job);
+            let keys = rsauth::vault::keys_of(job.key()).expect("job data key");
+            let stored = sharing.get().await?;
+            assert_eq!(stored.user_id, owner);
+            let key = stored.public_key;
+            let identity = Sharing {
+                revision: stored.revision,
+                kid: stored.kid.as_str().to_owned(),
+                public_key: PublicKey {
+                    scheme: key.scheme,
+                    encryption: key.encryption.as_str().to_owned(),
+                    signing: key.signing.as_str().to_owned(),
+                },
+                sealed: stored.sealed.as_str().to_owned(),
+                trust: stored.trust.as_str().to_owned(),
+            };
+            let (identity, mut trust) = identity
+                .open(&keys, &owner.to_string(), 0, Access::Server)
+                .expect("opened");
+            let recipient_key = sharing.person(recipient).await?;
+            assert_eq!(recipient_key.signing.as_str(), seats[1].key.signing);
+            assert!(sharing.groups().await?.is_empty());
+            let (created, change) = Group::create(
+                &mut OsRandom,
+                Caller {
+                    identity: &identity,
+                    keys: &keys,
+                    access: Access::Server,
+                },
+                &mut trust,
+                id,
+                seats,
+            )
+            .expect("group");
+            let mut invalid = input(change.clone());
+            invalid.proof = encode(&[0; 32]);
+            assert!(matches!(
+                sharing.create(invalid).await,
+                Err(AuthError::ProofInvalid)
+            ));
+            let view = sharing.create(input(change)).await?;
+            assert_eq!(view.group.epoch, 1);
+            assert_eq!(sharing.group(view.group.id, None).await?.group, view.group);
+            let (changed, change) = created
+                .change(
+                    &mut OsRandom,
+                    Caller {
+                        identity: &identity,
+                        keys: &keys,
+                        access: Access::Server,
+                    },
+                    &mut trust,
+                    seats,
+                    true,
+                )
+                .expect("changed");
+            assert_eq!(
+                sharing
+                    .change(view.group.id, input(change))
+                    .await?
+                    .group
+                    .epoch,
+                2
+            );
+            Ok::<_, AuthError>(changed)
+        })
+        .await
+        .expect("server job shares")
+}
+
+#[cfg(feature = "vault-os")]
+async fn sharing_rejects_personal_tokens(
+    router: &Router,
+    owner_session: &str,
+    recipient: &str,
+    one: &str,
+) {
+    let sharing = "/api/auth/sharing";
+    let groups = "/api/auth/sharing/groups";
+    let (status, answer) = send(
+        router,
+        "POST",
+        "/api/auth/tokens",
+        Some(owner_session),
+        Some(json!({ "name": "Records", "scopes": ["read", "write"], "expiresInDays": 7 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let access = answer["data"]["token"].as_str().expect("access token");
+    for (method, route) in [
+        ("GET", sharing.to_owned()),
+        ("PUT", sharing.to_owned()),
+        ("GET", format!("{sharing}/people/{recipient}")),
+        ("GET", groups.to_owned()),
+        ("POST", groups.to_owned()),
+        ("GET", one.to_owned()),
+        ("PUT", one.to_owned()),
+        ("DELETE", one.to_owned()),
+        ("POST", format!("{one}/accept")),
+        ("POST", format!("{one}/rejoin")),
+        ("POST", format!("{one}/leave")),
+    ] {
+        let (status, _) = send(router, method, &route, Some(access), None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {route}");
+    }
 }
 
 /// Changes the caller's password from [`PASSWORD`] to `new` over OPAQUE; the finish's answer.

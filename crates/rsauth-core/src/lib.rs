@@ -88,11 +88,11 @@ pub use crate::services::PasskeyService;
 pub use crate::services::RecoveryService;
 pub use crate::services::{
     AccessLeft, AccessTokenService, AdminService, AuthService, CreatedAccessToken, Decided,
-    DeviceCode, DeviceService, Enrollment, GroupInput, Invitee, KdfInput, LoginGuard, MfaProof,
-    MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange,
-    OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation,
-    SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput,
-    SignupService, Slot, SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
+    DeviceCode, DeviceService, Enrollment, GroupInput, Invitee, JobSharing, JobVault, KdfInput,
+    LoginGuard, MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice,
+    OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts,
+    Review, Rotation, SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn,
+    SignupInput, SignupService, Slot, SlotInput, TotpSetup, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};
