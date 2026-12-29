@@ -922,6 +922,7 @@ export type Trust = {
   readonly people: Record<string, { fingerprint: string; signing: string; verified: boolean }>;
   readonly groups: Record<string, { epoch: number; digest: string }>;
   readonly earlier: string[];
+  readonly position: number;
 };
 
 /** `new`: ask the person to accept the key. `changed`: warn that it is not the accepted one. */
@@ -958,8 +959,15 @@ export type GroupHeader = {
   kid: string;
   check: string;
   previous?: string;
+  parent?: { group: string; kid: string };
   signer: string;
-  members: { account: string; fingerprint: string; signing: string; manager: boolean }[];
+  members: {
+    account: string;
+    fingerprint: string;
+    signing: string;
+    manager: boolean;
+    inherited: boolean;
+  }[];
 };
 
 /**
@@ -1001,7 +1009,7 @@ export function errorAccount(error: unknown): string | undefined {
 
 /** What an account that just turned on sharing knows: nobody. */
 export function newTrust(): Trust {
-  return { people: {}, groups: {}, earlier: [] };
+  return { people: {}, groups: {}, earlier: [], position: 0 };
 }
 
 /** A new sharing key for `account`, the id from `GET /auth/me`. Save it with `saveSharing`. */

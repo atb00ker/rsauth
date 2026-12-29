@@ -30,6 +30,7 @@ pub mod error;
 pub mod file;
 pub mod frame;
 pub mod group;
+pub mod group_slots;
 pub mod identity;
 pub mod kdf;
 pub mod key;
@@ -57,8 +58,9 @@ pub use crate::file::{
 };
 pub use crate::group::{
     Caller, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport, GroupHeader, GroupState,
-    MAX_MEMBERS, Member, PastKey, Person, Seat, SignedHeader,
+    MAX_MEMBERS, Member, Parent, PastKey, Person, Seat, SignedHeader,
 };
+pub use crate::group_slots::{OwnKey, OwnSlot, open_parent_slot, seal_parent_slot};
 pub use crate::identity::{
     BOX_ALGORITHM, Identity, PublicKey, SHARING_SCHEME, SaveSharing, Sharing,
 };

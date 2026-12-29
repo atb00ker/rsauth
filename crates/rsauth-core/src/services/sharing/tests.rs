@@ -398,6 +398,53 @@ async fn a_new_group_is_checked() {
 }
 
 #[tokio::test]
+async fn single_group_requests_refuse_parent_and_inherited_members() {
+    let setup = setup().await;
+    let ann = &setup.ann;
+    let bob = &setup.bob;
+    let seats = [(ann, true), (bob, false)];
+    let members = &[ann, bob];
+    let changed = |epoch, with_parent| {
+        let mut header: serde_json::Value =
+            serde_json::from_str(&header(epoch, 10, ann, &seats)).expect("header");
+        if with_parent {
+            header["parent"] = json!({"group": OTHER_GROUP, "kid": kid(20)});
+        } else {
+            header["members"][0]["inherited"] = json!(true);
+        }
+        input(header.to_string(), members)
+    };
+    let refusal = || {
+        AuthError::validation(
+            "header",
+            "A group inside another one is saved with POST /auth/sharing/changes.",
+        )
+    };
+    for with_parent in [true, false] {
+        let error = setup
+            .sharing
+            .create(ann, changed(1, with_parent))
+            .await
+            .expect_err("nested create is refused");
+        assert_eq!(error.code(), "VALIDATION_ERROR");
+        assert_eq!(error.to_string(), refusal().to_string());
+        assert_eq!(field(&error), "header");
+    }
+
+    setup.group().await;
+    for with_parent in [true, false] {
+        let error = setup
+            .sharing
+            .change(ann, id(), changed(2, with_parent))
+            .await
+            .expect_err("nested change is refused");
+        assert_eq!(error.code(), "VALIDATION_ERROR");
+        assert_eq!(error.to_string(), refusal().to_string());
+        assert_eq!(field(&error), "header");
+    }
+}
+
+#[tokio::test]
 async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
     let setup = setup().await;
     let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);

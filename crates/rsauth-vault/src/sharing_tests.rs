@@ -6,8 +6,8 @@ use crate::encoding::{decode, encode};
 use crate::group::{GroupHeader, GroupState, PastKey, Person as GroupPerson, SignedHeader};
 use crate::tests::stream;
 use crate::{
-    Access, Caller, Familiarity, Group, GroupChange, Identity, Keys, PublicKey, SaveSharing, Seat,
-    Sharing, Trust, VaultError,
+    Access, Caller, Familiarity, Group, GroupChange, Identity, Keys, OwnKey, OwnSlot, Parent,
+    PublicKey, SaveSharing, Seat, Sharing, Trust, VaultError, open_parent_slot, seal_parent_slot,
 };
 
 pub(crate) const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
@@ -668,6 +668,243 @@ fn a_group_without_a_grant_cannot_be_opened() {
     assert_eq!(shared.bob.open(&state).unwrap_err(), VaultError::Unproven);
 }
 
+#[test]
+fn an_own_slot_opens_only_for_its_group_and_account_key() {
+    let account = account();
+    let other = Keys::generate(&mut stream(21));
+    let own = OwnKey {
+        keys: Keys::generate(&mut stream(22)),
+        origin: *other.kid(),
+        parent: None,
+    };
+    let mut slot = OwnSlot::seal(&mut stream(23), &account, GROUP, &own).expect("slot");
+    let opened = slot.open(&account, GROUP).expect("opened");
+    assert_eq!(opened.keys.export(), own.keys.export());
+    assert_eq!(opened.origin, own.origin);
+    assert_eq!(opened.parent, None);
+
+    assert_eq!(slot.open(&account, OTHER).err(), Some(VaultError::Damaged));
+    assert_eq!(slot.open(&other, GROUP).err(), Some(VaultError::Damaged));
+    slot.kid = other.kid().to_string();
+    assert_eq!(slot.open(&account, GROUP).err(), Some(VaultError::Damaged));
+}
+
+#[test]
+fn an_own_slot_with_another_parent_beside_it_is_refused() {
+    let account = account();
+    let own = OwnKey {
+        keys: Keys::generate(&mut stream(22)),
+        origin: *account.kid(),
+        parent: Some(OTHER.to_owned()),
+    };
+    let mut slot = OwnSlot::seal(&mut stream(23), &account, GROUP, &own).expect("slot");
+    assert_eq!(
+        slot.open(&account, GROUP).expect("opened").parent,
+        own.parent
+    );
+    for parent in [Some(GROUP.to_owned()), None] {
+        slot.parent = parent;
+        assert_eq!(slot.open(&account, GROUP).err(), Some(VaultError::Seal));
+    }
+}
+
+#[test]
+fn a_parent_slot_opens_only_with_the_parent_and_its_key() {
+    let parent = Keys::generate(&mut stream(20));
+    let group = Keys::generate(&mut stream(21));
+    let sealed =
+        seal_parent_slot(&mut stream(22), (OTHER, &parent), (GROUP, &group)).expect("slot");
+    let opened = open_parent_slot((OTHER, &parent), GROUP, group.kid(), &sealed).expect("opened");
+    assert_eq!(opened.export(), group.export());
+    let relabeled = Keys::new(parent.key().clone(), *group.kid());
+    for (parent, group, kid) in [
+        ((CAROL, &parent), GROUP, group.kid()),
+        ((OTHER, &group), GROUP, group.kid()),
+        ((OTHER, &relabeled), GROUP, group.kid()),
+        ((OTHER, &parent), CAROL, group.kid()),
+        ((OTHER, &parent), GROUP, parent.kid()),
+    ] {
+        assert_eq!(
+            open_parent_slot(parent, group, kid, &sealed).err(),
+            Some(VaultError::Damaged)
+        );
+    }
+}
+
+#[test]
+fn slots_have_the_documented_sizes() {
+    let account = account();
+    let parent = Keys::generate(&mut stream(21));
+    let own = OwnKey {
+        keys: Keys::generate(&mut stream(22)),
+        origin: *account.kid(),
+        parent: Some(OTHER.to_owned()),
+    };
+    let slot = OwnSlot::seal(&mut stream(23), &account, GROUP, &own).expect("slot");
+    assert_eq!(
+        decode(&slot.sealed, "own slot").expect("decoded").len(),
+        105
+    );
+    assert_eq!(slot.sealed.len(), 140);
+    let sealed =
+        seal_parent_slot(&mut stream(24), (OTHER, &parent), (GROUP, &own.keys)).expect("slot");
+    assert_eq!(decode(&sealed, "parent slot").expect("decoded").len(), 73);
+    assert_eq!(sealed.len(), 98);
+}
+
+#[test]
+fn slots_refuse_authenticated_plaintext_of_the_wrong_size() {
+    let account = account();
+    let kid = account.kid().to_string();
+    for size in [63, 65] {
+        let fields = [GROUP, &kid].map(str::as_bytes);
+        let sealed = account
+            .encrypt(
+                &mut stream(20),
+                "rsauth/group/own-slot/v1",
+                &fields,
+                &vec![0; size],
+            )
+            .expect("encrypted");
+        let slot = OwnSlot {
+            kid: kid.clone(),
+            sealed: encode(&sealed),
+            parent: None,
+        };
+        assert_eq!(slot.open(&account, GROUP).err(), Some(VaultError::Damaged));
+    }
+    for size in [31, 33] {
+        let fields = [OTHER, &kid, GROUP, &kid].map(str::as_bytes);
+        let sealed = account
+            .encrypt(
+                &mut stream(21),
+                "rsauth/group/parent-slot/v1",
+                &fields,
+                &vec![0; size],
+            )
+            .expect("encrypted");
+        assert_eq!(
+            open_parent_slot((OTHER, &account), GROUP, account.kid(), &encode(&sealed)).err(),
+            Some(VaultError::Damaged)
+        );
+    }
+}
+
+#[test]
+fn inherited_needs_a_parent_and_a_manager() {
+    let shared = shared();
+    let mut header = shared.group.header().clone();
+    let sign =
+        |header: &GroupHeader| SignedHeader::new(header, &shared.alice.identity).expect("signed");
+    header.members[0].inherited = true;
+    assert_eq!(sign(&header).read(GROUP), Err(VaultError::Seal));
+
+    header.parent = Some(Parent {
+        group: OTHER.to_owned(),
+        kid: account().kid().to_string(),
+    });
+    header.members[1].inherited = true;
+    assert_eq!(sign(&header).read(GROUP), Err(VaultError::Seal));
+    header.members[1].inherited = false;
+    let signed = sign(&header);
+    let checked = signed.read(GROUP).expect("valid");
+    assert_eq!(
+        checked
+            .managers()
+            .map(|member| member.account.as_str())
+            .collect::<Vec<_>>(),
+        [ALICE]
+    );
+    assert_eq!(
+        checked
+            .own_people()
+            .map(|member| member.account.as_str())
+            .collect::<Vec<_>>(),
+        [BOB]
+    );
+
+    let mut export = shared.group.export();
+    export.header = checked;
+    let group = Group::import(export).expect("imported nested group");
+    let mut alice = shared.alice;
+    assert_eq!(
+        alice.change(25, &group, &[], false).err(),
+        Some(VaultError::invalid(
+            "a group inside another one changes with the key ring"
+        ))
+    );
+
+    let mut state = shared.server.state(BOB, 1);
+    state.headers = vec![signed];
+    let mut bob = shared.bob;
+    assert_eq!(
+        bob.open(&state).err(),
+        Some(VaultError::invalid(
+            "a group inside another one opens with the key ring"
+        ))
+    );
+    state.grant = None;
+    assert_eq!(
+        bob.open(&state).err(),
+        Some(VaultError::invalid(
+            "a group inside another one opens with the key ring"
+        ))
+    );
+}
+
+#[test]
+fn a_header_rejects_an_invalid_parent_and_an_oversized_member_list() {
+    let shared = shared();
+    let mut header = shared.group.header().clone();
+    let sign =
+        |header: &GroupHeader| SignedHeader::new(header, &shared.alice.identity).expect("signed");
+    let kid = account().kid().to_string();
+    for (group, kid) in [
+        (GROUP, kid.as_str()),
+        ("invalid", kid.as_str()),
+        (OTHER, "invalid"),
+    ] {
+        header.parent = Some(Parent {
+            group: group.to_owned(),
+            kid: kid.to_owned(),
+        });
+        assert_eq!(sign(&header).read(GROUP), Err(VaultError::Seal));
+    }
+    header.parent = None;
+    for number in header.members.len()..=crate::MAX_MEMBERS {
+        let mut member = header.members[1].clone();
+        member.account = format!("0196a2b4-7c1d-7e3f-8a9b-{number:012x}");
+        if header.members.len() == crate::MAX_MEMBERS {
+            assert!(sign(&header).read(GROUP).is_ok());
+        }
+        header.members.push(member);
+    }
+    assert_eq!(sign(&header).read(GROUP), Err(VaultError::Seal));
+}
+
+#[test]
+fn a_header_without_inherited_is_refused() {
+    let shared = shared();
+    let mut signed = shared.server.headers[0].clone();
+    signed.header = signed.header.replace(",\"inherited\":false", "");
+    assert_eq!(signed.read(GROUP), Err(VaultError::Seal));
+}
+
+#[test]
+fn the_trust_position_starts_at_zero_and_only_advances() {
+    let mut trust: Trust = serde_json::from_value(json!({
+        "people": {}, "groups": {}, "earlier": [],
+    }))
+    .expect("earlier trust format");
+    assert_eq!(trust.position(), 0);
+    trust.reached(-1);
+    assert_eq!(trust.position(), 0);
+    trust.reached(25);
+    trust.reached(12);
+    assert_eq!(trust.position(), 25);
+    assert_eq!(serde_json::to_value(trust).expect("trust")["position"], 25);
+}
+
 /// Fixed inputs and every sharing format they produce (`sharing-vectors.json`), which the
 /// TypeScript package checks as well. Run with `RSAUTH_VAULT_VECTORS=write` to write the file
 /// after a deliberate format change.
@@ -698,8 +935,27 @@ fn matches_the_sharing_vectors() {
             b"hello",
         )
         .expect("sealed");
+    let parent_seed = 24;
+    let parent = Keys::generate(&mut stream(parent_seed));
+    let mut own = OwnKey {
+        keys: first.clone(),
+        origin: *keys.kid(),
+        parent: None,
+    };
+    let own_slot = OwnSlot::seal(&mut stream(25), &keys, GROUP, &own).expect("own slot");
+    own.parent = Some(OTHER.to_owned());
+    let nested_own_slot = OwnSlot::seal(&mut stream(26), &keys, GROUP, &own).expect("own slot");
+    let parent_slot =
+        seal_parent_slot(&mut stream(27), (OTHER, &parent), (GROUP, &first)).expect("parent slot");
+    let mut nested = shared.group.header().clone();
+    nested.parent = Some(Parent {
+        group: OTHER.to_owned(),
+        kid: parent.kid().to_string(),
+    });
+    nested.members[0].inherited = true;
+    let nested_header = SignedHeader::new(&nested, &shared.alice.identity).expect("signed");
     let actual = json!({
-        "comment": "rsauth-vault sharing test vectors (ADR-024). Random bytes come from a counter stream.",
+        "comment": "rsauth-vault sharing test vectors (ADR-024 and ADR-031). Random bytes come from a counter stream.",
         "account": CAROL,
         "keys": *keys.export(),
         "identity": *carol.identity.export(),
@@ -713,6 +969,12 @@ fn matches_the_sharing_vectors() {
             "trust": body.trust,
         },
         "group": GROUP,
+        "parent": OTHER,
+        "parentSeed": parent_seed,
+        "ownSlot": own_slot,
+        "nestedOwnSlot": nested_own_slot,
+        "parentSlot": parent_slot,
+        "nestedHeader": nested_header,
         "state": shared.server.state(CAROL, 2),
         "groupKeys": *shared.group.keys().export(),
         "record": { "label": LABEL, "kind": "note", "id": "1", "json": "{\"text\":\"hi\"}", "envelope": record },
@@ -731,7 +993,33 @@ fn matches_the_sharing_vectors() {
     let expected: Value =
         serde_json::from_str(&std::fs::read_to_string(path).expect("vectors")).expect("json");
     assert_eq!(actual, expected);
-    // The vectors open as documented.
+    let parent_id = expected["parent"].as_str().expect("parent id");
+    for (field, parent) in [("ownSlot", None), ("nestedOwnSlot", Some(parent_id))] {
+        let slot: OwnSlot = serde_json::from_value(expected[field].clone()).expect("own slot");
+        let opened = slot.open(&keys, GROUP).expect("opened");
+        assert_eq!(opened.keys.export(), first.export());
+        assert_eq!(opened.origin, *keys.kid());
+        assert_eq!(opened.parent.as_deref(), parent);
+    }
+    let parent_seed =
+        u8::try_from(expected["parentSeed"].as_u64().expect("parent seed")).expect("a byte");
+    let parent = Keys::generate(&mut stream(parent_seed));
+    let slot = expected["parentSlot"].as_str().expect("parent slot");
+    let opened = open_parent_slot((parent_id, &parent), GROUP, first.kid(), slot).expect("opened");
+    assert_eq!(opened.export(), first.export());
+
+    let signed: SignedHeader =
+        serde_json::from_value(expected["nestedHeader"].clone()).expect("signed header");
+    let header = signed.read(GROUP).expect("read");
+    signed
+        .check(&shared.alice.public().signing)
+        .expect("signature");
+    assert_eq!(header, nested);
+    assert!(
+        header
+            .member(&header.signer)
+            .is_some_and(|member| member.inherited && member.manager)
+    );
     let stored: Sharing = serde_json::from_value(expected["sharing"].clone()).expect("sharing");
     let (identity, mut trust) = stored
         .open(&keys, CAROL, 0, Access::OnlyMyDevices)

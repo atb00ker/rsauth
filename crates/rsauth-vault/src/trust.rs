@@ -56,6 +56,8 @@ pub struct Trust {
     /// Seeds, oldest first.
     #[serde(default)]
     earlier: Vec<Zeroizing<String>>,
+    #[serde(default)]
+    position: i64,
 }
 
 impl std::fmt::Debug for Trust {
@@ -71,6 +73,19 @@ impl std::fmt::Debug for Trust {
 impl Trust {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The latest change through which the list of groups is complete.
+    pub fn position(&self) -> i64 {
+        self.position
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "The key ring advances the position in #230")
+    )]
+    pub(crate) fn reached(&mut self, position: i64) {
+        self.position = self.position.max(position);
     }
 
     /// What is known about `key`, which the server says belongs to `account`.

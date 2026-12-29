@@ -176,6 +176,7 @@ struct Header {
     group: String,
     epoch: i64,
     kid: String,
+    parent: Option<serde::de::IgnoredAny>,
     signer: String,
     members: Vec<Entry>,
 }
@@ -184,6 +185,8 @@ struct Header {
 struct Entry {
     account: String,
     manager: bool,
+    #[serde(default)]
+    inherited: bool,
 }
 
 /// A checked header.
@@ -208,6 +211,11 @@ fn parse(text: &str) -> AuthResult<Parsed> {
         serde_json::from_str(text).map_err(|_| refused("Must be a group header as JSON."))?;
     if header.scheme != GROUP_SCHEME {
         return Err(refused("The header must be rsauth/group/v1."));
+    }
+    if header.parent.is_some() || header.members.iter().any(|entry| entry.inherited) {
+        return Err(refused(
+            "A group inside another one is saved with POST /auth/sharing/changes.",
+        ));
     }
     let mut members = BTreeMap::new();
     for entry in &header.members {

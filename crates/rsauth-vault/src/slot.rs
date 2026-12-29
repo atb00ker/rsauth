@@ -130,7 +130,20 @@ pub fn new_id(source: &mut dyn Random) -> String {
     let mut bytes: [u8; 16] = random(source);
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let hex = HEXLOWER.encode(&bytes);
+    id_text(&bytes)
+}
+
+pub(crate) fn id_bytes(id: &str) -> Result<[u8; 16], VaultError> {
+    check_id(id)?;
+    let mut bytes = [0; 16];
+    HEXLOWER
+        .decode_mut(id.replace('-', "").as_bytes(), &mut bytes)
+        .map_err(|failure| VaultError::invalid(format!("id: {}", failure.error)))?;
+    Ok(bytes)
+}
+
+pub(crate) fn id_text(bytes: &[u8; 16]) -> String {
+    let hex = HEXLOWER.encode(bytes);
     format!(
         "{}-{}-{}-{}-{}",
         &hex[0..8],
