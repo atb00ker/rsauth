@@ -133,6 +133,8 @@ mod device;
 #[cfg(all(feature = "contracts", feature = "crypto"))]
 pub use crate::device::DeviceAuthorization;
 mod notices;
+#[cfg(all(feature = "postgres", feature = "vault-os"))]
+mod sharing_renewal;
 #[cfg(feature = "postgres")]
 mod sharing_transaction;
 #[cfg(feature = "postgres")]

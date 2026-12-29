@@ -73,21 +73,29 @@ impl<'a> MakeWriter<'a> for Capture {
     }
 }
 
-/// Builds on `fakes` with `config` while capturing the logs.
-async fn build_logged(fakes: &Fakes, config: AuthConfig) -> (RsAuth, String) {
+pub(crate) async fn capture_logs<T>(work: impl Future<Output = T>) -> (T, String) {
+    use tracing::instrument::WithSubscriber;
+
     let capture = Capture::start();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
         .with_ansi(false)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-    let auth = RsAuth::builder()
-        .ports(fakes.ports())
-        .config(config)
-        .build()
-        .await
-        .expect("built");
-    (auth, capture.text())
+    let result = work.with_subscriber(subscriber).await;
+    (result, capture.text())
+}
+
+/// Builds on `fakes` with `config` while capturing the logs.
+async fn build_logged(fakes: &Fakes, config: AuthConfig) -> (RsAuth, String) {
+    capture_logs(async {
+        RsAuth::builder()
+            .ports(fakes.ports())
+            .config(config)
+            .build()
+            .await
+            .expect("built")
+    })
+    .await
 }
 
 async fn send(router: &Router, request: Request<Body>) -> (StatusCode, Value) {

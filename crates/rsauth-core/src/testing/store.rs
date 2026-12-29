@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::entities::{
@@ -1665,6 +1666,73 @@ impl State {
 
 #[async_trait]
 impl SharingRepository for MemoryStore {
+    async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+        #[derive(Deserialize)]
+        struct Listed<'a> {
+            account: &'a str,
+            signing: Option<&'a str>,
+            #[serde(default)]
+            inherited: bool,
+        }
+
+        #[derive(Deserialize)]
+        struct Header<'a> {
+            #[serde(default, borrow)]
+            members: Vec<Listed<'a>>,
+        }
+
+        const FAILED: &str = "rsauth.sharing.due.failed";
+        let state = self.open()?;
+        let mut roots = BTreeSet::new();
+        for (&id, group) in state.groups.iter().filter(|(_, group)| {
+            group.position > since
+                || group
+                    .parent
+                    .and_then(|parent| state.groups.get(&parent))
+                    .is_some_and(|parent| parent.position > since)
+        }) {
+            let Some((_, _, signed)) = group.headers.last().filter(|row| row.0 == group.epoch)
+            else {
+                continue;
+            };
+            let header: Header<'_> = serde_json::from_str(&signed.header)
+                .map_err(|error| AuthError::internal(FAILED, error))?;
+            for entry in header.members.into_iter().filter(|entry| !entry.inherited) {
+                let account = Uuid::parse_str(entry.account)
+                    .map(UserId::from)
+                    .map_err(|error| AuthError::internal(FAILED, error))?;
+                let key_changed = state
+                    .sharing
+                    .get(&account)
+                    .zip(entry.signing)
+                    .is_some_and(|(key, signing)| key.public_key.signing.as_str() != signing);
+                if !group.members.contains_key(&account) || key_changed {
+                    roots.insert(group.parent.unwrap_or(id));
+                    break;
+                }
+            }
+        }
+        let managers: BTreeSet<_> = roots
+            .into_iter()
+            .filter_map(|id| {
+                state
+                    .groups
+                    .get(&id)?
+                    .members
+                    .iter()
+                    .filter_map(|(&user, member)| {
+                        let account = state.users.get(&user)?;
+                        let open = state.vaults.get(&user).is_some_and(Vault::server_can_open);
+                        (member.manager && member.accepted && !account.is_pending() && open)
+                            .then_some((account.is_disabled(), user))
+                    })
+                    .min()
+                    .map(|(_, user)| user)
+            })
+            .collect();
+        Ok((state.position, managers.into_iter().collect()))
+    }
+
     async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed> {
         self.open()?.change_groups(changes)
     }

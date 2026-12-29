@@ -1637,6 +1637,10 @@ let summary = auth
 
 `reason` is a fixed text that names the job, logged as `rsauth.vault.opened-for-job` with the account id; it never holds content. Keep no copy of the key.
 
+With the `postgres` and `vault-os` features, call `auth.renew_shared_groups().await?` from a job every few minutes. The job checks for departures and sharing-key changes since its last completed scan. Each due group uses one active manager who has accepted membership and whose vault the server can open. A change to a parent also makes the scan reconsider due children for inherited management. Private group renewal stays on the account's devices.
+
+The returned count is the number of committed sharing batches. An instance starts its scan at position zero and retries when a selected manager becomes unavailable or a sharing write conflicts. If the only server-open manager is disabled, the job retains its scan position and rechecks on a later call. The job opens keys only for eligible accounts, audits each vault open with the reason `renew shared groups`, and leaves sealed trust unchanged.
+
 ### Share From a Server Job
 
 For an action the account owner authorized, use `vault.open_for_job(owner, "share scheduled records", …)`. The fixed reason goes in the vault-open audit log. The callback borrows a `JobVault` valid for the account and RSAuth instance that opened it. Decide which requester may schedule the action and what application rows it may affect before opening the vault. Keep account keys inside the callback.

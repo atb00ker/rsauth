@@ -4,6 +4,8 @@
 
 use std::fmt;
 use std::sync::Arc;
+#[cfg(all(feature = "postgres", feature = "vault-os"))]
+use std::sync::atomic::AtomicI64;
 
 use crate::notices::Detached;
 
@@ -152,6 +154,8 @@ pub struct RsAuth {
     limiter: Arc<RateLimiter>,
     #[cfg(feature = "postgres")]
     pool_backed: bool,
+    #[cfg(all(feature = "postgres", feature = "vault-os"))]
+    sharing_renewed: Arc<AtomicI64>,
 }
 
 impl RsAuth {
@@ -249,6 +253,13 @@ impl RsAuth {
     /// Sharing between encrypted accounts (ADR-024).
     pub fn sharing(&self) -> &Arc<SharingService> {
         self.auth.sharing()
+    }
+
+    /// Renews shared groups with outdated membership. Call periodically from a server job.
+    /// Returns the number of committed batches.
+    #[cfg(all(feature = "postgres", feature = "vault-os"))]
+    pub async fn renew_shared_groups(&self) -> crate::AuthResult<usize> {
+        crate::sharing_renewal::renew(self, &self.sharing_renewed).await
     }
 
     /// Joins sharing operations to a SQLx Postgres transaction on this instance's database.
@@ -646,6 +657,8 @@ impl RsAuthBuilder {
             limiter: Arc::new(limiter),
             #[cfg(feature = "postgres")]
             pool_backed,
+            #[cfg(all(feature = "postgres", feature = "vault-os"))]
+            sharing_renewed: Arc::default(),
         })
     }
 }

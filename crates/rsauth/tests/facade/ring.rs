@@ -1,6 +1,8 @@
-mod device;
+pub(crate) mod device;
 mod random;
 mod regressions;
+#[cfg(feature = "postgres")]
+pub(crate) mod renewal;
 mod rotation;
 mod sizes;
 mod world;

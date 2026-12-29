@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Run `RsAuth::renew_shared_groups` from a server job to renew groups after departures and sharing-key changes ([#237](https://github.com/atb00ker/rsauth/issues/237)). It requires the `postgres` and `vault-os` features. Custom sharing repositories implement `SharingRepository::due` to select eligible managers and return the scan position.
+
 - Native vault clients can seal their key rings for local storage and use per-group key marks to refuse new records encrypted under earlier group keys ([#233](https://github.com/atb00ker/rsauth/issues/233)). See [The Key Ring](./docs/integration.md#the-key-ring).
 
 - Vault rotation stores all private group own slots in the same transaction as the new vault key ([#232](https://github.com/atb00ker/rsauth/issues/232)). A rotation for an account with private groups must include their current group, key, and parent IDs. Custom vault repositories implement the atomic update through `Replaced::own`.

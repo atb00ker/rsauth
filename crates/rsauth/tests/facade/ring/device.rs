@@ -27,6 +27,11 @@ impl Team {
         Self::with_source([access; 4], &mut OsRandom).await
     }
 
+    #[cfg(feature = "postgres")]
+    pub(super) async fn with_access(access: [Access; 4]) -> Self {
+        Self::with_source(access, &mut OsRandom).await
+    }
+
     pub(super) async fn with_source(access: [Access; 4], source: &mut dyn Random) -> Self {
         let (auth, _) = Self::in_memory().await;
         Self::register(auth, access, source).await
@@ -97,11 +102,11 @@ impl Team {
 }
 
 #[derive(Clone)]
-pub(super) struct Device {
-    pub(super) principal: Principal,
+pub(crate) struct Device {
+    pub(crate) principal: Principal,
     pub(super) keys: Keys,
-    pub(super) identity: Identity,
-    pub(super) trust: Trust,
+    pub(crate) identity: Identity,
+    pub(crate) trust: Trust,
     pub(super) ring: KeyRing,
     pub(super) access: Access,
     pub(super) revision: i64,
@@ -118,6 +123,15 @@ impl Device {
         let signed = register(auth, name, &client).await;
         let principal = auth.service().verify(signed.token.expose()).await.unwrap();
         Self::with_principal(auth, principal, access, source).await
+    }
+
+    #[cfg(feature = "postgres")]
+    pub(crate) async fn from_principal(
+        auth: &RsAuth,
+        principal: Principal,
+        access: Access,
+    ) -> Self {
+        Self::with_principal(auth, principal, access, &mut OsRandom).await
     }
 
     async fn with_principal(
@@ -170,7 +184,7 @@ impl Device {
         }
     }
 
-    pub(super) fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         self.identity.account().to_owned()
     }
 
@@ -182,7 +196,7 @@ impl Device {
         }
     }
 
-    pub(super) async fn save(&mut self, auth: &RsAuth) {
+    pub(crate) async fn save(&mut self, auth: &RsAuth) {
         self.save_with(auth, &mut OsRandom).await;
     }
 
@@ -347,7 +361,7 @@ impl Device {
         Ok(())
     }
 
-    pub(super) async fn act(&mut self, auth: &RsAuth, operations: &[Operation]) {
+    pub(crate) async fn act(&mut self, auth: &RsAuth, operations: &[Operation]) {
         for _ in 0..3 {
             self.read(auth).await;
             let plan = self
@@ -364,7 +378,7 @@ impl Device {
         panic!("three attempts conflicted");
     }
 
-    pub(super) async fn accept(&self, auth: &RsAuth, id: &str) {
+    pub(crate) async fn accept(&self, auth: &RsAuth, id: &str) {
         auth.sharing()
             .accept(&self.principal, group_id(id))
             .await
@@ -378,7 +392,7 @@ impl Device {
     }
 }
 
-pub(super) fn group_id(id: &str) -> GroupId {
+pub(crate) fn group_id(id: &str) -> GroupId {
     GroupId::parse(id, "group").unwrap()
 }
 
