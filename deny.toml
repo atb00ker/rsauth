@@ -34,6 +34,10 @@ allow = [
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+    { crate = "openssl", reason = "Use Rustls for TLS." },
+    { crate = "reqwest", reason = "Use the shared rsauth-https client." },
+]
 
 [sources]
 unknown-registry = "deny"

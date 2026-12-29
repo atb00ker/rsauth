@@ -41,6 +41,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Security CI scans the complete npm lockfile with OSV-Scanner. Cargo Deny also rejects OpenSSL and reqwest ([#110](https://github.com/atb00ker/rsauth/issues/110)).
+
 Group changes now go through the native key ring and the batch API ([#235](https://github.com/atb00ker/rsauth/issues/235)). Applications that share collections in a browser use `rsauth-vault` in their own WebAssembly module.
 
 | Old | New |
