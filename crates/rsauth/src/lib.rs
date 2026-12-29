@@ -415,8 +415,9 @@ pub mod vault {
 
     pub use rsauth_vault::{
         BOX_ALGORITHM, Caller, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport,
-        GroupHeader, GroupState, Identity, MAX_MEMBERS, Member, Parent, PastKey, Person, PublicKey,
-        SHARING_SCHEME, SaveSharing, Seat, Sharing, SignedHeader, Trust,
+        GroupHeader, GroupPage, GroupState, HeldGroup, Identity, KeyRing, MAX_MEMBERS, Member,
+        Parent, PastKey, Person, PublicKey, Round, SHARING_SCHEME, SaveSharing, Seat, Sharing,
+        SignedHeader, Trust,
     };
 
     #[cfg(feature = "vault-os")]

@@ -1,0 +1,173 @@
+mod headers;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::error::VaultError;
+use crate::group::{Caller, GroupHeader, GroupState, PastKey, check, open_grant};
+use crate::group_slots::open_parent_slot;
+use crate::identity::same_check;
+use crate::key::Kid;
+use crate::memory::Access;
+use crate::ring::opening::headers::{Read, follow};
+use crate::ring::{HeldGroup, KeyRing, Place};
+use crate::trust::Trust;
+
+struct Stop {
+    error: VaultError,
+    ask: Option<i64>,
+}
+
+impl From<VaultError> for Stop {
+    fn from(error: VaultError) -> Self {
+        Self { error, ask: None }
+    }
+}
+
+impl KeyRing {
+    pub(super) fn open_groups(
+        &mut self,
+        caller: Caller<'_>,
+        trust: &mut Trust,
+        states: impl IntoIterator<Item = GroupState>,
+        retry: bool,
+    ) -> BTreeMap<String, VaultError> {
+        let (children, parents): (Vec<_>, Vec<_>) = states.into_iter().partition(|state| {
+            state
+                .headers
+                .last()
+                .and_then(|signed| serde_json::from_str::<GroupHeader>(&signed.header).ok())
+                .is_some_and(|head| head.parent.is_some())
+        });
+        let mut problems = BTreeMap::new();
+        for state in parents.into_iter().chain(children) {
+            if self.waiting.contains_key(&state.id) && !retry {
+                continue;
+            }
+            match self.open(caller, trust, &state) {
+                Ok(held) => {
+                    if caller.access == Access::OnlyMyDevices
+                        && let Place::Shared { header, digest, .. } = &held.place
+                    {
+                        trust.see(&state.id, header.epoch, digest.clone());
+                    }
+                    self.waiting.remove(&state.id);
+                    self.groups.insert(state.id, held);
+                }
+                Err(stop) => {
+                    self.waiting.insert(state.id.clone(), stop.ask);
+                    problems.insert(state.id, stop.error);
+                }
+            }
+        }
+        problems
+    }
+
+    fn open(
+        &self,
+        caller: Caller<'_>,
+        trust: &Trust,
+        state: &GroupState,
+    ) -> Result<HeldGroup, Stop> {
+        let old = self.groups.get(&state.id);
+        if let Some(own) = &state.own {
+            if !state.headers.is_empty() || state.grant.is_some() || state.slot.is_some() {
+                return Err(VaultError::Seal.into());
+            }
+            if caller.access == Access::OnlyMyDevices
+                && (trust.seen(&state.id).is_some()
+                    || old.is_some_and(|group| group.header().is_some()))
+            {
+                return Err(VaultError::Rollback.into());
+            }
+            let own = own.open(caller.keys, &state.id)?;
+            if own.parent.as_deref() == Some(state.id.as_str()) {
+                return Err(VaultError::Seal.into());
+            }
+            return Ok(HeldGroup {
+                keys: own.keys,
+                past: merged_past(old, &state.past),
+                place: Place::Private {
+                    origin: own.origin,
+                    parent: own.parent,
+                },
+            });
+        }
+        self.open_shared(caller, trust, state, old)
+    }
+
+    fn open_shared(
+        &self,
+        caller: Caller<'_>,
+        trust: &Trust,
+        state: &GroupState,
+        old: Option<&HeldGroup>,
+    ) -> Result<HeldGroup, Stop> {
+        let last = state.headers.last().ok_or(VaultError::Unproven)?;
+        let signed = if caller.access == Access::Server {
+            std::slice::from_ref(last)
+        } else {
+            &state.headers
+        };
+        let chain = signed
+            .iter()
+            .map(|one| Read::new(&state.id, one))
+            .collect::<Result<Vec<_>, _>>()?;
+        let outer = chain
+            .last()
+            .and_then(|head| head.header.parent.as_ref())
+            .map(|parent| parent.group.as_str());
+        let above = outer.and_then(|id| self.groups.get(id));
+        if above.is_some_and(|group| group.header().is_none()) {
+            return Err(VaultError::Seal.into());
+        }
+        let parent_waits = outer.is_some_and(|id| self.waiting.contains_key(id));
+        if parent_waits && state.grant.is_none() {
+            return Err(VaultError::Seal.into());
+        }
+        let last = follow(caller, trust, &state.id, &chain, above, old)?;
+        let kid = Kid::parse(&last.header.kid)?;
+        let parent_slot = outer.zip(above).zip(state.slot.as_deref());
+        let keys = match (parent_slot, &state.grant) {
+            (Some(((id, above), slot)), _) => {
+                open_parent_slot((id, &above.keys), &state.id, &kid, slot)?
+            }
+            (_, Some(grant)) => open_grant(caller.identity, trust, &last.header, grant)?,
+            _ => return Err(VaultError::Unproven.into()),
+        };
+        if !same_check(&last.header.check, &check(&keys)) {
+            return Err(VaultError::Seal.into());
+        }
+        let members = state
+            .members
+            .iter()
+            .filter(|person| {
+                last.header
+                    .member(&person.account)
+                    .is_some_and(|member| !member.inherited)
+            })
+            .cloned()
+            .collect();
+        let place = Place::Shared {
+            header: Box::new(last.header.clone()),
+            digest: last.digest.clone(),
+            accepted: state.accepted,
+            members,
+        };
+        Ok(HeldGroup {
+            keys,
+            past: merged_past(old, &state.past),
+            place,
+        })
+    }
+}
+
+fn merged_past(before: Option<&HeldGroup>, received: &[PastKey]) -> Vec<PastKey> {
+    let replacements: BTreeSet<_> = received.iter().map(|key| &key.next_kid).collect();
+    before
+        .into_iter()
+        .flat_map(|group| &group.past)
+        .filter(|key| !replacements.contains(&key.next_kid))
+        .chain(received)
+        .cloned()
+        .collect()
+}
