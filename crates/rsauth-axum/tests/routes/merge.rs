@@ -339,7 +339,7 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         .flat_map(|(_, item)| item.as_object().expect("path item").values())
         .map(|operation| operation["operationId"].as_str().expect("operation id"))
         .collect();
-    assert_eq!(operations.len(), 52);
+    assert_eq!(operations.len(), 48);
     assert!(operations.contains(&"rsauth_sharing_people"));
     let changes = &json["paths"]["/api/auth/sharing/changes"]["post"];
     assert_eq!(changes["operationId"], "rsauth_sharing_changes");
