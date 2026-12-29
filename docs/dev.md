@@ -135,6 +135,16 @@ Run the same ledger on PostgreSQL with an active test database and the usual `DA
 RSAUTH_SEED=17 cargo test -p rsauth --features opaque,vault-os --test facade seeded_history_matches_the_visibility_ledger_on_postgres -- --ignored
 ```
 
+### A Server That Lies
+
+`ring::sync` runs the real key ring against a fake server that serves stale, missing, interrupted and forged pages. The fixtures use a fixed seed, and the ring keeps every check.
+
+```bash
+cargo test -p rsauth --features crypto,vault-os --test facade ring::sync
+```
+
+A server can leave out a change without the device noticing, unless another change depends on it. The group then stays at its last checked state. The next change to it, or a read from the ring stored before the gap, brings it up to date.
+
 ## Dependency Updates
 
 Updates do not wait before `1.0.0`. See [dependency updates](./dependency-updates.md).
