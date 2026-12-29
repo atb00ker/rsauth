@@ -212,9 +212,8 @@ impl World {
     }
 
     fn renewed_by(&self, step: Step) -> Vec<(usize, String)> {
-        let group = match step {
-            Step::Renew(group) | Step::Remove(group, _) | Step::Move(group, _) => group,
-            _ => return Vec::new(),
+        let (Step::Renew(group) | Step::Remove(group, _) | Step::Move(group, _)) = step else {
+            return Vec::new();
         };
         std::iter::once(group)
             .chain(

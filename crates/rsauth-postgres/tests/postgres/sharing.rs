@@ -7,6 +7,8 @@ mod pages;
 
 use std::sync::Arc;
 
+use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
+use rsauth_core::testing::sharing_batches::{member, shared};
 use rsauth_core::{
     AuthError, AuthResult, Changed, EncryptionKey, GroupChangeInput, GroupId, KeySlot, Kid, Label,
     PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Scheme, Seal,
@@ -450,8 +452,6 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
     .execute(&pool)
     .await
     .expect("server slot");
-    use rsauth_core::entities::{MAX_CHANGES, MAX_MANAGED_GROUPS};
-    use rsauth_core::testing::sharing_batches::{member, shared};
 
     let ids = (0..MAX_MANAGED_GROUPS - 1)
         .map(|index| {
@@ -730,10 +730,9 @@ async fn change_while_people_join(
     );
     next.id = group;
     // A concurrent departure can temporarily refuse an invitation.
-    match write(&sharing, &next).await {
+    match write(sharing, &next).await {
         Ok(_)
         | Err(AuthError::Validation { .. } | AuthError::SharingConflict | AuthError::LeftGroup) => {
-            ()
         }
         Err(error) => panic!("unexpected concurrent change error: {error:?}"),
     }

@@ -261,18 +261,6 @@ impl FromSql for Option<jiff_sqlx::Timestamp> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every instance must take the same lock, or they race. The value is `rsauth` in ASCII,
-    /// padded with two zero bytes.
-    #[test]
-    fn the_lock_key_is_fixed() {
-        assert_eq!(LOCK_KEY, 0x7273_6175_7468_0000);
-    }
-}
-
 /// Holds an active account stable through the surrounding transaction.
 pub(super) async fn lock_active_account(
     conn: &mut PgConnection,
@@ -293,4 +281,16 @@ pub(super) async fn lock_active_account(
         _ => return Err(AuthError::Unauthorized),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every instance must take the same lock, or they race. The value is `rsauth` in ASCII,
+    /// padded with two zero bytes.
+    #[test]
+    fn the_lock_key_is_fixed() {
+        assert_eq!(LOCK_KEY, 0x7273_6175_7468_0000);
+    }
 }

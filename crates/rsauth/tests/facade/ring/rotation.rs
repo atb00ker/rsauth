@@ -38,14 +38,12 @@ pub(super) async fn rotate_with(
     } else {
         None
     };
-    let request = match &closed {
-        Some(closed) => rotation(&closed.rotation),
-        None => {
-            let server = (device.access == Access::Server).then(|| auth.vault().server_key());
-            let (request, _) =
-                keys.rotate(source, current, vec![slot], state, &device.ring, server)?;
-            rotation(&request)
-        }
+    let request = if let Some(closed) = &closed {
+        rotation(&closed.rotation)
+    } else {
+        let server = (device.access == Access::Server).then(|| auth.vault().server_key());
+        let (request, _) = keys.rotate(source, current, vec![slot], state, &device.ring, server)?;
+        rotation(&request)
     };
     let saved = auth
         .vault()

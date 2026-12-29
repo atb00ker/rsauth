@@ -11,7 +11,6 @@ fn numbered_group(index: usize) -> String {
 
 fn fits(label: &str, body: &impl Serialize, limit: usize) {
     let bytes = serde_json::to_vec(body).expect("serializable body").len();
-    println!("{label}: {bytes} bytes");
     assert!(
         bytes < limit,
         "{label}: {bytes} bytes, expected less than {limit}"
