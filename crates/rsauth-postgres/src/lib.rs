@@ -20,6 +20,7 @@
 pub mod migrate;
 pub mod repositories;
 pub mod reseal;
+pub mod restore;
 pub mod schema;
 
 pub use crate::migrate::{MIGRATIONS_TABLE, MIGRATOR, SCHEMA, migrate};
@@ -30,4 +31,5 @@ pub use crate::repositories::{
     change_groups, check_vault_job, leave, lock, memberships, rejoin, remove,
 };
 pub use crate::reseal::{Resealed, SealedColumn, reseal};
+pub use crate::restore::{RestoredAccess, end_restored_access};
 pub use crate::schema::{SchemaStatus, schema_status};
