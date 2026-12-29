@@ -1,0 +1,28 @@
+[package]
+name = "rsauth-vault-ctap"
+description = "RSAuth vault security key slots on USB security keys, for native Linux clients: CTAP2 over HID with hmac-secret and a PIN (ADR-012)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes = { workspace = true }
+cbc = { workspace = true, features = ["alloc", "block-padding"] }
+ciborium = { workspace = true }
+ring = { workspace = true }
+rsauth-vault = { workspace = true }
+serde_json = { workspace = true }
+unicode-normalization = { workspace = true, features = ["std"] }
+zeroize = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+rsauth-vault = { workspace = true, features = ["os"] }
+
+[lints]
+workspace = true

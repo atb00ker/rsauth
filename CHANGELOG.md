@@ -12,6 +12,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - ID tokens and security keys may sign with ML-DSA ([RFC 9964](https://datatracker.ietf.org/doc/rfc9964/), [#62](https://github.com/atb00ker/rsauth/issues/62)). `AUTH_OIDC_ALGORITHMS` accepts `ML-DSA-44`, `ML-DSA-65`, and `ML-DSA-87` (none by default), and WebAuthn registration offers COSE `-48`, `-49`, and `-50` after the classical algorithms. The signature checks moved from `ring` to `aws-lc-rs`, so builds with `webauthn` or `passkey` now need a C compiler. `rsauth::vault::prf::ALGORITHMS` has six entries.
 
+- Native Linux clients can use USB security keys as vault slots, with a PIN or the key's fingerprint reader, through `rsauth::vault::ctap::SecurityKeys` (feature `vault-ctap`, [#55](https://github.com/atb00ker/rsauth/issues/55)). See [Security Keys and Passkeys](./docs/integration.md#security-keys-and-passkeys).
+
 - Open an Only My Devices vault on a newly signed-in device by scanning its QR code from an already unlocked device ([#197](https://github.com/atb00ker/rsauth/issues/197)). Run `rsauth::migrate` before starting the application. The [integration guide](./docs/integration.md#open-a-new-device-from-an-unlocked-device) covers the confirmation and recovery-key fallback.
 
 - Use `RsAuth::check_job_on` to hold an authorized vault job’s account and key checks through a caller-owned PostgreSQL transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)). It returns the checked status and retired envelopes in the current key lineage.

@@ -24,12 +24,15 @@ rsauth-opaque = { path = "crates/rsauth-opaque" }
 rsauth-postgres = { path = "crates/rsauth-postgres" }
 rsauth-smtp = { path = "crates/rsauth-smtp" }
 rsauth-vault = { path = "crates/rsauth-vault" }
+rsauth-vault-ctap = { path = "crates/rsauth-vault-ctap" }
 rsauth-webauthn = { path = "crates/rsauth-webauthn" }
 
 # External crates. Versions match the RustInit template so applications compile one copy of each.
 # Lines carry no features (or only the ones every user needs): each crate enables what it uses, so
 # applications are not forced into features they do not need.
 argon2 = { version = "0.6.0", default-features = false }
+# AES-256-CBC of CTAP2's PIN/UV auth protocols (`rsauth-vault-ctap`), which fix the cipher.
+aes = { version = "0.9.1", default-features = false, features = ["zeroize"] }
 async-trait = "0.1.89"
 # Token and authenticator signature checks (`rsauth-microsoft`, `rsauth-oidc`, `rsauth-webauthn`):
 # RSA, ECDSA, Ed25519, and ML-DSA (FIPS 204, RFC 9964). The same library as the TLS of the key
@@ -37,7 +40,12 @@ async-trait = "0.1.89"
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
 axum = "0.8.9"
 base64 = "0.23.1"
+cbc = { version = "0.2.1", default-features = false, features = ["zeroize"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false }
+# CBOR of CTAP2 requests and answers (`rsauth-vault-ctap`).
+ciborium = "0.2.2"
+# Open flags of the hidraw nodes (`rsauth-vault-ctap`).
+libc = "0.2.191"
 data-encoding = { version = "2.11.1", default-features = false }
 getrandom = "0.4.3"
 # Bindings of the npm package @rsauth/vault (`crates/rsauth-vault-wasm`); the wasm-bindgen CLI must
@@ -77,6 +85,8 @@ hyper-util = { version = "0.1.21", default-features = false }
 opaque-ke = { version = "4.0.1", default-features = false, features = ["ristretto255"] }
 rand_core = { version = "0.6.4", default-features = false }
 sha2-legacy = { package = "sha2", version = "0.10.9", default-features = false }
+# Hashes, key agreement, and randomness of the CTAP2 client (`rsauth-vault-ctap`).
+ring = "0.17.14"
 rustls = { version = "0.23.46", default-features = false }
 rustls-native-certs = "0.8.5"
 # Tests only: the local TLS server of the post-quantum key exchange tests and its certificate.

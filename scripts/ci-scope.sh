@@ -21,7 +21,7 @@ classify() (
       # integration guide names every sign-in method and setting.
       docs/reference.md|docs/integration.md) rust=true markdown=true ;;
       *.md) markdown=true ;;
-      Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|.cargo/*|crates/*|examples/*) rust=true ;;
+      Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|.cargo/*|crates/*|examples/*|interop/*) rust=true ;;
       packages/contracts/*) rust=true web=true ;;
       packages/vault/*) web=true ;;
       *) return 1 ;;
