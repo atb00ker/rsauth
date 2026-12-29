@@ -462,7 +462,7 @@ While `AUTH_MFA` is on, the second step has a lockout of its own (`auth.mfa_fail
 | `VaultClosed` (only the person's devices can open the account) | 409 | `VAULT_CLOSED` |
 | `ServerKeyLost` (the server cannot open its copy of the key, for example after losing `AUTH_ENCRYPTION_KEY`) | 409 | `SERVER_KEY_LOST` |
 | `VaultInUse` (the person cannot start over while the application's records reference the vault without `ON DELETE CASCADE`) | 409 | `VAULT_IN_USE` |
-| `LastManager` (the caller is the only manager of a group that others are in) | 422 | `LAST_MANAGER` |
+| `LastManager` (the caller is the only accepted manager of a standalone group) | 422 | `LAST_MANAGER` |
 | `PasskeyRejected` (a passkey sign-in with an unknown, expired, or spent ceremony, a credential that is not a sign-in passkey, or an assertion that does not pass) | 401 | `PASSKEY_REJECTED` |
 | `Internal { key, source }` | 500 | `INTERNAL_ERROR` |
 
@@ -812,13 +812,17 @@ Sharing between encrypted accounts ([ADR-024](../adr/024-sharing-between-encrypt
 | Table | Holds | Key |
 | --- | --- | --- |
 | `auth.sharing_keys` | the public keys, the sealed private key and trust, `kid`, and the `revision` that guards every change | `user_id` |
-| `auth.sharing_groups` | the current `kid` and the `epoch` that guards every change | `id` (chosen by the client) |
-| `auth.sharing_headers` | every signed header, as text | `group_id, epoch` |
-| `auth.sharing_members` | who is in the group now or invited, since which epoch, `manager`, `accepted`, and their grant | `group_id, user_id` |
+| `auth.sharing_clock` | one commit-ordered change `position` and the database history id | singleton `id` |
+| `auth.sharing_groups` | current `kid`, `epoch`, change `position`, and initial `placed` position. Columns for private groups and parent slots are reserved for later use | `id` (chosen by the client) |
+| `auth.sharing_headers` | every signed header and its change position | `group_id, epoch` |
+| `auth.sharing_members` | who is in the group now or invited, since which epoch, their join or acceptance position, `manager`, `accepted`, and their grant | `group_id, user_id` |
 | `auth.sharing_departures` | who left or declined, and is not invited again until they ask | `group_id, user_id` |
-| `auth.sharing_past_keys` | earlier keys, each wrapped under the one that replaced it | `group_id, kid` |
+| `auth.sharing_past_keys` | earlier keys, each wrapped under its successor, ordered by replacement position | `group_id, kid` |
+| `auth.sharing_gone` | the position at which an account lost access to a group, including deleted groups | `user_id, group_id` |
 
 ## HTTP (`rsauth-axum`)
+
+Group creation, updates, acceptance, departures, and deletion record changes under one counter lock per transaction. An already accepted invitation does not advance the counter. Group reads still use epochs.
 
 The axum adapter is the opt-in `axum` feature of the facade. It turns the services and the request helpers into routes, a guard layer, and extractors; applications on another framework build the same on the [request helpers](#request-helpers).
 

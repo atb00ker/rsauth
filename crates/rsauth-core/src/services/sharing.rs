@@ -534,11 +534,10 @@ impl SharingService {
         Ok(())
     }
 
-    /// Takes the caller out of a group, or declines its invitation. The group is deleted with its
-    /// last member, and otherwise nobody can invite the caller again until
-    /// [`SharingService::rejoin`]. The others' key is replaced by the next manager's device that
-    /// sees it. `LastManager` when the caller is the only manager and others would stay; anybody
-    /// else can always leave.
+    /// Takes the caller out of a group or declines its invitation. A group without a manager
+    /// is deleted when its last member leaves. Managers must replace the key after a departure.
+    /// The only accepted manager of a standalone group gets `LastManager`. A caller who left
+    /// can only be invited again after calling [`SharingService::rejoin`].
     pub async fn leave(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
         principal.require_sign_in()?;
         approved(principal)?;

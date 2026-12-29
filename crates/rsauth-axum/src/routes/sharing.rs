@@ -379,7 +379,8 @@ pub(crate) async fn rejoin(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Takes the caller out of a group or declines its invitation. The group is deleted with its last member.
+/// Takes the caller out of a group or declines its invitation. The only accepted manager of a
+/// standalone group must appoint another manager before leaving.
 #[utoipa::path(
     post,
     path = "/auth/sharing/groups/{id}/leave",
@@ -391,7 +392,7 @@ pub(crate) async fn rejoin(
         (status = 204, description = "Left"),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 404, description = "No such group, or the caller is not in it (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 422, description = "The others would have no manager (`LAST_MANAGER`)", body = ErrorResponse),
+        (status = 422, description = "The caller is the only accepted manager of a standalone group (`LAST_MANAGER`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn leave(

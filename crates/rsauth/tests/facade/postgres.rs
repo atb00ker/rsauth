@@ -1208,6 +1208,10 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
 
     let uri = format!("{one}/leave");
     let (status, answer) = send(&router, "POST", &uri, Some(&ann.token), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["code"], "LAST_MANAGER");
+    let proof = Some(json!({ "proof": ann.keys.proof() }));
+    let (status, answer) = send(&router, "DELETE", &one, Some(&ann.token), proof).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
     let (_, answer) = send(&router, "GET", groups, Some(&ann.token), None).await;
     assert_eq!(answer["total"], 0);
