@@ -1,8 +1,10 @@
-use rsauth::ports::ShaDigest;
+use std::sync::Arc;
+
+use rsauth::ports::{ShaDigest, SharingRepository};
 use rsauth::vault::{
     Access, Caller, Identity, KeyRing, Keys, Operation, OsRandom, People, Plan, Planned, PublicKey,
-    RecoveryKey, SaveSharing, Trust, VaultError, changed_of, changes_of, group_of, new_id, page_of,
-    public_key_of, sharing_of,
+    Random, RecoveryKey, Round, SaveSharing, Trust, VaultError, changed_of, changes_of, group_of,
+    new_id, page_of, public_key_of, sharing_of,
 };
 use rsauth::{
     AuthConfig, AuthError, ClientInfo, EncryptionConfig, GroupId, NewVault, Principal, RsAuth,
@@ -22,6 +24,29 @@ pub(super) struct Team {
 
 impl Team {
     pub(super) async fn new(access: Access) -> Self {
+        Self::with_source([access; 4], &mut OsRandom).await
+    }
+
+    pub(super) async fn with_source(access: [Access; 4], source: &mut dyn Random) -> Self {
+        let (auth, _) = Self::in_memory().await;
+        Self::register(auth, access, source).await
+    }
+
+    pub(super) async fn register(
+        auth: RsAuth,
+        access: [Access; 4],
+        source: &mut dyn Random,
+    ) -> Self {
+        let client = ClientInfo::new(None, "ring-conformance");
+        let mut principals = Vec::new();
+        for name in ["root", "bob", "carol", "dana"] {
+            let signed = register(&auth, name, &client).await;
+            principals.push(auth.service().verify(signed.token.expose()).await.unwrap());
+        }
+        Self::with_principals(auth, access, source, principals.try_into().unwrap()).await
+    }
+
+    pub(super) async fn in_memory() -> (RsAuth, Arc<dyn SharingRepository>) {
         let config = AuthConfig::builder()
             .public_url(SERVER)
             .setup_token(SETUP)
@@ -30,31 +55,42 @@ impl Team {
             .encryption(EncryptionConfig::new(Fakes::ENCRYPTION_KEY).unwrap())
             .build()
             .unwrap();
-        let mut ports = Fakes::new().ports().digest(std::sync::Arc::new(ShaDigest));
+        let mut ports = Fakes::new().ports().digest(Arc::new(ShaDigest));
         ports.vault_keys = None;
+        let sharing = ports.sharing.clone().expect("memory sharing store");
         let auth = RsAuth::builder()
             .ports(ports)
             .config(config)
             .build()
             .await
             .unwrap();
-        let mut a = Device::new(&auth, "root", access).await;
-        let mut b = Device::new(&auth, "bob", access).await;
-        let mut c = Device::new(&auth, "carol", access).await;
-        let mut d = Device::new(&auth, "dana", access).await;
+        (auth, sharing)
+    }
+
+    pub(super) async fn with_principals(
+        auth: RsAuth,
+        access: [Access; 4],
+        source: &mut dyn Random,
+        [root, bob, carol, dana]: [Principal; 4],
+    ) -> Self {
+        let mut a = Device::with_principal(&auth, root, access[0], source).await;
+        let mut b = Device::with_principal(&auth, bob, access[1], source).await;
+        let mut c = Device::with_principal(&auth, carol, access[2], source).await;
+        let mut d = Device::with_principal(&auth, dana, access[3], source).await;
         let public: Vec<_> = [&a, &b, &c, &d]
             .iter()
             .map(|device| (device.id(), device.identity.public()))
             .collect();
-        if access == Access::OnlyMyDevices {
-            for device in [&mut a, &mut b, &mut c, &mut d] {
-                for (id, key) in &public {
-                    if id != device.identity.account() {
-                        device.trust.accept(id, key, true).unwrap();
-                    }
-                }
-                device.save(&auth).await;
+        for device in [&mut a, &mut b, &mut c, &mut d] {
+            if device.access == Access::Server {
+                continue;
             }
+            for (id, key) in &public {
+                if id != device.identity.account() {
+                    device.trust.accept(id, key, true).unwrap();
+                }
+            }
+            device.save_with(&auth, source).await;
         }
         Self { auth, a, b, c, d }
     }
@@ -72,23 +108,32 @@ pub(super) struct Device {
 }
 
 impl Device {
-    async fn new(auth: &RsAuth, name: &str, access: Access) -> Self {
+    pub(super) async fn new(
+        auth: &RsAuth,
+        name: &str,
+        access: Access,
+        source: &mut dyn Random,
+    ) -> Self {
         let client = ClientInfo::new(None, "ring-conformance");
         let signed = register(auth, name, &client).await;
         let principal = auth.service().verify(signed.token.expose()).await.unwrap();
-        let keys = Keys::generate(&mut OsRandom);
-        let identity = Identity::generate(&mut OsRandom, &principal.user_id.to_string()).unwrap();
-        let slot = keys
-            .recovery(
-                &mut OsRandom,
-                &new_id(&mut OsRandom),
-                "Paper",
-                &RecoveryKey::generate(&mut OsRandom),
-            )
-            .unwrap();
+        Self::with_principal(auth, principal, access, source).await
+    }
+
+    async fn with_principal(
+        auth: &RsAuth,
+        principal: Principal,
+        access: Access,
+        source: &mut dyn Random,
+    ) -> Self {
+        let keys = Keys::generate(source);
+        let identity = Identity::generate(source, &principal.user_id.to_string()).unwrap();
+        let paper = RecoveryKey::generate(source);
+        let id = new_id(source);
+        let slot = keys.recovery(source, &id, "Paper", &paper).unwrap();
         let server = (access == Access::Server).then(|| auth.vault().server_key());
         let data = keys
-            .create(&mut OsRandom, &identity, vec![slot], server, 1)
+            .create(source, &identity, vec![slot], server, 1)
             .unwrap();
         let slots = data
             .slots
@@ -138,9 +183,13 @@ impl Device {
     }
 
     pub(super) async fn save(&mut self, auth: &RsAuth) {
+        self.save_with(auth, &mut OsRandom).await;
+    }
+
+    pub(super) async fn save_with(&mut self, auth: &RsAuth, source: &mut dyn Random) {
         let data = self
             .identity
-            .save(&mut OsRandom, &self.keys, &self.trust, self.revision)
+            .save(source, &self.keys, &self.trust, self.revision)
             .unwrap();
         let saved = auth
             .sharing()
@@ -154,25 +203,67 @@ impl Device {
         &mut self,
         auth: &RsAuth,
     ) -> std::collections::BTreeMap<String, VaultError> {
-        let mut round = self.ring.begin(self.access, &self.trust);
+        self.read_with(auth, &mut OsRandom).await
+    }
+
+    pub(super) async fn reload_trust(&mut self, auth: &RsAuth) {
+        let stored = auth.sharing().get(&self.principal).await.unwrap();
+        (self.identity, self.trust) = sharing_of(&stored)
+            .open(
+                &self.keys,
+                self.identity.account(),
+                self.revision,
+                self.access,
+            )
+            .unwrap();
+        self.revision = stored.revision;
+    }
+
+    pub(super) async fn read_with(
+        &mut self,
+        auth: &RsAuth,
+        source: &mut dyn Random,
+    ) -> std::collections::BTreeMap<String, VaultError> {
+        self.read_pages(auth, source, None).await
+    }
+
+    pub(super) async fn read_pages(
+        &mut self,
+        auth: &RsAuth,
+        source: &mut dyn Random,
+        paging: Option<(&dyn SharingRepository, i64)>,
+    ) -> std::collections::BTreeMap<String, VaultError> {
+        if paging.is_some() {
+            auth.sharing().get(&self.principal).await.unwrap();
+        }
+        let round = self.ring.begin(self.access, &self.trust);
+        self.finish_read(auth, source, paging, round).await
+    }
+
+    pub(super) async fn finish_read(
+        &mut self,
+        auth: &RsAuth,
+        source: &mut dyn Random,
+        paging: Option<(&dyn SharingRepository, i64)>,
+        mut round: Round,
+    ) -> std::collections::BTreeMap<String, VaultError> {
         loop {
             let since = query(&round.query());
-            let page = auth.sharing().page(&self.principal, since).await.unwrap();
+            let page = if let Some((store, limit)) = paging {
+                store
+                    .page(self.principal.user_id, since, limit)
+                    .await
+                    .unwrap()
+                    .unwrap()
+            } else {
+                auth.sharing().page(&self.principal, since).await.unwrap()
+            };
             if !round.add(&self.keys, page_of(&page)).unwrap() {
                 break;
             }
         }
         if round.revision() != self.revision {
-            let stored = auth.sharing().get(&self.principal).await.unwrap();
-            (self.identity, self.trust) = sharing_of(&stored)
-                .open(
-                    &self.keys,
-                    self.identity.account(),
-                    self.revision,
-                    self.access,
-                )
-                .unwrap();
-            self.revision = stored.revision;
+            self.reload_trust(auth).await;
         }
         let saved = self.trust.clone();
         let caller = Caller {
@@ -195,7 +286,7 @@ impl Device {
         }
         let problems = self.ring.retry(caller, &mut self.trust, full).unwrap();
         if self.trust.worth_saving(&saved) {
-            self.save(auth).await;
+            self.save_with(auth, source).await;
         }
         problems
     }
@@ -206,9 +297,20 @@ impl Device {
         operations: &[Operation],
         people: &mut People,
     ) -> Result<Option<Box<Plan>>, VaultError> {
+        self.prepare_with(auth, operations, people, &mut OsRandom)
+            .await
+    }
+
+    pub(super) async fn prepare_with(
+        &self,
+        auth: &RsAuth,
+        operations: &[Operation],
+        people: &mut People,
+        source: &mut dyn Random,
+    ) -> Result<Option<Box<Plan>>, VaultError> {
         loop {
             match self.ring.plan(
-                &mut OsRandom,
+                source,
                 self.caller(),
                 (&self.trust, self.revision),
                 operations,
@@ -295,7 +397,7 @@ fn sharing_input(save: SaveSharing) -> SharingInput {
     )
 }
 
-fn query(text: &str) -> Since {
+pub(super) fn query(text: &str) -> Since {
     let mut since = Since::default();
     for pair in text.split('&') {
         let (key, value) = pair.split_once('=').unwrap();

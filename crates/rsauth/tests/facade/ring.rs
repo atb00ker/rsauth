@@ -1,5 +1,9 @@
 mod device;
+mod random;
+mod regressions;
 mod rotation;
+mod sizes;
+mod world;
 
 use rsauth::vault::{
     Access, Caller, Keys, Operation, OsRandom, People, VaultError, changes_of, group_of, page_of,

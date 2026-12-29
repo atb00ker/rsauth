@@ -114,6 +114,27 @@ The role restore omits the one duplicate bootstrap `CREATE ROLE` and retains its
 
 To roll back, stop writes, point the application back at port 5433, and, if needed, start the original service with `docker compose -p "$source_project" -f "$backup/compose18.yml" up -d --wait`. Keep the old volume and the dumps until you accept the upgrade. Changes made after switching to 19 need separate reconciliation before a rollback.
 
+### Seeded Sharing Histories
+
+Run the in-memory service histories and the request-size checks with the native vault enabled.
+
+```bash
+cargo test -p rsauth --features crypto,vault-os --test facade ring::
+```
+
+The seeded suite runs one history of 20 operations by default. A failure reports its seed. Repeat that seed with `RSAUTH_HISTORIES=1` and `RSAUTH_SEED`; the seed controls the operations and fixture randomness, while the service assigns its usual account IDs.
+
+```bash
+RSAUTH_HISTORIES=1 RSAUTH_SEED=17 cargo test -p rsauth --features crypto,vault-os --test facade seeded_histories_match_the_visibility_ledger
+RSAUTH_HISTORIES=2000 cargo test --release -p rsauth --features crypto,vault-os --test facade seeded_histories_match_the_visibility_ledger
+```
+
+Run the same ledger on PostgreSQL with an active test database and the usual `DATABASE_URL`. Each invocation runs one seed in an isolated database.
+
+```sh
+RSAUTH_SEED=17 cargo test -p rsauth --features opaque,vault-os --test facade seeded_history_matches_the_visibility_ledger_on_postgres -- --ignored
+```
+
 ## Dependency Updates
 
 Updates do not wait before `1.0.0`. See [dependency updates](./dependency-updates.md).
