@@ -9,3 +9,5 @@ mod opaque;
 mod plain;
 #[cfg(all(feature = "axum", feature = "opaque", feature = "postgres"))]
 mod postgres;
+#[cfg(all(feature = "crypto", feature = "password", feature = "vault-os"))]
+mod ring;

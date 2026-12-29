@@ -77,7 +77,10 @@ pub use crate::memory::{Access, Memory, Standing, standing};
 pub use crate::record::{Envelope, RECORD_PADDING};
 pub use crate::recovery::RecoveryKey;
 pub use crate::retired::RetiredKey;
-pub use crate::ring::{GroupPage, HeldGroup, KeyRing, Round};
+pub use crate::ring::{
+    Changed, GroupEdit, GroupPage, HeldGroup, KeyRing, Operation, People, Plan, Planned,
+    ReplacedKey, Round, SealedTrust, SharingChanges,
+};
 pub use crate::server::{DeviceKey, Repair, ServerKey, hand_over};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};
 pub use crate::trust::{Familiarity, Trust};

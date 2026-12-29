@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::Random;
-use crate::encoding::decode_exact;
+use crate::encoding::{decode_exact, encode};
 use crate::error::VaultError;
 use crate::group::{GroupHeader, Member};
 use crate::identity::{Identity, PublicKey};
+use crate::keys::Keys;
 use crate::memory::Access;
+
+pub(crate) const TRUST: &str = "rsauth/sharing/trust/v1";
 
 /// What this account knows about another account's key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +76,25 @@ impl std::fmt::Debug for Trust {
 impl Trust {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Seals trust for the revision the server will store after a successful change.
+    pub fn seal(
+        &self,
+        source: &mut dyn Random,
+        keys: &Keys,
+        account: &str,
+        revision: i64,
+    ) -> Result<String, VaultError> {
+        let json = serde_json::to_vec(self)
+            .map(Zeroizing::new)
+            .map_err(|error| VaultError::invalid(format!("trust: {error}")))?;
+        let next = revision
+            .checked_add(1)
+            .ok_or_else(|| VaultError::invalid("revision is out of range"))?
+            .to_be_bytes();
+        let fields = [keys.kid().bytes(), account.as_bytes(), &next];
+        Ok(encode(&keys.encrypt(source, TRUST, &fields, &json)?))
     }
 
     /// The latest change through which the list of groups is complete.
