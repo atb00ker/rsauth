@@ -5,7 +5,7 @@ description: Review RSAuth-specific security boundaries when changing or reviewi
 
 # RSAuth Security Review
 
-Use the [DotMCP security review](../security-check/SKILL.md) for scope, common checks, severity and follow-up. Apply these checks to the affected areas.
+Use [the shared security review](../security-check/SKILL.md) for scope, common checks, severity and follow-up. Apply these checks to the affected areas.
 
 - Review the affected crates against the [design](../../../docs/design/rsauth.md) and [cryptography baseline](../../../docs/adr/018-crypto-baseline.md). Account for defaults inherited by applications using the facade.
 - Verify that the same identity and access checks are reachable through the core helpers and the optional axum router. Check that omitted or disabled sign-in methods have no reachable service or routes, and that the last administrator cannot be removed.
