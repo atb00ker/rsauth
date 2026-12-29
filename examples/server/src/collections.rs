@@ -237,7 +237,9 @@ async fn membership(
 }
 
 fn database_error(error: sqlx::Error) -> HttpError {
-    let code = error.as_database_error().and_then(|error| error.code());
+    let code = error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::code);
     if matches!(code.as_deref(), Some("40001" | "40P01" | "23505")) {
         return AuthError::SharingConflict.into();
     }
