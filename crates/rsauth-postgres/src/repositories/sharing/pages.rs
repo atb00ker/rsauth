@@ -197,6 +197,72 @@ async fn read_groups(
         .collect(),
         None => BTreeMap::new(),
     };
+    let access: BTreeMap<_, _> = visible.into_iter().map(|row| (row.id, row)).collect();
+    assemble_groups(db, user, &ids, |row| {
+        let access = &access[&row.id];
+        let first = since.first_header(
+            &GroupAccess {
+                began: access.began,
+                through: access.through,
+                joined: row.joined_epoch,
+                epoch: row.epoch,
+            },
+            known.get(&row.id).copied(),
+        );
+        (first, since.past_after(access.began), access.through)
+    })
+    .await
+}
+
+pub(crate) async fn view(
+    pool: &PgPool,
+    id: GroupId,
+    user: UserId,
+    from: Option<i64>,
+) -> AuthResult<Option<GroupItem>> {
+    let mut tx = pool.begin().await.map_err(internal(READ_FAILED))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(READ_FAILED))?;
+    let id = id.as_uuid();
+    let user = user.as_uuid();
+    let through: Option<bool> = sqlx::query_scalar(
+        "SELECT EXISTS (
+           SELECT 1 FROM auth.sharing_members AS m
+             WHERE m.group_id = g.parent_id AND m.user_id = $2 AND m.accepted
+         )
+           FROM auth.sharing_groups AS g WHERE g.id = $1 AND (
+             g.owner_id = $2 OR (g.owner_id IS NULL AND EXISTS (
+               SELECT 1 FROM auth.sharing_members AS m WHERE m.user_id = $2
+                 AND (m.group_id = g.id OR (m.group_id = g.parent_id AND m.accepted))
+             ))
+           )",
+    )
+    .bind(id)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal(READ_FAILED))?;
+    let Some(through) = through else {
+        return Ok(None);
+    };
+    let mut groups = assemble_groups(&mut tx, user, &[id], |row| {
+        let first =
+            from.unwrap_or_else(|| Since::first_view_header(row.joined_epoch, through, row.epoch));
+        (first, i64::MIN, through)
+    })
+    .await?;
+    tx.commit().await.map_err(internal(READ_FAILED))?;
+    Ok(groups.pop())
+}
+
+async fn assemble_groups(
+    db: &mut PgConnection,
+    user: Uuid,
+    ids: &[Uuid],
+    bounds: impl Fn(&GroupRow) -> (i64, i64, bool),
+) -> AuthResult<Vec<GroupItem>> {
     let rows: Vec<GroupRow> = sqlx::query_as(
         "SELECT g.id, g.epoch, g.kid, g.parent_id, g.own, g.slot, m.joined_epoch, m.accepted, m.sealed
            FROM auth.sharing_groups AS g
@@ -204,52 +270,43 @@ async fn read_groups(
            WHERE g.id = ANY($2)",
     )
     .bind(user)
-    .bind(&ids)
+    .bind(ids)
     .fetch_all(&mut *db)
     .await
     .map_err(internal(READ_FAILED))?;
-
     let mut rows: BTreeMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
     let mut items = BTreeMap::new();
     let mut header_starts = Vec::with_capacity(ids.len());
     let mut past_starts = Vec::with_capacity(ids.len());
     let mut shared_epochs = Vec::new();
-    for access in visible {
+    for id in ids {
         let mut row = rows
-            .remove(&access.id)
+            .remove(id)
             .ok_or_else(|| internal(READ_FAILED)(sqlx::Error::RowNotFound))?;
-        let header_start = since.first_header(
-            &GroupAccess {
-                began: access.began,
-                through: access.through,
-                joined: row.joined_epoch,
-                epoch: row.epoch,
-            },
-            known.get(&access.id).copied(),
-        );
-        header_starts.push(header_start);
-        past_starts.push(since.past_after(access.began));
-        if row.own.is_none() {
+        let (header_start, past_after, through) = bounds(&row);
+        if row.own.is_none() && header_start <= row.epoch {
             shared_epochs.push((row.id, row.epoch));
         }
-        if !access.through {
+        if !through {
             row.slot = None;
         }
-        items.insert(access.id, GroupItem::try_from(row)?);
+        header_starts.push(header_start);
+        past_starts.push(past_after);
+        items.insert(*id, GroupItem::try_from(row)?);
     }
-    let last_epochs = add_headers(db, &mut items, &ids, &header_starts).await?;
+    let last_epochs = add_headers(db, &mut items, ids, &header_starts).await?;
     if shared_epochs
         .into_iter()
         .any(|(id, epoch)| last_epochs.get(&id) != Some(&epoch))
     {
         return Err(internal(READ_FAILED)(sqlx::Error::RowNotFound));
     }
-    add_past(db, &mut items, &ids, &past_starts).await?;
-    add_members(db, &mut items, &ids).await?;
-    ids.into_iter()
+    add_past(db, &mut items, ids, &past_starts).await?;
+    add_members(db, &mut items, ids).await?;
+    ids.iter()
         .map(|id| {
             items
-                .remove(&id)
+                .remove(id)
                 .ok_or_else(|| internal(READ_FAILED)(sqlx::Error::RowNotFound))
         })
         .collect()
@@ -258,6 +315,7 @@ async fn read_groups(
 #[derive(sqlx::FromRow)]
 struct GroupHeaderRow {
     group_id: Uuid,
+    epoch: i64,
     #[sqlx(flatten)]
     header: HeaderRow,
 }
@@ -284,7 +342,7 @@ async fn add_headers(
         if let Some(item) = items.get_mut(&row.group_id)
             && item.own.is_none()
         {
-            last_epochs.insert(row.group_id, row.header.epoch);
+            last_epochs.insert(row.group_id, row.epoch);
             item.headers.push(row.header.try_into()?);
         }
     }

@@ -119,8 +119,24 @@ describe("a group", () => {
     const grant = made.change.grants.find((one) => one.account === bob.account);
     assert.ok(grant);
     const { header, signature } = made.change;
-    const members = [ann.account, bob.account];
+    const members = [ann, bob].map(({ account, identity }) => ({
+      account,
+      accepted: true,
+      open: false,
+      signing: publicKey(identity).signing,
+    }));
     const state = { headers: [{ header, signature }], grant: grant.sealed, past: [], members };
+    assert.throws(
+      () =>
+        openGroup(
+          bob.identity,
+          bob.trust,
+          id,
+          { headers: state.headers, past: [], members },
+          "only_my_devices"
+        ),
+      (error) => isVaultError(error, "Unproven")
+    );
     assert.throws(
       () => openGroup(bob.identity, bob.trust, id, state, "only_my_devices"),
       (error) => isVaultError(error, "Untrusted") && errorAccount(error) === ann.account

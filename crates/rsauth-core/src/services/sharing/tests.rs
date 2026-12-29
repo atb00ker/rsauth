@@ -140,7 +140,7 @@ fn field(error: &AuthError) -> &str {
 
 impl Setup {
     /// Ann's group with Bob.
-    async fn group(&self) -> GroupView {
+    async fn group(&self) -> GroupItem {
         let header = header(1, 10, &self.ann, &[(&self.ann, true), (&self.bob, false)]);
         self.sharing
             .create(&self.ann, input(header, &[&self.ann, &self.bob]))
@@ -153,7 +153,7 @@ impl Setup {
             .expect("read")
     }
 
-    async fn change(&self, who: &Principal, input: GroupInput) -> AuthResult<GroupView> {
+    async fn change(&self, who: &Principal, input: GroupInput) -> AuthResult<GroupItem> {
         self.sharing.change(who, id(), input).await
     }
 }
@@ -309,7 +309,7 @@ async fn a_job_reads_people_only_while_it_may() {
 async fn pending_accounts_and_disabled_people_are_left_out() {
     let setup = setup().await;
     let pending = setup.ann.clone().pending(true);
-    let error = setup.sharing.groups(&pending).await;
+    let error = setup.sharing.page(&pending, Since::default()).await;
     assert!(matches!(error, Err(AuthError::AccountPending)));
 
     let bob = setup.bob.user_id;
@@ -339,9 +339,9 @@ async fn pending_accounts_and_disabled_people_are_left_out() {
 async fn members_read_a_group_and_others_do_not_see_it() {
     let setup = setup().await;
     let made = setup.group().await;
-    assert_eq!((made.group.epoch, made.headers.len()), (1, 1));
+    assert_eq!(made.headers.len(), 1);
     let read = setup.sharing.group(&setup.bob, id(), None).await;
-    assert_eq!(read.expect("member").group, made.group);
+    assert_eq!(read.expect("member"), made);
     let error = setup.sharing.group(&setup.cy, id(), None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
     let place = setup.sharing.membership(id(), setup.cy.user_id).await;
@@ -350,10 +350,12 @@ async fn members_read_a_group_and_others_do_not_see_it() {
     let place = place.expect("read").expect("member");
     assert!(!place.manager);
     assert_eq!(place.status().kid.as_str(), kid(10));
-    assert_eq!(
-        setup.sharing.groups(&setup.bob).await.expect("listed"),
-        [place]
-    );
+    let page = setup
+        .sharing
+        .page(&setup.bob, Since::default())
+        .await
+        .expect("listed");
+    assert_eq!(page.groups, [made]);
 }
 
 #[tokio::test]
@@ -406,7 +408,7 @@ async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
     let error = setup.change(ann, extra).await.expect_err("has the key");
     assert_eq!(field(&error), "grants");
     let added = setup.change(ann, input(header(2, 10, ann, &all), &[cy]));
-    assert_eq!(added.await.expect("added").group.members.len(), 3);
+    assert_eq!(added.await.expect("added").members.len(), 3);
     let joined = setup.sharing.group(cy, id(), None).await.expect("joined");
     assert_eq!(joined.headers.len(), 1, "from the epoch that added them");
     let whole = setup.sharing.group(cy, id(), Some(1)).await.expect("all");
@@ -425,7 +427,10 @@ async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
 
     let renewed = input(header(3, 11, ann, &without), &[ann, cy]).wrap(past());
     let view = setup.change(ann, renewed).await.expect("removed");
-    assert_eq!(view.group.kid.as_str(), kid(11));
+    assert_eq!(
+        parse(&view.headers[0].header).expect("header").kid.as_str(),
+        kid(11)
+    );
     assert_eq!(view.past.len(), 1);
     let error = setup.sharing.group(bob, id(), None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
@@ -504,10 +509,10 @@ async fn starting_over_leaves_every_group() {
     over.expect("bob started over");
     let error = setup.sharing.get(&setup.bob).await;
     assert!(matches!(error, Err(AuthError::VaultMissing)));
-    let groups = setup.sharing.groups(&setup.bob).await.expect("listed");
-    assert_eq!(groups, []);
+    let page = setup.sharing.page(&setup.bob, Since::default()).await;
+    assert!(matches!(page, Err(AuthError::VaultMissing)));
     let kept = setup.sharing.group(&setup.ann, id(), None).await;
-    assert!(!kept.expect("kept").group.members.is_empty());
+    assert!(!kept.expect("kept").members.is_empty());
     let over = vaults.start_over(&setup.ann, &kid(1)).await;
     over.expect("ann started over");
     assert!(!setup.sharing.remove(id()).await.expect("gone with ann"));
@@ -532,7 +537,7 @@ async fn changing_a_group_needs_the_vault_proof() {
     let error = setup.sharing.delete(ann, id(), &encode(&[2; 32])).await;
     assert!(matches!(error, Err(AuthError::ProofInvalid)));
     let kept = setup.sharing.group(ann, id(), None).await.expect("kept");
-    assert_eq!(kept.group.epoch, 1);
+    assert_eq!(kept.headers.len(), 1);
 }
 
 #[tokio::test]
@@ -575,7 +580,12 @@ async fn an_invitation_gives_nothing_until_it_is_accepted() {
     let new = input(header, &[ann, bob]);
     setup.sharing.create(ann, new).await.expect("created");
 
-    let listed = setup.sharing.groups(bob).await.expect("listed");
+    let listed = setup
+        .sharing
+        .page(bob, Since::default())
+        .await
+        .expect("listed")
+        .groups;
     assert!(!listed[0].accepted);
     let place = setup.sharing.membership(id(), bob.user_id).await;
     assert_eq!(place.expect("read"), None);
@@ -607,7 +617,12 @@ async fn nobody_is_invited_again_after_leaving_until_they_ask() {
 
     setup.sharing.rejoin(bob, id()).await.expect("asked");
     setup.change(ann, again()).await.expect("invited");
-    let listed = setup.sharing.groups(bob).await.expect("listed");
+    let listed = setup
+        .sharing
+        .page(bob, Since::default())
+        .await
+        .expect("listed")
+        .groups;
     assert!(!listed[0].accepted);
 }
 
@@ -623,7 +638,12 @@ async fn a_member_can_leave_after_the_last_manager_is_gone() {
     admin.delete(ann, bob.user_id).await.expect("deleted");
 
     setup.sharing.leave(cy, id()).await.expect("left");
-    let groups = setup.sharing.groups(cy).await.expect("listed");
+    let groups = setup
+        .sharing
+        .page(cy, Since::default())
+        .await
+        .expect("listed")
+        .groups;
     assert_eq!(groups, []);
 }
 
@@ -874,7 +894,7 @@ async fn a_known_group_gets_only_new_headers() {
     let known = setup.sharing.page(bob, since).await.expect("known");
     assert_eq!(
         known.groups[0].headers,
-        [second.group.header, third.group.header.clone()]
+        [second.headers[0].clone(), third.headers[0].clone()]
     );
     let open = setup
         .sharing
@@ -887,7 +907,13 @@ async fn a_known_group_gets_only_new_headers() {
         )
         .await
         .expect("latest");
-    assert_eq!(open.groups[0].headers, [third.group.header]);
+    assert_eq!(open.groups[0].headers, [third.headers[0].clone()]);
+    let future = setup
+        .sharing
+        .group(bob, id(), Some(i64::MAX))
+        .await
+        .expect("current group");
+    assert!(future.headers.is_empty());
 }
 
 #[tokio::test]

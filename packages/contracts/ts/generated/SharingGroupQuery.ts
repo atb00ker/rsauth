@@ -5,6 +5,6 @@
  */
 export type SharingGroupQuery = { 
 /**
- * The last epoch this device checked. Default: the epoch that added the caller.
+ * First header epoch to return. Omit for the headers that introduce the caller to the group.
  */
 from?: number, };

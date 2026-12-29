@@ -162,20 +162,21 @@ impl fmt::Debug for DeleteSharingGroupRequest {
     }
 }
 
-/// An item of `GET /auth/sharing/groups`: a group or an invitation to one.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+/// Query of `GET /auth/sharing/groups`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, IntoParams, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
-#[schema(as = rsauth::SharingMembership)]
-pub struct SharingMembership {
-    pub id: String,
-    /// The key id of the current group key.
-    pub kid: String,
-    pub epoch: i64,
-    /// Whether the caller may change the group.
-    pub manager: bool,
-    /// `false` for an invitation the caller has not accepted.
-    pub accepted: bool,
+#[into_params(parameter_in = Query)]
+pub struct SharingGroupsQuery {
+    /// The caller's last complete position. Defaults to zero and stays fixed across pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// The previous page's position, omitted on the first page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<i64>,
+    /// The last position at which the caller knows the headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<i64>,
 }
 
 /// Query of `GET /auth/sharing/groups/{id}`.
@@ -184,7 +185,7 @@ pub struct SharingMembership {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
 pub struct SharingGroupQuery {
-    /// The last epoch this device checked. Default: the epoch that added the caller.
+    /// First header epoch to return. Omit for the headers that introduce the caller to the group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<i64>,
 }
@@ -200,24 +201,73 @@ pub struct SharingPastKey {
     pub wrap: String,
 }
 
-/// A group for one of its members.
+/// A page of changes that the caller can see.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
-#[schema(as = rsauth::SharingGroupResponse)]
-pub struct SharingGroupResponse {
-    /// Oldest first.
+#[schema(as = rsauth::SharingPage)]
+pub struct SharingPage {
+    /// Identifies this database history. It changes after restoring a backup.
+    pub history: String,
+    /// The caller's current account key id.
+    pub kid: String,
+    /// Position for the next page or the next round.
+    pub position: i64,
+    /// The revision of the caller's stored trust.
+    pub revision: i64,
+    pub more: bool,
+    pub groups: Vec<SharingGroup>,
+    /// Groups the caller could see before and has since lost access to.
+    pub gone: Vec<String>,
+}
+
+/// The group material visible to the caller.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::SharingGroup)]
+pub struct SharingGroup {
+    pub id: String,
+    /// The private group's key, sealed for its owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<SharingOwnSlot>,
+    /// Oldest first, ending with the current header for a shared group.
     pub headers: Vec<SharingHeader>,
-    /// The caller's grant of the current key.
-    pub grant: String,
+    /// The caller's grant when they are one of the group's own people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
+    /// Present only for accepted members of the parent when a slot is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
     pub past: Vec<SharingPastKey>,
-    /// The accounts in the group now. A member of the last header who is missing here left or was
-    /// deleted, and the group needs a new key.
-    pub members: Vec<String>,
-    /// The members whose account the server can open (ADR-029), from their vaults. What an honest
-    /// server says, not signed: show it to a member who chose that only their devices can open
-    /// their account, since the group is closed to the server only when nobody is listed here.
-    pub open_to_server: Vec<String>,
+    /// False while the caller is only invited.
+    pub accepted: bool,
+    pub members: Vec<SharingMember>,
+}
+
+/// A private group key sealed for the owner.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::SharingOwnSlot)]
+pub struct SharingOwnSlot {
+    pub kid: String,
+    pub sealed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+/// A group's own member and their current signing key.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::SharingMember)]
+pub struct SharingMember {
+    pub account: String,
+    pub accepted: bool,
+    /// Whether the server can open this member's account vault.
+    pub open: bool,
+    pub signing: String,
 }
 
 #[cfg(test)]

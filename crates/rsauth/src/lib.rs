@@ -244,8 +244,8 @@ pub use rsauth_core::{
 /// and [`Membership::status`].
 pub use rsauth_core::{
     Group, GroupAccess, GroupId, GroupInput, GroupItem, GroupMember, GroupPage, GroupPerson,
-    GroupView, JobSharing, MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey,
-    SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader, Since,
+    JobSharing, MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME,
+    SharingInput, SharingKey, SharingService, SignedHeader, Since,
 };
 
 #[cfg(feature = "axum")]
@@ -410,8 +410,8 @@ pub mod vault {
 
     pub use rsauth_vault::{
         BOX_ALGORITHM, Caller, Familiarity, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport,
-        GroupHeader, GroupState, Identity, MAX_MEMBERS, Member, PastKey, PublicKey, SHARING_SCHEME,
-        SaveSharing, Seat, Sharing, SignedHeader, Trust,
+        GroupHeader, GroupState, Identity, MAX_MEMBERS, Member, PastKey, Person, PublicKey,
+        SHARING_SCHEME, SaveSharing, Seat, Sharing, SignedHeader, Trust,
     };
 
     #[cfg(feature = "vault-os")]

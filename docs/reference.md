@@ -235,9 +235,9 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `PUT /auth/sharing` | vault | user, proof | Store the next revision of the sharing key |
 | `GET /auth/sharing/people/{id}` | vault | user | Another account's public sharing key |
 | `POST /auth/sharing/people` | vault | user | Public sharing keys for 1 to 100 canonical lowercase, non-nil account UUIDs, sorted and deduplicated. Omits accounts without an active key |
-| `GET /auth/sharing/groups` | vault | user | The caller's groups and invitations |
+| `GET /auth/sharing/groups` | vault | user | A page of changed groups, including invitations, and groups the caller lost. Query with `since`, `after`, and `seen`. |
 | `POST /auth/sharing/groups` | vault | user, proof | Create a group |
-| `GET /auth/sharing/groups/{id}` | vault | member | The group's headers, the caller's grant, and the earlier keys |
+| `GET /auth/sharing/groups/{id}` | vault | group owner or member | One group in the same form as a page entry, with all past keys and headers from the optional `from` epoch. Accepted members of the parent can also read it. |
 | `PUT /auth/sharing/groups/{id}` | vault | manager, proof | Change the members or the key |
 | `DELETE /auth/sharing/groups/{id}` | vault | manager, proof | Delete the group |
 | `POST /auth/sharing/groups/{id}/accept` | vault | invited | Accept the invitation |

@@ -92,6 +92,15 @@ impl Since {
         if began <= self.since { self.since } else { 0 }
     }
 
+    /// The first epoch for a single-group view without an explicit starting epoch.
+    pub fn first_view_header(joined: Option<i64>, through: bool, newest: i64) -> i64 {
+        if through {
+            newest
+        } else {
+            joined.unwrap_or(newest)
+        }
+    }
+
     /// The first epoch to send. `known` is the latest header at or before `seen`.
     pub fn first_header(&self, access: &GroupAccess, known: Option<i64>) -> i64 {
         let Some(seen) = self.seen else {
@@ -99,8 +108,7 @@ impl Since {
         };
         match known {
             Some(known) if access.began <= seen => known,
-            _ if access.through => access.epoch,
-            _ => access.joined.unwrap_or(access.epoch),
+            _ => Self::first_view_header(access.joined, access.through, access.epoch),
         }
     }
 }
@@ -186,21 +194,6 @@ impl Group {
             .find(|member| member.user_id == user)
             .copied()
     }
-}
-
-/// What one member's device needs to open a group.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GroupView {
-    pub group: Group,
-    /// Oldest first, up to the current one.
-    pub headers: Vec<SignedHeader>,
-    /// The member's grant of the current key.
-    pub grant: SealedGrant,
-    pub past: Vec<PastKey>,
-    /// The members whose account the server can open (ADR-029), and with it the group. This is
-    /// the server's word: a member who can be opened could sign anything here. An app shows it to
-    /// members whose own account only their devices can open.
-    pub open_to_server: Vec<UserId>,
 }
 
 /// One account's place in a group, or its invitation to one.

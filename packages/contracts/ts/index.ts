@@ -79,11 +79,14 @@ import type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 import type { SessionResponse } from "#generated/SessionResponse";
 import type { SetupStatusResponse } from "#generated/SetupStatusResponse";
 import type { SharingGrant } from "#generated/SharingGrant";
+import type { SharingGroup } from "#generated/SharingGroup";
 import type { SharingGroupQuery } from "#generated/SharingGroupQuery";
 import type { SharingGroupRequest } from "#generated/SharingGroupRequest";
-import type { SharingGroupResponse } from "#generated/SharingGroupResponse";
+import type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
 import type { SharingHeader } from "#generated/SharingHeader";
-import type { SharingMembership } from "#generated/SharingMembership";
+import type { SharingMember } from "#generated/SharingMember";
+import type { SharingOwnSlot } from "#generated/SharingOwnSlot";
+import type { SharingPage } from "#generated/SharingPage";
 import type { SharingPastKey } from "#generated/SharingPastKey";
 import type { SharingPeopleRequest } from "#generated/SharingPeopleRequest";
 import type { SharingPerson } from "#generated/SharingPerson";
@@ -190,11 +193,14 @@ export type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 export type { SessionResponse } from "#generated/SessionResponse";
 export type { SetupStatusResponse } from "#generated/SetupStatusResponse";
 export type { SharingGrant } from "#generated/SharingGrant";
+export type { SharingGroup } from "#generated/SharingGroup";
 export type { SharingGroupQuery } from "#generated/SharingGroupQuery";
 export type { SharingGroupRequest } from "#generated/SharingGroupRequest";
-export type { SharingGroupResponse } from "#generated/SharingGroupResponse";
+export type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
 export type { SharingHeader } from "#generated/SharingHeader";
-export type { SharingMembership } from "#generated/SharingMembership";
+export type { SharingMember } from "#generated/SharingMember";
+export type { SharingOwnSlot } from "#generated/SharingOwnSlot";
+export type { SharingPage } from "#generated/SharingPage";
 export type { SharingPastKey } from "#generated/SharingPastKey";
 export type { SharingPeopleRequest } from "#generated/SharingPeopleRequest";
 export type { SharingPerson } from "#generated/SharingPerson";
@@ -1606,17 +1612,16 @@ export const sharingPersonSchema = z.object({
   publicKey: sharingPublicKeySchema,
 }) satisfies z.ZodType<SharingPerson>;
 
-export const sharingMembershipSchema = z.object({
-  id: z.string(),
-  kid: z.string(),
-  epoch: z.number().int(),
-  manager: z.boolean(),
-  accepted: z.boolean(),
-}) satisfies z.ZodType<SharingMembership>;
+/** The query of `GET /auth/sharing/groups`. */
+export const sharingGroupsQuerySchema = z.object({
+  since: z.number().int().min(0).optional(),
+  after: z.number().int().min(0).optional(),
+  seen: z.number().int().min(0).optional(),
+}) satisfies z.ZodType<SharingGroupsQuery>;
 
 /** The query of `GET /auth/sharing/groups/{id}`. */
 export const sharingGroupQuerySchema = z.object({
-  from: z.number().int().min(1).optional(),
+  from: z.number().int().min(0).optional(),
 }) satisfies z.ZodType<SharingGroupQuery>;
 
 export const sharingPastKeySchema = z.object({
@@ -1625,17 +1630,39 @@ export const sharingPastKeySchema = z.object({
   wrap: z.string(),
 }) satisfies z.ZodType<SharingPastKey>;
 
-export const sharingGroupResponseSchema = z.object({
+export const sharingOwnSlotSchema = z.strictObject({
+  kid: base64url,
+  sealed: base64url,
+  parent: z.uuid().optional(),
+}) satisfies z.ZodType<SharingOwnSlot>;
+
+export const sharingMemberSchema = z.object({
+  account: z.uuid(),
+  accepted: z.boolean(),
+  open: z.boolean(),
+  signing: base64url,
+}) satisfies z.ZodType<SharingMember>;
+
+export const sharingGroupSchema = z.object({
+  id: z.uuid(),
+  own: sharingOwnSlotSchema.optional(),
   headers: z.array(sharingHeaderSchema),
-  grant: z.string(),
+  grant: base64url.optional(),
+  slot: base64url.optional(),
   past: z.array(sharingPastKeySchema),
-  members: z.array(z.string()),
-  /**
-   * The members whose account the server can open, from their vaults. Not signed: show it only to
-   * a member whose account only their devices open.
-   */
-  openToServer: z.array(z.string()),
-}) satisfies z.ZodType<SharingGroupResponse>;
+  members: z.array(sharingMemberSchema),
+  accepted: z.boolean(),
+}) satisfies z.ZodType<SharingGroup>;
+
+export const sharingPageSchema = z.object({
+  history: z.uuid(),
+  kid: base64url,
+  position: z.number().int().min(0),
+  revision: z.number().int().min(1),
+  more: z.boolean(),
+  groups: z.array(sharingGroupSchema),
+  gone: z.array(z.uuid()),
+}) satisfies z.ZodType<SharingPage>;
 
 /** `GET /auth/setup` */
 export const setupStatusBodySchema = detailsResponseSchema(setupStatusResponseSchema);
@@ -1700,9 +1727,9 @@ export const sharingPersonListBodySchema = listResponseSchema(sharingPersonSchem
 /** `GET /auth/sharing/people/{id}` */
 export const sharingPersonBodySchema = detailsResponseSchema(sharingPublicKeySchema);
 /** `GET /auth/sharing/groups` */
-export const sharingGroupListBodySchema = listResponseSchema(sharingMembershipSchema);
+export const sharingPageBodySchema = detailsResponseSchema(sharingPageSchema);
 /** `POST /auth/sharing/groups`, and `GET` and `PUT /auth/sharing/groups/{id}` */
-export const sharingGroupBodySchema = detailsResponseSchema(sharingGroupResponseSchema);
+export const sharingGroupBodySchema = detailsResponseSchema(sharingGroupSchema);
 /** `GET /auth/vault/next` */
 export const vaultNextBodySchema = detailsResponseSchema(
   z.object({ epoch: z.number().int().min(1) }) satisfies z.ZodType<VaultNextResponse>

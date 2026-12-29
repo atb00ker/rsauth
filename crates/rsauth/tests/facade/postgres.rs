@@ -1012,6 +1012,7 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
+    use rsauth::contracts::SharingPage;
     use rsauth::vault::{
         Access, Caller, Current, Familiarity, Group, GroupState, Header, Keys, OsRandom, PublicKey,
         RecoveryKey, Seat, Sharing, State, Trust, VaultError, new_id,
@@ -1079,9 +1080,12 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
 
-    // Bob is invited until he accepts.
-    let (_, answer) = send(&router, "GET", groups, Some(&bob.token), None).await;
-    assert_eq!(answer["items"][0]["accepted"], false, "{answer}");
+    let (status, answer) = send(&router, "GET", groups, Some(&bob.token), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let page: SharingPage = sharing_data(&answer);
+    assert_eq!(page.groups.len(), 1);
+    assert_eq!(page.groups[0].id, id);
+    assert!(!page.groups[0].accepted);
     let accept = format!("{groups}/{id}/accept");
     let (status, answer) = send(&router, "POST", &accept, Some(&bob.token), None).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
@@ -1099,7 +1103,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let one = format!("{groups}/{id}");
     let (_, answer) = send(&router, "GET", &one, Some(&bob.token), None).await;
     let state: GroupState = sharing_data(&answer);
-    assert!(state.open_to_server.is_empty(), "{answer}");
+    assert!(state.members.iter().all(|member| !member.open), "{answer}");
     let shared: Group = bob
         .identity
         .open_group(&mut bob.trust, &id, &state, Access::OnlyMyDevices)
@@ -1213,8 +1217,10 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let proof = Some(json!({ "proof": ann.keys.proof() }));
     let (status, answer) = send(&router, "DELETE", &one, Some(&ann.token), proof).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
-    let (_, answer) = send(&router, "GET", groups, Some(&ann.token), None).await;
-    assert_eq!(answer["total"], 0);
+    let (status, answer) = send(&router, "GET", groups, Some(&ann.token), None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let page: SharingPage = sharing_data(&answer);
+    assert!(page.groups.is_empty());
 }
 
 #[cfg(feature = "vault-os")]
@@ -1350,7 +1356,15 @@ async fn server_job_shares_on_postgres(pool: PgPool) {
 
     let (_, answer) = send(&router, "GET", &path, Some(&bob.token), None).await;
     let state: GroupState = sharing_data(&answer);
-    assert_eq!(state.open_to_server, [ann_id]);
+    assert_eq!(
+        state
+            .members
+            .iter()
+            .filter(|member| member.open)
+            .map(|member| member.account.as_str())
+            .collect::<Vec<_>>(),
+        [ann_id]
+    );
     let opened = bob
         .identity
         .open_group(&mut bob.trust, &id, &state, Access::OnlyMyDevices)
@@ -1458,7 +1472,13 @@ async fn group_from_job(
                 .expect("opened");
             let recipient_key = sharing.person(recipient).await?;
             assert_eq!(recipient_key.signing.as_str(), seats[1].key.signing);
-            assert!(sharing.groups().await?.is_empty());
+            assert!(
+                sharing
+                    .page(rsauth::Since::default())
+                    .await?
+                    .groups
+                    .is_empty()
+            );
             let (created, change) = Group::create(
                 &mut OsRandom,
                 Caller {
@@ -1478,8 +1498,8 @@ async fn group_from_job(
                 Err(AuthError::ProofInvalid)
             ));
             let view = sharing.create(input(change)).await?;
-            assert_eq!(view.group.epoch, 1);
-            assert_eq!(sharing.group(view.group.id, None).await?.group, view.group);
+            assert_eq!(view.headers.len(), 1);
+            assert_eq!(sharing.group(view.id, None).await?, view);
             let (changed, change) = created
                 .change(
                     &mut OsRandom,
@@ -1493,14 +1513,9 @@ async fn group_from_job(
                     true,
                 )
                 .expect("changed");
-            assert_eq!(
-                sharing
-                    .change(view.group.id, input(change))
-                    .await?
-                    .group
-                    .epoch,
-                2
-            );
+            let header = change.header.clone();
+            let view = sharing.change(view.id, input(change)).await?;
+            assert_eq!(view.headers[0].header, header);
             Ok::<_, AuthError>(changed)
         })
         .await

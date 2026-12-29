@@ -176,20 +176,21 @@ pub struct GroupState {
     /// Oldest first: from the epoch asked for, or from the one that added the caller.
     pub headers: Vec<SignedHeader>,
     /// The caller's grant of the current key.
-    pub grant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<String>,
     pub past: Vec<PastKey>,
-    /// The accounts that are still in the group. A member of the header who is missing here left
-    /// or was deleted: a manager changes the group without them.
-    pub members: Vec<String>,
-    /// The members whose account the server can open, as the server says. Not signed: show it to
-    /// a person whose own account only their devices can open, since the group is closed to the
-    /// server only while this is empty.
-    #[serde(
-        default,
-        rename = "openToServer",
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub open_to_server: Vec<String>,
+    /// Current members, including outstanding invitations.
+    pub members: Vec<Person>,
+}
+
+/// A direct member's current account and invitation state, as reported by the server.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Person {
+    pub account: String,
+    pub accepted: bool,
+    /// Whether the server can open this member's account vault.
+    pub open: bool,
+    pub signing: String,
 }
 
 /// Somebody a group should have as a member.
@@ -564,11 +565,12 @@ impl Identity {
         state: &GroupState,
         access: Access,
     ) -> Result<Group, VaultError> {
+        let grant = state.grant.as_deref().ok_or(VaultError::Unproven)?;
         let (header, digest) = self.verify(trust, group, &state.headers, access)?;
         let entry = header.member(self.account()).ok_or(VaultError::Seal)?;
         let holder = trust.own(self, &entry.fingerprint)?;
         let fields = [group, &header.kid, self.account()].map(str::as_bytes);
-        let key = holder.open(GRANT, &fields, &decode(&state.grant, "grant")?)?;
+        let key = holder.open(GRANT, &fields, &decode(grant, "grant")?)?;
         let key = Zeroizing::new(key.as_slice().try_into().map_err(|_| VaultError::Damaged)?);
         let keys = Keys::new(DataKey::new(*key), Kid::parse(&header.kid)?);
         if !same_check(&header.check, &check(&keys)) {
@@ -586,7 +588,11 @@ impl Identity {
             header,
             digest,
             past: state.past.clone(),
-            active: state.members.clone(),
+            active: state
+                .members
+                .iter()
+                .map(|member| member.account.clone())
+                .collect(),
         })
     }
 

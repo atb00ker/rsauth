@@ -553,3 +553,100 @@ async fn reads_public_sharing_keys_in_one_request() {
             .assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
     }
 }
+
+#[tokio::test]
+async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
+    const LIST: &str = "/auth/sharing/groups";
+    const ID: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000221";
+
+    let (app, ann) = vault_app().await;
+    let missing = app.send(get(LIST).token(&ann)).await;
+    missing.assert_error(StatusCode::NOT_FOUND, "VAULT_MISSING");
+
+    let bob_id = app.create(&ann, "bob", "user").await;
+    let bob = app.login("bob").await;
+    for token in [&ann, &bob] {
+        let reply = app
+            .send(post("/auth/vault").token(token).json(body(&app)))
+            .await;
+        assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.body);
+    }
+    let ann_id = account(&app, &ann).await.to_string();
+    let mut members = vec![
+        json!({"account": ann_id, "manager": true}),
+        json!({"account": bob_id, "manager": false}),
+    ];
+    members.sort_by(|left, right| left["account"].as_str().cmp(&right["account"].as_str()));
+    let text = json!({
+        "scheme": "rsauth/group/v1",
+        "group": ID,
+        "epoch": 1,
+        "kid": encode(&[2; 16]),
+        "signer": ann_id,
+        "members": members,
+    })
+    .to_string();
+    let created = app
+        .send(post(LIST).token(&ann).json(json!({
+            "header": text,
+            "signature": encode(&[1; 64]),
+            "proof": proof(1),
+            "grants": [
+                {"account": ann_id, "sealed": encode(&[1; 1193])},
+                {"account": bob_id, "sealed": encode(&[2; 1193])},
+            ],
+        })))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+
+    let page = app.send(get(LIST).token(&bob)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let page = &page.body["data"];
+    assert_eq!(page["groups"].as_array().expect("groups").len(), 1);
+    let group = &page["groups"][0];
+    assert_eq!(group["id"], ID);
+    assert_eq!(group["accepted"], false);
+    assert_eq!(group["grant"], encode(&[2; 1193]));
+    assert!(group.get("own").is_none());
+    assert!(group.get("kid").is_none());
+    assert!(group.get("manager").is_none());
+    assert_eq!(page["more"], false);
+    assert_eq!(page["gone"], json!([]));
+    let marker = page["position"].as_i64().expect("position");
+
+    let path = format!("{LIST}/{ID}");
+    let one = app.send(get(&path).token(&bob)).await;
+    assert_eq!(one.status, StatusCode::OK, "{}", one.body);
+    assert_eq!(&one.body["data"], group);
+    let owner = app.send(get(&path).token(&ann)).await;
+    assert_eq!(owner.status, StatusCode::OK, "{}", owner.body);
+    assert_eq!(owner.body, created.body);
+
+    let round = format!("{LIST}?since={marker}");
+    let empty = app.send(get(&round).token(&bob)).await;
+    assert_eq!(empty.status, StatusCode::OK, "{}", empty.body);
+    assert_eq!(empty.body["data"]["groups"], json!([]));
+    assert_eq!(empty.body["data"]["gone"], json!([]));
+    assert_eq!(empty.body["data"]["history"], page["history"]);
+
+    for invalid in [
+        format!("{LIST}?since=-1"),
+        format!("{LIST}?since=x"),
+        format!("{path}?from=-1"),
+    ] {
+        let reply = app.send(get(&invalid).token(&bob)).await;
+        reply.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
+    }
+
+    let accept = app.send(post(&format!("{path}/accept")).token(&bob)).await;
+    assert_eq!(accept.status, StatusCode::NO_CONTENT, "{}", accept.body);
+    let leave = app.send(post(&format!("{path}/leave")).token(&bob)).await;
+    assert_eq!(leave.status, StatusCode::NO_CONTENT, "{}", leave.body);
+    let gone = app.send(get(&round).token(&bob)).await;
+    assert_eq!(gone.status, StatusCode::OK, "{}", gone.body);
+    assert_eq!(gone.body["data"]["groups"], json!([]));
+    assert_eq!(gone.body["data"]["gone"], json!([ID]));
+
+    let hidden = app.send(get(&path).token(&bob)).await;
+    hidden.assert_error(StatusCode::NOT_FOUND, "ENTITY_NOT_FOUND");
+}

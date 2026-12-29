@@ -226,7 +226,9 @@ const { group } = openGroup(identity, trust, id, state, access); // GET /auth/sh
 const envelope = sealValue(group.keys, "my-app/record/v1", "task", taskId, task);
 ```
 
-`createGroup` and `changeGroup` take the account's own keys, whose proof the server asks for. `openSharing` takes the current keys only, never a retired one. `rotate` and `onlyMyDevices` carry the sharing state over to the new keys. A group's state says which members the server can open (`openToServer`, unsigned and only as true as the server); `needsRenewal` tells a manager that a member switched to "Only my devices" and the group key must be renewed (`changeGroup(..., true)`).
+`createGroup` and `changeGroup` take the account's own keys, whose proof the server asks for. `openSharing` takes the current keys only, never a retired one. `rotate` and `onlyMyDevices` carry the sharing state over to the new keys. A group's unsigned `members[].open` flags say which accounts the server can open. `needsRenewal` tells a manager that a member switched to "Only my devices" and the group key must be renewed (`changeGroup(..., true)`).
+
+For sharing, fetch a page through `GET /auth/sharing/groups` and pass a shared group entry's state to `openGroup`. The same state is available from `GET /auth/sharing/groups/{id}`, which also returns all past keys. A group without a direct grant cannot be opened with `openGroup`. See [sharing encrypted data](../../docs/integration.md#sharing-encrypted-data).
 
 `Untrusted` and `KeyChanged` errors carry the account they are about (`errorAccount(error)`). The steps, and what the application's server checks, are in the [integration guide](../../docs/integration.md#sharing-encrypted-data).
 

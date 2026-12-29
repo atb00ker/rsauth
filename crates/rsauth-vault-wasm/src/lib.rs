@@ -1048,7 +1048,7 @@ struct OpenedGroup {
     trust: Trust,
 }
 
-/// A group from the server's answer after checking its headers, and the trust to save.
+/// Opens a shared group using its signed headers and the caller's grant, then returns updated trust.
 #[wasm_bindgen(js_name = openGroup)]
 pub fn open_group(
     identity_text: &str,

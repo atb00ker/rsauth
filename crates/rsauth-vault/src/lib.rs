@@ -57,7 +57,7 @@ pub use crate::file::{
 };
 pub use crate::group::{
     Caller, GROUP_SCHEME, Grant, Group, GroupChange, GroupExport, GroupHeader, GroupState,
-    MAX_MEMBERS, Member, PastKey, Seat, SignedHeader,
+    MAX_MEMBERS, Member, PastKey, Person, Seat, SignedHeader,
 };
 pub use crate::identity::{
     BOX_ALGORITHM, Identity, PublicKey, SHARING_SCHEME, SaveSharing, Sharing,
