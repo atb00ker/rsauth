@@ -1641,6 +1641,14 @@ With the `postgres` and `vault-os` features, call `auth.renew_shared_groups().aw
 
 The returned count is the number of committed sharing batches. An instance starts its scan at position zero and retries when a selected manager becomes unavailable or a sharing write conflicts. If the only server-open manager is disabled, the job retains its scan position and rechecks on a later call. The job opens keys only for eligible accounts, audits each vault open with the reason `renew shared groups`, and leaves sealed trust unchanged.
 
+#### Commit a Vault Job With Application Rows
+
+Use `open_for_job` when an authorized server job needs to save application rows under the account's current vault. Open the job before starting a SQLx transaction. Begin the transaction from the pool used to build this `RsAuth` instance, at PostgreSQL's default `READ COMMITTED` isolation. Use the borrowed job inside its callback. Applications still decide who may schedule the job and which records it may change.
+
+Call `auth.check_job_on(&mut tx, opened)` before writing any application rows. It locks the active account and vault, checks that the account is still server-readable and that the key and epoch match the one opened by the job, and keeps those locks through commit or rollback. The result carries the current vault status and the retired envelopes leading to its key, newest first. Follow that sequence with the existing retired-key reader when a record needs an older key. The result excludes other accounts and generations from before a start-over. Keep the keys inside the job callback and keep the transaction short.
+
+A disabled account returns `Unauthorized`, a closed vault returns `VaultClosed`, and a rotation or other vault change returns `VaultConflict`. Roll back on any error. Retry with a new job only while the original application authorization is still valid. If the transaction also changes groups, acquire the sharing locks through `sharing_on` before calling `check_job_on`. [Transaction-bound vault tests](../crates/rsauth/tests/facade/postgres/vault_job_transaction.rs)
+
 ### Share From a Server Job
 
 For an action the account owner authorized, use `vault.open_for_job(owner, "share scheduled records", …)`. The fixed reason goes in the vault-open audit log. The callback borrows a `JobVault` valid for the account and RSAuth instance that opened it. Decide which requester may schedule the action and what application rows it may affect before opening the vault. Keep account keys inside the callback.

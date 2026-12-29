@@ -1,17 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rsauth_core::{
-    AuthError, AuthResult, Changed, GroupChanges, GroupId, Kid, StoredGroup, StoredGroups,
-    StoredVault, UserId, Verifier,
+    AuthError, AuthResult, Changed, GroupChanges, GroupId, Kid, StoredGroup, StoredGroups, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::groups::batch_writes::apply;
-use crate::repositories::groups::{
-    lock_groups, lock_manager, locked_people, require_transaction, write,
-};
-use crate::repositories::shared::{retry_auth, retryable};
+use crate::repositories::groups::{lock_groups, locked_people, require_transaction, write};
+use crate::repositories::shared::{lock_active_account, retry_auth, retryable};
+use crate::repositories::vaults::lock_vault;
 
 const FAILED: &str = "rsauth.sharing.change-groups.failed";
 
@@ -48,7 +46,7 @@ pub async fn change_groups(conn: &mut PgConnection, changes: &GroupChanges) -> A
         .map_err(retry_auth)?
         .into_iter()
         .collect();
-    lock_manager(conn, actor, FAILED)
+    lock_active_account(conn, actor, FAILED)
         .await
         .map_err(retry_auth)?;
 
@@ -86,7 +84,9 @@ async fn snapshot(
     accounts: &[Uuid],
 ) -> AuthResult<StoredGroups> {
     let actor = changes.actor().as_uuid();
-    let vault = vault(conn, actor).await?;
+    let vault = lock_vault(conn, changes.actor(), FAILED)
+        .await
+        .map_err(retry_auth)?;
     let groups = group_state(conn, named, accounts).await?;
     let replaced = replaced_keys(conn, changes).await?;
     let active: Vec<Uuid> = sqlx::query_scalar(
@@ -116,31 +116,6 @@ async fn snapshot(
         managed: usize::try_from(managed).map_err(|error| AuthError::internal(FAILED, error))?,
         revision,
     })
-}
-
-async fn vault(conn: &mut PgConnection, actor: Uuid) -> AuthResult<Option<StoredVault>> {
-    let row: Option<(String, i64, String)> =
-        sqlx::query_as("SELECT kid, epoch, verifier FROM auth.vaults WHERE user_id = $1 FOR SHARE")
-            .bind(actor)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(database_error)?;
-    let Some((kid, epoch, verifier)) = row else {
-        return Ok(None);
-    };
-    let server = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM auth.vault_slots WHERE user_id = $1 AND kind = 'server')",
-    )
-    .bind(actor)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(database_error)?;
-    Ok(Some(StoredVault {
-        kid: Kid::parse(&kid, "kid").map_err(decode)?,
-        epoch,
-        verifier: Verifier::parse(&verifier, "verifier").map_err(decode)?,
-        server,
-    }))
 }
 
 #[derive(sqlx::FromRow)]

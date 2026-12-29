@@ -10,7 +10,7 @@ pub use crate::repositories::groups::transaction::{
     accept, leave, lock, memberships, rejoin, remove,
 };
 
-use rsauth_core::{AuthError, AuthResult, PublicKey, UserId};
+use rsauth_core::{AuthError, AuthResult, PublicKey};
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
@@ -158,26 +158,4 @@ pub(super) async fn tick(conn: &mut PgConnection, key: &'static str) -> AuthResu
         .fetch_one(conn)
         .await
         .map_err(internal(key))
-}
-
-/// Serialize managed-group creates and prevent an account change during a job write.
-pub(super) async fn lock_manager(
-    conn: &mut PgConnection,
-    user: UserId,
-    key: &'static str,
-) -> AuthResult<()> {
-    let account: Option<(bool, bool)> = sqlx::query_as(
-        "SELECT disabled_at IS NOT NULL, pending_since IS NOT NULL
-         FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
-    )
-    .bind(user.as_uuid())
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal(key))?;
-    match account {
-        Some((false, false)) => (),
-        Some((false, true)) => return Err(AuthError::AccountPending),
-        _ => return Err(AuthError::Unauthorized),
-    }
-    Ok(())
 }
