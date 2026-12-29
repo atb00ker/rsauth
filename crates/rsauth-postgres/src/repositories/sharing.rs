@@ -11,7 +11,9 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::repositories::groups::{lock_groups, lock_people, tick, write};
+use crate::repositories::groups::{
+    groups_of, key_changed, lock_account, lock_groups, lock_people, stamp, tick, write,
+};
 use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, orphaned};
 
@@ -524,8 +526,18 @@ impl SharingRepository for SqlxSharingRepository {
     }
 
     async fn save(&self, key: &SharingKey) -> AuthResult<bool> {
-        // The vault's key is read too, so a sharing key is never stored under a data key that a
-        // rotation replaced before it. The rotation writes this row, so one waits for the other.
+        const LOG: &str = "rsauth.sharing.save.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(LOG))?;
+        write(&mut tx, LOG).await?;
+        let user = key.user_id.as_uuid();
+        let Some(stored) = lock_account(&mut tx, user, LOG).await? else {
+            return Ok(false);
+        };
+        let changed = key_changed(&stored, &key.public_key);
+        if changed {
+            let ids = groups_of(&mut tx, user, LOG).await?;
+            lock_groups(&mut tx, &ids, LOG).await?;
+        }
         let saved = sqlx::query(
             "UPDATE auth.sharing_keys AS stored SET updated_at = $2, revision = $3, kid = $5, \
              scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10 \
@@ -535,18 +547,26 @@ impl SharingRepository for SqlxSharingRepository {
         .bind(key.created_at.sql())
         .bind(key.updated_at.sql())
         .bind(key.revision)
-        .bind(key.user_id.as_uuid())
+        .bind(user)
         .bind(key.kid.as_str())
         .bind(&key.public_key.scheme)
         .bind(key.public_key.encryption.as_str())
         .bind(key.public_key.signing.as_str())
         .bind(key.sealed.as_str())
         .bind(key.trust.as_str())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
-        .map_err(internal("rsauth.sharing.save.failed"))?
+        .map_err(internal(LOG))?
         .rows_affected();
-        Ok(saved > 0)
+        if saved == 0 {
+            return Ok(false);
+        }
+        if changed {
+            let position = tick(&mut tx, LOG).await?;
+            stamp(&mut tx, position, user, LOG).await?;
+        }
+        tx.commit().await.map_err(internal(LOG))?;
+        Ok(true)
     }
 
     async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
