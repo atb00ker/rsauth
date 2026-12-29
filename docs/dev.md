@@ -87,7 +87,7 @@ services:
       POSTGRES_PASSWORD: postgres
     volumes: ["postgres_data:/var/lib/postgresql"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
       interval: 2s
       timeout: 5s
       retries: 10
