@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md). Amended by [ADR-029](./029-server-vault-slot.md): the first sharing key comes with the vault, keys are taken without a question while the server can open the account, and closing the account replaces the sharing key and renews the groups it manages.
+Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md). Amended by [ADR-029](./029-server-vault-slot.md): the first sharing key comes with the vault, keys are taken without a question while the server can open the account, and closing the account replaces the sharing key and renews the groups it manages. Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes.
 
 ## Context
 

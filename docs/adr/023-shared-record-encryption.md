@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications. Amended by [ADR-024](./024-sharing-between-encrypted-accounts.md): encrypted accounts share through groups with a key of their own. Amended by [ADR-029](./029-server-vault-slot.md): every account is encrypted, encryption cannot be turned off, and a key ends only when the person starts over.
+Accepted. Amends [ADR-007](./007-e2ee-vault.md), which left the format of records and the end of a key to applications. Amended by [ADR-024](./024-sharing-between-encrypted-accounts.md): encrypted accounts share through groups with a key of their own. Amended by [ADR-029](./029-server-vault-slot.md): every account is encrypted, encryption cannot be turned off, and a key ends only when the person starts over. Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes.
 
 ## Context
 

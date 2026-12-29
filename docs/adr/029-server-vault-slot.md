@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted ([#195](https://github.com/atb00ker/rsauth/issues/195)). Amends [ADR-007](./007-e2ee-vault.md) (no switch, the first vault without a recent sign-in, no disable), [ADR-023](./023-shared-record-encryption.md) (the end of a key is starting over) and [ADR-024](./024-sharing-between-encrypted-accounts.md) (the sharing key comes with the vault, and checks follow who can open the account).
+Accepted ([#195](https://github.com/atb00ker/rsauth/issues/195)). Amends [ADR-007](./007-e2ee-vault.md) (no switch, the first vault without a recent sign-in, no disable), [ADR-023](./023-shared-record-encryption.md) (the end of a key is starting over) and [ADR-024](./024-sharing-between-encrypted-accounts.md) (the sharing key comes with the vault, and checks follow who can open the account). Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes.
 
 ## Context
 
