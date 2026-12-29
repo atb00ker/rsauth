@@ -539,7 +539,7 @@ The three device forms use `application/x-www-form-urlencoded` and unwrapped OAu
 
 In Rust, enable `contracts` and `crypto`. Parse `DeviceCodeResponse` and call `DeviceAuthorization::new(origin, "example", "/app/device", codes)` with the trusted origin. Only `display()` goes to the UI. Provide elapsed whole seconds from the first request on a monotonic clock to `wait`, `poll`, `retry` and `finish`. `poll` supplies a form for the selected origin. Pass a `DeviceErrorResponse` to `retry`, or pass the `DeviceTokenResponse` and actual origin to `finish` to get a `SignInResponse`. Retain the ability to revoke the new token until the host has stored it privately. `cancel` consumes the pending authorization. The client supplies networking and cancellation. In TypeScript, `@rsauth/contracts` exports the routes, types and schemas. Check the displayed code with `codeForServer`, keeping the full typed code for the decision.
 
-The library tests exercise the API and storage. Each application must also verify the complete browser flow on its own origin with a disposable OpenID Connect provider, a virtual sign-in passkey and a WebAuthn-only second factor. Test cancellation while approval is pending and again while the client is waiting for a token response.
+The library tests exercise the API and storage. Each application must also verify the complete browser flow on its own origin with a disposable OpenID Connect provider, a virtual sign-in passkey and a WebAuthn-only second factor. Test cancellation while approval is pending and again while the client is waiting for a token response. The [RSAuth browser fixture](./device-browser-test.md) exercises the provider contract independently of any consumer app.
 
 ### Personal Access Tokens
 

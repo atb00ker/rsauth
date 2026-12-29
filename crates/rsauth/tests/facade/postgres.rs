@@ -6,6 +6,8 @@
 //! at. The tests are ignored by default;
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
+mod device_browser;
+
 use rsauth_core::testing::SERVER;
 use std::net::SocketAddr;
 
