@@ -17,7 +17,9 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use crate::repositories::groups::{lock_memberships, lock_person, write};
+use crate::repositories::groups::{
+    delete_unreachable, groups_of, key_changed, lock_account, lock_groups, stamp, tick, write,
+};
 use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, orphaned};
 
@@ -415,8 +417,23 @@ impl VaultRepository for SqlxVaultRepository {
     ) -> AuthResult<bool> {
         let key = "rsauth.vaults.save.failed";
         let mut tx = self.pool.begin().await.map_err(internal(key))?;
-        if replaced.is_some() {
-            lock_person(&mut tx, vault.user_id.as_uuid(), key).await?;
+        write(&mut tx, key).await?;
+        let user = vault.user_id.as_uuid();
+        let stored_key = lock_account(&mut tx, user, key).await?;
+        let was_open: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM auth.vault_slots WHERE user_id = $1 AND kind = 'server')",
+        )
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(key))?;
+        let changed = was_open != vault.server_can_open()
+            || replaced
+                .zip(stored_key.as_ref())
+                .is_some_and(|(next, stored)| key_changed(stored, &next.sharing.public_key));
+        if changed {
+            let ids = groups_of(&mut tx, user, key).await?;
+            lock_groups(&mut tx, &ids, key).await?;
         }
         // The guarded update locks the vault row, so concurrent saves run one after the other
         // and the later one sees the moved epoch.
@@ -461,6 +478,10 @@ impl VaultRepository for SqlxVaultRepository {
                 .await
                 .map_err(internal(key))?;
         }
+        if changed {
+            let position = tick(&mut tx, key).await?;
+            stamp(&mut tx, position, user, key).await?;
+        }
         tx.commit().await.map_err(internal(key))?;
         Ok(true)
     }
@@ -469,30 +490,37 @@ impl VaultRepository for SqlxVaultRepository {
         const KEY: &str = "rsauth.vaults.delete.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         write(&mut tx, KEY).await?;
-        lock_person(&mut tx, retired.user_id.as_uuid(), KEY).await?;
-        lock_memberships(&mut tx, retired.user_id.as_uuid(), KEY).await?;
-        sqlx::query(
-            "DELETE FROM auth.sharing_groups WHERE id IN \
-             (SELECT group_id FROM auth.sharing_members GROUP BY group_id \
-             HAVING bool_and(user_id = $1))",
+        let user = retired.user_id.as_uuid();
+        lock_account(&mut tx, user, KEY).await?;
+        let ids = groups_of(&mut tx, user, KEY).await?;
+        let locked = lock_groups(&mut tx, &ids, KEY).await?;
+        let current: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3 FOR UPDATE",
         )
-        .bind(retired.user_id.as_uuid())
-        .execute(&mut *tx)
-        .await
-        .map_err(in_use(KEY))?;
-        let deleted = sqlx::query(
-            "DELETE FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3",
-        )
-        .bind(retired.user_id.as_uuid())
+        .bind(user)
         .bind(retired.epoch)
         .bind(created_at.sql())
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(in_use(KEY))?
-        .rows_affected();
-        if deleted == 0 {
+        .map_err(internal(KEY))?;
+        if current.is_none() {
             return Ok(false);
         }
+        let position = tick(&mut tx, KEY).await?;
+        stamp(&mut tx, position, user, KEY).await?;
+        delete_unreachable(&mut tx, &locked, user)
+            .await
+            .map_err(in_use(KEY))?;
+        sqlx::query("DELETE FROM auth.sharing_gone WHERE user_id = $1")
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(in_use(KEY))?;
+        sqlx::query("DELETE FROM auth.vaults WHERE user_id = $1")
+            .bind(user)
+            .execute(&mut *tx)
+            .await
+            .map_err(in_use(KEY))?;
         insert_retired(&mut tx, retired).await?;
         tx.commit().await.map_err(in_use(KEY))?;
         Ok(true)

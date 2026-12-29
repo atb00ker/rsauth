@@ -5,10 +5,11 @@
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, Kid, PastKey, PublicKey, Replaced,
-    RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust,
-    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Successor, Update, UserId,
-    UserRepository, Vault, VaultRepository, VaultScheme, Verifier,
+    AuthError, EncryptionKey, GroupId, GroupMember, GroupUpdate, KeySlot, Kid, Label, PastKey,
+    PublicKey, Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Scheme, Seal, SealedGrant,
+    SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader,
+    SigningKey, SlotId, SlotKind, Successor, Update, UserId, UserRepository, Vault,
+    VaultRepository, VaultScheme, Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -85,27 +86,35 @@ fn past(kid_: u8, next: u8) -> PastKey {
 
 /// Two accounts with a vault and a sharing key.
 async fn people(pool: &PgPool) -> (UserId, UserId) {
-    let vaults = SqlxVaultRepository::new(pool.clone());
     let sharing = SqlxSharingRepository::new(pool.clone());
     let mut ids = Vec::new();
     for (name, byte) in [("ann", 1), ("bob", 2)] {
         let user = create(pool, name, Role::User).await;
         let refused = sharing.save(&key(user.id, 1, byte)).await;
         assert!(!refused.expect("no vault yet"));
-        let vault = Vault::new(
-            user.id,
-            VaultScheme::RsAuthV1,
-            kid(1),
-            Verifier::parse(&encode(&[1; 32]), "verifier").expect("verifier"),
-            Seal::parse(&encode(&[1; 32]), "seal").expect("seal"),
-            Vec::new(),
-            at(0),
-        );
-        let stored = vaults.insert(&vault, &key(user.id, 1, byte), None).await;
-        assert!(stored.expect("vault"));
+        create_sharing_vault(pool, user.id, byte).await;
         ids.push(user.id);
     }
     (ids[0], ids[1])
+}
+
+async fn create_sharing_vault(pool: &PgPool, user: UserId, byte: u8) {
+    let vault = Vault::new(
+        user,
+        VaultScheme::RsAuthV1,
+        kid(1),
+        Verifier::parse(&encode(&[1; 32]), "verifier").expect("verifier"),
+        Seal::parse(&encode(&[1; 32]), "seal").expect("seal"),
+        Vec::new(),
+        at(0),
+    );
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    assert!(
+        vaults
+            .insert(&vault, &key(user, 1, byte), None)
+            .await
+            .expect("vault")
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -625,32 +634,108 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
     use std::time::{Duration, Instant};
 
     let (ann, bob) = people(&pool).await;
+    let cy = create(&pool, "cyd", Role::User).await.id;
+    create_sharing_vault(&pool, cy, 3).await;
     let sharing = Arc::new(SqlxSharingRepository::new(pool.clone()));
     let mut tasks = JoinSet::new();
     let until = Instant::now() + Duration::from_secs(2);
-    for task in 0..8 {
+    for task in 0..6 {
         let sharing = sharing.clone();
+        let member = if task < 4 { cy } else { bob };
         tasks.spawn(async move {
-            let group = GroupId::from(Uuid::from_u128(10 + task % 4));
+            let group = GroupId::from(Uuid::from_u128(
+                10 + task % 2 + if task < 4 { 0 } else { 2 },
+            ));
             let mut first = update(
                 1,
                 10,
                 vec![
                     (ann, true, Update::Add(grant(1))),
-                    (bob, false, Update::Add(grant(2))),
+                    (member, false, Update::Add(grant(2))),
                 ],
             );
             first.id = group;
             first.members[1].0.accepted = false;
             while Instant::now() < until {
                 sharing.create_group(&first).await.expect("create");
-                change_while_people_join(&sharing, group, ann, bob).await;
-                sharing.accept(group, bob).await.expect("accept");
-                sharing.leave(group, bob).await.expect("leave");
-                sharing.rejoin(group, bob).await.expect("rejoin");
+                change_while_people_join(&sharing, group, ann, member).await;
+                sharing.accept(group, member).await.expect("accept");
+                sharing.leave(group, member).await.expect("leave");
+                sharing.rejoin(group, member).await.expect("rejoin");
             }
         });
     }
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let rotating_vaults = vaults.clone();
+    let rotating_sharing = sharing.clone();
+    tasks.spawn(async move {
+        while Instant::now() < until {
+            let current = rotating_vaults
+                .find(ann)
+                .await
+                .expect("read")
+                .expect("vault");
+            let mut next = current.clone();
+            next.epoch += 1;
+            next.kid =
+                Kid::parse(&encode(&i128::from(next.epoch).to_be_bytes()), "kid").expect("key id");
+            let current_key = rotating_sharing
+                .find(ann)
+                .await
+                .expect("read")
+                .expect("sharing");
+            let revision = current_key.revision + 1;
+            let mut replacement = key(ann, revision, revision.to_le_bytes()[0]);
+            replacement.kid = next.kid.clone();
+            let retired = RetiredKey::new(
+                &current,
+                Some(Successor {
+                    kid: next.kid.clone(),
+                    seal: current.seal.clone(),
+                    wrap: past(1, 2).wrap,
+                }),
+                at(revision),
+            );
+            let replaced = Replaced {
+                retired: &retired,
+                sharing: &replacement,
+            };
+            assert!(
+                rotating_vaults
+                    .save(&next, current.epoch, Some(replaced), None)
+                    .await
+                    .expect("rotate")
+            );
+        }
+    });
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    tasks.spawn(async move {
+        let current = vaults.find(bob).await.expect("read").expect("vault");
+        let retired = RetiredKey::new(&current, None, at(5));
+        assert!(
+            vaults
+                .delete(&retired, current.created_at)
+                .await
+                .expect("start over")
+        );
+        let mut next = current;
+        next.kid = kid(99);
+        next.created_at = at(6);
+        next.updated_at = next.created_at;
+        let mut replacement = key(bob, 1, 99);
+        replacement.kid = next.kid.clone();
+        replacement.created_at = next.created_at;
+        replacement.updated_at = next.updated_at;
+        assert!(
+            vaults
+                .insert(&next, &replacement, None)
+                .await
+                .expect("recreate")
+        );
+        let first = update(1, 12, vec![(bob, true, Update::Add(grant(2)))]);
+        assert!(sharing.create_group(&first).await.expect("created"));
+        assert!(users.delete(None, bob).await.expect("remove"));
+    });
     tokio::time::timeout(Duration::from_secs(15), tasks.join_all())
         .await
         .expect("no stalled writes");
@@ -691,8 +776,258 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), names());
     let deleted = users.delete(None, ann).await;
     deleted.expect("deleted");
-    let group = sharing.group(id()).await.expect("read").expect("stays");
-    assert!(group.members.is_empty());
+    assert_eq!(sharing.group(id()).await.expect("read"), None);
+}
+
+async fn group_position(pool: &PgPool, group: GroupId) -> Option<i64> {
+    sqlx::query_scalar("SELECT position FROM auth.sharing_groups WHERE id = $1")
+        .bind(group.as_uuid())
+        .fetch_optional(pool)
+        .await
+        .expect("group position")
+}
+
+async fn account_change_groups(pool: &PgPool) -> (UserId, UserId, GroupId) {
+    let (ann, bob) = people(pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let shared = update(
+        1,
+        10,
+        vec![
+            (ann, true, Update::Add(grant(1))),
+            (bob, false, Update::Add(grant(2))),
+        ],
+    );
+    assert!(sharing.create_group(&shared).await.expect("shared group"));
+    let mut alone = update(1, 11, vec![(bob, true, Update::Add(grant(2)))]);
+    alone.id = GroupId::from(Uuid::from_u128(0x0195_a2b4_7c1d_7e3f_8a9b_0000_0000_00a2));
+    assert!(
+        sharing
+            .create_group(&alone)
+            .await
+            .expect("sole member group")
+    );
+    (ann, bob, alone.id)
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_new_sharing_key_numbers_the_groups(pool: PgPool) {
+    let (_, bob, alone) = account_change_groups(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    assert!(sharing.save(&key(bob, 2, 9)).await.expect("new key"));
+    assert_eq!(position(&pool).await, 3);
+    assert_eq!(group_position(&pool, id()).await, Some(3));
+    assert_eq!(group_position(&pool, alone).await, Some(3));
+    assert!(
+        !sharing
+            .save(&key(bob, 2, 10))
+            .await
+            .expect("stale revision")
+    );
+    assert_eq!(position(&pool).await, 3);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_new_trust_does_not(pool: PgPool) {
+    let (_, bob, alone) = account_change_groups(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let mut next = key(bob, 2, 2);
+    next.trust = SealedTrust::parse(&encode(&[4; 90]), "trust").expect("trust");
+    assert!(sharing.save(&next).await.expect("new trust"));
+    assert_eq!(position(&pool).await, 2);
+    assert_eq!(group_position(&pool, id()).await, Some(1));
+    assert_eq!(group_position(&pool, alone).await, Some(2));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn closing_the_account_to_the_server_numbers_the_groups_once(pool: PgPool) {
+    let (_, bob, alone) = account_change_groups(&pool).await;
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let mut opened = vaults.find(bob).await.expect("read").expect("vault");
+    opened.slots.push(KeySlot::new(
+        SlotId::from(Uuid::from_u128(42)),
+        SlotKind::Server,
+        Scheme::parse("rsauth/v1", "scheme").expect("scheme"),
+        Label::default(),
+        None,
+        at(1),
+    ));
+    opened.epoch += 1;
+    assert!(
+        vaults
+            .save(&opened, opened.epoch - 1, None, None)
+            .await
+            .expect("opened")
+    );
+    assert_eq!(position(&pool).await, 3);
+    assert_eq!(group_position(&pool, id()).await, Some(3));
+    assert_eq!(group_position(&pool, alone).await, Some(3));
+
+    let mut closed = opened.clone();
+    closed.slots.clear();
+    closed.kid = kid(2);
+    closed.epoch += 1;
+    let retired = RetiredKey::new(
+        &opened,
+        Some(Successor {
+            kid: closed.kid.clone(),
+            seal: opened.seal.clone(),
+            wrap: past(1, 2).wrap,
+        }),
+        at(2),
+    );
+    let mut sharing = key(bob, 2, 9);
+    sharing.kid = closed.kid.clone();
+    let replaced = Replaced {
+        retired: &retired,
+        sharing: &sharing,
+    };
+    assert!(
+        vaults
+            .save(&closed, opened.epoch, Some(replaced), None)
+            .await
+            .expect("closed")
+    );
+    assert_eq!(position(&pool).await, 4);
+    assert_eq!(group_position(&pool, id()).await, Some(4));
+    assert_eq!(group_position(&pool, alone).await, Some(4));
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn starting_over_numbers_the_groups_and_deletes_the_empty_ones(pool: PgPool) {
+    let (_, bob, alone) = account_change_groups(&pool).await;
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let vault = vaults.find(bob).await.expect("read").expect("vault");
+    let retired = RetiredKey::new(&vault, None, at(7));
+    sqlx::query("INSERT INTO auth.sharing_gone (position, user_id, group_id) VALUES (1, $1, $2)")
+        .bind(bob.as_uuid())
+        .bind(Uuid::from_u128(93))
+        .execute(&pool)
+        .await
+        .expect("prior loss");
+    assert!(!vaults.delete(&retired, at(9)).await.expect("stale"));
+    assert_eq!(position(&pool).await, 2);
+    assert!(
+        vaults
+            .delete(&retired, vault.created_at)
+            .await
+            .expect("start over")
+    );
+    assert_eq!(position(&pool).await, 3);
+    assert_eq!(group_position(&pool, id()).await, Some(3));
+    assert_eq!(group_position(&pool, alone).await, None);
+    assert_eq!(gone(&pool, bob).await, None);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_deleted_account_numbers_the_groups_and_deletes_the_empty_ones(pool: PgPool) {
+    let (_, bob, alone) = account_change_groups(&pool).await;
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    assert!(users.delete(None, bob).await.expect("deleted"));
+    assert_eq!(position(&pool).await, 3);
+    assert_eq!(group_position(&pool, id()).await, Some(3));
+    assert_eq!(group_position(&pool, alone).await, None);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn group_references_refuse_account_cleanup_without_advancing_the_clock(pool: PgPool) {
+    let (_, bob, alone) = account_change_groups(&pool).await;
+    sqlx::query(
+        "CREATE TABLE widgets (group_id uuid REFERENCES auth.sharing_groups (id)
+         DEFERRABLE INITIALLY DEFERRED)",
+    )
+    .execute(&pool)
+    .await
+    .expect("application table");
+    sqlx::query("INSERT INTO widgets VALUES ($1)")
+        .bind(alone.as_uuid())
+        .execute(&pool)
+        .await
+        .expect("reference the sole-member group");
+
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    assert!(matches!(
+        users.delete(None, bob).await,
+        Err(AuthError::UserInUse)
+    ));
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let vault = vaults.find(bob).await.expect("read").expect("vault");
+    let retired = RetiredKey::new(&vault, None, at(7));
+    assert!(matches!(
+        vaults.delete(&retired, vault.created_at).await,
+        Err(AuthError::VaultInUse)
+    ));
+    assert_eq!(position(&pool).await, 2);
+    assert_eq!(group_position(&pool, id()).await, Some(1));
+    assert_eq!(group_position(&pool, alone).await, Some(2));
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    assert!(
+        sharing
+            .membership(alone, bob)
+            .await
+            .expect("read")
+            .is_some()
+    );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn deleting_an_account_counts_memberships_created_with_its_first_vault(pool: PgPool) {
+    use std::time::Duration;
+
+    let (ann, _) = people(&pool).await;
+    let cy = create(&pool, "cyd", Role::User).await.id;
+    let mut blocker = pool.begin().await.expect("begin");
+    // This lock stalls account deletion while still allowing the first vault's foreign key.
+    let pid: i32 = sqlx::query_scalar(
+        "SELECT pg_backend_pid() FROM auth.users WHERE id = $1 FOR NO KEY UPDATE",
+    )
+    .bind(cy.as_uuid())
+    .fetch_one(&mut *blocker)
+    .await
+    .expect("lock user");
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    let deleting = tokio::spawn(async move { users.delete(None, cy).await });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(pid)
+            .fetch_one(&pool)
+            .await
+            .expect("check deletion wait");
+            if blocked {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("deletion reached the user lock");
+
+    create_sharing_vault(&pool, cy, 3).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let group = update(
+        1,
+        10,
+        vec![
+            (ann, true, Update::Add(grant(1))),
+            (cy, false, Update::Add(grant(3))),
+        ],
+    );
+    assert!(sharing.create_group(&group).await.expect("created"));
+    blocker.commit().await.expect("release user");
+    assert!(deleting.await.expect("joined").expect("deleted"));
+    assert_eq!(position(&pool).await, 2);
+    assert_eq!(group_position(&pool, group.id).await, Some(2));
+    assert_eq!(sharing.membership(group.id, cy).await.expect("read"), None);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

@@ -11,7 +11,9 @@ use rsauth_core::{
 };
 use sqlx::{PgConnection, PgPool};
 
-use crate::repositories::groups::{lock_memberships, lock_person, write};
+use crate::repositories::groups::{
+    delete_unreachable, groups_of, lock_account, lock_groups, stamp, tick, write,
+};
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
 use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{
@@ -222,14 +224,17 @@ impl SqlxUserRepository {
     async fn remove(&self, caller: Option<&Caller>, id: UserId, pending: bool) -> AuthResult<bool> {
         const KEY: &str = "rsauth.users.delete.failed";
         let account = id.as_uuid();
-        let (mut tx, user) = loop {
+        let (mut tx, user, locked) = loop {
             let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
             write(&mut tx, KEY).await?;
             advisory_lock(&mut tx, KEY).await?;
-            let has_key = lock_person(&mut tx, account, KEY).await?;
-            if has_key {
-                lock_memberships(&mut tx, account, KEY).await?;
-            }
+            let has_key = lock_account(&mut tx, account, KEY).await?.is_some();
+            let locked = if has_key {
+                let ids = groups_of(&mut tx, account, KEY).await?;
+                lock_groups(&mut tx, &ids, KEY).await?
+            } else {
+                Vec::new()
+            };
             let Some(user) = Self::locked(&mut tx, &self.names, id, KEY).await? else {
                 return Ok(false);
             };
@@ -248,7 +253,7 @@ impl SqlxUserRepository {
                     continue;
                 }
             }
-            break (tx, user);
+            break (tx, user, locked);
         };
         if let Some(caller) = caller {
             admit(&mut tx, caller, KEY).await?;
@@ -267,8 +272,15 @@ impl SqlxUserRepository {
                 AuthError::internal(KEY, error)
             }
         };
+        if !locked.is_empty() {
+            let position = tick(&mut tx, KEY).await?;
+            stamp(&mut tx, position, account, KEY).await?;
+            delete_unreachable(&mut tx, &locked, account)
+                .await
+                .map_err(in_use)?;
+        }
         sqlx::query("DELETE FROM auth.users WHERE id = $1")
-            .bind(id.as_uuid())
+            .bind(account)
             .execute(&mut *tx)
             .await
             .map_err(in_use)?;

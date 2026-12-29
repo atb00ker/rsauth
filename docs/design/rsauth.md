@@ -820,9 +820,11 @@ Sharing between encrypted accounts ([ADR-024](../adr/024-sharing-between-encrypt
 | `auth.sharing_past_keys` | earlier keys, each wrapped under its successor, ordered by replacement position | `group_id, kid` |
 | `auth.sharing_gone` | the position at which an account lost access to a group, including deleted groups | `user_id, group_id` |
 
-## HTTP (`rsauth-axum`)
-
 Group creation, updates, acceptance, departures, and deletion record changes under one counter lock per transaction. An already accepted invitation does not advance the counter. Group reads still use epochs.
+
+Replacing a public sharing key or changing server access gives all groups of the account the same next position. Saving only trust or an unrelated slot leaves group positions alone. Starting over or deleting the account stamps its groups before the membership rows disappear and removes shared groups that become unreachable.
+
+## HTTP (`rsauth-axum`)
 
 The axum adapter is the opt-in `axum` feature of the facade. It turns the services and the request helpers into routes, a guard layer, and extractors; applications on another framework build the same on the [request helpers](#request-helpers).
 

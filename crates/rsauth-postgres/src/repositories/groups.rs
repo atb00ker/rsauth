@@ -1,6 +1,6 @@
 //! Lock sharing writes in order and issue one commit-ordered position per change.
 
-use rsauth_core::AuthResult;
+use rsauth_core::{AuthResult, PublicKey};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -54,34 +54,78 @@ pub(super) async fn lock_people(
     Ok(rows.len())
 }
 
-/// Account removal must take the sharing key before the group/user/vault rows, too.
-pub(super) async fn lock_person(
+/// Account changes take an exclusive lock on the sharing key before the group, user or vault
+/// rows. While this lock is held, no group change can add this account.
+pub(super) async fn lock_account(
     conn: &mut PgConnection,
     user: Uuid,
     key: &'static str,
-) -> AuthResult<bool> {
-    let found: Option<i32> =
-        sqlx::query_scalar("SELECT 1 FROM auth.sharing_keys WHERE user_id = $1 FOR UPDATE")
-            .bind(user)
-            .fetch_optional(conn)
-            .await
-            .map_err(internal(key))?;
-    Ok(found.is_some())
+) -> AuthResult<Option<(String, String, String)>> {
+    sqlx::query_as(
+        "SELECT scheme, encryption, signing FROM auth.sharing_keys WHERE user_id = $1 FOR UPDATE",
+    )
+    .bind(user)
+    .fetch_optional(conn)
+    .await
+    .map_err(internal(key))
 }
 
-/// Lock an account's groups before an account change can cascade through its memberships.
-pub(super) async fn lock_memberships(
+pub(super) fn key_changed(stored: &(String, String, String), next: &PublicKey) -> bool {
+    stored.0 != next.scheme
+        || stored.1 != next.encryption.as_str()
+        || stored.2 != next.signing.as_str()
+}
+
+/// Read groups only after locking the account's sharing key.
+pub(super) async fn groups_of(
     conn: &mut PgConnection,
+    user: Uuid,
+    key: &'static str,
+) -> AuthResult<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT id FROM auth.sharing_groups WHERE owner_id = $1
+         UNION SELECT group_id FROM auth.sharing_members WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_all(conn)
+    .await
+    .map_err(internal(key))
+}
+
+/// Notify the other members of an account change before the membership rows disappear.
+pub(super) async fn stamp(
+    conn: &mut PgConnection,
+    position: i64,
     user: Uuid,
     key: &'static str,
 ) -> AuthResult<()> {
-    let ids: Vec<Uuid> =
-        sqlx::query_scalar("SELECT group_id FROM auth.sharing_members WHERE user_id = $1")
-            .bind(user)
-            .fetch_all(&mut *conn)
-            .await
-            .map_err(internal(key))?;
-    lock_groups(conn, &ids, key).await?;
+    sqlx::query(
+        "UPDATE auth.sharing_groups SET position = $1
+         WHERE id IN (SELECT group_id FROM auth.sharing_members WHERE user_id = $2)",
+    )
+    .bind(position)
+    .bind(user)
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(())
+}
+
+pub(super) async fn delete_unreachable(
+    conn: &mut PgConnection,
+    locked: &[Uuid],
+    user: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM auth.sharing_groups AS g WHERE g.id = ANY($1) AND g.epoch > 0 AND NOT EXISTS (
+           SELECT 1 FROM auth.sharing_members AS m
+           WHERE m.user_id <> $2 AND (m.group_id = g.id OR m.group_id = g.parent_id)
+         )",
+    )
+    .bind(locked)
+    .bind(user)
+    .execute(conn)
+    .await?;
     Ok(())
 }
 
