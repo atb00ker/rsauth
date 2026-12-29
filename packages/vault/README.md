@@ -88,16 +88,28 @@ Keep the account id available for cleanup if the browser starts without that ses
 The formats and the rules behind them are in [ADR-023](../../docs/adr/023-shared-record-encryption.md).
 
 ```ts
-import { openFile, openRetired, openValue, sealFile, sealValue } from "@rsauth/vault";
+import { generateKeys, openFile, openRetired, openValue, sealFile, sealValue } from "@rsauth/vault";
 
 const envelope = sealValue(keys, "my-app/record/v1", "widgets", widget.id, widget); // { kid, sealed }
 const value = openValue(keys, "my-app/record/v1", "widgets", widget.id, envelope); // check its shape
 // OtherKey: the record is from before a rotation. openRetired(keys, entry) gives the key before.
 
-const body = sealFile(keys, "my-app/file/v1", file.id, blob); // a ReadableStream
+const fileKeys = generateKeys();
+const body = sealFile(fileKeys, "my-app/file/v1", file.id, blob); // a ReadableStream
+await uploadFile(file.id, body);
+const record = { name: file.name, size: blob.size, key: fileKeys };
+const attachment = sealValue(keys, "my-app/record/v1", "attachments", file.id, record);
+await saveAttachment(file.id, attachment);
+
+// On read, parseAttachment is the application's check of the decrypted record's shape.
+const stored = parseAttachment(openValue(keys, "my-app/record/v1", "attachments", file.id, attachment));
 // `source(start, end)` reads that part of the sealed file, for example with a range request.
-const part = await openFile(keys, "my-app/file/v1", file.id, source, sealedBytes, 0, 1024);
+const part = await openFile(stored.key, "my-app/file/v1", file.id, source, sealedBytes, 0, 1024);
 ```
+
+Use a fresh random key for every new file, independently of the group key and file id. Give replacements a new id and key, since readers of the old file may still have its key. Persist the key only inside the sealed attachment record and keep it out of logs and links.
+
+Finish the upload before saving the record. Report missing files when reading, clean up uploads without a committed record, and delete the stored file when deleting its record. After a group key rotation or move, re-seal the attachment record under the current group key when the record next changes. The sealed file bytes stay the same.
 
 ## Security Keys and Passkeys
 

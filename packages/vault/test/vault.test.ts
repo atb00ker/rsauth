@@ -368,6 +368,38 @@ describe("records and files", () => {
     }
   });
 
+  test("a file with its own key survives a new group key", async () => {
+    const previousGroup = generateKeys();
+    const currentGroup = generateKeys();
+    const fileKeys = generateKeys();
+    const recordLabel = "my-app/record/v1";
+    const fileLabel = "my-app/file/v1";
+    const fileId = "attachment-1";
+    const plain = new TextEncoder().encode("The file stays where it was uploaded.");
+    const body = sealFile(fileKeys, fileLabel, fileId, new Blob([plain]));
+    const sealed = new Uint8Array(await new Response(body).arrayBuffer());
+    const record = { name: "note.txt", size: plain.length, key: fileKeys };
+    const previous = sealValue(previousGroup, recordLabel, "attachments", fileId, record);
+    const opened = openValue(previousGroup, recordLabel, "attachments", fileId, previous);
+    const current = sealValue(currentGroup, recordLabel, "attachments", fileId, opened);
+
+    assert.throws(
+      () => openValue(previousGroup, recordLabel, "attachments", fileId, current),
+      (error) => isVaultError(error, "OtherKey")
+    );
+    const reopened = openValue(currentGroup, recordLabel, "attachments", fileId, current);
+    assert.deepEqual(reopened, record);
+    assert.ok(
+      reopened &&
+        typeof reopened === "object" &&
+        "key" in reopened &&
+        typeof reopened.key === "string"
+    );
+    const source: FileSource = (start, end) => Promise.resolve(sealed.slice(start, end));
+    const openedFile = await openFile(reopened.key, fileLabel, fileId, source, sealed.length);
+    assert.deepEqual(openedFile, plain);
+  });
+
   test("a device follows the server until it saw the account closed to it", () => {
     const keys = generateKeys();
     const slots = (owner: string) => [

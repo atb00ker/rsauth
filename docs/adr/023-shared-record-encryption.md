@@ -28,9 +28,10 @@ Every account is encrypted ([ADR-029](./029-server-vault-slot.md); this ADR firs
 
 ### Files
 
-- A file is `RSF1`, a random 32-byte salt, and chunks of 64 KiB, each with its own tag. The file's key is HKDF-SHA256 of the data key with that salt, and the application's label, the key id, and the file's id are authenticated with every chunk.
+- A file is `RSF1`, a random 32-byte salt, and chunks of 64 KiB, each with its own tag. The file's key is HKDF-SHA256 of the data key supplied to the file sealer with that salt, and the application's label, the key id, and the file's id are authenticated with every chunk.
 - The nonce of a chunk is its index and whether it is the last one. Chunks cannot be moved, repeated, or cut off, and a client can read from the middle of a file without the rest.
 - Reading a part proves that part. Only the last chunk proves that the file is complete.
+- The application supplies a fresh random key for each new file and stores it only inside the sealed attachment record. A group move or key rotation re-seals that record and keeps the file bytes as they are.
 
 ### The End of a Key
 

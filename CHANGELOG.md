@@ -20,6 +20,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- [Attachment file keys](./docs/integration.md#encrypt-records) ([#220](https://github.com/atb00ker/rsauth/issues/220)). New files can carry independent keys inside their sealed records so that a group change only re-seals the record. Existing file formats and APIs continue to work.
 - Email password recovery, administrator password enrollment, and enrollment finish refuse to remove all enrolled MFA factors with `403 FORBIDDEN`. Clients can offer remaining registered sign-in methods or the separately enabled administrator MFA reset. See the [recovery decision table](./docs/account-recovery.md#which-proof-is-needed).
 - **Breaking for web clients using `@rsauth/vault/kept`** ([#201](https://github.com/atb00ker/rsauth/issues/201)). Replace `forgetKept(server)` with `forgetKept(server, account)`. Keep the account id from `GET /auth/me` available for sign-out, session expiry, and startup without that session. Other accounts on the same server stay unlocked. IndexedDB upgrades existing entries automatically without changing the sealed keys.
 
