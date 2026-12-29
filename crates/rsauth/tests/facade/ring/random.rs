@@ -27,6 +27,12 @@ async fn seeded_histories_match_the_visibility_ledger() {
     }
 }
 
+#[tokio::test]
+async fn an_offline_shared_manager_syncs_after_account_rotation() {
+    let seed = variable("RSAUTH_SEED", 0);
+    World::new(seed).await.shared_manager_rotation().await;
+}
+
 #[cfg(all(feature = "postgres", feature = "opaque"))]
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]

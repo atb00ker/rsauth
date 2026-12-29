@@ -296,6 +296,74 @@ impl World {
         }
     }
 
+    pub(super) async fn shared_manager_rotation(&mut self) {
+        let context = self.context();
+        let manager = self.account(1);
+        let reader = self.account(2);
+        self.edit(
+            0,
+            &[
+                Operation::Managers {
+                    group: GROUPS[0].to_owned(),
+                    people: vec![manager],
+                },
+                add(GROUPS[2], vec![reader]),
+            ],
+        )
+        .await;
+        self.ledger[0].managers.insert(1);
+        self.ledger[2].members.insert(2, false);
+        self.accept(2, 2, 0).await;
+        self.check(true).await;
+
+        self.tick = 1;
+        self.edit(0, &[renew(GROUPS[0])]).await;
+        self.check(false).await;
+        let primary = &mut self.devices[1][0];
+        let previous_vault = self.auth.vault().get(&primary.principal).await.unwrap();
+        rotate_with(&self.auth, primary, false, &mut self.random)
+            .await
+            .unwrap_or_else(|error| panic!("{context}: manager rotation: {error}"));
+        let rotated = self.auth.vault().get(&primary.principal).await.unwrap();
+        assert_ne!(previous_vault.kid, rotated.kid, "{context}");
+        assert_eq!(previous_vault.epoch + 1, rotated.epoch, "{context}");
+
+        self.tick = 2;
+        self.apply(Step::Leave(2, 2)).await;
+        let previous = self.ledger[2].records.last().unwrap().envelope.kid.clone();
+        assert!(
+            self.run_chores_for(1, 0).await,
+            "{context}: manager had no child renewal"
+        );
+        self.drain_chores().await;
+        self.check(false).await;
+        let current = &self.ledger[2].records.last().unwrap().envelope.kid;
+        assert_ne!(current, &previous, "{context}: child key was unchanged");
+
+        let [primary, offline] = &mut self.devices[1];
+        offline.keys = primary.keys.clone();
+        offline.reload_trust(&self.auth).await;
+        let problems = offline.read_with(&self.auth, &mut self.random).await;
+        assert!(
+            problems.is_empty(),
+            "{context}: returning manager: {problems:?}"
+        );
+        self.check_device(1, &self.devices[1][1]);
+    }
+
+    async fn drain_chores(&mut self) {
+        for _ in 0..3 {
+            let mut work = false;
+            for user in 0..self.devices.len() {
+                work |= self.run_chores_for(user, 0).await;
+            }
+            if !work {
+                return;
+            }
+        }
+        panic!("{}: chores did not settle in three rounds", self.context());
+    }
+
     async fn interleaved_renewals(&mut self) {
         let context = self.context();
         let operations = [renew(GROUPS[self.random.choose(2)])];
@@ -530,19 +598,29 @@ impl World {
     }
 
     async fn run_chores(&mut self, device: usize) {
+        self.run_chores_for(0, device).await;
+    }
+
+    async fn run_chores_for(&mut self, user: usize, device: usize) -> bool {
         let context = self.context();
-        let owner = &mut self.devices[0][device];
-        let problems = owner.read_with(&self.auth, &mut self.random).await;
+        let actor = &mut self.devices[user][device];
+        let problems = actor.read_with(&self.auth, &mut self.random).await;
         assert!(problems.is_empty(), "{context}: chores read: {problems:?}");
-        let chores = owner.ring.chores(owner.caller(), &owner.trust).unwrap();
-        if !chores.is_empty() {
-            self.edit(device, &chores).await;
+        let chores = actor.ring.chores(actor.caller(), &actor.trust).unwrap();
+        if chores.is_empty() {
+            return false;
         }
+        self.edit_as(user, device, &chores).await;
+        true
     }
 
     async fn edit(&mut self, device: usize, operations: &[Operation]) {
+        self.edit_as(0, device, operations).await;
+    }
+
+    async fn edit_as(&mut self, user: usize, device: usize, operations: &[Operation]) {
         let context = self.context();
-        let owner = &mut self.devices[0][device];
+        let owner = &mut self.devices[user][device];
         for _ in 0..3 {
             let problems = owner.read_with(&self.auth, &mut self.random).await;
             assert!(problems.is_empty(), "{context}: owner read: {problems:?}");
