@@ -111,6 +111,10 @@ impl Trust {
         self.position = self.position.max(position);
     }
 
+    pub(crate) fn closed_at(&mut self, position: i64) {
+        self.position = position;
+    }
+
     /// What is known about `key`, which the server says belongs to `account`.
     pub fn familiarity(&self, account: &str, key: &PublicKey) -> Result<Familiarity, VaultError> {
         let fingerprint = key.fingerprint(account)?;

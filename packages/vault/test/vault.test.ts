@@ -420,8 +420,9 @@ describe("records and files", () => {
 
     // The switch: new keys, the server slot goes, and the device remembers it.
     const next = generateKeys();
-    const closing = onlyMyDevices(next, keys, open, slots(next), 1, state(), []);
+    const closing = onlyMyDevices(next, keys, open, slots(next), 1, state());
     assert.equal(closing.rotation.serverKey, undefined);
+    assert.deepEqual(closing.rotation.own, []);
     assert.ok(closing.header.slots.every((slot) => slot.kind !== "server"));
     assert.notDeepEqual(closing.identity, undefined);
     const retired: RetiredKey[] = [

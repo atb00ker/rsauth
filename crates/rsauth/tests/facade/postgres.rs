@@ -1193,7 +1193,14 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         revision: 2,
     };
     let (rotation, _) = fresh
-        .rotate(source, current, vec![slot], state, None)
+        .rotate(
+            source,
+            current,
+            vec![slot],
+            state,
+            &rsauth::vault::KeyRing::new(),
+            None,
+        )
         .expect("rotation");
     let rotate = "/api/auth/vault/rotate";
     let (status, answer) = send(

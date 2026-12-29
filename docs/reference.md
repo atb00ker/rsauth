@@ -252,6 +252,8 @@ With Microsoft sign-in, clients send the Microsoft access token as `Authorizatio
 
 Bodies use the RustInit template envelopes: `{ "data": ... }`, `{ "items": [...], "total": n }`, and on failure `{ "error", "code", "field"?, "details"?, "requestId"? }`. `429` responses carry `Retry-After` (and `details.retryAfterSecs`); `requestId` echoes the `X-Request-Id` request header. Every answer of the router carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (`RESPONSE_HEADERS`).
 
+A vault rotation includes `own`, an array of up to 20,000 private group slots. Each entry supplies the group's `id`, its current `kid`, its `parent` ID if nested, and the `sealed` slot under the new account key. Send an empty array or omit the field when the account has no private groups. A missing or extra group, outdated key, or changed parent returns `409 SHARING_CONFLICT` and leaves the vault and group slots unchanged.
+
 Group batches contain 1 to 2,000 group changes and deletions combined. Sealed trust may be up to 4 MiB before base64url encoding. The router accepts bodies up to 8 MiB for `POST /auth/sharing/changes`, `PUT /auth/sharing`, and `POST /auth/vault/rotate`. Other routes retain their usual body limits. Oversized bodies return `413 PAYLOAD_TOO_LARGE`.
 
 ## Configuration

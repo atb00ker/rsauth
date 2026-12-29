@@ -148,7 +148,7 @@ async fn created() -> Setup {
 fn rotation(epoch: i64, from: u8, to: u8) -> Rotation {
     let mut next = fresh_vault(to);
     next.sharing = sharing(1, to);
-    Rotation::new(epoch, proof(from), next, seal(7), wrapped(7))
+    Rotation::new(epoch, proof(from), next, seal(7), wrapped(7), Vec::new())
 }
 
 fn field(error: &AuthError) -> &str {
@@ -732,6 +732,7 @@ async fn unknown_vault_schemes_are_refused() {
         ),
         seal(7),
         wrapped(7),
+        Vec::new(),
     );
     let error = setup
         .vault
@@ -757,6 +758,7 @@ async fn rotation_replaces_the_key() {
         ),
         seal(7),
         wrapped(7),
+        Vec::new(),
     );
     let error = setup
         .vault
@@ -777,6 +779,7 @@ async fn rotation_replaces_the_key() {
         ),
         seal(7),
         wrapped(7),
+        Vec::new(),
     );
     let vault = setup
         .vault
@@ -925,7 +928,7 @@ async fn retirement_values_are_checked() {
         ("short".to_owned(), wrapped(7), "retiredSeal"),
         (seal(7), "short".to_owned(), "retiredWrap"),
     ] {
-        let rotation = Rotation::new(1, proof(1), fresh_vault(2), sealed, wrap);
+        let rotation = Rotation::new(1, proof(1), fresh_vault(2), sealed, wrap, Vec::new());
         let error = setup
             .vault
             .rotate(&setup.caller, rotation)
@@ -1011,7 +1014,14 @@ async fn vaults_are_per_account() {
 fn inputs_hide_the_proof() {
     let change = VaultChange::new(1, "secret-proof-value", seal(1));
     assert!(!format!("{change:?}").contains("secret-proof-value"));
-    let rotation = Rotation::new(1, "secret-proof-value", new_vault(), seal(7), wrapped(7));
+    let rotation = Rotation::new(
+        1,
+        "secret-proof-value",
+        new_vault(),
+        seal(7),
+        wrapped(7),
+        Vec::new(),
+    );
     assert!(!format!("{rotation:?}").contains("secret-proof-value"));
 }
 
@@ -1479,6 +1489,7 @@ async fn rotation_binds_the_new_password_wrap() {
         ),
         seal(7),
         wrapped(7),
+        Vec::new(),
     );
     let vault = setup
         .vault
@@ -1750,4 +1761,143 @@ async fn starting_over_names_the_vault_and_is_listed() {
     assert_eq!(listed, []);
     let error = setup.vault.start_over(&setup.caller, &kid(1)).await;
     assert!(matches!(error, Err(AuthError::VaultMissing)));
+}
+
+async fn create_private_groups(setup: &Setup) -> Vec<(String, String, String, Option<String>)> {
+    use crate::services::{ChangesInput, GroupChangeInput};
+
+    let slots: Vec<_> = (10..12)
+        .map(|index| (slot_id(index), kid(4), encode(&[8; 105]), None))
+        .collect();
+    let groups = slots
+        .iter()
+        .map(|(id, kid, sealed, parent)| {
+            let mut group = GroupChangeInput::new(id, true);
+            group.own = Some((kid.clone(), sealed.clone(), parent.clone()));
+            group
+        })
+        .collect();
+    setup
+        .harness
+        .auth
+        .sharing()
+        .change_groups(
+            &setup.caller,
+            &ChangesInput::new(proof(1), groups, Vec::new()),
+        )
+        .await
+        .expect("private groups created");
+    slots
+}
+
+#[tokio::test]
+async fn a_rotation_takes_all_own_slots() {
+    let setup = created().await;
+    let mut next = rotation(1, 1, 2);
+    next.own = create_private_groups(&setup).await;
+    for (_, _, slot, _) in &mut next.own {
+        *slot = encode(&[9; 105]);
+    }
+    next.own.reverse();
+    let vault = setup
+        .vault
+        .rotate(&setup.caller, next.clone())
+        .await
+        .unwrap();
+    assert_eq!(vault.epoch, 2);
+    for (id, kid, sealed, _) in next.own {
+        let group = setup
+            .harness
+            .auth
+            .sharing()
+            .group(&setup.caller, GroupId::parse(&id, "id").unwrap(), None)
+            .await
+            .unwrap();
+        let own = group.own.unwrap();
+        assert_eq!(own.kid.as_str(), kid);
+        assert_eq!(own.sealed.as_str(), sealed);
+    }
+}
+
+#[tokio::test]
+async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation() {
+    let setup = created().await;
+    let slots = create_private_groups(&setup).await;
+    let mut next = rotation(1, 1, 2);
+
+    next.own = slots[..1].to_vec();
+    let missing = setup.vault.rotate(&setup.caller, next.clone()).await;
+    assert!(matches!(missing, Err(AuthError::SharingConflict)));
+
+    next.own = slots.clone();
+    next.own[1].1 = kid(99);
+    let outdated = setup.vault.rotate(&setup.caller, next.clone()).await;
+    assert!(matches!(outdated, Err(AuthError::SharingConflict)));
+
+    next.own = slots.clone();
+    next.own.push(slots[0].clone());
+    let duplicate = setup.vault.rotate(&setup.caller, next).await.unwrap_err();
+    assert_eq!(field(&duplicate), "own");
+
+    let current = setup.vault.get(&setup.caller).await.unwrap();
+    assert_eq!(current.epoch, 1);
+    for (id, _, sealed, _) in slots {
+        let group = setup
+            .harness
+            .auth
+            .sharing()
+            .group(&setup.caller, GroupId::parse(&id, "id").unwrap(), None)
+            .await
+            .unwrap();
+        assert_eq!(group.own.unwrap().sealed.as_str(), sealed);
+    }
+}
+
+#[tokio::test]
+async fn a_group_created_during_a_rotation_makes_it_a_conflict() {
+    let setup = created().await;
+    let rotation = rotation(1, 1, 2);
+    create_private_groups(&setup).await;
+    let refused = setup.vault.rotate(&setup.caller, rotation).await;
+    assert!(matches!(refused, Err(AuthError::SharingConflict)));
+    assert_eq!(setup.vault.get(&setup.caller).await.unwrap().epoch, 1);
+}
+
+#[tokio::test]
+async fn moving_a_private_group_without_renewing_refuses_a_stale_rotation() {
+    use crate::services::{ChangesInput, GroupChangeInput};
+
+    let setup = created().await;
+    let mut next = rotation(1, 1, 2);
+    next.own = create_private_groups(&setup).await;
+    let (parent, _, _, _) = &next.own[0];
+    let (child, kid, _, _) = &next.own[1];
+    let moved_slot = encode(&[9; 105]);
+    let mut moved = GroupChangeInput::new(child, false);
+    moved.own = Some((kid.clone(), moved_slot.clone(), Some(parent.clone())));
+    setup
+        .harness
+        .auth
+        .sharing()
+        .change_groups(
+            &setup.caller,
+            &ChangesInput::new(proof(1), vec![moved], Vec::new()),
+        )
+        .await
+        .unwrap();
+
+    let result = setup.vault.rotate(&setup.caller, next.clone()).await;
+    assert!(matches!(result, Err(AuthError::SharingConflict)));
+    assert_eq!(setup.vault.get(&setup.caller).await.unwrap().epoch, 1);
+    let id = GroupId::parse(child, "id").unwrap();
+    let group = setup
+        .harness
+        .auth
+        .sharing()
+        .group(&setup.caller, id, None)
+        .await
+        .unwrap();
+    let own = group.own.unwrap();
+    assert_eq!(own.sealed.as_str(), moved_slot);
+    assert_eq!(own.parent.unwrap().to_string(), *parent);
 }

@@ -1568,7 +1568,7 @@ let body = serde_json::to_string(&change)?;
 
 ### Switch the Setting
 
-**To "Only my devices can open it".** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot:
+**To "Only my devices can open it".** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry:
 
 ```rust
 use rsauth::vault::{Current, State};
@@ -1581,13 +1581,13 @@ let closing = fresh.only_my_devices(
     Current { keys: &keys, header: &header, seen },
     vec![slot],
     State { identity: &identity, trust: &trust, revision: sharing.revision },
-    &managed_groups, // the ids of the groups this account manages
+    &ring,
 )?;
-// POST /auth/vault/rotate with `closing.rotation`. Then keep `closing.identity` and `closing.trust`,
-// renew every managed group (`group.change(.., true)`), and encrypt every record again under `fresh`.
+// POST /auth/vault/rotate with `closing.rotation`. Once it succeeds, keep
+// `closing.identity`, `closing.trust`, and `closing.ring`.
 ```
 
-The server deletes its copy in the same transaction, and refuses a closing rotation that keeps the old sharing key. Until every record is encrypted again, the settings page says so. Say what the switch protects: what is written from then on. The server had the old keys, so it keeps what it read and can forge records under the old key until they are encrypted again; refuse records under a retired key after that.
+The server deletes its copy in the same transaction and requires a new sharing key for closing. The closing device records the checked shared headers and lists the other members as uncompared. Other devices receive `OtherKey` in the next group read. After unlocking and reloading sharing, they start a full group read against the saved trust. Until every record is encrypted again, the settings page says so. Say what the switch protects: what is written from then on. The server had the old keys, so it keeps what it read and can forge records under the old key until they are encrypted again; refuse records under a retired key after that.
 
 **Back to "The server can open my data".** A change adds a server slot with the server's copy, proven with the data key. Nothing is encrypted again:
 
@@ -1599,7 +1599,7 @@ A refused switch back already gave the server the key: rotate to take it back.
 
 ### Rotate the Key
 
-Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. The sharing key moves to the new key in the same request:
+Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction:
 
 ```rust
 let fresh = Keys::generate(&mut random);
@@ -1607,12 +1607,14 @@ let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
 let state = State { identity: &identity, trust: &trust, revision: sharing.revision };
 // `server`: `Some(&server)` while the header has a server slot (the new key goes to the server too).
-let (rotation, next) = fresh.rotate(&mut random, Current { keys: &keys, header: &header, seen }, vec![slot], state, server)?;
+let (rotation, next) = fresh.rotate(&mut random, Current { keys: &keys, header: &header, seen }, vec![slot], state, &ring, server)?;
 ```
 
-`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server answers `409 SHARING_CONFLICT` when another device saved the sharing state in between, and refuses a rotation that adds a server slot (use a change).
+`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server answers `409 SHARING_CONFLICT` if sharing state or the private group set, keys, or placement changed while the request was prepared. Read the vault and groups again before retrying. Use a slot change to add server access.
 
-Then the application re-encrypts its records under `fresh`. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
+Run `ring.chores(caller, &trust)` until there are no pending group changes. The device renews private group keys and, after closing the account, replaces its old sharing key in managed groups. Send up to 2,000 group changes at a time. Work can pause and resume on any device. Private group keys become available for writing when their renewal is saved.
+
+Then the application re-encrypts its records under the new keys. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
 
 ### Start Over
 
@@ -1834,13 +1836,13 @@ tx.commit().await?;
 
 After a device was stolen:
 
-1. End its session, so that it cannot store anything more.
-2. Read all pages of `GET /auth/sharing/groups` from `since=0` and open every shared group so that `trust` knows them all. A group that the old sharing key signed and `trust` does not know is refused after the next step.
-3. Replace the sharing key (`trust.replace`) and rotate the vault with it, with a new passphrase and recovery key: a dishonest server can still show the old vault to a device without the new data key. While the server can open the account, a rotation is enough: the thief's device asks the server, and the session ended.
-4. Change every group the account manages with the new key. Members of other groups accept it again.
-5. Ask the person to compare the codes of the people they share with again: the thief could change the accepted keys until the rotation.
+1. End its session to stop further writes.
+2. Read every group from `since=0` and complete the individual retries. The trust must include every shared group before replacing the sharing key.
+3. For an Only My Devices account, use `trust.replace` and rotate with the new sharing key, passphrase, and recovery key. For an account the server can open, rotate the account key while keeping its access setting.
+4. Run the group chores until they are complete, then re-encrypt the records. Members of groups the account does not manage must accept the new sharing key again.
+5. Ask the person to compare sharing codes again. The stolen device could change accepted keys before the rotation.
 
-In TypeScript, `@rsauth/vault` has the same steps as functions that return the new `trust` (`generateIdentity`, `saveSharing`, `openSharing`, `familiarity`, `keyCode`, `acceptKey`, `uncompared`, `createGroup`, `openGroup`, `changeGroup`, `needsRenewal`, `groupKeys`, `departedMembers`, `replaceIdentity`, `sealFor`, `openFor`), and `@rsauth/contracts` the routes and schemas.
+Applications that use group rotations in a browser call `rsauth-vault` from their own WebAssembly module. The `@rsauth/vault` rotation wrappers send an empty private group set.
 
 ### The Key Ring
 

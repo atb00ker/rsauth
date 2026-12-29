@@ -628,6 +628,32 @@ pub(super) async fn prepare_overlap(sharing: &SqlxSharingRepository, actor: User
     .expect("created two parents with children");
 }
 
+pub(super) async fn overlap_slots(
+    pool: &PgPool,
+    actor: UserId,
+) -> Vec<(GroupId, rsauth_core::OwnSlot)> {
+    let owned: Vec<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, kid, own, parent_id FROM auth.sharing_groups WHERE owner_id = $1",
+    )
+    .bind(actor.as_uuid())
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    owned
+        .into_iter()
+        .map(|(id, kid, sealed, parent)| {
+            (
+                id.into(),
+                rsauth_core::OwnSlot {
+                    kid: rsauth_core::Kid::parse(&kid, "kid").unwrap(),
+                    sealed: rsauth_core::SealedOwnSlot::parse(&sealed, "sealed").unwrap(),
+                    parent: parent.map(GroupId::from),
+                },
+            )
+        })
+        .collect()
+}
+
 pub(super) async fn move_private_groups_while_writing(
     sharing: &SqlxSharingRepository,
     actor: UserId,

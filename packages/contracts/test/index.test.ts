@@ -593,6 +593,15 @@ test("vault requests refuse plaintext secrets and responses parse", () => {
     retiredWrap: "FFFF",
   };
   assert.equal(rotateVaultRequestSchema.safeParse(rotation).success, true);
+  const own = [{ id: "0195a2b4-7c1d-7e3f-8a9b-000000000001", kid: "AAAA", sealed: "BBBB" }];
+  assert.deepEqual(rotateVaultRequestSchema.parse({ ...rotation, own }).own, own);
+  const nested = [{ ...own[0], parent: "0195a2b4-7c1d-7e3f-8a9b-000000000003" }];
+  assert.deepEqual(rotateVaultRequestSchema.parse({ ...rotation, own: nested }).own, nested);
+  assert.equal(
+    rotateVaultRequestSchema.safeParse({ ...rotation, own: [{ ...own[0], parent: "extra" }] })
+      .success,
+    false
+  );
   assert.equal(rotateVaultRequestSchema.safeParse({ ...rotation, scheme: "x" }).success, false);
 });
 

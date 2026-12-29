@@ -419,6 +419,7 @@ fn rotation_moves_to_a_new_key() {
             current(&vault, Some(1)),
             vec![slot.clone()],
             state,
+            &crate::KeyRing::new(),
             None,
         )
         .expect("rotation");
@@ -466,7 +467,14 @@ fn rotation_moves_to_a_new_key() {
     assert!(
         vault
             .keys
-            .rotate(&mut random, current(&vault, None), vec![slot], state, None)
+            .rotate(
+                &mut random,
+                current(&vault, None),
+                vec![slot],
+                state,
+                &crate::KeyRing::new(),
+                None
+            )
             .is_err(),
         "same key id"
     );
@@ -972,6 +980,7 @@ fn every_operation_refuses_a_rolled_back_header() {
                     trust: &Trust::new(),
                     revision: 1,
                 },
+                &crate::KeyRing::new(),
                 None
             )
             .err(),
@@ -1461,6 +1470,7 @@ fn rotated() -> Rotated {
                 trust: &Trust::new(),
                 revision: 1,
             },
+            &crate::KeyRing::new(),
             None,
         )
         .expect("rotation");

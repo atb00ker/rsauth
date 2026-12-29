@@ -279,12 +279,8 @@ async fn a_vault_created_again_starts_above_the_old_epoch() {
     assert_eq!(reply.body["data"]["epoch"], 2);
 }
 
-#[tokio::test]
-async fn rotation_swaps_the_key() {
-    let (app, token) = vault_app().await;
-    app.send(post("/auth/vault").token(&token).json(body(&app)))
-        .await;
-    let rotate = json!({
+fn rotation_body(app: &App) -> Value {
+    json!({
         "epoch": 1,
         "proof": proof(1),
         "scheme": "rsauth/v1",
@@ -295,7 +291,15 @@ async fn rotation_swaps_the_key() {
         "retiredSeal": encode(&[9; 32]),
         "retiredWrap": encode(&[4; 73]),
         "sharing": sharing(2, 1),
-    });
+    })
+}
+
+#[tokio::test]
+async fn rotation_swaps_the_key() {
+    let (app, token) = vault_app().await;
+    app.send(post("/auth/vault").token(&token).json(body(&app)))
+        .await;
+    let rotate = rotation_body(&app);
     let reply = app
         .send(post("/auth/vault/rotate").token(&token).json(rotate))
         .await;
@@ -769,4 +773,64 @@ async fn a_large_trust_fits() {
         .send(patch("/auth/vault").token(&token).json(request))
         .await;
     refused.assert_error(StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE");
+}
+
+#[tokio::test]
+async fn rotation_takes_twenty_thousand_private_groups() {
+    let (app, token) = vault_app().await;
+    let created = app
+        .send(post("/auth/vault").token(&token).json(body(&app)))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    let kid = encode(&[3; 16]);
+    let source = encode(&[4; 105]);
+    let resealed = encode(&[5; 105]);
+    let ids: Vec<_> = (0..20_000)
+        .map(|index| format!("0195a2b4-7c1d-7e3f-8a9b-{index:012x}"))
+        .collect();
+    for batch in ids.chunks(2_000) {
+        let groups: Vec<_> = batch
+            .iter()
+            .map(|id| {
+                let mut own = json!({ "kid": kid, "sealed": source });
+                if id == &ids[1] {
+                    own["parent"] = json!(ids[0]);
+                }
+                json!({ "id": id, "new": true, "own": own })
+            })
+            .collect();
+        let reply = app
+            .send(
+                post("/auth/sharing/changes")
+                    .token(&token)
+                    .json(json!({ "proof": proof(1), "groups": groups })),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    }
+    let own: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let mut slot = json!({ "id": id, "kid": kid, "sealed": resealed });
+            if id == &ids[1] {
+                slot["parent"] = json!(ids[0]);
+            }
+            slot
+        })
+        .collect();
+    let mut request = rotation_body(&app);
+    request["own"] = json!(own);
+    let bytes = serde_json::to_vec(&request).unwrap().len();
+    assert!((2 * 1024 * 1024..8 * 1024 * 1024).contains(&bytes));
+    let rotated = app
+        .send(post("/auth/vault/rotate").token(&token).json(request))
+        .await;
+    assert_eq!(rotated.status, StatusCode::OK, "{}", rotated.body);
+    assert_eq!(rotated.body["data"]["epoch"], 2);
+    let read = app
+        .send(get(&format!("/auth/sharing/groups/{}", ids[1])).token(&token))
+        .await;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    assert_eq!(read.body["data"]["own"]["sealed"], resealed);
+    assert_eq!(read.body["data"]["own"]["parent"], ids[0]);
 }

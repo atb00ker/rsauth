@@ -1,4 +1,5 @@
 mod device;
+mod rotation;
 
 use rsauth::vault::{
     Access, Caller, Keys, Operation, OsRandom, People, VaultError, changes_of, group_of, page_of,

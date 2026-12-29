@@ -177,7 +177,13 @@ fn close(world: &mut World, device: &mut Device, identity: &Identity) -> Identit
         revision: 1,
     };
     let closing = fresh
-        .only_my_devices(&mut stream(90), current, vec![slot], state, &[])
+        .only_my_devices(
+            &mut stream(90),
+            current,
+            vec![slot],
+            state,
+            &crate::KeyRing::new(),
+        )
         .expect("closed");
     assert!(closing.rotation.server_key.is_none());
     assert_ne!(closing.identity.public(), identity.public());
@@ -235,6 +241,7 @@ fn nothing_asks_while_the_server_can_open_the_account() {
             current,
             vec![],
             state,
+            &crate::KeyRing::new(),
             Some(server().public()),
         )
         .expect("rotated");
@@ -395,11 +402,19 @@ fn a_closed_account_can_replace_its_key_again() {
             current,
             vec![slot.clone()],
             state,
+            &crate::KeyRing::new(),
             Some(server().public()),
         );
         assert!(refused.is_err(), "a new key does not open the account");
         let (rotation, header) = fresh
-            .rotate(&mut stream(90), current, vec![slot], state, None)
+            .rotate(
+                &mut stream(90),
+                current,
+                vec![slot],
+                state,
+                &crate::KeyRing::new(),
+                None,
+            )
             .expect("rotated");
         world.take(&rotation, header);
         first.keys = Some(fresh);
@@ -632,24 +647,46 @@ fn a_renewed_group_is_closed_to_the_server() {
         header: world.header(),
         seen: None,
     };
+    let mut ring = crate::KeyRing::new();
+    let mut round = ring.begin(alice.access, &alice.trust);
+    round
+        .add(
+            device.keys(),
+            crate::GroupPage {
+                history: "0195a2b4-7c1d-7e3f-8a9b-0000000000e1".to_owned(),
+                kid: device.keys().kid().to_string(),
+                position: 1,
+                revision: 1,
+                more: false,
+                groups: vec![server.state(ALICE, 1)],
+                gone: Vec::new(),
+            },
+        )
+        .expect("group page");
+    assert!(
+        ring.apply(
+            crate::Caller {
+                identity: &alice.identity,
+                keys: device.keys(),
+                access: alice.access
+            },
+            &mut alice.trust,
+            round,
+        )
+        .expect("read groups")
+        .is_empty()
+    );
     let state = State {
         identity: &alice.identity,
         trust: &alice.trust,
         revision: 1,
     };
-    let unknown = crate::sharing_tests::OTHER.to_owned();
-    let refused = fresh.only_my_devices(
-        &mut stream(90),
-        current,
-        vec![slot.clone()],
-        state,
-        &[unknown],
-    );
-    assert!(refused.is_err(), "a group that was never opened");
-    let groups = [GROUP.to_owned()];
     let closing = fresh
-        .only_my_devices(&mut stream(90), current, vec![slot], state, &groups)
+        .only_my_devices(&mut stream(90), current, vec![slot], state, &ring)
         .expect("closed");
+    assert_eq!(closing.trust.epoch(GROUP, Access::OnlyMyDevices), Some(1));
+    assert_eq!(closing.trust.position(), 1);
+    assert!(closing.ring.group(GROUP).is_some());
     world.take(&closing.rotation, closing.header);
     device.keys = Some(fresh);
     alice = Person {

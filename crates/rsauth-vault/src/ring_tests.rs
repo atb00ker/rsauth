@@ -879,3 +879,136 @@ fn a_loaded_trust_cannot_disagree_at_the_held_epoch() {
     assert_eq!(shared.bob.trust.position(), 1);
     assert!(ring.group(GROUP).is_some());
 }
+
+#[test]
+fn resealing_keeps_private_group_keys_origins_and_parents() {
+    let mut shared = Shared::new();
+    let mut ring = KeyRing::new();
+    let root = Keys::generate(&mut stream(20));
+    let nested = Keys::generate(&mut stream(21));
+    let next = Keys::generate(&mut stream(22));
+    let account = &shared.account;
+    let states = vec![
+        private(account, HISTORY, &root, account, None),
+        private(account, BACKUP, &nested, account, Some(HISTORY)),
+        shared.state(),
+    ];
+    assert!(read(&mut ring, &mut shared.bob, account, 1, states).is_empty());
+    let slots = ring.reseal(&mut stream(23), &next).unwrap();
+    assert_eq!(slots.len(), 2);
+    for (group, keys, parent) in [(HISTORY, root, None), (BACKUP, nested, Some(HISTORY))] {
+        let resealed = slots.iter().find(|slot| slot.id == group).unwrap();
+        let slot = OwnSlot {
+            kid: resealed.kid.clone(),
+            sealed: resealed.sealed.clone(),
+            parent: resealed.parent.clone(),
+        };
+        let opened = slot.open(&next, group).unwrap();
+        assert_eq!(opened.keys.export(), keys.export());
+        assert_eq!(opened.origin, *account.kid());
+        assert_eq!(opened.parent.as_deref(), parent);
+        assert!(slot.open(account, group).is_err());
+    }
+}
+
+#[test]
+fn closing_the_account_remembers_every_shared_group() {
+    let mut shared = Shared::new();
+    shared.bob.access = Access::Server;
+    let mut ring = KeyRing::new();
+    let inner = child(&mut shared, false);
+    let initial = shared.state();
+    let renewed = shared.renew();
+    assert!(
+        read(
+            &mut ring,
+            &mut shared.bob,
+            &shared.account,
+            2,
+            vec![initial.clone(), inner]
+        )
+        .is_empty()
+    );
+    assert!(
+        read(
+            &mut ring,
+            &mut shared.bob,
+            &shared.account,
+            3,
+            vec![renewed]
+        )
+        .is_empty()
+    );
+    shared.bob.trust.reached(9);
+    shared.bob.trust.see(GROUP, 10, "newer".into());
+    let closed = ring.close(BOB, &mut shared.bob.trust).unwrap();
+    assert_eq!(shared.bob.trust.position(), 3);
+    assert_eq!(
+        shared.bob.trust.epoch(GROUP, Access::OnlyMyDevices),
+        Some(2)
+    );
+    assert_eq!(
+        shared.bob.trust.epoch(OTHER, Access::OnlyMyDevices),
+        Some(1)
+    );
+    assert_eq!(closed.group(OTHER).unwrap().parent(), Some(GROUP));
+    assert!(closed.group(GROUP).is_some());
+    assert!(
+        shared
+            .bob
+            .trust
+            .changed(closed.group(GROUP).unwrap().header().unwrap())
+            .is_empty()
+    );
+
+    shared.bob.access = Access::OnlyMyDevices;
+    let mut other_device = KeyRing::new();
+    other_device.begin(shared.bob.access, &shared.bob.trust);
+    let problems = retry(
+        &mut other_device,
+        &mut shared.bob,
+        &shared.account,
+        vec![(GROUP, Some(initial))],
+    );
+    assert_eq!(problems.get(GROUP), Some(&VaultError::Rollback));
+}
+
+#[test]
+fn closing_waits_for_every_group() {
+    let mut shared = Shared::new();
+    let mut ring = KeyRing::new();
+    let child = child(&mut shared, false);
+    let waiting = read(&mut ring, &mut shared.bob, &shared.account, 1, vec![child]);
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(
+        ring.close(BOB, &mut shared.bob.trust).unwrap_err(),
+        VaultError::invalid("Open every group before the account is closed to the server.")
+    );
+}
+
+#[test]
+fn the_other_device_reads_again_after_the_account_was_closed() {
+    let mut shared = Shared::new();
+    shared.bob.access = Access::Server;
+    let mut ring = KeyRing::new();
+    let state = shared.state();
+    assert!(
+        read(
+            &mut ring,
+            &mut shared.bob,
+            &shared.account,
+            8,
+            vec![state.clone()]
+        )
+        .is_empty()
+    );
+    let mut other = ring.clone();
+    let closed = ring.close(BOB, &mut shared.bob.trust).unwrap();
+    shared.bob.access = Access::OnlyMyDevices;
+    let round = other.begin(shared.bob.access, &shared.bob.trust);
+    assert_eq!(round.query(), "since=0&seen=8");
+    assert!(other.group(GROUP).is_none());
+    assert!(closed.group(GROUP).is_some());
+    assert!(read(&mut other, &mut shared.bob, &shared.account, 8, vec![state]).is_empty());
+    assert!(other.group(GROUP).is_some());
+}

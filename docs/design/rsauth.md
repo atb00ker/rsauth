@@ -922,7 +922,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` and
 | `GET /auth/vault/retired` | vault | user | a list of `{ kid, epoch, nextKid?, seal, wrap?, retiredAt }`, oldest first ([ADR-023](../adr/023-shared-record-encryption.md)) |
 | `POST /auth/vault` | vault | user; recent sign-in after starting over | `scheme` (`rsauth/v1`), `kid`, `verifier`, `seal` (for `epoch`), `slots`, `epoch` (above the last deleted vault's), `sharing` (the body of `PUT /auth/sharing` at revision 0), `serverKey` (the key sealed to `GET /auth/vault/server`, exactly with a server slot); `201` with the vault; `REAUTH_REQUIRED`, `VAULT_EXISTS`, `VAULT_CONFLICT` |
 | `PATCH /auth/vault` | vault | user, proof | `epoch`, `proof`, `seal`, `add`, `replace`, `remove`; returns the vault; `PROOF_INVALID`, `VAULT_CONFLICT`, `LAST_SLOT` |
-| `POST /auth/vault/rotate` | vault | user, proof | `epoch`, `proof`, new `scheme`, `kid`, `verifier`, `seal`, `slots`, `retiredSeal`, `retiredWrap`, `sharing` (the body of `PUT /auth/sharing` under the new key), `serverKey` (with a server slot); returns the vault under the new key; `SHARING_CONFLICT` |
+| `POST /auth/vault/rotate` | vault | user, proof | `epoch`, `proof`, new `scheme`, `kid`, `verifier`, `seal`, `slots`, `retiredSeal`, `retiredWrap`, `sharing` (the body of `PUT /auth/sharing` under the new key), `own` (every private group slot resealed under the new key), `serverKey` (with a server slot); returns the vault under the new key; `SHARING_CONFLICT` |
 | `GET /auth/vault/server` | vault | user | `{ publicKey }`: the X-Wing key that devices seal the server's copy to |
 | `PUT /auth/vault/server` | vault | user, proof | `proof`, `serverKey`; stores the server's copy again for a stale server slot; `204`; `VAULT_CLOSED` |
 | `POST /auth/vault/open` | vault | full session | `deviceKey` (an X-Wing key the device made for this request); `{ kid, sealed }`; refuses access tokens, pending accounts, and owed second factors; `VAULT_CLOSED`, `SERVER_KEY_LOST` |
@@ -1102,6 +1102,8 @@ Every account is encrypted in one format ([ADR-007](../adr/007-e2ee-vault.md), [
 - Logs: `rsauth.vault.created`, `rsauth.vault.changed`, `rsauth.vault.rotated`, `rsauth.vault.started-over`, `rsauth.vault.opened-for-device`, `rsauth.vault.opened-for-job` (with its reason), `rsauth.vault.server-key-restored`, `rsauth.vault.reauth-required`, `rsauth.vault.proof-invalid`; infrastructure keys `rsauth.vault.ports-missing`, `rsauth.vault.epoch-overflow`, `rsauth.vault.kind-unknown`, and `rsauth.vaults.*` in storage. Proofs, wraps, and keys are never logged.
 
 ### Group Change Validation
+
+A vault rotation locks the account's sharing key and its groups before comparing the submitted private group, key, and parent IDs with storage. The new vault, retired key, sharing key, and private slots commit together. Resealing keeps each private group's key and synchronization position.
 
 Sealed trust may be up to 4 MiB before base64url encoding. The guard buffers bodies up to 8 MiB on `POST /auth/sharing/changes`, `PUT /auth/sharing`, and `POST /auth/vault/rotate`. It authenticates before reading the body and checks the caller again before invoking the handler. Other routes retain the default body limit.
 

@@ -271,7 +271,7 @@ pub(crate) async fn change(
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
-        (status = 409, description = "The vault (`VAULT_CONFLICT`) or the sharing key (`SHARING_CONFLICT`) changed since it was read", body = ErrorResponse),
+        (status = 409, description = "The vault (`VAULT_CONFLICT`) or sharing data (`SHARING_CONFLICT`) changed since it was read", body = ErrorResponse),
     )
 )]
 pub(crate) async fn rotate(
@@ -294,6 +294,10 @@ pub(crate) async fn rotate(
         vault,
         body.retired_seal,
         body.retired_wrap,
+        body.own
+            .into_iter()
+            .map(|slot| (slot.id, slot.kid, slot.sealed, slot.parent))
+            .collect(),
     );
     let vault = state.vault().rotate(&user, rotation).await?;
     Ok(Json(to_vault(&vault)?))

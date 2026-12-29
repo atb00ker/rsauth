@@ -417,6 +417,7 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
     let rotation = Replaced {
         retired: &replaced,
         sharing: &moved,
+        own: &[],
     };
     let stale = vaults.save(&second, 6, Some(rotation), None).await;
     assert!(!stale.expect("refused"));
@@ -531,4 +532,232 @@ async fn accounts_that_started_over_are_listed(pool: PgPool) {
     assert_eq!(all, people);
     let late = vaults.started_over(at(11)).await.expect("read");
     assert_eq!(late, people[1..]);
+}
+
+fn private_id(index: u128) -> rsauth_core::GroupId {
+    id(index).as_uuid().into()
+}
+
+fn private_changes(
+    owner: UserId,
+    groups: &[(rsauth_core::GroupId, bool, Option<rsauth_core::GroupId>)],
+) -> rsauth_core::GroupChanges {
+    use rsauth_core::ports::Digest;
+    use rsauth_core::testing::sharing_batches::{input, private};
+
+    struct FixtureDigest;
+
+    impl Digest for FixtureDigest {
+        fn sha256(&self, proof: &[u8]) -> [u8; 32] {
+            proof.try_into().expect("fixed proof")
+        }
+    }
+
+    let changes = input(
+        groups
+            .iter()
+            .map(|(id, new, parent)| private(*id, *new, *parent))
+            .collect(),
+    );
+    rsauth_core::GroupChanges::parse(&changes, owner, at(7), &FixtureDigest, None).unwrap()
+}
+
+fn replacement(first: &Vault, second: &Vault) -> RetiredKey {
+    let next = Successor {
+        kid: second.kid.clone(),
+        seal: first.seal.clone(),
+        wrap: RetiredWrap::parse(&encode(&[4; 73]), "wrap").unwrap(),
+    };
+    RetiredKey::new(first, Some(next), at(8))
+}
+
+fn resealed(index: u128, byte: u8) -> (rsauth_core::GroupId, rsauth_core::OwnSlot) {
+    (
+        private_id(index),
+        rsauth_core::OwnSlot {
+            kid: Kid::parse(&encode(&[10; 16]), "kid").unwrap(),
+            sealed: rsauth_core::SealedOwnSlot::parse(&encode(&[byte; 105]), "sealed").unwrap(),
+            parent: None,
+        },
+    )
+}
+
+async fn own_slots(pool: &PgPool, user: UserId) -> Vec<(Uuid, String, String, i64)> {
+    sqlx::query_as(
+        "SELECT id, kid, own, position FROM auth.sharing_groups WHERE owner_id = $1 ORDER BY id",
+    )
+    .bind(user.as_uuid())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_rotation_takes_all_own_slots(pool: PgPool) {
+    use rsauth_core::SharingRepository;
+    use rsauth_postgres::SqlxSharingRepository;
+
+    let user = create(&pool, "alice", Role::User).await.id;
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let groups = SqlxSharingRepository::new(pool.clone());
+    let first = vault(user, 1);
+    assert!(insert(&vaults, &first, None).await);
+    groups
+        .change_groups(&private_changes(
+            user,
+            &[(private_id(10), true, None), (private_id(11), true, None)],
+        ))
+        .await
+        .unwrap();
+    let before = own_slots(&pool, user).await;
+    let second = vault(user, 2).stamped(2, at(0), at(8));
+    let retired = replacement(&first, &second);
+    let sharing = sharing(&second, 2);
+    let own = [resealed(11, 12), resealed(10, 11)];
+    let rotation = Replaced {
+        retired: &retired,
+        sharing: &sharing,
+        own: &own,
+    };
+
+    assert!(vaults.save(&second, 1, Some(rotation), None).await.unwrap());
+    let expected: Vec<_> = own
+        .iter()
+        .rev()
+        .zip(before)
+        .map(|((id, slot), (_, _, _, position))| {
+            (
+                id.as_uuid(),
+                slot.kid.to_string(),
+                slot.sealed.to_string(),
+                position,
+            )
+        })
+        .collect();
+    assert_eq!(own_slots(&pool, user).await, expected);
+    assert_eq!(vaults.find(user).await.unwrap().unwrap().kid, second.kid);
+    assert_eq!(vaults.retired(user).await.unwrap(), [retired]);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation(pool: PgPool) {
+    use rsauth_core::SharingRepository;
+    use rsauth_postgres::SqlxSharingRepository;
+
+    let user = create(&pool, "alice", Role::User).await.id;
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let first = vault(user, 1);
+    assert!(insert(&vaults, &first, None).await);
+    let groups = SqlxSharingRepository::new(pool.clone());
+    groups
+        .change_groups(&private_changes(
+            user,
+            &[(private_id(10), true, None), (private_id(11), true, None)],
+        ))
+        .await
+        .unwrap();
+    let before = own_slots(&pool, user).await;
+    let second = vault(user, 2).stamped(2, at(0), at(8));
+    let retired = replacement(&first, &second);
+    let sharing = sharing(&second, 2);
+    let mut stale = resealed(11, 12);
+    stale.1.kid = first.kid.clone();
+    for own in [vec![resealed(10, 11)], vec![resealed(10, 11), stale]] {
+        let rotation = Replaced {
+            retired: &retired,
+            sharing: &sharing,
+            own: &own,
+        };
+        assert!(matches!(
+            vaults.save(&second, 1, Some(rotation), None).await,
+            Err(AuthError::SharingConflict)
+        ));
+    }
+    assert_eq!(own_slots(&pool, user).await, before);
+    assert_eq!(vaults.find(user).await.unwrap(), Some(first));
+    assert!(vaults.retired(user).await.unwrap().is_empty());
+    assert_eq!(groups.find(user).await.unwrap().unwrap().revision, 1);
+    groups
+        .change_groups(&private_changes(
+            user,
+            &[(private_id(11), false, Some(private_id(10)))],
+        ))
+        .await
+        .unwrap();
+    let moved = own_slots(&pool, user).await;
+    let own = [resealed(10, 11), resealed(11, 12)];
+    let rotation = Replaced {
+        retired: &retired,
+        sharing: &sharing,
+        own: &own,
+    };
+    assert!(matches!(
+        vaults.save(&second, 1, Some(rotation), None).await,
+        Err(AuthError::SharingConflict)
+    ));
+    assert_eq!(own_slots(&pool, user).await, moved);
+    assert_eq!(vaults.find(user).await.unwrap().unwrap().epoch, 1);
+    assert_eq!(groups.find(user).await.unwrap().unwrap().revision, 1);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_group_created_during_a_rotation_makes_it_a_conflict(pool: PgPool) {
+    use std::time::Duration;
+
+    let user = create(&pool, "alice", Role::User).await.id;
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let first = vault(user, 1);
+    assert!(insert(&vaults, &first, None).await);
+    let mut creating = pool.begin().await.unwrap();
+    rsauth_postgres::change_groups(
+        &mut creating,
+        &private_changes(user, &[(private_id(10), true, None)]),
+    )
+    .await
+    .unwrap();
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *creating)
+        .await
+        .unwrap();
+    let rotating = tokio::spawn(async move {
+        let second = vault(user, 2).stamped(2, at(0), at(8));
+        let retired = replacement(&first, &second);
+        let sharing = sharing(&second, 2);
+        let rotation = Replaced {
+            retired: &retired,
+            sharing: &sharing,
+            own: &[],
+        };
+        vaults.save(&second, 1, Some(rotation), None).await
+    });
+    let blocked = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                 AND $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%FROM auth.sharing_keys%FOR UPDATE%')",
+            )
+            .bind(blocker)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    creating.commit().await.unwrap();
+    blocked.expect("rotation waits for the private group's creation");
+    assert!(matches!(
+        rotating.await.unwrap(),
+        Err(AuthError::SharingConflict)
+    ));
+    assert_eq!(own_slots(&pool, user).await.len(), 1);
+    let vaults = SqlxVaultRepository::new(pool);
+    assert_eq!(vaults.find(user).await.unwrap().unwrap().epoch, 1);
+    assert!(vaults.retired(user).await.unwrap().is_empty());
 }
