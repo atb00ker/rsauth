@@ -38,7 +38,7 @@ Prerequisites: Rust stable (1.94 or newer), Node.js 22.18 or newer with pnpm 10 
 ```sh
 make install         # pnpm and Cargo dependencies
 make check           # format, lint, API docs, type-check, test, boundaries
-pnpm db:start        # local Postgres 18 on port 5433
+pnpm db:start        # local Postgres on port 5433
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
   cargo test --workspace --all-features -- --ignored   # tests that need Postgres, one throwaway database each
 make contracts       # regenerate TypeScript bindings after changing a contract
@@ -47,6 +47,72 @@ make audit           # cargo deny (advisories, licenses, sources) and pnpm audit
 ```
 
 `make help` lists every target. [CLAUDE.md](../CLAUDE.md) holds the project rules for people and Claude Code.
+
+### Upgrade Local PostgreSQL From 18 to 19
+
+Run the backup from the checkout whose Compose file still pins PostgreSQL 18. Stop applications, jobs and tests that write to the source database. Keep them stopped until the restore is verified. PostgreSQL 19 needs a new data directory. Keep the old image, Compose configuration and volume together for rollback.
+
+Run the blocks in the same Bash shell. They cover the stock local database `rsauth`, bootstrap role `postgres`, and default Compose project `rsauth`. Set `source_project` to the actual project name if yours differs. Protect the backup directory outside the checkout. The dumps contain account data and role password hashes.
+
+```bash
+set -euo pipefail
+umask 077
+source_project=rsauth
+backup=$(mktemp -d "$HOME/rsauth-pg18-backup.XXXXXX")
+docker compose -p "$source_project" config > "$backup/compose18.yml"
+docker compose -f "$backup/compose18.yml" config --images
+docker compose -p "$source_project" exec -T postgres psql -U postgres -Atc 'SHOW server_version'
+```
+
+Confirm that the saved image and running server are both PostgreSQL 18, then dump the roles and database.
+
+```bash
+docker compose -p "$source_project" exec -T postgres \
+  pg_dumpall -U postgres --roles-only > "$backup/roles.sql"
+docker compose -p "$source_project" exec -T postgres \
+  pg_dump -U postgres --format=custom --create rsauth > "$backup/rsauth.dump"
+```
+
+Create a separate Compose project and a fresh named volume. Use an unused project name and loopback port if `rsauth-pg19` or 5434 is taken. Start with the same bootstrap role as the source so role grants attributed to `postgres` restore correctly. The maintenance database starts empty of application data.
+
+```bash
+cat > "$backup/compose19.yml" <<'YAML'
+services:
+  postgres:
+    image: postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
+    ports: ["127.0.0.1:5434:5432"]
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes: ["postgres_data:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+volumes:
+  postgres_data:
+YAML
+
+target_project=rsauth-pg19
+test "$target_project" != "$source_project"
+if docker volume inspect "${target_project}_postgres_data" >/dev/null 2>&1; then
+  printf 'Choose an unused target project name for a fresh volume.\n' >&2
+  exit 1
+fi
+target=(docker compose -p "$target_project" -f "$backup/compose19.yml")
+"${target[@]}" up -d --wait
+test "$(grep -Fxc 'CREATE ROLE postgres;' "$backup/roles.sql")" -eq 1
+sed '/^CREATE ROLE postgres;$/d' "$backup/roles.sql" |
+  "${target[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres
+"${target[@]}" exec -T postgres \
+  pg_restore --exit-on-error --create -U postgres -d postgres < "$backup/rsauth.dump"
+```
+
+The role restore omits the one duplicate bootstrap `CREATE ROLE` and retains its attributes, password and grants. If a restore fails, inspect the error and retry into another fresh target volume. Verify PostgreSQL 19, expected records, ownership and grants. Point a test instance of the application at port 5434 and sign in with the existing application configuration and server keys before cutting over. Back up other databases and handle custom tablespaces, extensions, and server or HBA configuration separately if you added them.
+
+To roll back, stop writes, point the application back at port 5433, and, if needed, start the original service with `docker compose -p "$source_project" -f "$backup/compose18.yml" up -d --wait`. Keep the old volume and the dumps until you accept the upgrade. Changes made after switching to 19 need separate reconciliation before a rollback.
 
 ## Dependency Updates
 
