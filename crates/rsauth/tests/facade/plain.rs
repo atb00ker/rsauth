@@ -931,7 +931,7 @@ fn the_client_and_the_server_agree_on_base64() {
 /// checks: the two halves agree on the formats, the sort order, the proof, and the server slot of
 /// ADR-029, with the real boxes of `rsauth-crypto` on core's in-memory store.
 #[cfg(all(feature = "vault", feature = "crypto"))]
-mod agreement {
+pub(crate) mod agreement {
     use rsauth::vault::{
         Access, Current, DeviceKey, Header, Identity, Keys, Memory, RecoveryKey, SaveSharing,
         Secret, Standing, State, VaultError, new_id, prf, standing, unlock,
@@ -1005,7 +1005,7 @@ mod agreement {
         }
     }
 
-    fn rotation(rotation: &rsauth::vault::Rotation) -> rsauth::Rotation {
+    pub(crate) fn rotation(rotation: &rsauth::vault::Rotation) -> rsauth::Rotation {
         let vault = NewVault::new(
             rotation.scheme.clone(),
             rotation.kid.clone(),
@@ -1024,6 +1024,18 @@ mod agreement {
             vault,
             rotation.retired_seal.clone(),
             rotation.retired_wrap.clone(),
+            rotation
+                .own
+                .iter()
+                .map(|slot| {
+                    (
+                        slot.id.clone(),
+                        slot.kid.clone(),
+                        slot.sealed.clone(),
+                        slot.parent.clone(),
+                    )
+                })
+                .collect(),
         )
     }
 
@@ -1037,7 +1049,7 @@ mod agreement {
     }
 
     /// The stored vault as the server's response carries it.
-    fn header(vault: &rsauth::Vault) -> Header {
+    pub(crate) fn header(vault: &rsauth::Vault) -> Header {
         Header {
             scheme: vault.scheme.as_str().to_owned(),
             kid: vault.kid.as_str().to_owned(),
@@ -1311,7 +1323,7 @@ mod agreement {
                     trust: &trust,
                     revision: state.revision,
                 },
-                &[],
+                &rsauth::vault::KeyRing::new(),
             )
             .expect("closing");
         assert!(closing.rotation.server_key.is_none());

@@ -23,8 +23,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    KeySlot, MAX_SLOTS, Principal, RetiredKey, SharingKey, StartedOver, Successor, Vault,
-    VaultStatus,
+    KeySlot, MAX_PRIVATE_GROUPS, MAX_SLOTS, OwnSlot, Principal, RetiredKey, SharingKey,
+    StartedOver, Successor, Vault, VaultStatus,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -36,8 +36,8 @@ use crate::services::setups::Setups;
 use crate::services::sharing::SharingInput;
 use crate::services::stepup::StepUp;
 use crate::values::{
-    AuthMethod, CredentialId, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId, Salt,
-    Scheme, Seal, SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
+    AuthMethod, CredentialId, GroupId, KdfParams, Kid, Label, PrfSalt, Proof, RetiredWrap, RpId,
+    Salt, Scheme, Seal, SealedOwnSlot, SlotId, SlotKind, UserId, VaultScheme, Verifier, Wrap, same,
 };
 use crate::vault_keys::{AccountKey, VaultKeys};
 
@@ -431,6 +431,9 @@ pub struct Rotation {
     pub retired_seal: String,
     /// The old key wrapped under the new one.
     pub retired_wrap: String,
+    /// Private group slots sealed under the new vault key. Each entry contains the group ID,
+    /// the current key ID, the resealed slot, and the optional parent ID.
+    pub own: Vec<(String, String, String, Option<String>)>,
 }
 
 impl Rotation {
@@ -440,6 +443,7 @@ impl Rotation {
         vault: NewVault,
         retired_seal: impl Into<String>,
         retired_wrap: impl Into<String>,
+        own: Vec<(String, String, String, Option<String>)>,
     ) -> Self {
         Self {
             epoch,
@@ -447,7 +451,35 @@ impl Rotation {
             vault,
             retired_seal: retired_seal.into(),
             retired_wrap: retired_wrap.into(),
+            own,
         }
+    }
+
+    fn own_slots(&self) -> AuthResult<Vec<(GroupId, OwnSlot)>> {
+        if self.own.len() > MAX_PRIVATE_GROUPS {
+            return Err(AuthError::validation("own", "Too many private groups."));
+        }
+        let mut ids = BTreeSet::new();
+        self.own
+            .iter()
+            .map(|(id, kid, sealed, parent)| {
+                let id = GroupId::parse(id, "own.id")?;
+                if !ids.insert(id) {
+                    return Err(AuthError::validation("own", "A group was listed twice."));
+                }
+                Ok((
+                    id,
+                    OwnSlot {
+                        kid: Kid::parse(kid, "own.kid")?,
+                        sealed: SealedOwnSlot::parse(sealed, "own.sealed")?,
+                        parent: parent
+                            .as_deref()
+                            .map(|id| GroupId::parse(id, "own.parent"))
+                            .transpose()?,
+                    },
+                ))
+            })
+            .collect()
     }
 }
 
@@ -816,9 +848,11 @@ impl VaultService {
         }
         let copy = self.copy(&built, rotation.vault.server_key.as_deref(), true)?;
         let vault = built.stamped(next(current.epoch)?, current.created_at, now);
+        let own = rotation.own_slots()?;
         let replaced = Replaced {
             retired: &retired,
             sharing: &sharing,
+            own: &own,
         };
         self.save(&vault, current.epoch, Some(replaced), copy.as_deref())
             .await?;

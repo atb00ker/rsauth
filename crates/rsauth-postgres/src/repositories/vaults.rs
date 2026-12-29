@@ -23,6 +23,54 @@ use crate::repositories::groups::{
 use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, orphaned};
 
+async fn reseal_groups(
+    conn: &mut PgConnection,
+    vault: &Vault,
+    replaced: Replaced<'_>,
+    key: &'static str,
+) -> AuthResult<()> {
+    let user = vault.user_id.as_uuid();
+    let stored: Vec<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, kid, parent_id FROM auth.sharing_groups WHERE owner_id = $1 ORDER BY id",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    let mut own: Vec<_> = replaced.own.iter().collect();
+    own.sort_unstable_by_key(|(id, _)| id.as_uuid());
+    if stored.len() != own.len()
+        || stored
+            .iter()
+            .zip(&own)
+            .any(|((id, kid, parent), (next_id, slot))| {
+                *id != next_id.as_uuid()
+                    || kid != slot.kid.as_str()
+                    || *parent != slot.parent.map(|id| id.as_uuid())
+            })
+    {
+        return Err(AuthError::SharingConflict);
+    }
+    if own.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<_> = own.iter().map(|(id, _)| id.as_uuid()).collect();
+    let slots: Vec<_> = own.iter().map(|(_, slot)| slot.sealed.as_str()).collect();
+    sqlx::query(
+        "UPDATE auth.sharing_groups AS g SET updated_at = $4, own = replacement.own
+         FROM unnest($2::uuid[], $3::text[]) AS replacement (id, own)
+         WHERE g.id = replacement.id AND g.owner_id = $1",
+    )
+    .bind(user)
+    .bind(ids)
+    .bind(slots)
+    .bind(vault.updated_at.sql())
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(())
+}
+
 /// [`VaultRepository`] on Postgres, with runtime-checked queries.
 #[derive(Clone, Debug)]
 pub struct SqlxVaultRepository {
@@ -431,7 +479,7 @@ impl VaultRepository for SqlxVaultRepository {
             || replaced
                 .zip(stored_key.as_ref())
                 .is_some_and(|(next, stored)| key_changed(stored, &next.sharing.public_key));
-        if changed {
+        if changed || replaced.is_some() {
             let ids = groups_of(&mut tx, user, key).await?;
             lock_groups(&mut tx, &ids, key).await?;
         }
@@ -468,6 +516,7 @@ impl VaultRepository for SqlxVaultRepository {
             if !replace_sharing(&mut tx, replaced.sharing).await? {
                 return Ok(false);
             }
+            reseal_groups(&mut tx, vault, replaced, key).await?;
         }
         if let Some(sealed) = server_key {
             write_copy(&mut tx, vault, sealed, key).await?;

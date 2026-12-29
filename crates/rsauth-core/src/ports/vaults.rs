@@ -5,9 +5,11 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{RetiredKey, ServerCopy, SharingKey, StartedOver, Vault, VaultStatus};
+use crate::entities::{
+    OwnSlot, RetiredKey, ServerCopy, SharingKey, StartedOver, Vault, VaultStatus,
+};
 use crate::error::AuthResult;
-use crate::values::{Kid, SlotId, UserId};
+use crate::values::{GroupId, Kid, SlotId, UserId};
 use crate::vault_keys::AccountKey;
 
 /// What a rotation of the data key replaces, stored with the new vault.
@@ -17,6 +19,8 @@ pub struct Replaced<'a> {
     pub retired: &'a RetiredKey,
     /// The account's sharing key sealed under the new key.
     pub sharing: &'a SharingKey,
+    /// The full set of private group slots sealed under the new key.
+    pub own: &'a [(GroupId, OwnSlot)],
 }
 
 /// Storage for vaults (`auth.vaults`), their slots (`auth.vault_slots`), the server's copies of
@@ -46,8 +50,9 @@ pub trait VaultRepository: Send + Sync {
     /// slot set with `vault`'s in one transaction, only while the stored vault is the one
     /// created at `vault.created_at` and its epoch is `epoch`; `false` (and nothing changed)
     /// otherwise, also when the vault is gone. For a rotation, `replaced` is stored in the same
-    /// transaction: the retired key, and the sharing key in place of the stored one, which must
-    /// be at the revision before it (`false` otherwise). `server_key` becomes the server's copy of
+    /// transaction: the retired key, the sharing key at its next revision (`false` otherwise), and
+    /// every private group's slot. Return [`crate::AuthError::SharingConflict`] if the rotation's
+    /// group, key, or parent IDs differ from the current set. `server_key` becomes the server's copy of
     /// the data key; `None` keeps the stored one while `vault` has a server slot, and deletes it
     /// otherwise. The creation time tells a vault that was deleted and created again from the one
     /// the change read.

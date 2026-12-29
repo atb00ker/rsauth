@@ -712,6 +712,7 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let rotating_vaults = vaults.clone();
     let rotating_sharing = sharing.clone();
+    let rotating_pool = pool.clone();
     tasks.spawn(async move {
         while Instant::now() < until {
             let current = rotating_vaults
@@ -740,16 +741,19 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
                 }),
                 at(revision),
             );
+            let own = batch::overlap_slots(&rotating_pool, ann).await;
             let replaced = Replaced {
                 retired: &retired,
                 sharing: &replacement,
+                own: &own,
             };
-            assert!(
-                rotating_vaults
-                    .save(&next, current.epoch, Some(replaced), None)
-                    .await
-                    .expect("rotate")
-            );
+            match rotating_vaults
+                .save(&next, current.epoch, Some(replaced), None)
+                .await
+            {
+                Ok(true) | Err(AuthError::SharingConflict) => (),
+                result => panic!("unexpected rotation result: {result:?}"),
+            }
         }
     });
     let users = SqlxUserRepository::new(pool.clone(), names());
@@ -921,6 +925,7 @@ async fn closing_the_account_to_the_server_numbers_the_groups_once(pool: PgPool)
     let replaced = Replaced {
         retired: &retired,
         sharing: &sharing,
+        own: &[],
     };
     assert!(
         vaults
@@ -1088,6 +1093,7 @@ async fn a_rotation_stores_the_sharing_key_in_the_same_step(pool: PgPool) {
     let replaced = Replaced {
         retired: &retired,
         sharing: &skipping,
+        own: &[],
     };
     let saved = vaults.save(&next, vault.epoch, Some(replaced), None).await;
     assert!(!saved.expect("refused"));
@@ -1097,6 +1103,7 @@ async fn a_rotation_stores_the_sharing_key_in_the_same_step(pool: PgPool) {
     let replaced = Replaced {
         retired: &retired,
         sharing: &moved,
+        own: &[],
     };
     let saved = vaults.save(&next, vault.epoch, Some(replaced), None).await;
     assert!(saved.expect("saved"));

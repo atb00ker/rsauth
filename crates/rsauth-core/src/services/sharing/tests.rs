@@ -605,7 +605,7 @@ async fn a_rotation_carries_the_sharing_key() {
         next.verifier = encode(&Fakes::new().tokens.sha256(&[2; 32]));
         let seal = encode(&[5; 32]);
         next.sharing = sharing;
-        Rotation::new(1, proof(), next, seal, encode(&[4; 73]))
+        Rotation::new(1, proof(), next, seal, encode(&[4; 73]), Vec::new())
     };
     let moved = |revision: i64, under: u8| {
         let mut input = key(revision, 1);

@@ -18,6 +18,7 @@ use crate::memory::Access;
 use crate::password;
 use crate::prf::Target;
 use crate::recovery::RecoveryKey;
+use crate::ring::{KeyRing, ResealedSlot};
 use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_id, check_rp_id, label, new_id};
 use crate::trust::Trust;
 
@@ -120,6 +121,9 @@ pub struct Rotation {
     pub retired_wrap: String,
     /// The sharing state sealed under the new key.
     pub sharing: SaveSharing,
+    /// All private group slots sealed under the new account key.
+    #[serde(default)]
+    pub own: Vec<ResealedSlot>,
     /// The new data key sealed to the server, exactly when `slots` has a server slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_key: Option<String>,
@@ -151,6 +155,7 @@ pub struct Closing {
     pub header: Header,
     pub identity: Identity,
     pub trust: Trust,
+    pub ring: KeyRing,
 }
 
 fn sorted(mut slots: Vec<Slot>) -> Vec<Slot> {
@@ -533,6 +538,8 @@ impl Keys {
     /// server will store when it accepts it (one epoch above the replaced one). A holder that keeps
     /// the vault itself, with no server in between, stores that header and its epoch.
     ///
+    /// Complete a group read immediately before calling so the ring includes every private group.
+    ///
     /// Who can open the account stays as it is: `server` is the server's public key exactly when
     /// the vault has a server slot. [`Keys::only_my_devices`] takes the server's access away.
     pub fn rotate(
@@ -541,6 +548,7 @@ impl Keys {
         current: Current<'_>,
         slots: Vec<Slot>,
         state: State<'_>,
+        ring: &KeyRing,
         server: Option<&str>,
     ) -> Result<(Rotation, Header), VaultError> {
         if server.is_some() != (current.header.access() == Access::Server) {
@@ -548,16 +556,15 @@ impl Keys {
                 "a new key does not change who can open the account",
             ));
         }
-        self.succeed(source, current, slots, state, server)
+        self.succeed(source, current, slots, state, ring, server)
     }
 
     /// Closes the account to the server: the request that replaces the data key with this one and
     /// the sharing key with a new one, under `slots`, none of which the server can open. Make a
     /// slot that the server never sees the secret of, and [`Keys::confirm`] it, before calling this.
     ///
-    /// `groups` are all groups the account is in (`GET /auth/sharing/groups`). Open each first
-    /// ([`Identity::open_group`]): one that `state` does not know could not be opened afterwards,
-    /// so it is refused here.
+    /// Complete a group read immediately before calling. The ring must have opened every group
+    /// so the new trust can check its signed header on other devices.
     ///
     /// It protects what is written from then on. The server had the old keys, so afterwards renew
     /// every group the account manages ([`crate::Group::needs_renewal`]), encrypt every record
@@ -569,30 +576,24 @@ impl Keys {
         current: Current<'_>,
         slots: Vec<Slot>,
         state: State<'_>,
-        groups: &[String],
+        ring: &KeyRing,
     ) -> Result<Closing, VaultError> {
-        if let Some(group) = groups
-            .iter()
-            .find(|group| state.trust.seen(group).is_none())
-        {
-            return Err(VaultError::invalid(format!(
-                "open group {group} before the sharing key is replaced"
-            )));
-        }
         let mut trust = state.trust.clone();
         trust.doubt();
+        let ring = ring.close(state.identity.account(), &mut trust)?;
         let identity = trust.replace(source, state.identity)?;
         let state = State {
             identity: &identity,
             trust: &trust,
             revision: state.revision,
         };
-        let (rotation, header) = self.succeed(source, current, slots, state, None)?;
+        let (rotation, header) = self.succeed(source, current, slots, state, &ring, None)?;
         Ok(Closing {
             rotation,
             header,
             identity,
             trust,
+            ring,
         })
     }
 
@@ -602,6 +603,7 @@ impl Keys {
         current: Current<'_>,
         slots: Vec<Slot>,
         state: State<'_>,
+        ring: &KeyRing,
         server: Option<&str>,
     ) -> Result<(Rotation, Header), VaultError> {
         let old = current.keys;
@@ -625,6 +627,7 @@ impl Keys {
             sharing: state
                 .identity
                 .save(source, self, state.trust, state.revision)?,
+            own: ring.reseal(source, self)?,
             server_key,
         };
         Ok((rotation, next))

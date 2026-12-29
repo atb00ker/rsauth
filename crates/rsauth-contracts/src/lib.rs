@@ -75,8 +75,8 @@ pub use crate::user::{UserResponse, UserRole};
 pub use crate::vault::{
     ChangeVaultRequest, CreateVaultRequest, OpenVaultRequest, OpenVaultResponse,
     RestoreServerKeyRequest, RotateVaultRequest, StartOverRequest, VaultKdf, VaultNextResponse,
-    VaultResponse, VaultRetiredKeyResponse, VaultServerResponse, VaultSlotKind, VaultSlotRequest,
-    VaultSlotResponse,
+    VaultOwnSlot, VaultResponse, VaultRetiredKeyResponse, VaultServerResponse, VaultSlotKind,
+    VaultSlotRequest, VaultSlotResponse,
 };
 pub use crate::webauthn::{
     PUBLIC_KEY, PasskeyBeginResponse, PasskeyFinishRequest, PasskeyRenameRequest, PasskeyResponse,

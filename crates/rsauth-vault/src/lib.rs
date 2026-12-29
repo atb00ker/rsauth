@@ -79,7 +79,7 @@ pub use crate::recovery::RecoveryKey;
 pub use crate::retired::RetiredKey;
 pub use crate::ring::{
     Changed, GroupEdit, GroupPage, HeldGroup, KeyRing, Operation, People, Plan, Planned,
-    ReplacedKey, Round, SealedTrust, SharingChanges,
+    ReplacedKey, ResealedSlot, Round, SealedTrust, SharingChanges,
 };
 pub use crate::server::{DeviceKey, Repair, ServerKey, hand_over};
 pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_prf_salt};

@@ -6,8 +6,12 @@ mod round;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
+use crate::Random;
 use crate::error::VaultError;
 use crate::group::{Caller, GroupHeader, GroupState, PastKey, Person, group_key};
+use crate::group_slots::{OwnKey, OwnSlot};
 use crate::key::Kid;
 use crate::keys::Keys;
 use crate::memory::Access;
@@ -37,6 +41,18 @@ impl fmt::Debug for KeyRing {
             .field("waiting", &self.waiting.len())
             .finish_non_exhaustive()
     }
+}
+
+/// A private group slot sealed under the next account key for a rotation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResealedSlot {
+    pub id: String,
+    pub kid: String,
+    pub sealed: String,
+    /// The original parent when this is an inner group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// A checked group and its keys.
@@ -128,6 +144,62 @@ impl KeyRing {
             groups: BTreeMap::new(),
             waiting: BTreeMap::new(),
         }
+    }
+
+    /// Reseals all private group slots under the next account key, keeping their group keys,
+    /// origins, and parents.
+    pub fn reseal(
+        &self,
+        source: &mut dyn Random,
+        next: &Keys,
+    ) -> Result<Vec<ResealedSlot>, VaultError> {
+        self.groups
+            .iter()
+            .filter_map(|(id, group)| match &group.place {
+                Place::Private { origin, parent } => Some((
+                    id,
+                    OwnKey {
+                        keys: group.keys.clone(),
+                        origin: *origin,
+                        parent: parent.clone(),
+                    },
+                )),
+                Place::Shared { .. } => None,
+            })
+            .map(|(id, own)| {
+                let slot = OwnSlot::seal(source, next, id, &own)?;
+                Ok(ResealedSlot {
+                    id: id.clone(),
+                    kid: slot.kid,
+                    sealed: slot.sealed,
+                    parent: slot.parent,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn close(&self, account: &str, trust: &mut Trust) -> Result<Self, VaultError> {
+        if !self.waiting.is_empty() {
+            return Err(VaultError::invalid(
+                "Open every group before the account is closed to the server.",
+            ));
+        }
+        for (id, group) in &self.groups {
+            if let Place::Shared { header, digest, .. } = &group.place {
+                trust.see(id, header.epoch, digest.clone());
+                for member in header
+                    .members
+                    .iter()
+                    .filter(|member| member.account != account)
+                {
+                    trust.accept_listed(member);
+                }
+            }
+        }
+        trust.closed_at(self.position);
+        let mut closed = self.clone();
+        closed.access = Access::OnlyMyDevices;
+        Ok(closed)
     }
 
     /// Starts reading from the last complete position. Closing the account to the server requires

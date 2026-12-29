@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Vault rotation stores all private group own slots in the same transaction as the new vault key ([#232](https://github.com/atb00ker/rsauth/issues/232)). A rotation for an account with private groups must include their current group, key, and parent IDs. Custom vault repositories implement the atomic update through `Replaced::own`.
+
 - Native vault clients can plan a batch of sharing changes with `KeyRing::plan` and apply its receipt with `KeyRing::done` ([#231](https://github.com/atb00ker/rsauth/issues/231)). The planner resolves public keys, follows affected parents and children, and prepares any key renewals and sealed trust for one commit.
 
 - Native vault clients can read sharing pages with `KeyRing` ([#230](https://github.com/atb00ker/rsauth/issues/230)). The ring checks signed history, opens private and nested groups, and identifies groups that need an individual read. See [The Key Ring](./docs/integration.md#the-key-ring).

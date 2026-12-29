@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
-use rsauth::vault::{Current, Header, Keys, OsRandom, RecoveryKey, State, new_id};
+use rsauth::vault::{
+    Access, Caller, Current, Header, KeyRing, Keys, Operation, OsRandom, People, Planned,
+    RecoveryKey, State, changes_of, group_of, new_id, page_of,
+};
 use rsauth::{AuthConfig, AuthError, ChangesInput, GroupId, Principal, Refusal, RsAuth, admit};
 use rsauth_core::testing::sharing_batches::{input, member, private, shared};
 use rsauth_core::testing::{Fakes, SERVER};
@@ -399,8 +402,9 @@ async fn rotation(
     auth: &RsAuth,
     router: &Router,
     person: &SharingPerson,
+    ring: &KeyRing,
     closes: bool,
-) -> Option<serde_json::Value> {
+) -> (Option<serde_json::Value>, Keys) {
     let (_, answer) = send(router, "GET", "/api/auth/vault", Some(&person.token), None).await;
     let header: Header = sharing_data(&answer);
     let source = &mut OsRandom;
@@ -420,10 +424,10 @@ async fn rotation(
         trust: &person.trust,
         revision: 1,
     };
-    if closes {
+    let request = if closes {
         sharing_json(
             fresh
-                .only_my_devices(source, current, vec![slot], state, &[])
+                .only_my_devices(source, current, vec![slot], state, ring)
                 .expect("close")
                 .rotation,
         )
@@ -435,12 +439,14 @@ async fn rotation(
                     current,
                     vec![slot],
                     state,
+                    ring,
                     Some(auth.vault().server_key()),
                 )
                 .expect("rotate")
                 .0,
         )
-    }
+    };
+    (request, fresh)
 }
 
 #[sqlx::test(migrations = false)]
@@ -468,10 +474,10 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
     let router = app(&other);
     let (ann, person) = owner(&other, &router, true).await;
     let bob_id = create(&router, &person.token, "bob").await;
-    let bob = sharing_person(&router, &bob_id, "bob", Some(other.vault().server_key())).await;
+    let mut bob = sharing_person(&router, &bob_id, "bob", Some(other.vault().server_key())).await;
     let bob_principal = auth.service().verify(&bob.token).await.expect("Bob");
 
-    let closing = rotation(&other, &router, &person, true).await;
+    let (closing, _) = rotation(&other, &router, &person, &KeyRing::new(), true).await;
     let group = id();
     let changes = batch(&person, vec![private(group, true, None)]);
     auth.vault()
@@ -513,9 +519,32 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
             .is_none()
     );
 
-    let rotating = rotation(&other, &router, &bob, false).await;
+    let mut ring = KeyRing::new();
+    let (rotating, _) = rotation(&other, &router, &bob, &ring, false).await;
+    let before = auth.vault().status(bob_principal.user_id).await.unwrap();
     let live_group = id();
-    let changes = batch(&bob, vec![private(live_group, true, None)]);
+    let group_id = live_group.to_string();
+    let caller = Caller {
+        identity: &bob.identity,
+        keys: &bob.keys,
+        access: Access::Server,
+    };
+    let Planned::Ready(plan) = ring
+        .plan(
+            &mut OsRandom,
+            caller,
+            (&bob.trust, 1),
+            &[Operation::Create {
+                group: group_id.clone(),
+                parent: None,
+            }],
+            &People::new(),
+        )
+        .unwrap()
+    else {
+        panic!("private group creation must produce a plan");
+    };
+    let changes = changes_of(plan.request().clone());
     auth.vault()
         .open_for_job(bob_principal.user_id, "test group changes", async |job| {
             let mut tx = one.begin().await.expect("transaction");
@@ -531,9 +560,10 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
             .expect("job did not take a second connection")?;
             assert!(saved.position > 0);
             let token = bob.token.clone();
+            let rotating_router = router.clone();
             let waiting = tokio::spawn(async move {
                 send(
-                    &router,
+                    &rotating_router,
                     "POST",
                     "/api/auth/vault/rotate",
                     Some(&token),
@@ -544,11 +574,16 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
             wait_for_lock(&pool, blocker, true).await;
             tx.commit().await.expect("job committed");
             let (status, body) = waiting.await.expect("rotation returned");
-            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(status, StatusCode::CONFLICT, "{body}");
+            assert_eq!(body["code"], "SHARING_CONFLICT");
             Ok::<(), AuthError>(())
         })
         .await
-        .expect("job and rotation succeeded");
+        .expect("job committed and stale rotation was refused");
+    assert_eq!(
+        auth.vault().status(bob_principal.user_id).await.unwrap(),
+        before
+    );
     assert!(
         auth.sharing()
             .membership(live_group, bob_principal.user_id)
@@ -556,4 +591,50 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
             .expect("read")
             .is_some()
     );
+    let stored = auth
+        .sharing()
+        .group(&bob_principal, live_group, None)
+        .await
+        .unwrap();
+    let own = group_of(&stored).own.unwrap();
+    let original = own.open(&bob.keys, &group_id).unwrap();
+    let mut round = ring.begin(Access::Server, &bob.trust);
+    let page = auth
+        .sharing()
+        .page(&bob_principal, rsauth::Since::default())
+        .await
+        .unwrap();
+    assert!(!round.add(&bob.keys, page_of(&page)).unwrap());
+    assert!(
+        ring.apply(caller, &mut bob.trust, round)
+            .unwrap()
+            .is_empty()
+    );
+    let (rotating, fresh) = rotation(&other, &router, &bob, &ring, false).await;
+    let (status, body) = send(
+        &router,
+        "POST",
+        "/api/auth/vault/rotate",
+        Some(&bob.token),
+        rotating,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored = auth
+        .sharing()
+        .group(&bob_principal, live_group, None)
+        .await
+        .unwrap();
+    let own = group_of(&stored).own.unwrap();
+    assert_eq!(
+        own.open(&fresh, &group_id).unwrap().keys.kid(),
+        original.keys.kid()
+    );
+    let status = auth
+        .vault()
+        .status(bob_principal.user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.kid.as_str(), fresh.kid().to_string());
 }

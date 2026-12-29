@@ -125,6 +125,7 @@ export type Rotation = {
   retiredSeal: string;
   retiredWrap: string;
   sharing: SaveSharing;
+  own: [];
   /** The new data key sealed to the server, while the account keeps its server slot. */
   serverKey?: string;
 };
@@ -659,7 +660,8 @@ export type SharingState = { identity: Identity; trust: Trust; revision: number 
  * Replaces `current`'s vault with `next` and `slots` made with `next` (`seen` as for `open`), and
  * the header the server will store (one epoch above `header`). The sharing key moves to `next` in
  * the same request. Pass `server` (`GET /auth/vault/server`) while the account has a server slot,
- * and only then: the new key goes to the server too.
+ * and only then: the new key goes to the server too. Applications with groups use
+ * `rsauth-vault` from their own WebAssembly module.
  */
 export function rotate(
   next: Keys,
@@ -677,9 +679,9 @@ export function rotate(
  * The switch to "Only my devices can open it" (ADR-029). `slots` (made with `next`, at least one
  * the person can unlock without the server) replace the server slot; the data key and the sharing
  * key are both new, since the server had the old ones. Send `rotation`, then keep `identity` and
- * `trust`, renew every group in `groups` (those the account manages) with `changeGroup(..., true)`,
- * and encrypt the account's records again under `next`. Say that the setting protects what is
- * written from now on.
+ * `trust` and encrypt the account's records again under `next`. Say that the setting protects what
+ * is written from now on. Applications with groups use `rsauth-vault` from their own WebAssembly
+ * module.
  */
 export function onlyMyDevices(
   next: Keys,
@@ -687,10 +689,9 @@ export function onlyMyDevices(
   header: Header,
   slots: Slot[],
   seen: number | null,
-  state: SharingState,
-  groups: string[]
+  state: SharingState
 ): { rotation: Rotation; header: Header; identity: Identity; trust: Trust } {
-  return wasm.onlyMyDevices(next, current, header, slots, seen ?? undefined, state, groups);
+  return wasm.onlyMyDevices(next, current, header, slots, seen ?? undefined, state);
 }
 
 /** The data key sealed to the server's public key `server`, for `account`. */

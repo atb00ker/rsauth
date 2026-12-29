@@ -528,7 +528,8 @@ struct Carried {
 /// The `POST /auth/vault/rotate` body (`rotation`): `next` replaces `current` with `slots` (made
 /// with `next`) and carries the sharing state `state` over, and the header the server will store
 /// (`header`). With `server`, the server's public key, the new key goes to the server too: give it
-/// while the account has a server slot, and only then.
+/// while the account has a server slot, and only then. Applications with groups use
+/// `rsauth-vault` from their own WebAssembly module.
 #[wasm_bindgen]
 pub fn rotate(
     next: &str,
@@ -559,6 +560,7 @@ pub fn rotate(
                 trust: &state.trust,
                 revision: state.revision,
             },
+            &rsauth_vault::KeyRing::new(),
             server.as_deref(),
         )
         .map_err(thrown)?;
@@ -576,7 +578,7 @@ struct Closed {
 /// The switch to "Only my devices can open it" (ADR-029): the `POST /auth/vault/rotate` body
 /// (`rotation`) that replaces the data key and the sharing key and removes the server slot, the
 /// header the server will store, and the new sharing key and trust to keep once the server took
-/// it. `groups` are the groups the account manages: renew each one next.
+/// it. Applications with groups use `rsauth-vault` from their own WebAssembly module.
 #[wasm_bindgen(js_name = onlyMyDevices)]
 pub fn only_my_devices(
     next: &str,
@@ -585,7 +587,6 @@ pub fn only_my_devices(
     slots: JsValue,
     seen: Option<f64>,
     state: JsValue,
-    groups: Vec<String>,
 ) -> Result<JsValue, JsValue> {
     let seen = epochs(seen)?;
     let header: Header = read(header)?;
@@ -607,7 +608,7 @@ pub fn only_my_devices(
                 trust: &state.trust,
                 revision: state.revision,
             },
-            &groups,
+            &rsauth_vault::KeyRing::new(),
         )
         .map_err(thrown)?;
     write(&Closed {

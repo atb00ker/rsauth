@@ -1138,7 +1138,7 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
     let change = crate::services::VaultChange::new(1, "proof", "seal");
     let change = vault.change(&jane, change).await.expect_err("no vault");
     assert!(!matches!(change, AuthError::StepUpRequired));
-    let rotation = crate::services::Rotation::new(1, "proof", input(), "seal", "wrap");
+    let rotation = crate::services::Rotation::new(1, "proof", input(), "seal", "wrap", Vec::new());
     let rotate = vault.rotate(&jane, rotation).await.expect_err("no vault");
     assert!(!matches!(rotate, AuthError::StepUpRequired));
     let over = vault.start_over(&jane, "kid").await;
@@ -1721,7 +1721,7 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
     );
     let change = crate::services::VaultChange::new(1, "proof", "seal");
     step_up(vault.change(&stale, change).await.map(drop), "vault change");
-    let rotation = crate::services::Rotation::new(1, "proof", input(), "seal", "wrap");
+    let rotation = crate::services::Rotation::new(1, "proof", input(), "seal", "wrap", Vec::new());
     step_up(
         vault.rotate(&stale, rotation).await.map(drop),
         "vault rotate",

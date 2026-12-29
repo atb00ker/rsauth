@@ -266,6 +266,10 @@ pub struct RotateVaultRequest {
     pub retired_wrap: String,
     /// The sharing key and trust sealed under the new key, at the stored revision.
     pub sharing: SaveSharingRequest,
+    /// All current private group slots, resealed under the new vault key.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    pub own: Vec<VaultOwnSlot>,
     /// The new data key sealed to the server, exactly when `slots` has a server slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_key: Option<String>,
@@ -287,6 +291,20 @@ impl fmt::Debug for RotateVaultRequest {
             .field("sharing", &self.sharing)
             .finish_non_exhaustive()
     }
+}
+
+/// A private group slot resealed during an account key rotation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::VaultOwnSlot)]
+pub struct VaultOwnSlot {
+    pub id: String,
+    pub kid: String,
+    pub sealed: String,
+    /// The group that contains this one, when nested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// `GET /auth/vault/server`: what a device seals the data key to when it gives the server a copy.

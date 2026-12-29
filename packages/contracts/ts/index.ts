@@ -115,6 +115,7 @@ import type { UserResponse } from "#generated/UserResponse";
 import type { UserRole } from "#generated/UserRole";
 import type { VaultKdf } from "#generated/VaultKdf";
 import type { VaultNextResponse } from "#generated/VaultNextResponse";
+import type { VaultOwnSlot } from "#generated/VaultOwnSlot";
 import type { VaultResponse } from "#generated/VaultResponse";
 import type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
 import type { VaultServerResponse } from "#generated/VaultServerResponse";
@@ -234,6 +235,7 @@ export type { UserResponse } from "#generated/UserResponse";
 export type { UserRole } from "#generated/UserRole";
 export type { VaultKdf } from "#generated/VaultKdf";
 export type { VaultNextResponse } from "#generated/VaultNextResponse";
+export type { VaultOwnSlot } from "#generated/VaultOwnSlot";
 export type { VaultResponse } from "#generated/VaultResponse";
 export type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
 export type { VaultServerResponse } from "#generated/VaultServerResponse";
@@ -1527,6 +1529,13 @@ export const changeVaultRequestSchema = z
   })
   .superRefine(serverKeyMatches) satisfies z.ZodType<ChangeVaultRequest>;
 
+export const vaultOwnSlotSchema = z.strictObject({
+  id: z.uuid(),
+  kid: base64url,
+  sealed: base64url,
+  parent: z.uuid().optional(),
+}) satisfies z.ZodType<VaultOwnSlot>;
+
 /**
  * `POST /auth/vault/rotate`. Without the server slot that the vault had, it closes the account to
  * the server: the sharing key must be new too.
@@ -1542,6 +1551,7 @@ export const rotateVaultRequestSchema = z
     slots: z.array(vaultSlotRequestSchema).min(1).max(24),
     retiredSeal: base64url,
     retiredWrap: base64url,
+    own: z.array(vaultOwnSlotSchema).max(20_000).optional(),
     sharing: saveSharingRequestSchema,
     serverKey: base64url.optional(),
   })

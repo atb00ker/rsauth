@@ -2169,29 +2169,62 @@ impl VaultRepository for MemoryStore {
                 .get(&vault.user_id)
                 .is_some_and(|key| key.public_key != replaced.sharing.public_key)
         });
-        match state.vaults.get_mut(&vault.user_id) {
-            Some(stored) if stored.epoch == epoch && stored.created_at == vault.created_at => {
-                let different_server_slot = stored.server_can_open() != vault.server_can_open();
-                *stored = vault.clone();
-                stored.slots.sort_by_key(|slot| slot.id);
-                if let Some(Replaced { retired, sharing }) = replaced {
-                    let keys = state.retired.entry(retired.user_id).or_default();
-                    keys.push(retired.clone());
-                    state.sharing.insert(sharing.user_id, sharing.clone());
+        let state = &mut *state;
+        let Some(stored) = state
+            .vaults
+            .get_mut(&vault.user_id)
+            .filter(|stored| stored.epoch == epoch && stored.created_at == vault.created_at)
+        else {
+            return Ok(false);
+        };
+        if let Some(replaced) = replaced {
+            let slots: BTreeMap<_, _> = replaced.own.iter().map(|(id, slot)| (*id, slot)).collect();
+            let mut count = 0;
+            for (id, group) in state
+                .groups
+                .iter()
+                .filter(|(_, group)| group.owner == Some(vault.user_id))
+            {
+                if slots
+                    .get(id)
+                    .is_none_or(|slot| slot.kid != group.kid || slot.parent != group.parent)
+                {
+                    return Err(AuthError::SharingConflict);
                 }
-                if let Some(sealed) = server_key {
-                    state.server_keys.insert(vault.user_id, sealed.to_vec());
-                } else if !vault.server_can_open() {
-                    state.server_keys.remove(&vault.user_id);
-                }
-                if different_key || different_server_slot {
-                    let position = state.tick_sharing();
-                    state.stamp_memberships(vault.user_id, position);
-                }
-                Ok(true)
+                count += 1;
             }
-            _ => Ok(false),
+            if count != replaced.own.len() {
+                return Err(AuthError::SharingConflict);
+            }
+            for (id, slot) in slots {
+                state
+                    .groups
+                    .get_mut(&id)
+                    .expect("checked private group")
+                    .own = Some(slot.sealed.clone());
+            }
         }
+        let different_server_slot = stored.server_can_open() != vault.server_can_open();
+        *stored = vault.clone();
+        stored.slots.sort_by_key(|slot| slot.id);
+        if let Some(Replaced {
+            retired, sharing, ..
+        }) = replaced
+        {
+            let keys = state.retired.entry(retired.user_id).or_default();
+            keys.push(retired.clone());
+            state.sharing.insert(sharing.user_id, sharing.clone());
+        }
+        if let Some(sealed) = server_key {
+            state.server_keys.insert(vault.user_id, sealed.to_vec());
+        } else if !vault.server_can_open() {
+            state.server_keys.remove(&vault.user_id);
+        }
+        if different_key || different_server_slot {
+            let position = state.tick_sharing();
+            state.stamp_memberships(vault.user_id, position);
+        }
+        Ok(true)
     }
 
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool> {
