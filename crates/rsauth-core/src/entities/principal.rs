@@ -30,9 +30,9 @@ pub struct Principal {
     /// The account waits for approval ([`crate::User::is_pending`]). The guard refuses such
     /// callers except on routes that admit pending accounts.
     pub pending: bool,
-    /// When the caller signed in: the creation of the session the request used. `None` for a
-    /// caller without a session (Microsoft sign-in), whose sign-in time RSAuth does not know.
-    /// Operations that need a recent sign-in (`EmailService::change`) compare it with
+    /// When the caller signed in: the creation of the session the request used, or, for a caller
+    /// without a session (Microsoft sign-in), the `auth_time` claim of the token. `None` when
+    /// neither says. Operations that need a recent sign-in compare it with
     /// `AUTH_RECENT_SIGNIN_MINUTES`.
     pub signed_in_at: Option<Timestamp>,
     /// When the session last stepped up to `aal2` with a second factor (ADR-008); `None`

@@ -87,7 +87,7 @@ The npm package `@rsauth/vault` is `rsauth-vault` compiled to WebAssembly (crate
 ## Consequences
 
 - **Trust on first use.** A client that has never held the DEK cannot tell a genuine vault from one the server made up, or tell "no vault" from the truth. Applications should show each account's encryption state, and a client that knows a key must refuse a header that changes the key, or a missing vault, without a valid seal.
-- **Microsoft sign-in callers can create only the first vault**, as RSAuth does not know when they signed in; they cannot start over without signing in with another method.
+- **Starting over needs a new sign-in from everybody**, within `AUTH_RECENT_SIGNIN_MINUTES`, and so does every vault created after it. A session's sign-in or step-up counts. A Microsoft sign-in counts by the `auth_time` claim of the access token, which the app registration has to add; without it those callers can create only the first vault.
 - **The proof is a long-lived bearer value.** Anyone who records it (the server itself, a TLS-terminating proxy) can make changes until the next rotation, though still not read data. Rotation replaces it.
 - **Rollback of records, deletion, and metadata** stay outside the vault's protection; they belong to the application's format.
 - **Data loss is final** for an account that only its devices open. Losing every slot secret makes the data unreadable for everyone; clients should urge at least two slots of different kinds.

@@ -115,6 +115,8 @@ pub(crate) struct Claims {
     pub(crate) scp: Option<String>,
     pub(crate) exp: Option<i64>,
     pub(crate) nbf: Option<i64>,
+    /// When the person last signed in; an optional claim of the app registration.
+    pub(crate) auth_time: Option<i64>,
     pub(crate) preferred_username: Option<String>,
     pub(crate) email: Option<String>,
     pub(crate) upn: Option<String>,

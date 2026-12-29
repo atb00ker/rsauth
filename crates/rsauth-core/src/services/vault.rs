@@ -718,11 +718,10 @@ impl VaultService {
         self.mark(vault).await
     }
 
-    /// Refuses a caller whose sign-in is known to be older than `AUTH_RECENT_SIGNIN_MINUTES`. A
-    /// caller without a session (Microsoft) has no sign-in time, and passes.
+    /// Refuses a caller who has not signed in within `AUTH_RECENT_SIGNIN_MINUTES`, also one whose
+    /// sign-in time is unknown (a Microsoft token without the `auth_time` claim).
     fn fresh(&self, principal: &Principal) -> AuthResult<()> {
-        let known = principal.signed_in_at.is_some() || principal.stepped_up_at.is_some();
-        if known && !principal.signed_in_within(self.recent, self.clock.now()) {
+        if !principal.signed_in_within(self.recent, self.clock.now()) {
             tracing::info!(user_id = %principal.user_id, "rsauth.vault.reauth-required");
             return Err(AuthError::ReauthRequired);
         }

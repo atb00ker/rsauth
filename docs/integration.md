@@ -794,8 +794,9 @@ One single-tenant app registration serves both the web app and the API:
 3. **Expose an API**: Application ID URI `api://<client-id>`, and a scope `access_as_user` (or another name, then set `AUTH_MICROSOFT_SCOPE`).
 4. **Manifest**: set `accessTokenAcceptedVersion` (or `api.requestedAccessTokenVersion`) to `2`. RSAuth accepts only v2.0 tokens (`iss` `https://login.microsoftonline.com/<tenant-id>/v2.0`); a v1.0 token is refused.
 5. **Token configuration** (optional): add the `email` optional claim if `preferred_username` does not hold an address in your tenant. The username of a new account comes from the email's local part, the display name from `name`.
-6. To limit who may sign in, turn on **Assignment required** on the enterprise application and assign users or groups. Everyone else gets no token for the API.
-7. Set the scope's **Who can consent** to admins only, so other apps cannot get tokens for the API on a user's consent alone, and list the apps you expect in `AUTH_MICROSOFT_CLIENTS`.
+6. **Token configuration**: add the optional claim `auth_time` to the **access** token. It says when the person last signed in. [Starting over](#start-over) and every vault created after it need it: without the claim RSAuth answers them `401 REAUTH_REQUIRED`. To sign the person in again, have MSAL ask for the password anew (`prompt: "login"`) and send the new token, not a cached one.
+7. To limit who may sign in, turn on **Assignment required** on the enterprise application and assign users or groups. Everyone else gets no token for the API.
+8. Set the scope's **Who can consent** to admins only, so other apps cannot get tokens for the API on a user's consent alone, and list the apps you expect in `AUTH_MICROSOFT_CLIENTS`.
 
 ### Configure the Server
 
@@ -1625,7 +1626,7 @@ Then the application re-encrypts its records under the new keys. The rotation le
 
 ### Start Over
 
-Encryption cannot be turned off. A person who lost every way to unlock an account that only their devices open starts over: show them the key id of the vault, ask them to confirm that everything under it is gone for good, and send `POST /auth/vault/start-over` with `{ "kid": header.kid }`. It needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED`) and, while two-factor authentication covers the account, a step-up. The server deletes the vault, the sharing key, the account's place in every group, and the groups nobody else is in. Records in tables that reference `auth.vaults (user_id)` with `ON DELETE CASCADE` go with it; for files and other content outside such tables, ask `VaultService::started_over(since)` from a job and delete what each account stored before its time. The next vault starts above the old epoch, and every device that holds the old key stops with `VaultError::StartedOver`: say why.
+Encryption cannot be turned off. A person who lost every way to unlock an account that only their devices open starts over: show them the key id of the vault, ask them to confirm that everything under it is gone for good, and send `POST /auth/vault/start-over` with `{ "kid": header.kid }`. It needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` from everybody (`401 REAUTH_REQUIRED`: sign the person in again, then retry), by the session or, with Microsoft sign-in, by the token's [`auth_time`](#register-the-application-in-entra-id), and, while two-factor authentication covers the account, a step-up. The server deletes the vault, the sharing key, the account's place in every group, and the groups nobody else is in. Records in tables that reference `auth.vaults (user_id)` with `ON DELETE CASCADE` go with it; for files and other content outside such tables, ask `VaultService::started_over(since)` from a job and delete what each account stored before its time. The next vault starts above the old epoch, and every device that holds the old key stops with `VaultError::StartedOver`: say why.
 
 ### Work on the Server
 

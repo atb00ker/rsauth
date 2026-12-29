@@ -2,6 +2,8 @@
 //! Auth0, or any OpenID Connect provider) that are linked to local accounts, and what a verified
 //! provider token says about its holder.
 
+use jiff::Timestamp;
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -99,6 +101,9 @@ pub struct Identity {
     /// The `nonce` claim of an OpenID Connect ID token, which the service compares with the
     /// nonce made for this server from the value the client sends (ADR-027).
     pub nonce: Option<String>,
+    /// When the person last signed in at the provider (`auth_time`), for a token checked on every
+    /// request (Microsoft sign-in).
+    pub signed_in_at: Option<Timestamp>,
 }
 
 /// Username of a new account when neither the email nor the subject yields one.
@@ -112,7 +117,15 @@ impl Identity {
             name,
             preferred_username: None,
             nonce: None,
+            signed_in_at: None,
         }
+    }
+
+    /// The same identity with the time of the sign-in at the provider.
+    #[must_use]
+    pub fn signed_in_at(mut self, at: Option<Timestamp>) -> Self {
+        self.signed_in_at = at;
+        self
     }
 
     /// The same identity with the username the provider suggests.
