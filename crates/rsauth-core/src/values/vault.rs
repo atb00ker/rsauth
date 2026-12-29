@@ -143,6 +143,16 @@ opaque! {
 }
 
 opaque! {
+    /// A private group key sealed for its owner (ADR-031), opaque to the server.
+    SealedOwnSlot, 105..=256
+}
+
+opaque! {
+    /// A group key sealed under its parent group's key (ADR-031), opaque to the server.
+    SealedParentSlot, 73..=256
+}
+
+opaque! {
     /// A manager's Ed25519 signature over a group header; only clients check it.
     Signature, SIGNATURE_BYTES..=SIGNATURE_BYTES
 }

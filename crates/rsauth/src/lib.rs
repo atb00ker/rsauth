@@ -243,9 +243,9 @@ pub use rsauth_core::{
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
-    Group, GroupId, GroupInput, GroupMember, GroupView, JobSharing, MAX_GROUPS, MAX_MEMBERS,
-    Membership, PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey, SharingService,
-    SignedHeader,
+    Group, GroupAccess, GroupId, GroupInput, GroupItem, GroupMember, GroupPage, GroupPerson,
+    GroupView, JobSharing, MAX_GROUPS, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey,
+    SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader, Since,
 };
 
 #[cfg(feature = "axum")]
@@ -318,8 +318,8 @@ pub mod ports {
         Salt, Scheme, Seal, ServerCopy, SlotId, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
-        EncryptionKey, GroupUpdate, SealedGrant, SealedIdentity, SealedTrust, SharingRepository,
-        Signature, SigningKey, Update,
+        EncryptionKey, GroupUpdate, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot,
+        SealedTrust, SharingRepository, Signature, SigningKey, Update,
     };
     pub use rsauth_core::{
         Ended, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository,

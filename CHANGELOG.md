@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- `SharingService::page` and `JobSharing::page` read a snapshot of visible group changes and lost access ([#223](https://github.com/atb00ker/rsauth/issues/223)). Applications with a custom `SharingRepository` implement the new `page` method.
+
 - [ADR-031](./docs/adr/031-own-keys-and-slots.md) records the planned redesign for private and shared collection keys. No integration changes are needed for this documentation update.
 
 - Look up public sharing keys for up to 100 accounts with `POST /auth/sharing/people` ([#219](https://github.com/atb00ker/rsauth/issues/219)). Use `authRoutes.sharingPeople` and the matching schemas in `@rsauth/contracts`. Signed-in callers and server jobs get one key per active account, sorted by account.

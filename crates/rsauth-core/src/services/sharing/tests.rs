@@ -626,3 +626,356 @@ async fn a_member_can_leave_after_the_last_manager_is_gone() {
     let groups = setup.sharing.groups(cy).await.expect("listed");
     assert_eq!(groups, []);
 }
+
+#[tokio::test]
+async fn a_page_holds_what_changed_after_a_number() {
+    let setup = setup().await;
+    let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);
+    let initial = setup
+        .sharing
+        .page(ann, Since::default())
+        .await
+        .expect("empty");
+    let group = setup.group().await;
+    let since = Since {
+        since: initial.position,
+        ..Since::default()
+    };
+    let page = setup.sharing.page(bob, since).await.expect("changed");
+    assert_eq!(
+        (page.history, page.revision, page.kid.as_str()),
+        (initial.history, 1, kid(1).as_str())
+    );
+    assert_eq!(page.groups.len(), 1);
+    let item = &page.groups[0];
+    assert_eq!(item.id, id());
+    assert_eq!(item.headers, group.headers);
+    assert!(item.accepted);
+    assert_eq!(
+        item.members
+            .iter()
+            .map(|member| member.account)
+            .collect::<BTreeSet<_>>(),
+        [ann.user_id, bob.user_id].into()
+    );
+    assert!(
+        setup
+            .sharing
+            .page(cy, since)
+            .await
+            .expect("filtered")
+            .groups
+            .is_empty()
+    );
+    let future = Since {
+        after: Some(i64::MAX),
+        ..since
+    };
+    let empty = setup.sharing.page(bob, future).await.expect("empty");
+    assert_eq!(empty.position, page.position);
+    assert!(empty.groups.is_empty());
+    assert!(!empty.more);
+}
+
+#[tokio::test]
+async fn pages_end_between_two_changes() {
+    let setup = setup().await;
+    let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);
+    setup.group().await;
+    let other = header(1, 10, ann, &[(ann, true), (bob, false)]).replace(GROUP, OTHER_GROUP);
+    setup
+        .sharing
+        .create(ann, input(other, &[ann, bob]))
+        .await
+        .expect("created");
+    let fresh = Since::default();
+    let mark = setup
+        .sharing
+        .page(ann, fresh)
+        .await
+        .expect("listed")
+        .position;
+    setup
+        .sharing
+        .save(ann, key(1, 3))
+        .await
+        .expect("new public key");
+    let since = Since {
+        since: mark,
+        ..fresh
+    };
+    let repository = &setup.sharing.sharing;
+    let tied = repository
+        .page(ann.user_id, since, 1)
+        .await
+        .expect("read")
+        .expect("vault");
+    assert_eq!(tied.groups.len(), 2);
+    assert_eq!(tied.groups[0].id, id());
+    assert!(!tied.more);
+
+    let latest = GroupId::parse("0195a2b4-7c1d-7e3f-8a9b-0000000000a3", "id").expect("id");
+    let new = header(1, 10, cy, &[(cy, true), (ann, false)]).replace(GROUP, &latest.to_string());
+    setup
+        .sharing
+        .create(cy, input(new, &[cy, ann]))
+        .await
+        .expect("created");
+    let first = repository
+        .page(ann.user_id, since, 1)
+        .await
+        .expect("read")
+        .expect("vault");
+    assert_eq!(first.groups, tied.groups);
+    assert_eq!(first.position, tied.position);
+    assert!(first.more);
+    let next = repository
+        .page(
+            ann.user_id,
+            Since {
+                after: Some(first.position),
+                ..since
+            },
+            1,
+        )
+        .await
+        .expect("read")
+        .expect("vault");
+    assert_eq!(next.groups.len(), 1);
+    assert_eq!(next.groups[0].id, latest);
+    assert!(!next.more);
+}
+
+#[tokio::test]
+async fn a_stale_sharing_key_save_does_not_change_the_page() {
+    let setup = setup().await;
+    setup.group().await;
+    let store = &setup.harness.fakes.store;
+    let user = setup.ann.user_id;
+    let before = store.page(user, Since::default(), 10).await.expect("page");
+    let mut stale = SharingRepository::find(store.as_ref(), user)
+        .await
+        .expect("read")
+        .expect("sharing key");
+    stale.revision += 1;
+    stale.created_at += jiff::SignedDuration::from_secs(1);
+    stale.public_key.signing = SigningKey::parse(&encode(&[9; 32]), "signing").expect("key");
+    assert!(!store.save(&stale).await.expect("stale"));
+    let after = store.page(user, Since::default(), 10).await.expect("page");
+    assert_eq!(before, after);
+}
+
+#[tokio::test]
+async fn a_page_requires_a_positive_limit() {
+    let setup = setup().await;
+    let store = &setup.harness.fakes.store;
+    for limit in [0, -1] {
+        let error = store
+            .page(setup.ann.user_id, Since::default(), limit)
+            .await
+            .expect_err("invalid limit");
+        assert_eq!(field(&error), "limit");
+    }
+}
+
+#[tokio::test]
+async fn a_new_member_gets_all_past_keys_on_the_second_page_too() {
+    let setup = setup().await;
+    let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);
+    setup.group().await;
+    let seats = [(ann, true), (bob, false)];
+    setup
+        .change(
+            ann,
+            input(header(2, 11, ann, &seats), &[ann, bob]).wrap(past()),
+        )
+        .await
+        .expect("rotated");
+    let marker = setup
+        .sharing
+        .page(cy, Since::default())
+        .await
+        .expect("page")
+        .position;
+    let other = header(1, 10, cy, &[(cy, true)]).replace(GROUP, OTHER_GROUP);
+    setup
+        .sharing
+        .create(cy, input(other, &[cy]))
+        .await
+        .expect("created");
+    let seats = [(ann, true), (bob, false), (cy, false)];
+    setup
+        .change(ann, input(header(3, 11, ann, &seats), &[cy]))
+        .await
+        .expect("invited");
+    let latest = setup
+        .change(
+            ann,
+            input(header(4, 12, ann, &seats), &[ann, bob, cy]).wrap(past()),
+        )
+        .await
+        .expect("rotated");
+    let since = Since {
+        since: marker,
+        ..Since::default()
+    };
+    let repo = &setup.sharing.sharing;
+    let first = repo
+        .page(cy.user_id, since, 1)
+        .await
+        .expect("read")
+        .expect("vault");
+    assert!(first.more);
+    assert_eq!(first.groups[0].id.to_string(), OTHER_GROUP);
+    let next = repo
+        .page(
+            cy.user_id,
+            Since {
+                after: Some(first.position),
+                ..since
+            },
+            1,
+        )
+        .await
+        .expect("read")
+        .expect("vault");
+    assert!(!next.more);
+    assert_eq!(latest.past.len(), 2);
+    assert_eq!(next.groups[0].past, latest.past);
+    let known = setup.sharing.page(ann, since).await.expect("page");
+    assert_eq!(known.groups[0].past, latest.past[1..]);
+}
+
+#[tokio::test]
+async fn a_known_group_gets_only_new_headers() {
+    let setup = setup().await;
+    let (ann, bob) = (&setup.ann, &setup.bob);
+    setup.group().await;
+    let seats = [(ann, true), (bob, false)];
+    let second = setup
+        .change(ann, input(header(2, 10, ann, &seats), &[]))
+        .await
+        .expect("changed");
+    let mark = setup
+        .sharing
+        .page(bob, Since::default())
+        .await
+        .expect("read")
+        .position;
+    let third = setup
+        .change(ann, input(header(3, 10, ann, &seats), &[]))
+        .await
+        .expect("changed");
+    let since = Since {
+        since: mark,
+        seen: Some(mark),
+        after: None,
+    };
+    let known = setup.sharing.page(bob, since).await.expect("known");
+    assert_eq!(
+        known.groups[0].headers,
+        [second.group.header, third.group.header.clone()]
+    );
+    let open = setup
+        .sharing
+        .page(
+            bob,
+            Since {
+                seen: None,
+                ..since
+            },
+        )
+        .await
+        .expect("latest");
+    assert_eq!(open.groups[0].headers, [third.group.header]);
+}
+
+#[tokio::test]
+async fn a_lost_group_is_named_once() {
+    let setup = setup().await;
+    setup.group().await;
+    let page = setup
+        .sharing
+        .page(&setup.bob, Since::default())
+        .await
+        .expect("initial");
+    setup.sharing.leave(&setup.bob, id()).await.expect("left");
+    let lost = setup
+        .sharing
+        .page(
+            &setup.bob,
+            Since {
+                since: page.position,
+                ..Since::default()
+            },
+        )
+        .await
+        .expect("lost");
+    assert_eq!(lost.gone, [id()]);
+    assert!(lost.groups.is_empty());
+    let next = setup
+        .sharing
+        .page(
+            &setup.bob,
+            Since {
+                since: lost.position,
+                ..Since::default()
+            },
+        )
+        .await
+        .expect("caught up");
+    assert!(next.gone.is_empty());
+}
+
+#[tokio::test]
+async fn a_page_requires_a_vault_and_nonnegative_positions() {
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
+    let caller = harness.root().await;
+    let sharing = harness.auth.sharing();
+    for (since, expected) in [
+        (
+            Since {
+                since: -1,
+                ..Since::default()
+            },
+            "since",
+        ),
+        (
+            Since {
+                after: Some(-1),
+                ..Since::default()
+            },
+            "after",
+        ),
+        (
+            Since {
+                seen: Some(-1),
+                ..Since::default()
+            },
+            "seen",
+        ),
+    ] {
+        let error = sharing
+            .page(&caller, since)
+            .await
+            .expect_err("bad position");
+        assert_eq!(field(&error), expected);
+    }
+    let pending = caller.clone().pending(true);
+    assert!(matches!(
+        sharing.page(&pending, Since::default()).await,
+        Err(AuthError::AccountPending)
+    ));
+    assert!(matches!(
+        sharing.page(&caller, Since::default()).await,
+        Err(AuthError::VaultMissing)
+    ));
+    assert_eq!(
+        sharing
+            .sharing
+            .page(caller.user_id, Since::default(), 2)
+            .await
+            .expect("read"),
+        None
+    );
+}

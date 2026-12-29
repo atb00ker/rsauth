@@ -1,0 +1,364 @@
+use std::collections::BTreeMap;
+
+use rsauth_core::{
+    AuthResult, GroupAccess, GroupId, GroupItem, GroupPage, GroupPerson, Kid, OwnSlot, SealedGrant,
+    SealedOwnSlot, SealedParentSlot, SigningKey, Since, UserId,
+};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::repositories::shared::internal;
+use crate::repositories::sharing::{HeaderRow, PastRow, decode};
+
+const READ_FAILED: &str = "rsauth.sharing.page.failed";
+
+#[derive(sqlx::FromRow)]
+struct Visible {
+    id: Uuid,
+    latest: i64,
+    began: i64,
+    through: bool,
+    more: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct GroupRow {
+    id: Uuid,
+    epoch: i64,
+    kid: String,
+    parent_id: Option<Uuid>,
+    own: Option<String>,
+    slot: Option<String>,
+    joined_epoch: Option<i64>,
+    accepted: Option<bool>,
+    sealed: Option<String>,
+}
+
+impl TryFrom<GroupRow> for GroupItem {
+    type Error = rsauth_core::AuthError;
+
+    fn try_from(row: GroupRow) -> AuthResult<Self> {
+        let own = row
+            .own
+            .map(|sealed| -> AuthResult<_> {
+                Ok(OwnSlot {
+                    kid: Kid::parse(&row.kid, "kid").map_err(decode)?,
+                    sealed: SealedOwnSlot::parse(&sealed, "own").map_err(decode)?,
+                    parent: row.parent_id.map(GroupId::from),
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            id: GroupId::from(row.id),
+            own,
+            headers: Vec::new(),
+            grant: row
+                .sealed
+                .map(|sealed| SealedGrant::parse(&sealed, "sealed").map_err(decode))
+                .transpose()?,
+            slot: row
+                .slot
+                .map(|slot| SealedParentSlot::parse(&slot, "slot").map_err(decode))
+                .transpose()?,
+            past: Vec::new(),
+            accepted: row.accepted.unwrap_or(true),
+            members: Vec::new(),
+        })
+    }
+}
+
+pub(crate) async fn read(
+    pool: &PgPool,
+    user: UserId,
+    since: Since,
+    limit: i64,
+) -> AuthResult<Option<GroupPage>> {
+    let mut tx = pool.begin().await.map_err(internal(READ_FAILED))?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(READ_FAILED))?;
+    let page = snapshot(&mut tx, user.as_uuid(), since, limit).await?;
+    tx.commit().await.map_err(internal(READ_FAILED))?;
+    Ok(page)
+}
+
+async fn snapshot(
+    db: &mut PgConnection,
+    user: Uuid,
+    since: Since,
+    limit: i64,
+) -> AuthResult<Option<GroupPage>> {
+    let clock: Option<(i64, Uuid, String, i64)> = sqlx::query_as(
+        "SELECT clock.position, clock.history, vault.kid, own.revision
+           FROM auth.sharing_clock AS clock
+           JOIN auth.vaults AS vault ON vault.user_id = $1
+           JOIN auth.sharing_keys AS own ON own.user_id = vault.user_id",
+    )
+    .bind(user)
+    .fetch_optional(&mut *db)
+    .await
+    .map_err(internal(READ_FAILED))?;
+    let Some((position, history, kid, revision)) = clock else {
+        return Ok(None);
+    };
+    let mut page = GroupPage {
+        position,
+        history,
+        kid: Kid::parse(&kid, "kid").map_err(decode)?,
+        revision,
+        more: false,
+        groups: Vec::new(),
+        gone: Vec::new(),
+    };
+    let start = since.start();
+    if start >= position {
+        return Ok(Some(page));
+    }
+
+    let mut visible = visible_groups(db, user, start, limit).await?;
+    visible.sort_unstable_by_key(|row| (row.latest, row.id));
+    if let Some(last) = visible.last()
+        && last.more
+    {
+        page.more = true;
+        page.position = last.latest;
+    }
+    if !visible.is_empty() {
+        page.groups = read_groups(db, user, since, visible).await?;
+    }
+    let gone: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT group_id FROM auth.sharing_gone
+           WHERE user_id = $1 AND position > $2 AND position <= $3 ORDER BY group_id",
+    )
+    .bind(user)
+    .bind(start)
+    .bind(page.position)
+    .fetch_all(db)
+    .await
+    .map_err(internal(READ_FAILED))?;
+    page.gone = gone.into_iter().map(GroupId::from).collect();
+    Ok(Some(page))
+}
+
+async fn visible_groups(
+    db: &mut PgConnection,
+    user: Uuid,
+    start: i64,
+    limit: i64,
+) -> AuthResult<Vec<Visible>> {
+    sqlx::query_as(
+        "WITH visible AS (
+           SELECT id, position AS latest, position AS began, false AS through
+             FROM auth.sharing_groups WHERE owner_id = $1 AND position > $2
+           UNION ALL
+           SELECT id, max(latest), min(began), bool_or(through) FROM (
+             SELECT g.id, g.position AS latest, m.position AS began, false AS through
+               FROM auth.sharing_members AS m JOIN auth.sharing_groups AS g ON g.id = m.group_id
+               WHERE m.user_id = $1 AND g.owner_id IS NULL
+             UNION ALL
+             SELECT g.id, GREATEST(g.position, m.position), GREATEST(g.placed, m.position), true
+               FROM auth.sharing_members AS m JOIN auth.sharing_groups AS g ON g.parent_id = m.group_id
+               WHERE m.user_id = $1 AND m.accepted AND g.owner_id IS NULL
+           ) AS shared GROUP BY id HAVING max(latest) > $2
+         ), selected AS (
+           SELECT id, latest, began, through FROM visible ORDER BY latest FETCH FIRST $3 ROWS WITH TIES
+         ), remaining AS (
+           SELECT EXISTS (SELECT 1 FROM visible WHERE latest > (SELECT max(latest) FROM selected)) AS more
+         )
+         SELECT selected.*, remaining.more FROM selected CROSS JOIN remaining",
+    )
+    .bind(user)
+    .bind(start)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+    .map_err(internal(READ_FAILED))
+}
+
+async fn read_groups(
+    db: &mut PgConnection,
+    user: Uuid,
+    since: Since,
+    visible: Vec<Visible>,
+) -> AuthResult<Vec<GroupItem>> {
+    let ids: Vec<_> = visible.iter().map(|row| row.id).collect();
+    let known: BTreeMap<Uuid, i64> = match since.seen {
+        Some(seen) => sqlx::query_as(
+            "SELECT group_id, max(epoch) FROM auth.sharing_headers
+               WHERE group_id = ANY($1) AND position <= $2 GROUP BY group_id",
+        )
+        .bind(&ids)
+        .bind(seen)
+        .fetch_all(&mut *db)
+        .await
+        .map_err(internal(READ_FAILED))?
+        .into_iter()
+        .collect(),
+        None => BTreeMap::new(),
+    };
+    let rows: Vec<GroupRow> = sqlx::query_as(
+        "SELECT g.id, g.epoch, g.kid, g.parent_id, g.own, g.slot, m.joined_epoch, m.accepted, m.sealed
+           FROM auth.sharing_groups AS g
+           LEFT JOIN auth.sharing_members AS m ON m.group_id = g.id AND m.user_id = $1
+           WHERE g.id = ANY($2)",
+    )
+    .bind(user)
+    .bind(&ids)
+    .fetch_all(&mut *db)
+    .await
+    .map_err(internal(READ_FAILED))?;
+
+    let mut rows: BTreeMap<_, _> = rows.into_iter().map(|row| (row.id, row)).collect();
+    let mut items = BTreeMap::new();
+    let mut header_starts = Vec::with_capacity(ids.len());
+    let mut past_starts = Vec::with_capacity(ids.len());
+    let mut shared_epochs = Vec::new();
+    for access in visible {
+        let mut row = rows
+            .remove(&access.id)
+            .ok_or_else(|| internal(READ_FAILED)(sqlx::Error::RowNotFound))?;
+        let header_start = since.first_header(
+            &GroupAccess {
+                began: access.began,
+                through: access.through,
+                joined: row.joined_epoch,
+                epoch: row.epoch,
+            },
+            known.get(&access.id).copied(),
+        );
+        header_starts.push(header_start);
+        past_starts.push(since.past_after(access.began));
+        if row.own.is_none() {
+            shared_epochs.push((row.id, row.epoch));
+        }
+        if !access.through {
+            row.slot = None;
+        }
+        items.insert(access.id, GroupItem::try_from(row)?);
+    }
+    let last_epochs = add_headers(db, &mut items, &ids, &header_starts).await?;
+    if shared_epochs
+        .into_iter()
+        .any(|(id, epoch)| last_epochs.get(&id) != Some(&epoch))
+    {
+        return Err(internal(READ_FAILED)(sqlx::Error::RowNotFound));
+    }
+    add_past(db, &mut items, &ids, &past_starts).await?;
+    add_members(db, &mut items, &ids).await?;
+    ids.into_iter()
+        .map(|id| {
+            items
+                .remove(&id)
+                .ok_or_else(|| internal(READ_FAILED)(sqlx::Error::RowNotFound))
+        })
+        .collect()
+}
+
+#[derive(sqlx::FromRow)]
+struct GroupHeaderRow {
+    group_id: Uuid,
+    #[sqlx(flatten)]
+    header: HeaderRow,
+}
+
+async fn add_headers(
+    db: &mut PgConnection,
+    items: &mut BTreeMap<Uuid, GroupItem>,
+    ids: &[Uuid],
+    starts: &[i64],
+) -> AuthResult<BTreeMap<Uuid, i64>> {
+    let rows: Vec<GroupHeaderRow> = sqlx::query_as(
+        "SELECT h.group_id, h.epoch, h.header, h.signature FROM auth.sharing_headers AS h
+           JOIN unnest($1::uuid[], $2::bigint[]) AS want (id, start)
+             ON h.group_id = want.id AND h.epoch >= want.start
+           ORDER BY h.group_id, h.epoch",
+    )
+    .bind(ids)
+    .bind(starts)
+    .fetch_all(db)
+    .await
+    .map_err(internal(READ_FAILED))?;
+    let mut last_epochs = BTreeMap::new();
+    for row in rows {
+        if let Some(item) = items.get_mut(&row.group_id)
+            && item.own.is_none()
+        {
+            last_epochs.insert(row.group_id, row.header.epoch);
+            item.headers.push(row.header.try_into()?);
+        }
+    }
+    Ok(last_epochs)
+}
+
+#[derive(sqlx::FromRow)]
+struct GroupPastRow {
+    group_id: Uuid,
+    #[sqlx(flatten)]
+    past: PastRow,
+}
+
+async fn add_past(
+    db: &mut PgConnection,
+    items: &mut BTreeMap<Uuid, GroupItem>,
+    ids: &[Uuid],
+    starts: &[i64],
+) -> AuthResult<()> {
+    let rows: Vec<GroupPastRow> = sqlx::query_as(
+        "SELECT p.group_id, p.kid, p.next_kid, p.wrap FROM auth.sharing_past_keys AS p
+           JOIN unnest($1::uuid[], $2::bigint[]) AS want (id, after)
+             ON p.group_id = want.id AND p.position > want.after
+           ORDER BY p.group_id, p.position",
+    )
+    .bind(ids)
+    .bind(starts)
+    .fetch_all(db)
+    .await
+    .map_err(internal(READ_FAILED))?;
+    for row in rows {
+        if let Some(item) = items.get_mut(&row.group_id) {
+            item.past.push(row.past.try_into()?);
+        }
+    }
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct PersonRow {
+    group_id: Uuid,
+    user_id: Uuid,
+    accepted: bool,
+    signing: String,
+    open: bool,
+}
+
+async fn add_members(
+    db: &mut PgConnection,
+    items: &mut BTreeMap<Uuid, GroupItem>,
+    ids: &[Uuid],
+) -> AuthResult<()> {
+    let rows: Vec<PersonRow> = sqlx::query_as(
+        "SELECT m.group_id, m.user_id, m.accepted, k.signing, EXISTS (
+           SELECT 1 FROM auth.vault_slots AS s WHERE s.user_id = m.user_id AND s.kind = 'server'
+         ) AS open
+           FROM auth.sharing_members AS m JOIN auth.sharing_keys AS k ON k.user_id = m.user_id
+           WHERE m.group_id = ANY($1) ORDER BY m.group_id, m.user_id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await
+    .map_err(internal(READ_FAILED))?;
+    for row in rows {
+        if let Some(item) = items.get_mut(&row.group_id)
+            && item.own.is_none()
+        {
+            item.members.push(GroupPerson {
+                account: UserId::from(row.user_id),
+                accepted: row.accepted,
+                open: row.open,
+                signing: SigningKey::parse(&row.signing, "signing").map_err(decode)?,
+            });
+        }
+    }
+    Ok(())
+}

@@ -17,8 +17,8 @@ use serde::Deserialize;
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    Group, GroupMember, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership, PastKey,
-    Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Update,
+    Group, GroupMember, GroupPage, GroupUpdate, GroupView, MAX_GROUPS, MAX_MEMBERS, Membership,
+    PastKey, Principal, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, Update,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -34,6 +34,7 @@ use crate::values::{
 const GROUP_SCHEME: &str = "rsauth/group/v1";
 /// The longest header text, enough for [`MAX_MEMBERS`].
 const HEADER_CHARS: usize = 64 * 1024;
+const GROUPS_IN_A_PAGE: i64 = 500;
 
 /// An account's sharing key as the client sends it.
 #[derive(Clone, Eq, PartialEq)]
@@ -366,6 +367,29 @@ impl SharingService {
         principal.require_sign_in()?;
         approved(principal)?;
         self.sharing.memberships(principal.user_id).await
+    }
+
+    /// A page of groups that changed for the caller, including groups they lost.
+    pub async fn page(&self, principal: &Principal, since: Since) -> AuthResult<GroupPage> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        self.page_for(principal.user_id, since).await
+    }
+
+    async fn page_for(&self, user: UserId, since: Since) -> AuthResult<GroupPage> {
+        for (field, position) in [
+            ("since", Some(since.since)),
+            ("after", since.after),
+            ("seen", since.seen),
+        ] {
+            if position.is_some_and(|position| position < 0) {
+                return Err(AuthError::validation(field, "Must be zero or greater."));
+            }
+        }
+        self.sharing
+            .page(user, since, GROUPS_IN_A_PAGE)
+            .await?
+            .ok_or(AuthError::VaultMissing)
     }
 
     /// What the caller's device needs to open a group, with the headers from epoch `from` on, by
@@ -743,6 +767,14 @@ impl JobSharing<'_> {
         let groups = self.service.sharing.memberships(self.job.user()).await?;
         self.check().await?;
         Ok(groups)
+    }
+
+    /// A page of the job account's changes, while the job remains eligible.
+    pub async fn page(&self, since: Since) -> AuthResult<GroupPage> {
+        self.check().await?;
+        let page = self.service.page_for(self.job.user(), since).await?;
+        self.check().await?;
+        Ok(page)
     }
 
     pub async fn group(&self, id: GroupId, from: Option<i64>) -> AuthResult<GroupView> {

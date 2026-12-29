@@ -2,6 +2,8 @@
 //! and the epoch (one of two concurrent changes wins), and what an account shares goes with its
 //! vault.
 
+mod pages;
+
 use std::sync::Arc;
 
 use rsauth_core::{

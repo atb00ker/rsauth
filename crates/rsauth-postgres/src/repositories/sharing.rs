@@ -1,12 +1,14 @@
 //! `SqlxSharingRepository`: sharing keys in `auth.sharing_keys`, and groups in
 //! `auth.sharing_groups` with their headers, members, departures, and past keys (ADR-024).
 
+mod pages;
+
 use async_trait::async_trait;
 use rsauth_core::{
-    AuthError, AuthResult, EncryptionKey, Group, GroupId, GroupMember, GroupUpdate, GroupView, Kid,
-    MAX_GROUPS, Membership, PastKey, PublicKey, RetiredWrap, SealedGrant, SealedIdentity,
-    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Update,
-    UserId, VaultStatus,
+    AuthError, AuthResult, EncryptionKey, Group, GroupId, GroupMember, GroupPage, GroupUpdate,
+    GroupView, Kid, MAX_GROUPS, Membership, PastKey, PublicKey, RetiredWrap, SealedGrant,
+    SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader,
+    SigningKey, Since, Update, UserId, VaultStatus,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -513,6 +515,13 @@ async fn write_members(
 
 #[async_trait]
 impl SharingRepository for SqlxSharingRepository {
+    async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>> {
+        if limit <= 0 {
+            return Err(AuthError::validation("limit", "Must be greater than zero."));
+        }
+        pages::read(&self.pool, user, since, limit).await
+    }
+
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
         let row: Option<KeyRow> = sqlx::query_as(
             "SELECT user_id, revision, kid, scheme, encryption, signing, sealed, trust, \
