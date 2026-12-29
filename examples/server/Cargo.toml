@@ -26,6 +26,7 @@ rsauth = { workspace = true, features = [
   "passkey",
   "password",
   "postgres",
+  "vault",
 ] }
 serde = { workspace = true }
 # The application owns the pool, so it picks the TLS backend (rustls with ring, like the template).
@@ -39,7 +40,8 @@ utoipa-axum = { workspace = true }
 [dev-dependencies]
 http-body-util = { workspace = true }
 # The facade's in-memory fakes, so the tests need no database.
-rsauth = { workspace = true, features = ["testing"] }
+rsauth = { workspace = true, features = ["testing", "vault-os"] }
+sqlx = { workspace = true, features = ["macros", "migrate"] }
 serde_json = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 

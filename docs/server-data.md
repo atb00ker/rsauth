@@ -58,16 +58,17 @@ The server stores these for data that the application encrypts end to end. It ca
 | `vault_server_keys` | | The server's copy of the key of an account it can open, sealed at rest (not end to end) |
 | `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions, and when a person started over |
 | `sharing_keys` | Private sharing key, and the list of accepted people | Public keys and revision |
-| `sharing_groups`, `sharing_headers` | | Which groups exist, and the signed list of members |
+| `sharing_groups`, `sharing_headers` | Private own slots and shared parent slots hold sealed group keys | Group IDs, private owners, parent and child relationships, change positions, and the signed shared membership |
 | `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in or invited to the group, who accepted, who manages it, and since when |
 | `sharing_departures` | | Who left which group, and when |
+| `sharing_clock`, `sharing_gone` | | Database history, the current sharing position, and whose access ended at each position |
 
-Records and files that an application seals with the [record format](adr/023-shared-record-encryption.md) show the id of their key and their size. Records are padded in steps of 256 bytes. Files are not padded, so their size is exact within the known overhead.
+Application rows reveal which records belong to a collection even when the collection is private. The server can connect that collection ID to group placement and membership. Records and files that an application seals with the [record format](adr/023-shared-record-encryption.md) show the id of their key and their size. Records are padded in steps of 256 bytes. Files are not padded, so their size is exact within the known overhead.
 
 ## What Encryption Does Not Hide
 
 - That an account has a vault, whether the server can open it, which ways to unlock it has, how they are labeled and when each was last used.
-- Who shares a group with whom, and since when.
+- Which records belong to each collection, which collections are nested, who shares them, and when those relationships changed.
 - Which key sealed a record, and so when a key was replaced.
 - Sign-in times, IP addresses and devices.
 

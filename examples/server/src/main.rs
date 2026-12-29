@@ -26,6 +26,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+mod collections;
 mod mailer;
 
 use axum::extract::{Request, State};
@@ -38,6 +39,7 @@ use rsauth::{AuthConfig, AuthUser, RsAuth};
 
 use crate::mailer::{LogMailer, REVEAL_VARIABLE};
 use serde::Serialize;
+use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use utoipa::{OpenApi, ToSchema};
@@ -69,8 +71,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .max_connections(5)
         .connect(database_url)
         .await?;
-    // The `auth` schema first; an application's own migrations would follow here.
     rsauth::migrate(&pool).await?;
+    collections::install(&pool).await?;
     let auth = RsAuth::builder()
         .pool(pool.clone())
         .config(config)
@@ -83,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(%addr, version = rsauth::VERSION, "example.server.listening");
     axum::serve(
         listener,
-        app(&auth).into_make_service_with_connect_info::<SocketAddr>(),
+        app(&auth, Some(pool.clone())).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown())
     .await?;
@@ -118,16 +120,28 @@ struct WelcomeResponse {
 }
 
 /// The application's routes and the auth routes under `/api`, plus `/health`.
-fn app(auth: &RsAuth) -> Router {
+fn app(auth: &RsAuth, collections: Option<PgPool>) -> Router {
     let widgets = OpenApiRouter::new()
         .routes(routes!(list_widgets))
         .layer(auth.guard());
     let welcome = OpenApiRouter::new()
         .routes(routes!(welcome))
         .layer(auth.guard().admit_pending());
-    let (api, openapi) = OpenApiRouter::with_openapi(ApiDoc::openapi())
-        .nest("/api", auth.router().merge(widgets).merge(welcome))
+    let routes = auth.router().merge(widgets).merge(welcome);
+    let with_collections = collections.is_some();
+    let routes = match collections {
+        Some(pool) => routes.merge(collections::routes(auth, pool)),
+        None => routes,
+    };
+    let (api, mut openapi) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .nest("/api", routes)
         .split_for_parts();
+    let api = if with_collections {
+        openapi.paths.paths.remove("/api/auth/sharing/changes");
+        collections::application_routes(api)
+    } else {
+        api
+    };
     let openapi = Arc::new(openapi);
     api.route(
         "/api/openapi.json",
@@ -227,7 +241,7 @@ mod tests {
             .build()
             .await
             .expect("built");
-        app(&auth)
+        app(&auth, None)
     }
 
     /// A JSON `POST` to `path`.
@@ -331,7 +345,7 @@ mod tests {
             .build()
             .await
             .expect("built");
-        let router = app(&auth);
+        let router = app(&auth, None);
         let call = |path: &str| {
             Request::get(path)
                 .header("authorization", "Bearer jwt.jane")
@@ -372,7 +386,7 @@ mod tests {
             .build()
             .await
             .expect("built");
-        let router = app(&auth);
+        let router = app(&auth, None);
         let exchange = Request::post("/api/auth/oidc/session")
             .header("content-type", "application/json")
             .body(Body::from(
@@ -415,7 +429,7 @@ mod tests {
             .build()
             .await
             .expect("built");
-        let router = app(&auth);
+        let router = app(&auth, None);
         let start = Request::post("/api/auth/email/start")
             .header("content-type", "application/json")
             .body(Body::from(

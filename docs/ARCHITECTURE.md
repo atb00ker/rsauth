@@ -20,7 +20,7 @@ An application links the `rsauth` crate into its own server and passes it a Post
 
 ## Domain Model
 
-Accounts have roles, lockout state and linked provider identities. Sessions and access tokens stand for a sign-in and end when access ends. Second factors and passkeys belong to an account. Each account has at most one vault with its key slots, and sharing groups have keys and signed membership of their own. Records, ports and services are in the [design](./design/rsauth.md#domain-model-rsauth-core). What applications may rely on in the database is in [ADR-025](./adr/025-what-applications-may-rely-on.md).
+Accounts have roles, lockout state and linked provider identities. Sessions and access tokens stand for a sign-in and end when access ends. Second factors and passkeys belong to an account. Each account has at most one vault with its key slots, and each shareable collection has a group with the same ID and its own key, even while private. Groups can nest one level, with signed shared membership and parent access. Records, ports and services are in the [design](./design/rsauth.md#domain-model-rsauth-core). What applications may rely on in the database is in [ADR-025](./adr/025-what-applications-may-rely-on.md).
 
 ## Apps and Packages
 
@@ -48,7 +48,7 @@ This is a library workspace, so there is no `apps/` folder. Rust crates are in `
 
 ## Data
 
-All tables are in the Postgres schema `auth`, with embedded migrations tracked apart from the application's. Applications reference the few stable columns and use the services for everything else. Tables are listed in the [design](./design/rsauth.md#storage-rsauth-postgres), and what is readable, sealed, hashed or end to end in [data on the server](./server-data.md). Expired rows are removed by the services' `purge` operations. Deleting an account removes its link to a provider, and application rows follow their own foreign keys. Backup and restore belong to the application that owns the database. The server encryption key needs its own backup, apart from the database ([ADR-028](./adr/028-server-side-encryption.md)).
+RSAuth tables are in the Postgres schema `auth`, with embedded migrations tracked apart from the application's. Applications reference the few stable columns and use the services for everything else. Tables are listed in the [design](./design/rsauth.md#storage-rsauth-postgres), and what is readable, sealed, hashed or end to end in [data on the server](./server-data.md). Expired rows are removed by the services' `purge` operations. Deleting an account removes its link to a provider, and application rows follow their own foreign keys. Applications commit collection rows and sharing changes in the same caller-owned transaction. Backup and restore belong to the application that owns the database. After restoring, the application changes the sharing history so devices know to reread it. The server encryption key needs its own backup, apart from the database ([ADR-028](./adr/028-server-side-encryption.md)).
 
 ## Interfaces
 

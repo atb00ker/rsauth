@@ -2,15 +2,15 @@
 
 ## Status
 
-Accepted ([#217](https://github.com/atb00ker/rsauth/issues/217)), being built. Until the last ticket is merged, [ADR-024](./024-sharing-between-encrypted-accounts.md) describes what the code does.
+Accepted ([#217](https://github.com/atb00ker/rsauth/issues/217)). See the [integration guide](../integration.md#sharing-encrypted-data) for the application flow.
 
 ## Context
 
-A collection is what an application lets people share, such as a folder. Today, its private records use the account key. Sharing for the first time requires a device to encrypt and upload the records again. Each group has separate requests for reading and changing it, and applications commit their own rows separately from sharing changes. An interrupted operation can leave the collection and its access out of step.
+A collection is what an application lets people share, such as a folder. Before this decision, its private records used the account key. Sharing for the first time requires a device to encrypt and upload the records again. Each group has separate requests for reading and changing it, and applications commit their own rows separately from sharing changes. An interrupted operation can leave the collection and its access out of step.
 
 The redesign puts those decisions in RSAuth. For a collection with 10,000 records, the design estimates these costs.
 
-| Operation | Today | With this decision |
+| Operation | Previous design | With this decision |
 | --- | --- | --- |
 | Share a private collection for the first time | Re-encrypt and send about 50 MB of records | One header and one grant per person, below 10 KB |
 | Move a collection between shared parents | Create a group and send the records again | Change one group, about 1 KB |

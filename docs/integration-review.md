@@ -86,16 +86,31 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 ### Encrypted Accounts
 
 - [ ] Every write calls `rsauth::admit` in the same step that stores the record, also imports, tools, and jobs.
-- [ ] Records reference `auth.vaults (user_id)` with `ON DELETE CASCADE`, so that they go when the person starts over. Content kept elsewhere, such as files, is deleted from `VaultService::started_over`.
+- [ ] Account-scoped records reference `auth.vaults (user_id)` with `ON DELETE CASCADE`, so that they go when the person starts over. Content kept elsewhere, such as files, is deleted from `VaultService::started_over`.
 - [ ] Each file has an independent random key stored only inside its sealed attachment record.
 - [ ] Clients make the vault and the sharing key at the first sign-in without a question. While the server can open the account, nothing asks or warns: no passphrase, recovery key, code comparison, or rollback dialog.
 - [ ] Every read of the vault asks `standing`, with the device's `Memory` from `Memory::place(server, typed username)`, never from anything the server answers. The memory survives a sign-out, and only the person can make the device forget it.
 - [ ] A web client calls `forgetKept(server, account)` of `@rsauth/vault/kept` at sign-out, at every `401` that ends the session, and at a start without a session for that account, and drops the key from memory in the `onEnd` of `keepUnlocked`. It keeps the key nowhere else, such as `localStorage`, and sends a strict Content Security Policy.
 - [ ] The server opens an account through `VaultService::open_for` or `VaultService::open_for_job`, with a fixed reason that holds no content, and keeps no copy of the key. An account that only its devices open is left out of server jobs.
-- [ ] Sharing jobs check application authorization and user confirmation, use the borrowed `for_job` view, save the group before the records, and clean up newly created groups after failed record writes.
+- [ ] Sharing jobs check application authorization and user confirmation, use the borrowed `for_job` view, and save sharing changes and application rows through one caller-owned transaction.
 - [ ] The switch to "Only my devices" renews every group the account manages and encrypts every record again; the settings page says so until it is done, and says that the switch protects what is written from then on.
 - [ ] `AUTH_ENCRYPTION_KEY` is backed up apart from the database: losing it loses the accounts that only the server opens.
 - [ ] No feature quietly stores or logs the plaintext of an encrypted account, such as search, previews, notifications, and exports.
+
+### Encrypted Collections
+
+- [ ] Every collection has a group from creation, including private collections. First share keeps the existing key and records. A collection created inside a shared parent inherits its audience.
+- [ ] Every record write locks the group and reads `memberships` in the same transaction. The server refuses an envelope whose key ID differs from the current group key.
+- [ ] Everybody who can read the group receives every record encrypted under that group's key.
+- [ ] Application rows and sharing changes commit in one transaction. Run RSAuth before application writes.
+- [ ] Store the ring and record position together with the records. If the writes are separate, commit the records and their position first.
+- [ ] Read group changes and capture the record snapshot before asking for the latest record position.
+- [ ] Use `admit` for every record newer than the device's copy. Use `HeldGroup::key` for records already on the device and for a complete reread.
+- [ ] Removing access proceeds even when another person's key changed. Leave that person out too, then bring them back after their new key is accepted.
+- [ ] Offer **Accept** only for an invitation the key ring opened.
+- [ ] Show groups that fail to open and disable writes to them.
+- [ ] Only managers of both places approve a collection move.
+- [ ] After a database restore, change the sharing history before restarting the app.
 
 ### Web and Native Clients
 
