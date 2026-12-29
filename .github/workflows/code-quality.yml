@@ -189,6 +189,50 @@ jobs:
           git diff --exit-code -- packages/contracts/ts/generated
           test -z "$(git ls-files --others --exclude-standard -- packages/contracts/ts/generated)"
 
+  # USB security keys (ADR-012): rsauth-vault-ctap against soft-fido2, a software key, in memory and
+  # as a USB device made with uhid.
+  security-keys:
+    name: Security keys
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rust == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        run: rustup toolchain install stable --profile minimal --no-self-update --component clippy,rustfmt
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: interop/soft-key
+
+      - name: Check formatting and run Clippy
+        working-directory: interop/soft-key
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Load uhid
+        run: sudo modprobe uhid || { sudo apt-get update && sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe uhid; }
+
+      # Root opens /dev/uhid and the hidraw node; the build stays the runner's.
+      - name: Test against the software security key
+        working-directory: interop/soft-key
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo
+        run: cargo test --locked -- --include-ignored
+
   # Applications may build with the oldest Rust that `rust-version` in Cargo.toml promises.
   msrv:
     name: Oldest supported Rust

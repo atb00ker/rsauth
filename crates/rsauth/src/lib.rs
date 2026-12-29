@@ -120,6 +120,8 @@
 //!   `AUTH_MFA_WEBAUTHN` needs.
 //! - `vault`: the client side of the end-to-end encryption vault ([`vault`]), also for
 //!   WebAssembly; `vault-os` adds the operating system's random source.
+//! - `vault-ctap`: USB security keys for vault slots in native Linux clients
+//!   (`vault::ctap`).
 //! - `crypto`: the default crypto adapters in [`ports`], for custom storage.
 //! - `testing`: in-memory fakes of every port ([`testing`]), for application tests.
 //!
@@ -426,6 +428,13 @@ pub mod vault {
 
     #[cfg(feature = "vault-os")]
     pub use rsauth_vault::OsRandom;
+
+    /// USB security keys as the `prf::native::Authenticator` of vault slots, for native
+    /// clients without a WebAuthn API (ADR-012).
+    #[cfg(feature = "vault-ctap")]
+    pub mod ctap {
+        pub use rsauth_vault_ctap::{Prompt, REPORT_BYTES, SecurityKeys, Transport};
+    }
 
     /// The key that [`crate::VaultService::open_for`] gives a job, as this library holds it, to
     /// open the account's records on the server.

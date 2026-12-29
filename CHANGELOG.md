@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Native Linux clients can use USB security keys as vault slots, with a PIN or the key's fingerprint reader, through `rsauth::vault::ctap::SecurityKeys` (feature `vault-ctap`, [#55](https://github.com/atb00ker/rsauth/issues/55)). See [Security Keys and Passkeys](./docs/integration.md#security-keys-and-passkeys).
+
 - Open an Only My Devices vault on a newly signed-in device by scanning its QR code from an already unlocked device ([#197](https://github.com/atb00ker/rsauth/issues/197)). Run `rsauth::migrate` before starting the application. The [integration guide](./docs/integration.md#open-a-new-device-from-an-unlocked-device) covers the confirmation and recovery-key fallback.
 
 - Use `RsAuth::check_job_on` to hold an authorized vault job’s account and key checks through a caller-owned PostgreSQL transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)). It returns the checked status and retired envelopes in the current key lineage.

@@ -65,6 +65,7 @@ rsauth/
     rsauth-smtp/              opt-in: SMTP `Mailer` on lettre (rustls on aws-lc-rs, `AUTH_SMTP_*` settings, development log mode)
     rsauth-opaque/            opt-in: OPAQUE server on opaque-ke (ristretto255, 3DH, SHA-512) + a Rust client of the same suite (pure, no IO)
     rsauth-webauthn/          opt-in: WebAuthn verifier of security keys and passkeys on ring (CBOR, COSE, attestation `none` and `packed`; pure, no IO)
+    rsauth-vault-ctap/        opt-in: USB security keys for vault slots in native Linux clients (CTAP2 over HID)
     rsauth-vault/             opt-in client crate of the key vault: data key, slots, seal, proof, recovery keys, record encryption, sharing keys and groups (pure, no IO, builds for wasm32)
     rsauth-postgres/          sqlx repositories + migrations in schema `auth`
     rsauth-contracts/         DTOs (serde + utoipa; optional ts-rs under the `ts` feature) + the WebAuthn conversions to and from core types
@@ -88,6 +89,7 @@ Dependency rules (checked by `scripts/boundaries.mjs`, like the template):
 | `rsauth-opaque` | `axum`, `http`, `hyper`, `reqwest`, `rustls`, `sqlx`, `tokio`, `utoipa`, every rsauth crate but `rsauth-core` (pure protocol on bytes) |
 | `rsauth-smtp` | `axum`, `hyper`, `native-tls`, `openssl`, `sqlx`, `utoipa`, every rsauth crate but `rsauth-core` (rule `smtp-no-infrastructure`: the core `Mailer` port over SMTP, no database, HTTP, or OpenAPI) |
 | `rsauth-vault` | every other rsauth crate, `aws-lc-rs`, `axum`, `http`, `hyper`, `reqwest`, `ring`, `rustls`, `sqlx`, `tokio`, `utoipa` (the pure client of the vault; it builds for `wasm32-unknown-unknown`) |
+| `rsauth-vault-ctap` | everything but `rsauth-vault` and the crates CTAP2 needs (`aes`, `cbc`, `ciborium`, `libc`, `ring`, `serde_json`, `unicode-normalization`, `zeroize`) |
 | `rsauth-contracts` | `sqlx`, `axum`, `rsauth-postgres` |
 | `rsauth-axum` | `sqlx`, `rsauth-postgres`, `rsauth-microsoft`, `rsauth-oidc`, `rsauth-opaque`, `rsauth-smtp` (it talks to core services only) |
 | `rsauth-https` | any other rsauth crate, `axum`, `sqlx`, `utoipa` |
