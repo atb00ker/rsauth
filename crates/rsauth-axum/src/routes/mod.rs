@@ -115,7 +115,8 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/vault/open`, `POST /auth/vault/start-over`, and
 ///   `POST /auth/vault/slots/{id}/used`.
 /// - Sharing between encrypted accounts (signed in): `GET` and
-///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `GET` and `POST /auth/sharing/groups`,
+///   `PUT /auth/sharing`, `GET /auth/sharing/people/{id}`, `POST /auth/sharing/people`,
+///   `GET` and `POST /auth/sharing/groups`,
 ///   `GET`, `PUT`, and `DELETE /auth/sharing/groups/{id}`, and
 ///   `POST /auth/sharing/groups/{id}/accept`, `/leave`, and `/rejoin`.
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
@@ -411,6 +412,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(vault::used))
         .routes(routes!(sharing::get, sharing::save))
         .routes(routes!(sharing::person))
+        .routes(routes!(sharing::people))
         .routes(routes!(sharing::groups, sharing::create))
         .routes(routes!(sharing::group, sharing::change, sharing::delete))
         .routes(routes!(sharing::accept))

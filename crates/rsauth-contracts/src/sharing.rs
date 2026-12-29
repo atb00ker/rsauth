@@ -24,6 +24,26 @@ pub struct SharingPublicKey {
     pub signing: String,
 }
 
+/// `POST /auth/sharing/people`: one to 100 canonical lowercase, non-nil account UUIDs.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[schema(as = rsauth::SharingPeopleRequest)]
+pub struct SharingPeopleRequest {
+    #[schema(min_items = 1, max_items = 100)]
+    pub accounts: Vec<String>,
+}
+
+/// One account with its public sharing key.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::SharingPerson)]
+pub struct SharingPerson {
+    pub account: String,
+    pub public_key: SharingPublicKey,
+}
+
 /// `PUT /auth/sharing`: the next revision of the caller's sharing key. The first one comes with the
 /// vault.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]

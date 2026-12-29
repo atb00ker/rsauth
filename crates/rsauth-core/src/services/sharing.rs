@@ -9,7 +9,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use jiff::Timestamp;
@@ -326,6 +326,31 @@ impl SharingService {
         principal.require_sign_in()?;
         approved(principal)?;
         self.public_for(user).await
+    }
+
+    /// The public keys of up to [`MAX_MEMBERS`] accounts, sorted by account. Accounts without
+    /// an active sharing key are left out.
+    pub async fn people(
+        &self,
+        principal: &Principal,
+        accounts: &[String],
+    ) -> AuthResult<Vec<(UserId, PublicKey)>> {
+        principal.require_sign_in()?;
+        approved(principal)?;
+        people_limit(accounts.len())?;
+        let users = accounts
+            .iter()
+            .map(|text| account(text, "accounts"))
+            .collect::<AuthResult<BTreeSet<_>>>()?;
+        self.people_for(users).await
+    }
+
+    async fn people_for(&self, users: BTreeSet<UserId>) -> AuthResult<Vec<(UserId, PublicKey)>> {
+        let users: Vec<_> = users.into_iter().collect();
+        let mut keys = self.sharing.public_keys(&users).await?;
+        // Custom repositories need not return their results in account order.
+        keys.sort_unstable_by_key(|(id, _)| *id);
+        Ok(keys)
     }
 
     async fn public_for(&self, user: UserId) -> AuthResult<PublicKey> {
@@ -702,6 +727,18 @@ impl JobSharing<'_> {
         Ok(key)
     }
 
+    /// The public keys of the requested active accounts, sorted by account.
+    pub async fn people(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
+        self.check().await?;
+        people_limit(users.len())?;
+        let keys = self
+            .service
+            .people_for(users.iter().copied().collect())
+            .await?;
+        self.check().await?;
+        Ok(keys)
+    }
+
     pub async fn groups(&self) -> AuthResult<Vec<Membership>> {
         self.check().await?;
         let groups = self.service.sharing.memberships(self.job.user()).await?;
@@ -736,6 +773,16 @@ impl JobSharing<'_> {
             .change_for(self.job.user(), current, input, Some(self.job))
             .await
     }
+}
+
+fn people_limit(count: usize) -> AuthResult<()> {
+    if !(1..=MAX_MEMBERS).contains(&count) {
+        return Err(AuthError::validation(
+            "accounts",
+            format!("Name 1 to {MAX_MEMBERS} accounts."),
+        ));
+    }
+    Ok(())
 }
 
 fn next(count: i64) -> AuthResult<i64> {

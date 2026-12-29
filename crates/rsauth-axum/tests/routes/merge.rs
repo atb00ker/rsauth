@@ -289,6 +289,7 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         "/api/admin/users/invite",
         "/api/admin/users/{id}/enroll",
         "/api/admin/users/{id}/unlock",
+        "/api/auth/sharing/people",
         "/api/admin/opaque/records",
         "/api/widgets",
     ] {
@@ -303,6 +304,8 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         "rsauth.UserResponse",
         "rsauth.UserRole",
         "rsauth.SessionResponse",
+        "rsauth.SharingPeopleRequest",
+        "rsauth.SharingPerson",
         "rsauth.UpdateUserRequest",
     ] {
         assert!(
@@ -331,7 +334,8 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         .flat_map(|(_, item)| item.as_object().expect("path item").values())
         .map(|operation| operation["operationId"].as_str().expect("operation id"))
         .collect();
-    assert_eq!(operations.len(), 50);
+    assert_eq!(operations.len(), 51);
+    assert!(operations.contains(&"rsauth_sharing_people"));
     let unique: std::collections::BTreeSet<&str> = operations.iter().copied().collect();
     assert_eq!(unique.len(), operations.len(), "{operations:?}");
     assert!(

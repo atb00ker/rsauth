@@ -512,3 +512,44 @@ async fn a_password_slot_is_never_alone() {
         .await;
     reply.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
 }
+
+#[tokio::test]
+async fn reads_public_sharing_keys_in_one_request() {
+    let path = "/auth/sharing/people";
+    let (app, token) = vault_app().await;
+    app.send(post(path).json(json!({"accounts": [PASSPHRASE]})))
+        .await
+        .assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    app.create(&token, "bob", "user").await;
+    let bob = app.login("bob").await;
+    for session in [&token, &bob] {
+        let created = app
+            .send(post("/auth/vault").token(session).json(body(&app)))
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+    }
+    let mut ids = [account(&app, &token).await, account(&app, &bob).await].map(|id| id.to_string());
+    ids.sort();
+    let reply = app
+        .send(post(path).token(&token).json(json!({
+            "accounts": [&ids[1], &ids[0], &ids[1]],
+        })))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let public = &sharing(1, 0)["publicKey"];
+    assert_eq!(
+        reply.body,
+        json!({
+            "items": ids.map(|id| json!({"account": id, "publicKey": public})),
+            "total": 2,
+        })
+    );
+    for body in [
+        json!({"accounts": ["invalid"]}),
+        json!({"accounts": [PASSPHRASE], "unknown": true}),
+    ] {
+        app.send(post(path).token(&token).json(body))
+            .await
+            .assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
+    }
+}

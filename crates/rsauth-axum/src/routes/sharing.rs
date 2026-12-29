@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use rsauth_contracts::{
     DeleteSharingGroupRequest, DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest,
     SharingGroupQuery, SharingGroupRequest, SharingGroupResponse, SharingHeader, SharingMembership,
-    SharingPastKey, SharingPublicKey, SharingResponse,
+    SharingPastKey, SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{GroupId, GroupInput, GroupView, PublicKey, SharingInput, SharingKey, UserId};
 
@@ -155,6 +155,39 @@ pub(crate) async fn person(
     Ok(Json(DetailsResponse {
         data: to_public(key),
     }))
+}
+
+/// Public sharing keys of up to 100 accounts, named by canonical lowercase, non-nil UUIDs.
+/// Accounts without an active key are omitted.
+#[utoipa::path(
+    post,
+    path = "/auth/sharing/people",
+    operation_id = "rsauth_sharing_people",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = SharingPeopleRequest,
+    responses(
+        (status = 200, description = "Public keys, sorted by account with duplicates removed", body = ListResponse<SharingPerson>),
+        (status = 400, description = "Invalid accounts or request body (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "The account is pending (`ACCOUNT_PENDING`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn people(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<SharingPeopleRequest>,
+) -> Result<Json<ListResponse<SharingPerson>>, HttpError> {
+    let people = state.sharing().people(&user, &body.accounts).await?;
+    let total = people.len() as u64;
+    let items = people
+        .into_iter()
+        .map(|(account, key)| SharingPerson {
+            account: account.to_string(),
+            public_key: to_public(key),
+        })
+        .collect();
+    Ok(Json(ListResponse { items, total }))
 }
 
 /// The caller's groups and invitations.
