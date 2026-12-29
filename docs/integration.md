@@ -52,6 +52,7 @@ Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `
 | `smtp` (opt-in) | `rsauth::smtp::{SmtpConfig, SmtpBuilder, SmtpMailer}`, the built-in `Mailer` over SMTP with lettre and rustls on aws-lc-rs ([Send Mail With the Built-In Mailer](#send-mail-with-the-built-in-mailer)); off by default, so applications with their own mailer build no mail crate | the crate that serves requests, when it does not bring its own mailer |
 | `webauthn` (opt-in) | `rsauth::webauthn::WebAuthnVerifier`, which the builder uses while `AUTH_MFA_WEBAUTHN` is on; ring, no OpenSSL, no IO | the crate that serves requests, when security keys are on |
 | `vault` (opt-in) | `rsauth::vault`, the client side of the end-to-end encryption vault; pure Rust, builds for `wasm32-unknown-unknown` with `default-features = false` | a client crate (native, Tauri, WebAssembly) |
+| `vault-ctap` (opt-in) | `rsauth::vault::ctap`, USB security keys for vault slots over CTAP2, on Linux ([ADR-012](./adr/012-vault-security-keys.md#usb-security-keys-on-linux)) | a Linux desktop client |
 | `testing` | `rsauth::testing::Fakes`, in-memory ports for tests without Postgres | `[dev-dependencies]` |
 | `ts` | `ts_rs::TS` on `rsauth::contracts::*`, for applications whose own ts-rs types embed them (turns on `contracts`) | contracts crate |
 
@@ -1954,7 +1955,14 @@ if (count > 0) {
 
 Native Rust clients use the same policy through `rsauth::vault::prf` (`Setup::options`, `request_options`, `extend_request`, `extend_creation`, `split`, `Credential::created` and `asserted`, `open`) and `Keys::confirm` with a fresh assertion, passing the JSON to the platform's WebAuthn API. A client that talks CTAP2 directly must hash the salt as browsers do (`SHA-256("WebAuthn PRF" || 0x00 || salt)`, `prf::native::hmac_salt`).
 
-A native client that wraps its platform's API in `rsauth::vault::prf::native::Authenticator` (two blocking calls, `create` and `get`, WebAuthn JSON in and out, the equivalent of `navigator.credentials.create` and `get`) gets the whole ceremony from the library: `prf::native::enroll` creates the credential, evaluates PRF with an assertion when creation returned no output, wraps the slot, and opens it with a fresh assertion before returning it (send it with `Keys::change`); `prf::native::unlock` asks for any of the vault's keys at the relying party and opens the header with the seal and rollback checks. The library ships no platform implementation; the platform table in [ADR-012](./adr/012-vault-security-keys.md) lists the APIs.
+A native client that wraps its platform's API in `rsauth::vault::prf::native::Authenticator` (two blocking calls, `create` and `get`, WebAuthn JSON in and out, the equivalent of `navigator.credentials.create` and `get`) gets the whole ceremony from the library: `prf::native::enroll` creates the credential, evaluates PRF with an assertion when creation returned no output, wraps the slot, and opens it with a fresh assertion before returning it (send it with `Keys::change`); `prf::native::unlock` asks for any of the vault's keys at the relying party and opens the header with the seal and rollback checks. The platform table in [ADR-012](./adr/012-vault-security-keys.md) lists the APIs.
+
+For Linux, where WebKitGTK has no WebAuthn, the library ships that implementation for USB security keys (feature `vault-ctap`): `rsauth::vault::ctap::SecurityKeys::usb(prompt)`. Your `Prompt` asks for the PIN, shows "touch your security key" and says when the person gave up. The calls block, so run them off the interface's thread:
+
+```rust
+let mut keys = rsauth::vault::ctap::SecurityKeys::usb(prompt);
+let slot = prf::native::enroll(&mut keys, &mut OsRandom, &vault_keys, &setup, "Blue key")?;
+```
 
 ### Unlock With the Sign-In Password
 

@@ -21,6 +21,7 @@ const LIBRARY_CRATES = [
   "rsauth-postgres",
   "rsauth-smtp",
   "rsauth-vault",
+  "rsauth-vault-ctap",
   "rsauth-webauthn",
 ];
 
@@ -108,6 +109,7 @@ export default {
         "rsauth-microsoft",
         "rsauth-oidc",
         "rsauth-postgres",
+        "rsauth-vault-ctap",
         "aws-lc-rs",
         "aws-lc-sys",
         "axum",
@@ -119,6 +121,24 @@ export default {
         "sqlx",
         "tokio",
         "utoipa",
+      ],
+    },
+    {
+      name: "vault-ctap-approved-only",
+      severity: "error",
+      comment:
+        "rsauth-vault-ctap talks CTAP2 to security keys for native clients: the vault and the crates CTAP2 needs, no HTTP, database, or other rsauth crate",
+      from: "rsauth-vault-ctap",
+      only: [
+        "aes",
+        "cbc",
+        "ciborium",
+        "libc",
+        "ring",
+        "rsauth-vault",
+        "serde_json",
+        "unicode-normalization",
+        "zeroize",
       ],
     },
     {

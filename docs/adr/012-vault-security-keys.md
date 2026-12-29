@@ -88,6 +88,17 @@ As reported in late 2026 (issue #10); not tested on hardware by this change, to 
 
 Tests run both ceremonies against a fake CTAP2 key (HMAC-SHA256 under a per-credential secret on `hmac_salt`), including a key whose output changes after creation, one without PRF, one that answers as another credential, and a cancelled ceremony. Platform implementations live in the application or a crate of their own, outside `rsauth-vault`, which keeps building for wasm32.
 
+### USB Security Keys on Linux
+
+WebKitGTK has no WebAuthn, so `rsauth-vault-ctap` (facade feature `vault-ctap`, `rsauth::vault::ctap::SecurityKeys`) implements the trait by talking CTAP2 to a USB security key through its `/dev/hidraw*` node, which systemd's udev rules give the signed-in user.
+
+- **Ceremonies.** `create` makes a credential with `hmac-secret`, not discoverable for a security key. `get` sends `hmac-secret` the value of `hmac_salt`, so a slot opens here and in a browser alike.
+- **User verification is always on**, with the key's fingerprint reader or else its PIN, through PIN/UV auth protocol two, or one for older keys. A key returns another `hmac-secret` output without it.
+- **Prompts.** The application implements `Prompt`: ask for the PIN, say "touch your key", and give up. The calls block.
+- **Several keys.** Adding one asks for it to be the only one plugged in. Unlocking finds, without a touch, the key that holds a slot.
+- **Crates.** The library speaks CTAP2 itself on `ring` (P-256, HKDF, HMAC, SHA-256), RustCrypto's `aes` and `cbc`, and `ciborium`. Mozilla's `authenticator` needs NSS or OpenSSL (its pure Rust backend keeps an older dependency generation), and `ctap-hid-fido2` needs `hidapi` with libudev.
+- **Tests.** CI runs it against [soft-fido2](https://github.com/pando85/soft-fido2) in memory and as a USB device on uhid (`interop/soft-key`, a workspace of its own because soft-fido2 is AGPL-3.0). soft-fido2 pads protocol one against the specification, so that protocol is checked against a published AES vector only, until a real older key runs it.
+
 ### Threat Model
 
 - **A lost or stolen key** still needs its PIN or biometric (user verification required). Removing its slot keeps it out of later vault versions only after a rotation, as for every slot: a copy of the old wrap still opens the old data key.
@@ -112,7 +123,7 @@ Tests run both ceremonies against a fake CTAP2 key (HMAC-SHA256 under a per-cred
 ### Neutral
 
 - `transports` are not stored yet: `allowCredentials` carries no transport hints, so a browser may show more choices than needed.
-- Native platform implementations of `prf::native::Authenticator` are left to later changes; the trait and the ceremonies on it are here.
+- Linux has a native implementation of `prf::native::Authenticator` (USB security keys, below); those of other platforms are left to later changes.
 
 ## Alternatives Considered
 

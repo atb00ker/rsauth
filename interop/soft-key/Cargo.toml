@@ -1,0 +1,20 @@
+# `rsauth-vault-ctap` against soft-fido2, a software security key written by others. A workspace of
+# its own: soft-fido2 is AGPL-3.0, so it stays out of RSAuth's dependency graph, lock file and
+# licence policy. It is a test tool and nothing links it.
+[package]
+name = "rsauth-soft-key-tests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dev-dependencies]
+ciborium = "0.2.2"
+hmac = "0.13.0"
+rsauth-vault = { path = "../../crates/rsauth-vault", features = ["os"] }
+rsauth-vault-ctap = { path = "../../crates/rsauth-vault-ctap" }
+serde_json = "1.0.145"
+sha2 = "0.11.2"
+soft-fido2 = { version = "=0.22.3", default-features = false, features = ["std"] }
+soft-fido2-transport = "=0.22.3"
+
+[workspace]

@@ -76,6 +76,9 @@ testing = ["rsauth-core/testing"]
 vault = ["dep:rsauth-vault"]
 # `rsauth::vault::OsRandom` (getrandom). Separate from `vault` so WebAssembly builds bring their own source.
 vault-os = ["vault", "rsauth-vault/os"]
+# USB security keys for vault slots in native clients without a WebAuthn API (ADR-012,
+# `rsauth::vault::ctap`): CTAP2 over HID, on Linux through hidraw. Client side only.
+vault-ctap = ["vault", "dep:rsauth-vault-ctap"]
 # The WebAuthn verifier of security keys and passkeys (`rsauth::webauthn`), on ring without
 # OpenSSL and without IO. Whether security keys are a second factor is decided at startup
 # (`AUTH_MFA_WEBAUTHN`); without this feature they cannot be turned on.
@@ -95,6 +98,7 @@ rsauth-opaque = { workspace = true, optional = true }
 rsauth-postgres = { workspace = true, optional = true }
 rsauth-smtp = { workspace = true, optional = true }
 rsauth-vault = { workspace = true, optional = true }
+rsauth-vault-ctap = { workspace = true, optional = true }
 rsauth-webauthn = { workspace = true, optional = true }
 # Names `PgPool` in the builder; the application picks the TLS backend.
 sqlx = { workspace = true, optional = true, features = ["postgres"] }
