@@ -928,6 +928,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` and
 | `POST /auth/vault/slots/{id}/used` | vault | user | sets the slot's `last_used_at`; `204`; no proof |
 | `GET /auth/sharing` | vault | user | `{ revision, kid, publicKey, sealed, trust }` ([ADR-024](../adr/024-sharing-between-encrypted-accounts.md)); `404 SHARING_MISSING` |
 | `PUT /auth/sharing` | vault | user, proof (step-up for a new public key) | `revision` (the stored one, 0 for none), `proof`, `kid` (the vault's current one), `publicKey`, `sealed`, `trust`; returns the sharing key; `SHARING_CONFLICT`, `VAULT_CONFLICT` |
+| `POST /auth/sharing/changes` | vault | user, proof | `proof`, `groups`, `delete`, optional `trust`. Saves 1 to 2,000 group changes and deletions combined. Returns `history`, the committed `position`, and `revision` when trust is updated. Errors include `VALIDATION_ERROR`, `LEFT_GROUP`, `PROOF_INVALID`, `FORBIDDEN`, `ENTITY_NOT_FOUND`, `VAULT_MISSING`, `SHARING_CONFLICT`, and `PAYLOAD_TOO_LARGE` |
 | `GET /auth/sharing/people/{id}` | vault | user | `{ scheme, encryption, signing }` of an active account with a sharing key, `404` for any other |
 | `POST /auth/sharing/people` | vault | user | Public sharing keys for 1 to 100 canonical lowercase, non-nil account UUIDs, sorted and deduplicated. Omits accounts without an active key |
 | `GET /auth/sharing/groups` | vault | user | `since`, `after`, `seen`; one page of group changes and lost access; `VALIDATION_ERROR`, `VAULT_MISSING` |
@@ -1096,6 +1097,8 @@ Every account is encrypted in one format ([ADR-007](../adr/007-e2ee-vault.md), [
 - Logs: `rsauth.vault.created`, `rsauth.vault.changed`, `rsauth.vault.rotated`, `rsauth.vault.started-over`, `rsauth.vault.opened-for-device`, `rsauth.vault.opened-for-job` (with its reason), `rsauth.vault.server-key-restored`, `rsauth.vault.reauth-required`, `rsauth.vault.proof-invalid`; infrastructure keys `rsauth.vault.ports-missing`, `rsauth.vault.epoch-overflow`, `rsauth.vault.kind-unknown`, and `rsauth.vaults.*` in storage. Proofs, wraps, and keys are never logged.
 
 ### Group Change Validation
+
+Sealed trust may be up to 4 MiB before base64url encoding. The guard buffers bodies up to 8 MiB on `POST /auth/sharing/changes`, `PUT /auth/sharing`, and `POST /auth/vault/rotate`. It authenticates before reading the body and checks the caller again before invoking the handler. Other routes retain the default body limit.
 
 The group change validator prepares writes from a parsed batch and one stored snapshot. The server reads authorization fields in the signed text. Devices verify signatures and sealed values. Submitted headers must use the vault's JSON fields, member ordering and signer rules so devices can read every saved header. A stale snapshot yields `SHARING_CONFLICT` and the device reads the latest state before planning another change.
 

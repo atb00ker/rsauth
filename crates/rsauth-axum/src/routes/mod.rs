@@ -47,7 +47,7 @@ mod tokens;
 mod vault;
 mod webauthn;
 
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use rsauth_core::{AuthService, Role};
@@ -64,6 +64,8 @@ use crate::headers::response_headers;
 use crate::ip::client_info;
 use crate::request_id::request_scope;
 use crate::state::AuthState;
+
+const LARGE_BODY: usize = 8 * 1024 * 1024;
 
 /// Name of the OpenAPI security scheme (`Authorization: Bearer <token>`) the signed-in routes
 /// require. Applications can list it on their own guarded routes:
@@ -189,6 +191,12 @@ where
         .merge(public.route_layer(limited()))
         .merge(pending.route_layer(state.guard().admit_pending()))
         .merge(signed_in.route_layer(state.guard()))
+        .merge(
+            large_routes()
+                .route_layer(state.guard())
+                // The guard buffers the body, so the limit must wrap it.
+                .route_layer(DefaultBodyLimit::max(LARGE_BODY)),
+        )
         .merge(admin.route_layer(state.guard().require(Role::Administrator)))
         .layer(middleware::from_fn(request_scope))
         .layer(middleware::from_fn(response_headers))
@@ -405,12 +413,10 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(vault::get, vault::create, vault::change))
         .routes(routes!(vault::next))
         .routes(routes!(vault::retired))
-        .routes(routes!(vault::rotate))
         .routes(routes!(vault::server_key, vault::restore))
         .routes(routes!(vault::open))
         .routes(routes!(vault::start_over))
         .routes(routes!(vault::used))
-        .routes(routes!(sharing::get, sharing::save))
         .routes(routes!(sharing::person))
         .routes(routes!(sharing::people))
         .routes(routes!(sharing::groups, sharing::create))
@@ -418,6 +424,13 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(sharing::accept))
         .routes(routes!(sharing::leave))
         .routes(routes!(sharing::rejoin))
+}
+
+fn large_routes() -> OpenApiRouter<AuthState> {
+    OpenApiRouter::default()
+        .routes(routes!(vault::rotate))
+        .routes(routes!(sharing::get, sharing::save))
+        .routes(routes!(sharing::changes))
 }
 
 /// The first-run setup routes of the enabled methods without a password (Microsoft, OpenID

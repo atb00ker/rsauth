@@ -78,8 +78,11 @@ import type { RotateVaultRequest } from "#generated/RotateVaultRequest";
 import type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 import type { SessionResponse } from "#generated/SessionResponse";
 import type { SetupStatusResponse } from "#generated/SetupStatusResponse";
+import type { SharingChanged } from "#generated/SharingChanged";
+import type { SharingChangesRequest } from "#generated/SharingChangesRequest";
 import type { SharingGrant } from "#generated/SharingGrant";
 import type { SharingGroup } from "#generated/SharingGroup";
+import type { SharingGroupChange } from "#generated/SharingGroupChange";
 import type { SharingGroupQuery } from "#generated/SharingGroupQuery";
 import type { SharingGroupRequest } from "#generated/SharingGroupRequest";
 import type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
@@ -91,7 +94,9 @@ import type { SharingPastKey } from "#generated/SharingPastKey";
 import type { SharingPeopleRequest } from "#generated/SharingPeopleRequest";
 import type { SharingPerson } from "#generated/SharingPerson";
 import type { SharingPublicKey } from "#generated/SharingPublicKey";
+import type { SharingReplacedKey } from "#generated/SharingReplacedKey";
 import type { SharingResponse } from "#generated/SharingResponse";
+import type { SharingTrust } from "#generated/SharingTrust";
 import type { SignInMethod } from "#generated/SignInMethod";
 import type { SignInResponse } from "#generated/SignInResponse";
 import type { SignupDecisionResponse } from "#generated/SignupDecisionResponse";
@@ -192,8 +197,11 @@ export type { RotateVaultRequest } from "#generated/RotateVaultRequest";
 export type { SaveSharingRequest } from "#generated/SaveSharingRequest";
 export type { SessionResponse } from "#generated/SessionResponse";
 export type { SetupStatusResponse } from "#generated/SetupStatusResponse";
+export type { SharingChanged } from "#generated/SharingChanged";
+export type { SharingChangesRequest } from "#generated/SharingChangesRequest";
 export type { SharingGrant } from "#generated/SharingGrant";
 export type { SharingGroup } from "#generated/SharingGroup";
+export type { SharingGroupChange } from "#generated/SharingGroupChange";
 export type { SharingGroupQuery } from "#generated/SharingGroupQuery";
 export type { SharingGroupRequest } from "#generated/SharingGroupRequest";
 export type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
@@ -205,7 +213,9 @@ export type { SharingPastKey } from "#generated/SharingPastKey";
 export type { SharingPeopleRequest } from "#generated/SharingPeopleRequest";
 export type { SharingPerson } from "#generated/SharingPerson";
 export type { SharingPublicKey } from "#generated/SharingPublicKey";
+export type { SharingReplacedKey } from "#generated/SharingReplacedKey";
 export type { SharingResponse } from "#generated/SharingResponse";
+export type { SharingTrust } from "#generated/SharingTrust";
 export type { SignInMethod } from "#generated/SignInMethod";
 export type { SignInResponse } from "#generated/SignInResponse";
 export type { SignupDecisionResponse } from "#generated/SignupDecisionResponse";
@@ -322,6 +332,7 @@ export const authRoutes = {
   startOver: "/auth/vault/start-over",
   vaultSlotUsed: (id: string) => `/auth/vault/slots/${encodeURIComponent(id)}/used`,
   sharing: "/auth/sharing",
+  sharingChanges: "/auth/sharing/changes",
   sharingPeople: "/auth/sharing/people",
   sharingPerson: (id: string) => `/auth/sharing/people/${encodeURIComponent(id)}`,
   sharingGroups: "/auth/sharing/groups",
@@ -1637,6 +1648,44 @@ export const sharingOwnSlotSchema = z.strictObject({
   parent: z.uuid().optional(),
 }) satisfies z.ZodType<SharingOwnSlot>;
 
+export const sharingReplacedKeySchema = z.strictObject({
+  kid: base64url,
+  wrap: base64url,
+}) satisfies z.ZodType<SharingReplacedKey>;
+
+export const sharingTrustSchema = z.strictObject({
+  revision: z.number().int().min(0),
+  sealed: base64url,
+}) satisfies z.ZodType<SharingTrust>;
+
+export const sharingGroupChangeSchema = z.strictObject({
+  id: z.uuid(),
+  new: z.boolean(),
+  own: sharingOwnSlotSchema.optional(),
+  headers: z.array(sharingHeaderSchema).max(2).optional(),
+  grants: z.array(sharingGrantSchema).max(100).optional(),
+  slot: base64url.optional(),
+  past: sharingReplacedKeySchema.optional(),
+}) satisfies z.ZodType<SharingGroupChange>;
+
+export const sharingChangesRequestSchema = z
+  .strictObject({
+    proof: base64url,
+    groups: z.array(sharingGroupChangeSchema).max(2000).optional(),
+    delete: z.array(z.uuid()).max(2000).optional(),
+    trust: sharingTrustSchema.optional(),
+  })
+  .refine(({ groups, delete: removed }) => {
+    const count = (groups?.length ?? 0) + (removed?.length ?? 0);
+    return count >= 1 && count <= 2000;
+  }, "Change or delete 1 to 2000 groups.") satisfies z.ZodType<SharingChangesRequest>;
+
+export const sharingChangedSchema = z.object({
+  history: z.uuid(),
+  position: z.number().int().min(1),
+  revision: z.number().int().min(1).optional(),
+}) satisfies z.ZodType<SharingChanged>;
+
 export const sharingMemberSchema = z.object({
   account: z.uuid(),
   accepted: z.boolean(),
@@ -1723,6 +1772,8 @@ export const vaultServerBodySchema = detailsResponseSchema(vaultServerResponseSc
 export const openVaultBodySchema = detailsResponseSchema(openVaultResponseSchema);
 /** `GET` and `PUT /auth/sharing` */
 export const sharingBodySchema = detailsResponseSchema(sharingResponseSchema);
+/** `POST /auth/sharing/changes` */
+export const sharingChangedBodySchema = detailsResponseSchema(sharingChangedSchema);
 /** `POST /auth/sharing/people` */
 export const sharingPersonListBodySchema = listResponseSchema(sharingPersonSchema);
 /** `GET /auth/sharing/people/{id}` */
