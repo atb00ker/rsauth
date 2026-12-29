@@ -42,6 +42,28 @@ pub(crate) fn retry(error: &sqlx::Error) -> bool {
     )
 }
 
+pub(crate) fn retryable(key: &'static str) -> impl FnOnce(sqlx::Error) -> AuthError {
+    move |error| {
+        if retry(&error) {
+            AuthError::SharingConflict
+        } else {
+            AuthError::internal(key, error)
+        }
+    }
+}
+
+pub(crate) fn retry_auth(error: AuthError) -> AuthError {
+    if let AuthError::Internal {
+        source: Some(source),
+        ..
+    } = &error
+        && source.downcast_ref::<sqlx::Error>().is_some_and(retry)
+    {
+        return AuthError::SharingConflict;
+    }
+    error
+}
+
 /// Takes the advisory lock until the transaction on `conn` ends. Every caller takes it before
 /// any row lock, so lock order is the same everywhere and transactions cannot deadlock on it.
 pub(crate) async fn advisory_lock(conn: &mut PgConnection, key: &'static str) -> AuthResult<()> {

@@ -150,6 +150,8 @@ pub struct RsAuth {
     admin: Arc<AdminService>,
     devices: Option<Arc<DeviceService>>,
     limiter: Arc<RateLimiter>,
+    #[cfg(feature = "postgres")]
+    pool_backed: bool,
 }
 
 impl RsAuth {
@@ -247,6 +249,16 @@ impl RsAuth {
     /// Sharing between encrypted accounts (ADR-024).
     pub fn sharing(&self) -> &Arc<SharingService> {
         self.auth.sharing()
+    }
+
+    /// Joins sharing operations to a SQLx Postgres transaction on this instance's database.
+    /// Custom-port instances refuse these operations. Commit soon after the last call.
+    #[cfg(feature = "postgres")]
+    pub fn sharing_on<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+    ) -> crate::SharingTransaction<'a> {
+        crate::SharingTransaction::new(self, conn, self.pool_backed)
     }
 
     /// Personal access tokens for service clients (ADR-022), while `AUTH_ACCESS_TOKENS` is on.
@@ -531,6 +543,8 @@ impl RsAuthBuilder {
     /// the first ID token of that method, not here.
     pub async fn build(self) -> Result<RsAuth, BuildError> {
         let config = self.config.unwrap_or_default();
+        #[cfg(feature = "postgres")]
+        let pool_backed = matches!(&self.storage, Storage::Pool(_));
         let ports = match self.storage {
             Storage::Missing => return Err(BuildError::MissingStorage),
             #[cfg(feature = "postgres")]
@@ -630,6 +644,8 @@ impl RsAuthBuilder {
             devices,
             admin: Arc::new(admin),
             limiter: Arc::new(limiter),
+            #[cfg(feature = "postgres")]
+            pool_backed,
         })
     }
 }

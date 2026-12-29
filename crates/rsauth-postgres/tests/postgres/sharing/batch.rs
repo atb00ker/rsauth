@@ -647,3 +647,46 @@ pub(super) async fn move_private_groups_while_writing(
         reverse = !reverse;
     }
 }
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn memberships_count_the_parent_and_private_groups(pool: PgPool) {
+    let (ann, bob) = people(&pool).await;
+    start_parent(&pool, ann, bob).await;
+    let sharing = SqlxSharingRepository::new(pool);
+    let groups = [id(), next(1), next(2)];
+    save(&sharing, ann, vec![private(next(2), true, None)])
+        .await
+        .expect("private");
+    let own = sharing
+        .membership(next(2), ann)
+        .await
+        .expect("read")
+        .expect("owner");
+    assert!(own.manager && own.accepted);
+    assert_eq!(own.through, None);
+    assert_eq!(own.epoch, 0);
+    assert!(
+        sharing
+            .memberships(bob, &groups)
+            .await
+            .expect("invited")
+            .is_empty()
+    );
+
+    assert!(sharing.accept(id(), bob).await.expect("accepted"));
+    let places = sharing.memberships(bob, &groups).await.expect("places");
+    assert_eq!(
+        places.iter().map(|place| place.group).collect::<Vec<_>>(),
+        [id(), next(1)]
+    );
+    assert_eq!(places[1].through, Some(id()));
+    assert!(places[1].accepted && !places[1].manager);
+    let manager = sharing
+        .membership(next(1), ann)
+        .await
+        .expect("read")
+        .expect("manager");
+    assert!(manager.manager);
+    assert_eq!(manager.through, Some(id()));
+}

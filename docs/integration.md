@@ -1649,8 +1649,8 @@ auth.vault()
         // Build and sign the change with the existing Group::create and Group::change helpers.
         let (group, input) = build_group(&sharing, &keys, stored).await?;
         let created = sharing.create(input).await?;
-        if let Err(error) = save_records(&group, created.group.id).await {
-            auth.sharing().remove(created.group.id).await?;
+        if let Err(error) = save_records(&group, created.id).await {
+            auth.sharing().remove(&[created.id]).await?;
             return Err(error);
         }
         Ok(())
@@ -1798,17 +1798,36 @@ let envelope = group.keys().seal_value(&mut OsRandom, "my-app/record/v1", "task"
 - While `group.departed()` is not empty, somebody left or deleted their account, and while `group.needs_renewal(&identity)?` is true a manager's sharing key replaced one the server had. A manager's device changes the group (with `renew`), which replaces the key.
 - `state.members` marks the accounts the server can open with `open: true`. Show this information to a person whose own account only their devices open. The field is unsigned, so a server that lies can hide a member.
 
-**On the application's server**, store the group's id with the collection, and check each request:
+**On the application's server**, store the group's id with the collection. With a Postgres-backed `RsAuth`, save the batch and the collection rows in one SQLx transaction at the default `READ COMMITTED` isolation. Run one RSAuth change first, write your rows after, and commit at once.
 
-```rust
-let group = GroupId::parse(&collection.group, "group")?;
-let place = auth.sharing().membership(group, principal.user_id).await?;
-let place = place.ok_or(AuthError::not_found("Collection"))?;
-admit(Some(&place.status()), record.kid.as_deref())?; // refuses plaintext and earlier keys
+```rust,ignore
+let mut tx = pool.begin().await?;
+let done = auth.sharing_on(&mut tx).change_groups(&principal, &input).await?;
+save_collection(&mut tx, &collection, done.position).await?;
+tx.commit().await?;
 ```
 
-- Every member can encrypt for the group. Viewer and editor roles and who may delete are the application's to enforce here. List a collection only for those `membership` reports.
-- Delete the group with its collection (`SharingService::remove`), also when its members' accounts are gone.
+A job can use `change_groups_for(opened, &input)` inside the transaction. Open the job's vault and finish planning before beginning the transaction. Pass the `JobVault` from the same RSAuth instance so the write checks the account, server slot, and key under a lock held through commit. Jobs must use their `JobVault` and must never construct a `Principal`.
+
+For records, lock the named groups first, then read the account's accepted places in a separate statement. This prevents a rotation from committing between the key check and the record write.
+
+```rust,ignore
+let group = GroupId::parse(&collection.group, "group")?;
+let groups = [group];
+let mut tx = pool.begin().await?;
+let mut sharing = auth.sharing_on(&mut tx);
+sharing.lock(&groups).await?;
+let places = sharing.memberships(principal.user_id, &groups).await?;
+let place = places.iter().find(|place| place.group == group)
+    .ok_or(AuthError::not_found("Collection"))?;
+admit(Some(&place.status()), record.kid.as_deref())?;
+save_record(&mut tx, &record).await?;
+tx.commit().await?;
+```
+
+- `lock` keeps the group rows stable and returns `SHARING_CONFLICT` when a named group is missing. Use `memberships` to check the account's place before writing. The application still decides viewer and editor roles and who may delete a collection.
+- Roll back on an error. On a database deadlock or serialization failure, return `409 SHARING_CONFLICT` so the device reads again and retries.
+- Remove the groups with their application rows using `sharing.remove(&groups)` in the same transaction. Include every descendant of a removed group.
 - Move the collection's records under the group key before the first member joins.
 
 **A value for one account.** `key.seal(&mut OsRandom, person, "my-app/inbox/v1", &[id], message)` encrypts something that only that account opens (`identity.open`), also on a server that receives it for the person. It does not prove who sent it.

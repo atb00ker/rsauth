@@ -133,6 +133,10 @@ mod device;
 #[cfg(all(feature = "contracts", feature = "crypto"))]
 pub use crate::device::DeviceAuthorization;
 mod notices;
+#[cfg(feature = "postgres")]
+mod sharing_transaction;
+#[cfg(feature = "postgres")]
+pub use crate::sharing_transaction::SharingTransaction;
 
 pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
 /// Forward-auth sign-in behind a trusted reverse proxy (ADR-021): [`ForwardService`] at

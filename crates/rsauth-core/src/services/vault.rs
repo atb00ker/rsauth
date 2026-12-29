@@ -537,7 +537,8 @@ impl JobVault {
         &self.status
     }
 
-    pub(crate) fn reason(&self) -> &'static str {
+    /// The reason recorded in the job's audit events.
+    pub fn reason(&self) -> &'static str {
         self.reason
     }
 }
@@ -949,10 +950,15 @@ impl VaultService {
         Ok(())
     }
 
-    pub(crate) async fn check_job(&self, job: &JobVault, proof: Option<&str>) -> AuthResult<()> {
+    pub(crate) fn check_job_scope(&self, job: &JobVault) -> AuthResult<()> {
         if !Arc::ptr_eq(&self.job_scope, &job.service) {
             return Err(AuthError::Unauthorized);
         }
+        Ok(())
+    }
+
+    pub(crate) async fn check_job(&self, job: &JobVault, proof: Option<&str>) -> AuthResult<()> {
+        self.check_job_scope(job)?;
         self.active_job_account(job.user).await?;
         let vault = self
             .vaults

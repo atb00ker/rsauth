@@ -40,6 +40,7 @@ impl SharingService {
 impl JobSharing<'_> {
     /// Validates a batch for the account and vault key opened by this job.
     pub fn prepare(&self, input: &ChangesInput) -> AuthResult<GroupChanges> {
+        self.service.vault.check_job_scope(self.job)?;
         GroupChanges::parse(
             input,
             self.job.user(),
