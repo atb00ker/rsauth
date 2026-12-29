@@ -10,6 +10,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- [ADR-031](./docs/adr/031-own-keys-and-slots.md) records the planned redesign for private and shared collection keys. No integration changes are needed for this documentation update.
+
 - [Server jobs can share encrypted records](./docs/integration.md#share-from-a-server-job) ([#207](https://github.com/atb00ker/rsauth/issues/207)). `VaultService::open_for_job` and `SharingService::for_job` allow one active account with a server-readable vault to create or change managed groups without an online device. The existing `open_for` key callback is unchanged.
 - [Browser approval for device clients](./docs/integration.md#browser-approval-for-a-device) with an opt-in RFC 8628 exchange, a Rust client helper and TypeScript contracts.
 - [Account recovery contract](./docs/account-recovery.md) ([#203](https://github.com/atb00ker/rsauth/issues/203)). `GET /auth/setup` advertises deployment-level `administratorPasswordEnrollment` and `administratorMfaReset` alongside `passwordRecovery`. `@rsauth/contracts` exports `startPasswordRecovery`, `redeemPasswordRecovery`, and `enrollPassword`. Take the server, Rust client, and contracts from the same verified ref.
