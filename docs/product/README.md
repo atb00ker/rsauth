@@ -1,6 +1,6 @@
 # Product
 
-The product documents for RSAuth: [idea.md](./idea.md) and [requirements.md](./requirements.md). Both are the project's documents as written, with three deliberate changes: a top-level heading on each file (markdownlint `MD041`), headings in title case (the `markdown-title-case` rule), and the name spelled RSAuth instead of "RS Auth" (the product name in prose).
+The product documents for RSAuth: the [idea](../IDEA.md), the [architecture map](../ARCHITECTURE.md) and [requirements.md](./requirements.md). The requirements are the project's document as written, with three deliberate changes: a top-level heading (markdownlint `MD041`), headings in title case (the `markdown-title-case` rule), and the name spelled RSAuth instead of "RS Auth" (the product name in prose).
 
 [lost-credentials.md](./lost-credentials.md) is the plain-language guide to losing a password, passkey, or recovery key, for apps to link or copy.
 

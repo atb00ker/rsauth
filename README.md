@@ -50,6 +50,8 @@ Run `rsauth::migrate` before your own migrations, build `RsAuth` from your pool 
   <tr><td>Features, first integration, HTTP routes, and settings</td><td><a href="docs/reference.md">docs/reference.md</a></td></tr>
   <tr><td>Adopting RSAuth in an application, step by step</td><td><a href="docs/integration.md">docs/integration.md</a></td></tr>
   <tr><td>Checking that an application uses RSAuth safely</td><td><a href="docs/integration-review.md">docs/integration-review.md</a></td></tr>
+  <tr><td>What it is for and what it must do</td><td><a href="docs/IDEA.md">docs/IDEA.md</a></td></tr>
+  <tr><td>Short map of how it is built</td><td><a href="docs/ARCHITECTURE.md">docs/ARCHITECTURE.md</a></td></tr>
   <tr><td>Design, storage, and every setting's rules</td><td><a href="docs/design/rsauth.md">docs/design/rsauth.md</a></td></tr>
   <tr><td>What is stored on the server, field by field, and who can read it</td><td><a href="docs/server-data.md">docs/server-data.md</a></td></tr>
   <tr><td>Development setup and repository layout</td><td><a href="docs/dev.md">docs/dev.md</a></td></tr>

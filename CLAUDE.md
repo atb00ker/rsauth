@@ -1,8 +1,10 @@
 # CLAUDE.md
 
-Before starting a substantial task, check the current [DotMCP development working agreement](https://github.com/atb00ker/dotmcp/blob/main/development/CLAUDE.md) and its linked rules and skills on the default branch. Follow the guidance relevant to the task alongside the user’s latest instructions and this repository’s instructions. If DotMCP is unavailable, use the owner’s reviewed brief and local guidance, and report the access limitation.
+Before starting a substantial task, read the [development working agreement](.claude/DEVELOPMENT.md) and follow the guidance relevant to the task alongside the user's latest instructions and this repository's instructions.
 
 RSAuth: a reusable authentication and authorization library for Rust applications on sqlx and Postgres. It is functions first: applications add the `rsauth` crate, run its migrations, and call its services and request helpers from any HTTP framework (or none); axum applications can turn on the opt-in `axum` feature to mount its router and guard. Sign-in methods (`password`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`, `email`, `passkey`) are chosen at build time (one Cargo feature each; provider methods off by default) and at startup with `AUTH_METHODS`; each has its own service, built only while enabled. The design is [docs/design/rsauth.md](./docs/design/rsauth.md); read it before changing behavior, and [ADR-004](./docs/adr/004-functions-first.md) for why axum is opt-in.
+
+The product idea is [docs/IDEA.md](./docs/IDEA.md) and the architecture map is [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ## Workspace
 
@@ -25,7 +27,7 @@ The [package map](docs/dev.md#package-map) describes the checkout. Read applicab
 
 ## Local Checks
 
-Select checks using [DotMCP's verification guidance](https://github.com/atb00ker/dotmcp/blob/main/development/skills/run-checks/SKILL.md) and the repository's [CI path selection](scripts/ci-scope.sh). Run commands from the workspace root. Building `@rsauth/vault` needs the wasm32 target and the `wasm-bindgen` CLI.
+Select checks using [verification guidance](.claude/skills/run-checks/SKILL.md) and the repository's [CI path selection](scripts/ci-scope.sh). Run commands from the workspace root. Building `@rsauth/vault` needs the wasm32 target and the `wasm-bindgen` CLI.
 
 | Change | Commands |
 | --- | --- |
@@ -47,7 +49,7 @@ Run `make check` before considering work done. If a check needs infrastructure t
 - The `rsauth` facade is the only supported Rust surface and the composition root: it wires the adapters into the core services. Applications and `examples/server` use the facade, never the inner crates.
 - Services fail with `AuthError` variants that carry human-readable messages and stable codes. Only `Internal` uses a dotted key (`AuthError::internal("rsauth.users.insert.failed", error)`). Each variant's HTTP status (a plain number, `AuthError::status`) and client-safe message (`public_message`) live in the core so every framework answers alike; axum responses (`HttpError`, headers, body) live in `rsauth-axum`.
 - Functions first: every operation is reachable through the services and the core's request helpers without axum. Anything security-relevant that an HTTP adapter needs (token parsing, proxy handling, status codes) goes into the core on plain types, never only into `rsauth-axum`. The facade's default features stay free of HTTP crates.
-- Follow [DotMCP compatibility](https://github.com/atb00ker/dotmcp/blob/main/development/rules/COMPATIBILITY.md). Public enums that may grow are `#[non_exhaustive]`; configuration and inputs use builders or constructors. See "Upgrades and Compatibility" in the design.
+- Follow [compatibility](.claude/skills/code-quality/COMPATIBILITY.md). Public enums that may grow are `#[non_exhaustive]`; configuration and inputs use builders or constructors. See "Upgrades and Compatibility" in the design.
 - Migrations: every table lives in the `auth` schema; use `text` plus `CHECK` instead of enum types; see the [local migration rule](.claude/rules/migrations.md) for baseline changes and immutable history.
 - Versions: everything stays at its current version (`0.1.0`) until the owner asks for a new one; then follow the `version-bump` skill. Until `1.0.0` a breaking change does not bump the version by itself; from `1.0.0` on, versions follow semver.
 - Releases: record every change under "Unreleased" in `CHANGELOG.md`, with upgrade notes for anything an application must do.
@@ -60,5 +62,5 @@ Run `make check` before considering work done. If a check needs infrastructure t
 ## Local Safeguards
 
 - [Claude permissions](.claude/settings.json) govern local commands. `pnpm db:start` and `pnpm db:stop` start and stop the local Postgres from `docker-compose.yml` (host port 5433), `pnpm db:reset` recreates its volume, `make install` and `make update` change dependencies, and `make clean` deletes build output, dependencies and the database volume. These are the developer's: give the user the command instead of running it.
-- Husky runs [staged checks](.husky/pre-commit) and the [push guard](.husky/pre-push). Refresh the cached default after a branch change with `git remote set-head origin --auto`. The [local deletion helper](scripts/delete-merged-branch) requires verified ancestry. Follow [DotMCP shipping](https://github.com/atb00ker/dotmcp/blob/main/development/skills/ship-change/SKILL.md) for rebased changes.
+- Husky runs [staged checks](.husky/pre-commit) and the [push guard](.husky/pre-push). Refresh the cached default after a branch change with `git remote set-head origin --auto`. The [local deletion helper](scripts/delete-merged-branch) requires verified ancestry. Follow [shipping](.claude/skills/ship-change/SKILL.md) for rebased changes.
 - The [migration edit hook](.claude/hooks/deny-migration-edits.py) is paused until `1.0.0`; the [version workflow](.claude/skills/version-bump/SKILL.md) turns it on.

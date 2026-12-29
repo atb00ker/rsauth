@@ -10,7 +10,7 @@ Migrations in `crates/rsauth-postgres/migrations/` are plain SQL that sqlx embed
 
 ## Before 1.0
 
-Use [DotMCP compatibility](https://github.com/atb00ker/dotmcp/blob/main/development/rules/COMPATIBILITY.md) to check whether the target schema can be recreated. Keep applied migrations intact for persistent installations.
+Use [DotMCP compatibility](../skills/code-quality/COMPATIBILITY.md) to check whether the target schema can be recreated. Keep applied migrations intact for persistent installations.
 
 1. For disposable schemas, edit `20261126170000_baseline.up.sql` and its `.down.sql` together. For persistent installations, preserve the applied baseline and append a migration.
 2. Follow the `postgres-column-alignment` rule.
