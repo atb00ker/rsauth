@@ -423,7 +423,9 @@ impl EmailService {
         let recent = if self.has_password(&user).await? {
             self.sessions.proven(principal).await?
         } else {
-            principal.signed_in_within(self.recent, self.clock.now())
+            // A Microsoft token has no session, and its sign-in time does not open this.
+            principal.method != AuthMethod::Microsoft
+                && principal.signed_in_within(self.recent, self.clock.now())
         };
         if !recent {
             tracing::info!(user_id = %principal.user_id, "rsauth.email.reauth-required");

@@ -248,3 +248,17 @@ fn new_user(username: &str) -> NewUser {
         created_at: Timestamp::UNIX_EPOCH,
     }
 }
+
+#[tokio::test]
+async fn the_principal_carries_the_sign_in_time_of_the_token() {
+    let fakes = Fakes::new();
+    let at = Timestamp::from_second(1_700_000_000).expect("valid");
+    accept(&fakes, "jwt.jane", "oid-jane", "jane@example.com");
+    let timed = FakeVerifier::identity("oid-jane", None, None).signed_in_at(Some(at));
+    fakes.verifier.accept("jwt.timed", timed);
+    let auth = start(&fakes, &[AuthMethod::Microsoft], NewAccounts::Active).await;
+    let without = auth.identify("jwt.jane").await.expect("verified");
+    assert_eq!(without.signed_in_at, None);
+    let with = auth.identify("jwt.timed").await.expect("verified");
+    assert_eq!(with.signed_in_at, Some(at));
+}

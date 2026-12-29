@@ -247,3 +247,13 @@ async fn keys_that_cannot_be_fetched_are_an_internal_error() {
     let error = verifier.verify("a.b", now).await.expect_err("malformed");
     assert!(matches!(error, AuthError::Unauthorized));
 }
+
+#[tokio::test]
+async fn reads_the_sign_in_time_when_the_token_says_it() {
+    let identity = verify(&token(&claims(NOW))).await.expect("valid");
+    assert_eq!(identity.signed_in_at, None);
+    let timed = changed(|claims| claims["auth_time"] = json!(NOW - 30));
+    let identity = verify(&timed).await.expect("valid");
+    assert_eq!(identity.signed_in_at, Timestamp::from_second(NOW - 30).ok());
+    refused(&changed(|claims| claims["auth_time"] = json!("recently"))).await;
+}

@@ -1026,16 +1026,48 @@ fn inputs_hide_the_proof() {
 }
 
 #[tokio::test]
-async fn callers_without_a_known_sign_in_can_create() {
+async fn callers_without_a_known_sign_in_create_only_the_first_vault() {
     let setup = setup().await;
-    let external = Principal::external(
+    let external = microsoft(&setup);
+    let vault = setup.vault.create(&external, new_vault()).await;
+    assert_eq!(vault.expect("created").epoch, 1);
+    let error = setup.vault.start_over(&external, &kid(1)).await;
+    assert!(matches!(error, Err(AuthError::ReauthRequired)));
+
+    // After a start over by another sign-in, the next vault needs a sign-in time too.
+    let recent = external.clone().signed_in(setup.harness.fakes.clock.now());
+    let over = setup.vault.start_over(&recent, &kid(1)).await;
+    over.expect("a recent sign-in");
+    let second = fresh_vault(2).epoch(2);
+    let error = setup.vault.create(&external, second).await;
+    assert!(matches!(error, Err(AuthError::ReauthRequired)));
+}
+
+/// A provider's token (`auth_time`) counts like a session's sign-in: only while it is recent.
+#[tokio::test]
+async fn a_microsoft_caller_starts_over_only_with_a_recent_sign_in() {
+    let setup = setup().await;
+    let clock = setup.harness.fakes.clock.clone();
+    let signed_in = microsoft(&setup).signed_in(clock.now());
+    let first = setup.vault.create(&signed_in, new_vault()).await;
+    first.expect("first vault");
+    clock.advance(SignedDuration::from_mins(11));
+    let error = setup.vault.start_over(&signed_in, &kid(1)).await;
+    assert!(matches!(error, Err(AuthError::ReauthRequired)));
+    let again = microsoft(&setup).signed_in(clock.now());
+    let over = setup.vault.start_over(&again, &kid(1)).await;
+    over.expect("a new sign-in");
+    let second = setup.vault.create(&again, fresh_vault(2).epoch(2)).await;
+    second.expect("the next vault");
+}
+
+fn microsoft(setup: &Setup) -> Principal {
+    Principal::external(
         setup.caller.user_id,
         setup.caller.username.clone(),
         setup.caller.role,
         AuthMethod::Microsoft,
-    );
-    let vault = setup.vault.create(&external, new_vault()).await;
-    assert_eq!(vault.expect("created").epoch, 1);
+    )
 }
 
 #[tokio::test]
