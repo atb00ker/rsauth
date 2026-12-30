@@ -16,8 +16,8 @@ use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
 use crate::ctap::{
-    CLIENT_PIN, Device, Failure, GET_ASSERTION, Info, MAKE_CREDENTIAL, NO_CREDENTIALS, PIN_INVALID,
-    UV_BLOCKED, UV_INVALID,
+    CLIENT_PIN, Device, Failure, GET_ASSERTION, Info, MAKE_CREDENTIAL, NO_CREDENTIALS,
+    OPERATION_DENIED, PIN_INVALID, PIN_REQUIRED, UV_BLOCKED, UV_INVALID,
 };
 use crate::data::{Signed, field, integer, malformed, text};
 use crate::hid::{Transport, failed};
@@ -76,6 +76,17 @@ enum Verification {
 }
 
 impl Verification {
+    /// Whether the command goes again with the PIN: a key without token permissions checks its
+    /// reader only with the command itself, and tells with `failure` that it did not work.
+    fn needs_pin(&self, info: &Info, failure: &Failure) -> bool {
+        matches!(self, Self::BuiltIn)
+            && info.pin
+            && matches!(
+                failure,
+                Failure::Status(PIN_REQUIRED | OPERATION_DENIED | UV_BLOCKED | UV_INVALID)
+            )
+    }
+
     /// The parameters that carry it: the proof at `param` with its protocol after it, or the
     /// `uv` option at `options`.
     fn apply(
@@ -172,6 +183,17 @@ impl<P: Prompt> SecurityKeys<P> {
                 Err(failure) => return Err(failure.into()),
             }
         }
+        self.verify_pin(device, info, rp_id, permission)
+    }
+
+    /// Verifies the person with the key's PIN.
+    fn verify_pin(
+        &mut self,
+        device: &mut Device,
+        info: &Info,
+        rp_id: &str,
+        permission: i64,
+    ) -> Result<Verification, VaultError> {
         if !info.pin {
             return Err(failed("set a PIN on your security key first"));
         }
@@ -314,7 +336,8 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
             // Without a `prf` result the ceremonies report `NoPrf`.
             return Err(VaultError::NoPrf);
         }
-        let verification = self.verify(&mut device, &info, &options.rp.id, MAY_MAKE_CREDENTIAL)?;
+        let mut verification =
+            self.verify(&mut device, &info, &options.rp.id, MAY_MAKE_CREDENTIAL)?;
         let protocol = protocol(&info);
 
         let hash = digest(&SHA256, &decode(&options.challenge, "challenge")?);
@@ -356,22 +379,30 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
                 .collect::<Result<_, _>>()?;
             parameters.push((5, Value::Array(excluded)));
         }
-        let mut wanted = Vec::new();
-        if selection.require_resident_key {
-            wanted.push(("rk", Value::Bool(true)));
-        }
-        match &verification {
-            Verification::Token(token) => {
-                parameters.push((8, Value::Bytes(protocol.authenticate(token, hash.as_ref()))));
-                parameters.push((9, integer(protocol.number().into())));
+        let answer = loop {
+            let mut parameters = parameters.clone();
+            let mut wanted = Vec::new();
+            if selection.require_resident_key {
+                wanted.push(("rk", Value::Bool(true)));
             }
-            Verification::BuiltIn => wanted.push(("uv", Value::Bool(true))),
-        }
-        if !wanted.is_empty() {
-            parameters.push((7, map(wanted)));
-        }
-
-        let answer = device.command(MAKE_CREDENTIAL, parameters, &mut self.prompt)?;
+            match &verification {
+                Verification::Token(token) => {
+                    parameters.push((8, Value::Bytes(protocol.authenticate(token, hash.as_ref()))));
+                    parameters.push((9, integer(protocol.number().into())));
+                }
+                Verification::BuiltIn => wanted.push(("uv", Value::Bool(true))),
+            }
+            if !wanted.is_empty() {
+                parameters.push((7, map(wanted)));
+            }
+            match device.command(MAKE_CREDENTIAL, parameters, &mut self.prompt) {
+                Err(failure) if verification.needs_pin(&info, &failure) => {
+                    verification =
+                        self.verify_pin(&mut device, &info, &options.rp.id, MAY_MAKE_CREDENTIAL)?;
+                }
+                answer => break answer?,
+            }
+        };
         let data = field(&answer, 2)
             .and_then(Value::as_bytes)
             .ok_or_else(malformed)?;
@@ -387,7 +418,8 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
         if !info.hmac_secret {
             return Err(VaultError::NoPrf);
         }
-        let verification = self.verify(&mut device, &info, &options.rp_id, MAY_GET_ASSERTION)?;
+        let mut verification =
+            self.verify(&mut device, &info, &options.rp_id, MAY_GET_ASSERTION)?;
 
         // `hmac-secret` takes one salt, so find out which credential is on the key first.
         let chosen = match options.allow_credentials.as_slice() {
@@ -413,27 +445,35 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
             .ok_or(VaultError::NoPrf)?;
         let salt = hmac_salt(&decode(&salt.first, "prf salt")?);
 
-        let (protocol, shared) = self.agree(&mut device, &info)?;
-        let sealed = shared.encrypt(&salt)?;
-        let proof = shared.authenticate(&sealed);
-        let mut extension = vec![
-            (integer(1), shared.public.clone()),
-            (integer(2), Value::Bytes(sealed)),
-            (integer(3), Value::Bytes(proof)),
-        ];
-        if protocol == Protocol::Two {
-            extension.push((integer(4), integer(2)));
-        }
         let hash = digest(&SHA256, &decode(&options.challenge, "challenge")?);
-        let mut parameters = vec![
-            (1, text(&options.rp_id)),
-            (2, Value::Bytes(hash.as_ref().to_vec())),
-            (3, Value::Array(vec![descriptor(chosen)?])),
-            (4, map([("hmac-secret", Value::Map(extension))])),
-        ];
-        verification.apply(&mut parameters, (6, 5), protocol, hash.as_ref());
-
-        let answer = device.command(GET_ASSERTION, parameters, &mut self.prompt)?;
+        let (shared, answer) = loop {
+            // A wrong PIN makes the key take a new key agreement key, so agree each time.
+            let (protocol, shared) = self.agree(&mut device, &info)?;
+            let sealed = shared.encrypt(&salt)?;
+            let proof = shared.authenticate(&sealed);
+            let mut extension = vec![
+                (integer(1), shared.public.clone()),
+                (integer(2), Value::Bytes(sealed)),
+                (integer(3), Value::Bytes(proof)),
+            ];
+            if protocol == Protocol::Two {
+                extension.push((integer(4), integer(2)));
+            }
+            let mut parameters = vec![
+                (1, text(&options.rp_id)),
+                (2, Value::Bytes(hash.as_ref().to_vec())),
+                (3, Value::Array(vec![descriptor(chosen)?])),
+                (4, map([("hmac-secret", Value::Map(extension))])),
+            ];
+            verification.apply(&mut parameters, (6, 5), protocol, hash.as_ref());
+            match device.command(GET_ASSERTION, parameters, &mut self.prompt) {
+                Err(failure) if verification.needs_pin(&info, &failure) => {
+                    verification =
+                        self.verify_pin(&mut device, &info, &options.rp_id, MAY_GET_ASSERTION)?;
+                }
+                answer => break (shared, answer?),
+            }
+        };
         let data = field(&answer, 2)
             .and_then(Value::as_bytes)
             .ok_or_else(malformed)?;
@@ -517,3 +557,6 @@ fn credential(id: &[u8], prf: &serde_json::Value) -> serde_json::Value {
         "clientExtensionResults": { "prf": prf },
     })
 }
+
+#[cfg(test)]
+mod tests;

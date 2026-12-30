@@ -114,6 +114,18 @@ impl DeviceExchange {
         self.wait(elapsed).is_some()
     }
 
+    /// A poll got no answer, or `429`: doubles the interval and permits the next poll until the
+    /// code expires.
+    pub fn unanswered(&mut self, elapsed: u64) -> bool {
+        if !self.waiting || self.ended {
+            return false;
+        }
+        self.waiting = false;
+        self.interval = self.interval.saturating_mul(2);
+        self.next = elapsed.saturating_add(self.interval);
+        self.wait(elapsed).is_some()
+    }
+
     /// Accept a successful answer only for an outstanding poll on the selected server.
     pub fn finish(self, origin: &str, elapsed: u64, grant: &DeviceGrant) -> AuthResult<()> {
         if self.ended
@@ -173,6 +185,17 @@ mod tests {
         assert!(exchange.retry("slow_down", 15));
         assert_eq!(exchange.wait(15), Some(10));
         assert!(!exchange.poll(SERVER, 300));
+
+        let mut exchange = start();
+        assert!(!exchange.unanswered(5), "no poll is under way");
+        assert!(exchange.poll(SERVER, 5));
+        assert!(exchange.unanswered(6));
+        assert_eq!(exchange.wait(6), Some(10));
+        assert!(exchange.poll(SERVER, 16));
+        assert!(exchange.unanswered(16));
+        assert_eq!(exchange.wait(16), Some(20));
+        assert!(exchange.poll(SERVER, 290));
+        assert!(!exchange.unanswered(290), "the code expires first");
 
         let mut exchange = start();
         assert!(!exchange.poll("https://elsewhere.example", 5));

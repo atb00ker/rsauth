@@ -17,10 +17,12 @@ pub(crate) const CLIENT_PIN: u8 = 0x06;
 
 pub(crate) const UNSUPPORTED_ALGORITHM: u8 = 0x26;
 pub(crate) const CREDENTIAL_EXCLUDED: u8 = 0x19;
-const OPERATION_DENIED: u8 = 0x27;
+pub(crate) const OPERATION_DENIED: u8 = 0x27;
 pub(crate) const NO_CREDENTIALS: u8 = 0x2e;
 const USER_ACTION_TIMEOUT: u8 = 0x2f;
 pub(crate) const PIN_INVALID: u8 = 0x31;
+/// The key wants the proof of a PIN token (`CTAP2_ERR_PUAT_REQUIRED`).
+pub(crate) const PIN_REQUIRED: u8 = 0x36;
 const PIN_BLOCKED: u8 = 0x32;
 const PIN_AUTH_BLOCKED: u8 = 0x34;
 const PIN_POLICY_VIOLATION: u8 = 0x37;
@@ -98,15 +100,17 @@ impl Device {
         })
     }
 
-    /// Sends `command` with its integer-keyed parameters, and returns the answer's map.
+    /// Sends `command` with its integer-keyed parameters, sorted by key as the canonical CBOR of
+    /// CTAP asks, and returns the answer's map.
     pub(crate) fn command(
         &mut self,
         command: u8,
-        parameters: Vec<(i64, Value)>,
+        mut parameters: Vec<(i64, Value)>,
         prompt: &mut dyn Prompt,
     ) -> Result<Value, Failure> {
         let mut request = Zeroizing::new(vec![command]);
         if !parameters.is_empty() {
+            parameters.sort_by_key(|(key, _)| *key);
             let map = parameters
                 .into_iter()
                 .map(|(key, value)| (integer(key), value))
