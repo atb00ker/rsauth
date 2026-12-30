@@ -6,20 +6,22 @@
 
 use crate::testing::SERVER;
 use crate::testing::bind_challenge;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
-use crate::config::{AuthConfig, MfaBuilder, MfaConfig, WebAuthnConfig};
-use crate::entities::{Caller, NewCredential, PasskeyChallenge, Rejection, Verified};
-use crate::ports::{Clock, PasskeyRepository, PasskeyVerifier};
-use crate::services::SignIn;
-use crate::services::fixture::{Harness, PASSWORD, client, client_at};
-use crate::testing::FakeKeys;
+use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig, WebAuthnConfig};
+use crate::entities::{Caller, NewCredential, PasskeyChallenge, Rejection, UserPatch, Verified};
+use crate::ports::{Clock, EmailRepository, PasskeyRepository, PasskeyVerifier, UserRepository};
+use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
+use crate::services::{AuthService, SignIn};
+use crate::testing::{FakeKeys, Fakes, MemoryStore};
 use crate::totp;
-use crate::values::{Assurance, Role, TokenHash};
+use crate::values::{Assurance, Email, Role, TokenHash};
 
 const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -771,11 +773,11 @@ async fn a_disabled_account_enrolls_no_key() {
         .enroll_options(&challenge, &client())
         .await
         .expect("options");
-    let patch = crate::entities::UserPatch {
+    let patch = UserPatch {
         disabled: Some(true),
-        ..crate::entities::UserPatch::default()
+        ..UserPatch::default()
     };
-    crate::ports::UserRepository::update(
+    UserRepository::update(
         harness.fakes.store.as_ref(),
         None,
         alice.id,
@@ -794,6 +796,91 @@ async fn a_disabled_account_enrolls_no_key() {
         .await;
     assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
     assert!(harness.fakes.store.all_passkeys().is_empty());
+}
+
+/// Disables the account while its new key is checked: after the checks of the sign-in, and
+/// before the key is stored.
+struct Disabling(Arc<MemoryStore>, UserId);
+
+impl PasskeyVerifier for Disabling {
+    fn register(
+        &self,
+        expected: &Expectation<'_>,
+        response: &Attestation,
+    ) -> Result<NewCredential, Rejection> {
+        let patch = UserPatch {
+            disabled: Some(true),
+            ..UserPatch::default()
+        };
+        let update = self.0.update(None, self.1, &patch, Timestamp::UNIX_EPOCH);
+        let stored = pin!(update).poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(stored, Poll::Ready(Ok(_))), "disabled");
+        FakeKeys.register(expected, response)
+    }
+
+    fn authenticate(
+        &self,
+        expected: &Expectation<'_>,
+        response: &Assertion,
+        public_key: &[u8],
+    ) -> Result<Verified, Rejection> {
+        FakeKeys.authenticate(expected, response, public_key)
+    }
+}
+
+#[tokio::test]
+async fn a_key_stored_while_the_account_changes_sends_the_notice() {
+    const SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
+    let settings = MfaConfig::builder(KEY)
+        .required_roles(vec![Role::Manager])
+        .webauthn(relying_party());
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .methods(vec![AuthMethod::Password, AuthMethod::Email])
+        .email(
+            EmailConfig::builder("https://app.example/auth/email", SECRET)
+                .build()
+                .expect("valid settings"),
+        )
+        .mfa(settings.build().expect("valid settings"));
+    let harness = Harness::with(config.clone()).await;
+    let root = harness.root().await;
+    let alice = harness.create(&root, "alice", Role::Manager).await;
+    let fakes = harness.fakes.clone();
+    let caller = Caller {
+        user_id: alice.id,
+        session_id: None,
+        role: Role::User,
+    };
+    let address = Email::new("alice@example.com").expect("valid address");
+    EmailRepository::verify(fakes.store.as_ref(), &caller, &address, fakes.clock.now())
+        .await
+        .expect("verified");
+    let ports = fakes
+        .ports()
+        .webauthn(Arc::new(Disabling(fakes.store.clone(), alice.id)));
+    let config = config.setup_token(SETUP).opaque_setup(Fakes::SETUP);
+    let auth = AuthService::new(ports, config.build().expect("valid config"))
+        .await
+        .expect("starts");
+    let mfa = auth.mfa().expect("two-factor on");
+    let SignIn::EnrollmentRequired(step) = sign_in(&harness, "alice").await else {
+        panic!("enrollment first");
+    };
+    let challenge = step.challenge.expose().to_owned();
+    let options = mfa
+        .enroll_options(&challenge, &client())
+        .await
+        .expect("options");
+    let blue = SoftKey::new("blue").attest(&options.challenge);
+    let refused = mfa.enroll_key(&challenge, &blue, None, &client()).await;
+    assert!(
+        matches!(refused, Err(AuthError::Forbidden { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(fakes.store.all_passkeys().len(), 1, "the key is stored");
+    let notice = fakes.mailer.last("alice@example.com").expect("told");
+    assert!(notice.text().contains("A security key was added"));
 }
 
 #[tokio::test]
@@ -830,12 +917,12 @@ async fn turning_keys_off_keeps_the_second_step_of_key_accounts() {
     register(&mfa, &root, &SoftKey::new("blue")).await;
     let config = AuthConfig::builder()
         .public_url(SERVER)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
-        .setup_token(crate::services::fixture::SETUP)
+        .setup_token(SETUP)
         .build()
         .expect("valid");
-    let auth = crate::services::AuthService::new(harness.fakes.ports(), config)
+    let auth = AuthService::new(harness.fakes.ports(), config)
         .await
         .expect("starts");
     let mfa = auth.mfa().expect("on");
@@ -878,17 +965,17 @@ async fn while_keys_are_off_a_stored_key_is_not_the_last_factor() {
         .expect("confirms");
     let config = AuthConfig::builder()
         .public_url(SERVER)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .mfa(
             MfaConfig::builder(KEY)
                 .required_roles(vec![Role::Administrator])
                 .build()
                 .expect("valid"),
         )
-        .setup_token(crate::services::fixture::SETUP)
+        .setup_token(SETUP)
         .build()
         .expect("valid");
-    let auth = crate::services::AuthService::new(harness.fakes.ports(), config)
+    let auth = AuthService::new(harness.fakes.ports(), config)
         .await
         .expect("starts");
     let off = auth.mfa().expect("on");
@@ -934,7 +1021,7 @@ impl PasskeyRepository for SealedKeys {
     async fn rename(&self, _: UserId, _: PasskeyId, _: &str) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn remove(&self, _: UserId, _: PasskeyId, _: bool) -> AuthResult<Removal> {
+    async fn remove(&self, _: &Caller, _: PasskeyId, _: bool) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
     async fn used(&self, _: &Passkey, _: u32, _: bool, _: Timestamp) -> AuthResult<bool> {
@@ -982,21 +1069,19 @@ impl PasskeyVerifier for SealedKeys {
 
 #[tokio::test]
 async fn while_keys_are_off_no_key_port_is_touched() {
-    let fakes = crate::testing::Fakes::new();
+    let fakes = Fakes::new();
     let ports = fakes
         .ports()
         .passkeys(Arc::new(SealedKeys))
         .webauthn(Arc::new(SealedKeys));
     let config = AuthConfig::builder()
         .public_url(SERVER)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .mfa(MfaConfig::builder(KEY).build().expect("valid"))
-        .setup_token(crate::services::fixture::SETUP)
+        .setup_token(SETUP)
         .build()
         .expect("valid");
-    let auth = crate::services::AuthService::new(ports, config)
-        .await
-        .expect("starts");
+    let auth = AuthService::new(ports, config).await.expect("starts");
     let mfa = auth.mfa().expect("on").clone();
     assert!(!mfa.webauthn());
     let password = auth.opaque().expect("password").clone();
@@ -1077,22 +1162,22 @@ async fn while_keys_are_off_no_key_port_is_touched() {
 
 #[tokio::test]
 async fn while_keys_are_on_their_ports_are_required() {
-    let fakes = crate::testing::Fakes::new();
+    let fakes = Fakes::new();
     let mut ports = fakes.ports();
     ports.webauthn = None;
     let config = AuthConfig::builder()
         .public_url(SERVER)
-        .opaque_setup(crate::testing::Fakes::SETUP)
+        .opaque_setup(Fakes::SETUP)
         .mfa(
             MfaConfig::builder(KEY)
                 .webauthn(relying_party())
                 .build()
                 .expect("valid"),
         )
-        .setup_token(crate::services::fixture::SETUP)
+        .setup_token(SETUP)
         .build()
         .expect("valid");
-    let error = crate::services::AuthService::new(ports, config)
+    let error = AuthService::new(ports, config)
         .await
         .expect_err("refuses to start");
     assert!(matches!(error, AuthError::Internal { .. }));

@@ -524,7 +524,8 @@ impl fmt::Display for Rejection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Added {
-    Added,
+    /// The key is stored, and this many of the account's other sessions ended with it.
+    Added { sessions: u64 },
     /// The account holds [`MAX_PASSKEYS`] keys already.
     Full,
     /// Another key (of any account) has this credential id.
@@ -550,7 +551,8 @@ pub enum MustRemain {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Removal {
-    Removed,
+    /// The factor is gone, and this many of the account's other sessions ended with it.
+    Removed { sessions: u64 },
     /// There was no such factor.
     Missing,
     /// It is the account's last primary factor, and the caller asked to keep one.

@@ -16,7 +16,9 @@ use crate::values::{PasskeyId, TokenHash, UserId};
 
 /// Storage of security keys and their ceremonies. Every step that decides something is one
 /// atomic statement or transaction.
-/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
+/// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]). Adding
+/// or removing a key ends the account's other sessions, challenges and ceremonies as
+/// [`MfaRepository`](crate::ports::MfaRepository) says.
 #[async_trait]
 pub trait PasskeyRepository: Send + Sync {
     /// The account's keys, oldest first.
@@ -39,10 +41,10 @@ pub trait PasskeyRepository: Send + Sync {
     /// Renames a key of the account; `false` when it has no such key.
     async fn rename(&self, user: UserId, id: PasskeyId, label: &str) -> AuthResult<bool>;
 
-    /// Deletes a key of the account, and its recovery codes when no primary factor remains, in
+    /// Deletes a key of the caller, and the recovery codes when no primary factor remains, in
     /// one transaction. With `keep`, refuses ([`Removal::Last`]) to delete the account's last
     /// primary factor.
-    async fn remove(&self, user: UserId, id: PasskeyId, keep: bool) -> AuthResult<Removal>;
+    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal>;
 
     /// Records an accepted use of `seen`: its new signature counter and backup state, and
     /// `last_used_at`, while its stored counter is still `seen.sign_count`; `false` otherwise

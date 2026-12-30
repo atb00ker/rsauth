@@ -562,7 +562,7 @@ async fn plant(store: &MemoryStore, user: UserId, key: &SoftKey) {
     let added = PasskeyRepository::add(store, None, &planted, MAX_PASSKEYS, None)
         .await
         .expect("adds");
-    assert_eq!(added, Added::Added);
+    assert!(matches!(added, Added::Added { .. }));
 }
 
 /// A verifier that refuses every assertion for one reason, as the real one does for a wrong
@@ -645,8 +645,8 @@ impl PasskeyRepository for SealedSignIn {
     async fn rename(&self, user: UserId, id: PasskeyId, label: &str) -> AuthResult<bool> {
         PasskeyRepository::rename(self.0.as_ref(), user, id, label).await
     }
-    async fn remove(&self, user: UserId, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
-        PasskeyRepository::remove(self.0.as_ref(), user, id, keep).await
+    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
+        PasskeyRepository::remove(self.0.as_ref(), caller, id, keep).await
     }
     async fn used(
         &self,

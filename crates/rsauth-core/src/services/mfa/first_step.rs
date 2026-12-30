@@ -12,7 +12,7 @@ use crate::entities::*;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::*;
 use crate::services::fixture::by_code;
-use crate::services::fixture::{PASSWORD, SETUP, client, enroll, register, sign_in};
+use crate::services::fixture::{PASSWORD, SETUP, client, enroll, login, register, sign_in};
 use crate::services::{AdminService, AuthService, Invitee, OpaqueService, SignIn};
 use crate::testing::{FakeClock, FakeOpaque, Fakes, MemoryStore, SERVER};
 use crate::totp;
@@ -23,13 +23,14 @@ const SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
 type Hook = Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
-/// The fake MFA store; `on_factors` runs once inside the next read of the factors, `on_clear`
-/// once inside the next `clear`.
+/// The fake MFA store; `on_factors` runs once inside the next read of the factors, and the
+/// next `clear` locks the second step or fails when asked to.
 struct Racing {
     store: Arc<MemoryStore>,
     clock: Arc<FakeClock>,
     on_factors: Mutex<Option<Hook>>,
     lock_on_clear: Mutex<bool>,
+    fail_on_clear: Mutex<bool>,
 }
 
 #[async_trait]
@@ -56,7 +57,7 @@ impl MfaRepository for Racing {
         secret: Option<&[u8]>,
         at: Timestamp,
         challenge: Option<&TokenHash>,
-    ) -> AuthResult<bool> {
+    ) -> AuthResult<Option<u64>> {
         MfaRepository::confirm(
             self.store.as_ref(),
             caller,
@@ -76,8 +77,8 @@ impl MfaRepository for Racing {
     ) -> AuthResult<bool> {
         self.store.advance(seen, step, secret).await
     }
-    async fn remove(&self, user: UserId, required: MustRemain) -> AuthResult<Removal> {
-        MfaRepository::remove(self.store.as_ref(), user, required).await
+    async fn remove(&self, caller: &Caller, required: MustRemain) -> AuthResult<Removal> {
+        MfaRepository::remove(self.store.as_ref(), caller, required).await
     }
     async fn replace_codes(
         &self,
@@ -123,6 +124,12 @@ impl MfaRepository for Racing {
         MfaRepository::lock(self.store.as_ref(), user, seen, until).await
     }
     async fn clear(&self, user: UserId, at: Timestamp) -> AuthResult<Option<Lockout>> {
+        if std::mem::take(&mut *self.fail_on_clear.lock().unwrap()) {
+            return Err(AuthError::internal(
+                "rsauth.mfa.clear.failed",
+                "connection lost",
+            ));
+        }
         if std::mem::take(&mut *self.lock_on_clear.lock().unwrap()) {
             // Other wrong codes of the same moment reach the limit.
             let mut seen = None;
@@ -203,6 +210,7 @@ async fn setup() -> (
         clock: fakes.clock.clone(),
         on_factors: Mutex::new(None),
         lock_on_clear: Mutex::new(false),
+        fail_on_clear: Mutex::new(false),
     });
     let config = AuthConfig::builder()
         .public_url(SERVER)
@@ -511,4 +519,108 @@ async fn a_lock_during_an_enrollment_at_sign_in_still_sends_the_notice() {
             .is_empty(),
         "no session"
     );
+}
+
+/// A failure right after the authenticator was stored: the other sessions have ended with it, and
+/// the notice goes out all the same.
+#[tokio::test]
+async fn a_failure_after_the_confirmation_still_sends_the_notice() {
+    let (fakes, auth, opaque, _admin, racing) = setup().await;
+    register(&opaque, "root", PASSWORD).await.unwrap();
+    let other = login(&opaque, "root", PASSWORD, &client()).await.unwrap();
+    let own = login(&opaque, "root", PASSWORD, &client()).await.unwrap();
+    let root = auth.verify(own.token.expose()).await.unwrap();
+    auth.session_service().unwrap().vouch(&root).await.unwrap();
+    EmailRepository::verify(
+        fakes.store.as_ref(),
+        &root.caller(Role::User),
+        &Email::new("root@example.com").unwrap(),
+        fakes.clock.now(),
+    )
+    .await
+    .unwrap();
+    let mfa = auth.mfa().unwrap();
+    let setup = mfa.begin(&root).await.unwrap();
+    let secret = decode(&setup.secret);
+    let sent = fakes.mailer.sent().len();
+    *racing.fail_on_clear.lock().unwrap() = true;
+    let answer = mfa.confirm(&root, &code(&fakes, &secret), &client()).await;
+    assert!(
+        matches!(answer, Err(AuthError::Internal { .. })),
+        "{answer:?}"
+    );
+    assert!(
+        auth.verify(other.token.expose()).await.is_err(),
+        "the other session ended"
+    );
+    assert_eq!(fakes.mailer.sent().len(), sent + 1, "the notice went out");
+}
+
+/// The next read of the factors is followed by `person` confirming an authenticator.
+async fn confirm_next(fakes: &Fakes, auth: &Arc<AuthService>, racing: &Racing, person: &Principal) {
+    let setup = auth.mfa().unwrap().begin(person).await.unwrap();
+    let code = code(fakes, &decode(&setup.secret));
+    let (auth, person) = (auth.clone(), person.clone());
+    *racing.on_factors.lock().unwrap() = Some(Box::new(move || {
+        let (auth, person, code) = (auth.clone(), person.clone(), code.clone());
+        Box::pin(async move {
+            let mfa = auth.mfa().unwrap();
+            mfa.confirm(&person, &code, &client()).await.unwrap();
+        })
+    }));
+}
+
+/// A password sign-in that found no second factor, while the first one is confirmed before its
+/// session is stored: the person's own session is the only one left.
+#[tokio::test]
+async fn a_password_sign_in_during_an_enrollment_gets_no_session() {
+    let (fakes, auth, opaque, _admin, racing) = setup().await;
+    let own = register(&opaque, "root", PASSWORD).await.unwrap();
+    let root = auth.verify(own.token.expose()).await.unwrap();
+    auth.session_service().unwrap().vouch(&root).await.unwrap();
+    confirm_next(&fakes, &auth, &racing, &root).await;
+    let raced = sign_in(&opaque, "root", PASSWORD, &client()).await;
+    assert!(
+        racing.on_factors.lock().unwrap().is_none(),
+        "the enrollment landed"
+    );
+    assert!(
+        matches!(raced, Err(AuthError::InvalidCredentials)),
+        "{raced:?}"
+    );
+    let left = fakes.store.all_sessions();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, own.session.id);
+    let next = sign_in(&opaque, "root", PASSWORD, &client()).await.unwrap();
+    assert!(matches!(next, SignIn::MfaRequired(_)), "{next:?}");
+}
+
+/// The same for a sign-in with a mailed code.
+#[tokio::test]
+async fn an_email_sign_in_during_an_enrollment_gets_no_session() {
+    let (fakes, auth, _opaque, _admin, racing) = setup().await;
+    let email = auth.email().unwrap().clone();
+    let mailed = async || {
+        let delivery = email.start("jane@example.com", &client()).unwrap();
+        delivery.send().await.unwrap();
+        fakes.mailer.last("jane@example.com").unwrap().code()[..9].to_owned()
+    };
+    let own = by_code(&email, "jane@example.com", &mailed().await, &client())
+        .await
+        .unwrap();
+    let jane = auth.verify(own.token.expose()).await.unwrap();
+    auth.session_service().unwrap().vouch(&jane).await.unwrap();
+    let code = mailed().await;
+    confirm_next(&fakes, &auth, &racing, &jane).await;
+    let raced = email
+        .redeem_code("jane@example.com", &code, &client())
+        .await;
+    assert!(
+        racing.on_factors.lock().unwrap().is_none(),
+        "the enrollment landed"
+    );
+    assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");
+    let left = fakes.store.all_sessions();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, own.session.id);
 }

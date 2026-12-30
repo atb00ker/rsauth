@@ -6,6 +6,7 @@
 
 mod callers;
 mod emails;
+mod factors;
 mod identities;
 mod limits;
 mod locks;

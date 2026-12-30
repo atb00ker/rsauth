@@ -226,7 +226,8 @@ impl OpaqueService {
     /// `AccountLocked` when this attempt locked the account); a disabled account fails with
     /// `Forbidden` only after the correct password. While `AUTH_MFA` is on, an account that
     /// needs a second step gets its challenge instead of a session, unless its record was
-    /// replaced (a password change or reset) since the start. The challenge is bound to the
+    /// replaced (a password change or reset) since the start. A second factor added before the
+    /// session was stored withdraws it (`InvalidCredentials`), and the next sign-in asks for it. The challenge is bound to the
     /// record this attempt proved, so a change that lands later voids it too. A record made under the
     /// previous setup also gets a rekey token ([`OpaqueSignIn::rekey`]), with the session or
     /// the challenge.
@@ -266,6 +267,11 @@ impl OpaqueService {
             .start(user, AuthMethod::Password, client)
             .await?;
         let record = self.confirm(&signed, state.identifier.as_deref()).await?;
+        if let Some(mfa) = &self.mfa
+            && mfa.withdraw_outdated(&signed).await?
+        {
+            return Err(AuthError::InvalidCredentials);
+        }
         let rekey = match self.offer(&signed.user, &record, &state).await {
             Ok(rekey) => rekey,
             Err(error) => {

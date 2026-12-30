@@ -44,6 +44,7 @@ async fn confirmed(pool: &PgPool, repo: &SqlxMfaRepository, name: &str) -> User 
         repo.confirm(None, &seen, 100, None, at(1), None)
             .await
             .expect("confirms")
+            .is_some()
     );
     user
 }
@@ -80,15 +81,16 @@ async fn enrollment_replaces_unconfirmed_secrets_and_confirms_once(pool: PgPool)
     assert!(repo.begin(None, &second).await.expect("replaces"));
     // The first secret is gone: confirming it fails.
     assert!(
-        !repo
-            .confirm(None, &first, 10, None, at(1), None)
+        repo.confirm(None, &first, 10, None, at(1), None)
             .await
             .expect("stale")
+            .is_none()
     );
     assert!(
         repo.confirm(None, &second, 10, Some(&[3; 60]), at(1), None)
             .await
             .expect("confirms")
+            .is_some()
     );
     let stored = repo.totp(user.id).await.expect("read").expect("stored");
     assert_eq!(stored.secret, vec![3; 60]);
@@ -159,19 +161,19 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     assert!(repo.begin(None, &seen).await.expect("begins"));
     // No challenge: nothing confirms.
     assert!(
-        !repo
-            .confirm(None, &seen, 10, None, at(1), Some(&hash(7)))
+        repo.confirm(None, &seen, 10, None, at(1), Some(&hash(7)))
             .await
             .expect("no challenge")
+            .is_none()
     );
     assert!(stored(&repo, user.id).await.confirmed_at.is_none());
     // An expired challenge confirms nothing and stays for the purge.
     repo.issue(&enrollment(user.id, 7)).await.expect("issued");
     assert!(
-        !repo
-            .confirm(None, &seen, 10, None, at(5), Some(&hash(7)))
+        repo.confirm(None, &seen, 10, None, at(5), Some(&hash(7)))
             .await
             .expect("expired")
+            .is_none()
     );
     assert!(stored(&repo, user.id).await.confirmed_at.is_none());
     // A replayed step rolls the consumption back: the challenge stays.
@@ -181,10 +183,10 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
         ..seen.clone()
     };
     assert!(
-        !repo
-            .confirm(None, &stale, 10, None, at(1), Some(&hash(8)))
+        repo.confirm(None, &stale, 10, None, at(1), Some(&hash(8)))
             .await
             .expect("other secret")
+            .is_none()
     );
     assert!(
         repo.challenge(&hash(8), at(1))
@@ -203,7 +205,7 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     }
     let mut confirmed = 0;
     while let Some(result) = tasks.join_next().await {
-        if result.expect("joined").expect("confirmed") {
+        if result.expect("joined").expect("confirmed").is_some() {
             confirmed += 1;
         }
     }
@@ -221,10 +223,10 @@ async fn confirming_through_a_challenge_consumes_it_or_does_nothing(pool: PgPool
     assert!(repo.begin(None, &other).await.expect("begins"));
     repo.issue(&enrollment(user.id, 9)).await.expect("issued");
     assert!(
-        !repo
-            .confirm(None, &other, 10, None, at(1), Some(&hash(9)))
+        repo.confirm(None, &other, 10, None, at(1), Some(&hash(9)))
             .await
             .expect("not theirs")
+            .is_none()
     );
 }
 
@@ -310,13 +312,13 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
     );
     // Removing the authenticator deletes the codes too.
     assert_eq!(
-        repo.remove(user.id, MustRemain::Nothing)
+        repo.remove(&owner(user.id), MustRemain::Nothing)
             .await
             .expect("removed"),
-        Removal::Removed
+        Removal::Removed { sessions: 0 }
     );
     assert_eq!(
-        repo.remove(user.id, MustRemain::Nothing)
+        repo.remove(&owner(user.id), MustRemain::Nothing)
             .await
             .expect("nothing left"),
         Removal::Missing

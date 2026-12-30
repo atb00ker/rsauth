@@ -17,7 +17,7 @@ use crate::entities::{
 };
 use crate::error::{AuthError, AuthResult};
 use crate::services::inputs::{MfaProof, SignedIn};
-use crate::services::mfa::{Binding, Check, Keys, MfaService, reject};
+use crate::services::mfa::{Basis, Binding, Check, Keys, MfaService, reject};
 use crate::services::notices::FactorChange;
 use crate::services::shared::server_bound;
 use crate::values::{
@@ -154,18 +154,14 @@ impl MfaService {
         };
         let key = self.attest(keys, &user, &ceremony, response, label, passkey)?;
         let caller = principal.caller(Role::User);
-        match keys
+        let revoked = match keys
             .repo
             .add(Some(&caller), &key, MAX_PASSKEYS, None)
             .await?
         {
-            Added::Added => {}
+            Added::Added { sessions } => sessions,
             other => return Err(refusal(other)),
-        }
-        let revoked = self.revoke(user.id, Some(session)).await?;
-        self.repo
-            .step_up(user.id, session, AuthMethod::WebAuthn, self.clock.now())
-            .await?;
+        };
         tracing::info!(
             user_id = %user.id,
             factor = %FactorKind::WebAuthn,
@@ -177,6 +173,9 @@ impl MfaService {
             sign_in: key.sign_in,
         };
         self.notices.factors(user.id, change).await;
+        self.repo
+            .step_up(user.id, session, AuthMethod::WebAuthn, self.clock.now())
+            .await?;
         Ok(key)
     }
 
@@ -209,8 +208,8 @@ impl MfaService {
     /// transaction, which also refuses when the account has a primary factor by now, so a spent,
     /// expired, or revoked challenge never plants a key. Every session and challenge of the
     /// account is revoked, and the answer is an `aal2` session. The sign-in checks run again
-    /// after the key is stored and once more after the session is, so a change that lands
-    /// meanwhile leaves no session.
+    /// after the key is stored and once more, with a check that a factor is still enrolled,
+    /// after the session is, so a change that lands meanwhile leaves no session.
     pub async fn enroll_key(
         &self,
         challenge: &str,
@@ -241,14 +240,12 @@ impl MfaService {
         let Ok(key) = self.attest(keys, &user, &ceremony, response, label, false) else {
             return Err(reject(slot, client));
         };
-        match keys.repo.add(None, &key, MAX_PASSKEYS, Some(&hash)).await? {
-            Added::Added => drop(slot),
+        let revoked = match keys.repo.add(None, &key, MAX_PASSKEYS, Some(&hash)).await? {
+            Added::Added { sessions } => sessions,
             Added::Spent => return Err(reject(slot, client)),
             other => return Err(refusal(other)),
-        }
-        // A change that landed meanwhile still keeps the session from being issued.
-        let user = self.vet(&challenge).await?;
-        let revoked = self.revoke(user.id, None).await?;
+        };
+        drop(slot);
         tracing::info!(
             user_id = %user.id,
             factor = %FactorKind::WebAuthn,
@@ -257,8 +254,11 @@ impl MfaService {
         );
         let change = FactorChange::KeyAdded { sign_in: false };
         self.notices.factors(user.id, change).await;
+        // A change that landed meanwhile still keeps the session from being issued.
+        let user = self.vet(&challenge).await?;
         let methods = vec![challenge.method, AuthMethod::WebAuthn];
-        self.establish(user, &challenge, methods, client).await
+        self.establish(user, &challenge, Basis::Enrolled, methods, client)
+            .await
     }
 
     /// The caller's security keys, oldest first. `Forbidden` without a session of a covered
@@ -317,12 +317,12 @@ impl MfaService {
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
             .await?
             .unlocked()?;
-        match keys.repo.remove(user.id, id, keep).await? {
-            Removal::Removed => {}
+        let caller = principal.caller(Role::User);
+        let revoked = match keys.repo.remove(&caller, id, keep).await? {
+            Removal::Removed { sessions } => sessions,
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Security key")),
-        }
-        let revoked = self.revoke(user.id, Some(session)).await?;
+        };
         tracing::info!(
             user_id = %user.id,
             factor = %FactorKind::WebAuthn,

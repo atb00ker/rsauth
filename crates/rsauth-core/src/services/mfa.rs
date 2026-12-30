@@ -94,6 +94,15 @@ impl Binding<'_> {
     }
 }
 
+/// What a second step's session rests on, checked once the session is stored.
+#[derive(Clone, Copy)]
+pub(crate) enum Basis<'a> {
+    /// This challenge, which is consumed then.
+    Challenge(&'a TokenHash),
+    /// The factor enrolled with the challenge, which consumed it.
+    Enrolled,
+}
+
 /// What a code check accepts.
 enum Expect<'a> {
     /// A current code of the confirmed authenticator, an unused recovery code, or an assertion
@@ -288,12 +297,7 @@ impl MfaService {
         if !self.config.covers(method) {
             return Ok(None);
         }
-        let factors = self.repo.factors(user.id).await?;
-        let (purpose, kinds) = if factors.any() {
-            (MfaPurpose::Verify, self.kinds(&factors))
-        } else if self.config.requires(user.role) {
-            (MfaPurpose::Enroll, Vec::new())
-        } else {
+        let Some((purpose, kinds)) = self.due(user).await? else {
             return Ok(None);
         };
         let now = self.clock.now();
@@ -325,10 +329,44 @@ impl MfaService {
         }))
     }
 
+    #[cfg(any(feature = "email", feature = "password"))]
+    /// The second step `user` needs now after a first factor MFA covers, and the kinds of factor
+    /// it takes.
+    async fn due(&self, user: &User) -> AuthResult<Option<(MfaPurpose, Vec<FactorKind>)>> {
+        let factors = self.repo.factors(user.id).await?;
+        Ok(if factors.any() {
+            Some((MfaPurpose::Verify, self.kinds(&factors)))
+        } else if self.config.requires(user.role) {
+            Some((MfaPurpose::Enroll, Vec::new()))
+        } else {
+            None
+        })
+    }
+
+    #[cfg(any(feature = "email", feature = "password"))]
+    /// Checks a one-factor sign-in again now that its session is stored: a factor added since
+    /// [`MfaService::screen`] ended the sessions there were before this one. Withdraws the
+    /// session and returns `true` when a second step is due by now.
+    pub(crate) async fn withdraw_outdated(&self, signed: &SignedIn) -> AuthResult<bool> {
+        let due = self.due(&signed.user).await;
+        if matches!(due, Ok(None)) {
+            return Ok(false);
+        }
+        self.sessions.withdraw(signed).await?;
+        tracing::info!(
+            user_id = %signed.user.id,
+            session_id = %signed.session.id,
+            "rsauth.mfa.session-withdrawn"
+        );
+        due.map(|_| true)
+    }
+
     /// Finishes a sign-in that needs a second step: `proof` is a current authenticator code, an
     /// unused recovery code, or an assertion of a security key answering the ceremony
-    /// [`MfaService::sign_in_options`] started for this challenge. The challenge is consumed and the answer is an `aal2` session with
-    /// the first method and the factor (`{password, totp}`, for example). An unknown, expired,
+    /// [`MfaService::sign_in_options`] started for this challenge. The answer is an `aal2`
+    /// session with the first method and the factor (`{password, totp}`, for example). The
+    /// challenge is consumed once that session is stored, and a changed second factor deletes the
+    /// account's challenges, so of the two only one stands. An unknown, expired,
     /// or spent challenge and a wrong or replayed code are `InvalidCode` and count against the
     /// client's IP; wrong codes also count toward the account's second-step lockout
     /// (`MfaLocked`). A disabled account fails with `Forbidden`, and a challenge whose account no
@@ -355,9 +393,12 @@ impl MfaService {
             .prove(challenge.user_id, proof.into(), expect, slot, client)
             .await?
             .unlocked()?;
-        let user = self.settle(&hash, &challenge).await?;
+        let user = self.vet(&challenge).await?;
         let methods = vec![challenge.method, kind.method()];
-        let signed = self.establish(user, &challenge, methods, client).await?;
+        let basis = Basis::Challenge(&hash);
+        let signed = self
+            .establish(user, &challenge, basis, methods, client)
+            .await?;
         tracing::info!(
             user_id = %signed.user.id,
             factor = %kind,
@@ -388,10 +429,11 @@ impl MfaService {
     /// The sign-in checks (a disabled account, a password or address changed since the first
     /// factor) run before the code, and the confirmation consumes the challenge in the same
     /// atomic step, so a challenge that is spent, expired, or revoked (a password change revokes
-    /// it) never confirms a factor. Once the authenticator is stored, the sessions end and the
-    /// notice goes out, also when other wrong codes locked the second step meanwhile (then the
-    /// answer is `MfaLocked`). The checks run again after the code and once more after the
-    /// session is stored, so a change that lands meanwhile leaves no session.
+    /// it) never confirms a factor. Once the authenticator is stored, the sessions have ended and
+    /// the notice goes out, also when other wrong codes locked the second step meanwhile (then the
+    /// answer is `MfaLocked`). The checks run again after the code and once more, with a check
+    /// that a factor is still enrolled, after the session is stored, so a change that lands
+    /// meanwhile leaves no session.
     pub async fn finish(
         &self,
         challenge: &str,
@@ -421,17 +463,12 @@ impl MfaService {
                 client,
             )
             .await?;
-        // The authenticator is stored: the sessions end and the notice goes out in every case.
-        let revoked = self.revoke(challenge.user_id, None).await?;
-        tracing::info!(user_id = %challenge.user_id, revoked, "rsauth.mfa.enrolled");
-        self.notices
-            .factors(challenge.user_id, FactorChange::AuthenticatorAdded)
-            .await;
         passed.unlocked()?;
         // A change that landed during the check still keeps the session from being issued.
         let user = self.vet(&challenge).await?;
         let methods = vec![challenge.method, AuthMethod::Totp];
-        self.establish(user, &challenge, methods, client).await
+        self.establish(user, &challenge, Basis::Enrolled, methods, client)
+            .await
     }
 
     /// Runs the second factor on the caller's session and raises it to `aal2`, so sensitive
@@ -490,7 +527,7 @@ impl MfaService {
     /// Confirms the caller's unconfirmed authenticator with a current code: it becomes a factor,
     /// the caller's other sessions are revoked, and the current one becomes `aal2`. Runs the
     /// checks of [`MfaService::begin`] again, so a secret begun long ago confirms nothing. Once
-    /// the authenticator is stored, the other sessions end and the notice goes out, also when
+    /// the authenticator is stored, the other sessions have ended and the notice goes out, also when
     /// other wrong codes locked the second step meanwhile; the answer is then `MfaLocked` and the
     /// current session keeps its assurance.
     /// `NotFound` (`Authenticator`) without an unconfirmed one (or after a day);
@@ -524,13 +561,7 @@ impl MfaService {
                 client,
             )
             .await?;
-        // The authenticator is stored: the other sessions end and the notice goes out in every
-        // case, and a lock set meanwhile keeps only the current session from `aal2`.
-        let revoked = self.revoke(principal.user_id, Some(session)).await?;
-        tracing::info!(user_id = %principal.user_id, revoked, "rsauth.mfa.enrolled");
-        self.notices
-            .factors(principal.user_id, FactorChange::AuthenticatorAdded)
-            .await;
+        // A lock set meanwhile keeps only the current session from `aal2`.
         passed.unlocked()?;
         let now = self.clock.now();
         self.repo
@@ -571,12 +602,12 @@ impl MfaService {
             (true, true) => MustRemain::SecurityKey,
             (true, false) => MustRemain::OtherFactor,
         };
-        match self.repo.remove(user.id, required).await? {
-            Removal::Removed => {}
+        let caller = principal.caller(Role::User);
+        let revoked = match self.repo.remove(&caller, required).await? {
+            Removal::Removed { sessions } => sessions,
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Authenticator")),
-        }
-        let revoked = self.revoke(user.id, Some(session)).await?;
+        };
         tracing::info!(user_id = %user.id, factor = %FactorKind::Totp, revoked, "rsauth.mfa.removed");
         self.notices
             .factors(user.id, FactorChange::AuthenticatorRemoved)
@@ -765,17 +796,6 @@ impl MfaService {
         }
     }
 
-    /// Revokes the account's sessions (but `keep`) and its open challenges and ceremonies, after
-    /// a factor was enrolled or removed; returns how many sessions.
-    async fn revoke(&self, user: UserId, keep: Option<SessionId>) -> AuthResult<u64> {
-        let revoked = self.session_store.delete_all(user, keep).await?;
-        let challenges = self.repo.revoke_challenges(user).await?;
-        if challenges > 0 {
-            tracing::info!(user_id = %user, revoked = challenges, "rsauth.mfa.challenges-revoked");
-        }
-        Ok(revoked)
-    }
-
     /// The kinds a client can use: security keys only while they are on (an account whose keys
     /// remain after they were turned off still needs its second step, and finishes it with an
     /// authenticator or a recovery code when it has one; otherwise it waits until keys are back).
@@ -848,15 +868,16 @@ impl MfaService {
     }
 
     /// Issues the `aal2` session of a finished second step, then checks the sign-in again
-    /// ([`MfaService::vet`]) now that the session is stored. A password change or reset, or a
-    /// disabled account, that landed after the earlier check revoked the account's sessions
-    /// before this one existed: the session is withdrawn and the step fails as the check does.
-    /// A change that lands later revokes the session itself, so no second step finished under
-    /// a replaced password keeps a session.
+    /// ([`MfaService::vet`] and `basis`) now that the session is stored. A password change or
+    /// reset, a disabled account, or a changed second factor that landed after the earlier check
+    /// revoked the account's sessions before this one existed: the session is withdrawn and the
+    /// step fails as the check does. A change that lands later revokes the session itself, so no
+    /// second step finished under a replaced password or factor keeps a session.
     async fn establish(
         &self,
         user: User,
         challenge: &MfaChallenge,
+        basis: Basis<'_>,
         methods: Vec<AuthMethod>,
         client: &ClientInfo,
     ) -> AuthResult<SignedIn> {
@@ -864,7 +885,7 @@ impl MfaService {
             .sessions
             .establish(user, methods, Assurance::Aal2, client)
             .await?;
-        if let Err(error) = self.vet(challenge).await {
+        if let Err(error) = self.settle(challenge, basis).await {
             self.sessions.withdraw(&signed).await?;
             tracing::info!(
                 user_id = %signed.user.id,
@@ -876,13 +897,20 @@ impl MfaService {
         Ok(signed)
     }
 
-    /// After a correct second factor: consumes the challenge (`InvalidCode` when another request
-    /// did first), then checks the account again ([`MfaService::vet`]).
-    async fn settle(&self, hash: &TokenHash, challenge: &MfaChallenge) -> AuthResult<User> {
-        if !self.repo.consume(hash, self.clock.now()).await? {
-            return Err(AuthError::InvalidCode);
+    /// The last check of a second step, once its session is stored: the account
+    /// ([`MfaService::vet`]), then `basis`. `InvalidCode` when the challenge is gone (another
+    /// request consumed it, or a change to the account deleted it) or no factor is left.
+    async fn settle(&self, challenge: &MfaChallenge, basis: Basis<'_>) -> AuthResult<()> {
+        self.vet(challenge).await?;
+        let stands = match basis {
+            Basis::Challenge(hash) => self.repo.consume(hash, self.clock.now()).await?,
+            Basis::Enrolled => self.repo.factors(challenge.user_id).await?.any(),
+        };
+        if stands {
+            Ok(())
+        } else {
+            Err(AuthError::InvalidCode)
         }
-        self.vet(challenge).await
     }
 
     /// The account of a challenge, while its sign-in still stands: `Forbidden` for a disabled
@@ -1194,7 +1222,8 @@ impl MfaService {
             .then(|| sealed::seal(self.crypto.as_ref(), &self.config, factor.user_id, secret));
         match confirming {
             Some((challenge, caller)) => {
-                self.repo
+                let confirmed = self
+                    .repo
                     .confirm(
                         caller,
                         factor,
@@ -1203,7 +1232,16 @@ impl MfaService {
                         self.clock.now(),
                         challenge,
                     )
-                    .await
+                    .await?;
+                let Some(revoked) = confirmed else {
+                    return Ok(false);
+                };
+                // Told right away: nothing that fails later may keep the notice back.
+                tracing::info!(user_id = %factor.user_id, revoked, "rsauth.mfa.enrolled");
+                self.notices
+                    .factors(factor.user_id, FactorChange::AuthenticatorAdded)
+                    .await;
+                Ok(true)
             }
             None => self.repo.advance(factor, step, resealed.as_deref()).await,
         }
