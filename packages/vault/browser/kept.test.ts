@@ -97,8 +97,8 @@ function saveNewKey(page: Page): Promise<string> {
   });
 }
 
-/** Read the account's entry, or the old server entry for `null`. */
-function entry(page: Page, account: string | null = "account-a") {
+/** Read the account's entry. */
+function entry(page: Page, account = "account-a") {
   return page.evaluate(async (account) => {
     const database = await new Promise<IDBDatabase>((resolve) => {
       const request = indexedDB.open("rsauth");
@@ -106,7 +106,7 @@ function entry(page: Page, account: string | null = "account-a") {
     });
     const found = await new Promise<{ sealed?: { key: CryptoKey; data: ArrayBuffer } } | undefined>(
       (resolve) => {
-        const place = account === null ? location.origin : [location.origin, account];
+        const place = [location.origin, account];
         const request = database.transaction("kept").objectStore("kept").get(place);
         request.onsuccess = () => resolve(request.result);
       }
@@ -126,30 +126,6 @@ function entry(page: Page, account: string | null = "account-a") {
       bytes: Array.from(new Uint8Array(found?.sealed?.data ?? new ArrayBuffer(0))),
     };
   }, account);
-}
-
-/** Recreate version 1 with a real entry. Its sealed value already included the account binding. */
-async function useVersionOne(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    function result<T>(request: IDBRequest<T>): Promise<T> {
-      return new Promise((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    }
-
-    app.kept.close();
-    const database = await result(indexedDB.open("rsauth"));
-    const store = database.transaction("kept").objectStore("kept");
-    const value: unknown = await result(store.get([location.origin, "account-a"]));
-    database.close();
-    await result(indexedDB.deleteDatabase("rsauth"));
-    const legacy = indexedDB.open("rsauth", 1);
-    legacy.onupgradeneeded = () => {
-      legacy.result.createObjectStore("kept").put(value, location.origin);
-    };
-    (await result(legacy)).close();
-  });
 }
 
 before(async () => {
@@ -271,23 +247,6 @@ test("two accounts stay unlocked on one server and sign out independently", asyn
   assert.equal((await entry(again, "account-b")).exists, false);
   assert.equal(await again.evaluate(() => app.kept.load()), fresh);
   assert.equal(await again.evaluate(() => app.ended), 0);
-});
-
-test("opening another account upgrades a version 1 entry without changing its key", async () => {
-  const page = await tab();
-  const old = await unlocked(page);
-  const keys = await saveNewKey(page);
-  await useVersionOne(page);
-  const before = await entry(page, null);
-  assert.equal(before.sealed, true);
-
-  const other = await tab();
-  const b = await unlocked(other, "account-b");
-  assert.equal((await entry(page, null)).exists, false);
-  assert.deepEqual(await entry(page), before);
-  assert.equal(await signIn(page, "account-a"), keys);
-  assert.equal(await page.evaluate((keys) => app.kept.save(keys), old), false);
-  assert.equal(await other.evaluate(() => app.kept.load()), b);
 });
 
 test("a key is kept once the vault takes it, and deleted once it is replaced", async () => {

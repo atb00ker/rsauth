@@ -84,13 +84,13 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - Password sign-in, always over OPAQUE: `POST /auth/opaque/login/start`,
 ///   `POST /auth/opaque/login/finish`, `POST /auth/opaque/register/start`,
 ///   `POST /auth/opaque/register/finish`, `POST /auth/opaque/enroll/start`, and
-///   `POST /auth/opaque/enroll/finish` (public, rate limited), `POST /auth/opaque/password/start`,
+///   `POST /auth/opaque/enroll/finish` (public, rate limited), `POST /auth/opaque/confirm`,
+///   `POST /auth/opaque/password/start`,
 ///   `POST /auth/opaque/password/finish`, `POST /auth/opaque/rekey/start`, and
 ///   `POST /auth/opaque/rekey/finish` (signed in), and for administrators
 ///   `POST /admin/users/invite`, `POST /admin/users/{id}/enroll`,
 ///   `POST /admin/users/{id}/unlock`, and `GET /admin/opaque/records`.
-/// - Password, OpenID Connect, Google, Apple, Okta, Auth0, email, passkey, or forward sign-in (the
-///   methods that issue sessions): `POST /auth/logout` (pending accounts too), `GET
+/// - Every method but Microsoft (they issue sessions): `POST /auth/logout` (pending accounts too), `GET
 ///   /auth/sessions`, `DELETE /auth/sessions/{id}`, and `POST /auth/sessions/revoke-others`.
 /// - Microsoft sign-in: `POST /auth/microsoft/setup` (signed in, pending accounts too, rate
 ///   limited).
@@ -105,8 +105,11 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - Auth0 sign-in: `POST /auth/auth0/session` (public, rate limited) and
 ///   `POST /auth/auth0/setup` (signed in, pending accounts too, rate limited).
 /// - Email sign-in: `POST /auth/email/start` and `POST /auth/email/verify` (public, rate
-///   limited), `POST /auth/email/change` and `POST /auth/email/confirm` (signed in), and
-///   `POST /auth/email/setup` (signed in, pending accounts too, rate limited).
+///   limited), `POST /auth/email/change`, `POST /auth/email/confirm`, and `DELETE /auth/email`
+///   (signed in), and `POST /auth/email/setup` (signed in, pending accounts too, rate limited).
+/// - Device sign-in, while the application opts in: `POST /auth/device/code`,
+///   `POST /auth/device/token`, and `POST /auth/device/cancel` (public, rate limited), and
+///   `POST /auth/device/decision` (signed in).
 /// - Password recovery, while `password` and `email` are enabled and
 ///   `AUTH_PASSWORD_RECOVERY_URL` is set: `POST /auth/password/forgot` and
 ///   `POST /auth/password/reset` (public, rate limited).

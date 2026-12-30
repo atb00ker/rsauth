@@ -1,6 +1,6 @@
 //! Settings of self-signup with administrator approval (ADR-014): where the approval link
-//! points, who is told about a request, how long its links work, whether the link alone decides,
-//! and how many notifications may go out.
+//! points, who is told about a request, how long its links work, and how many notifications may
+//! go out.
 
 use jiff::SignedDuration;
 

@@ -60,8 +60,8 @@ pub struct Passkey {
     /// Whether the credential is discoverable (a resident key), as the browser reported it
     /// (`credProps.rk`); `None` when it did not say. Passkey sign-in uses discoverable ones.
     pub discoverable: Option<bool>,
-    /// The WebAuthn user handle the credential was created with: the account's random handle
-    /// (ADR-015; keys registered before it carry the account id's 16 bytes).
+    /// The WebAuthn user handle the credential was created with: the account's keyed handle
+    /// (ADR-015).
     pub user_handle: Vec<u8>,
     /// Whether the key signs in on its own (`passkey` in `AUTH_METHODS`, ADR-015): registered
     /// as a sign-in passkey, discoverable and with the user verified.

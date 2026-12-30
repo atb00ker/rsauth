@@ -2,8 +2,8 @@
 //! `AUTH_WEBAUTHN_*` variables only while `AUTH_MFA` and `AUTH_MFA_WEBAUTHN` are `true`.
 //!
 //! The settings name the relying party, not the feature that uses it: passkey sign-in and vault
-//! security key slots, when they come, share the same relying party id and origins, so one key
-//! registered here serves them too.
+//! security key slots share the same relying party id and origins, so one key registered here
+//! serves them too.
 
 use crate::config::{ConfigError, Reader};
 use crate::values::rp_id::{valid_host, valid_rp_id};

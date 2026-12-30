@@ -449,7 +449,7 @@ impl AuthService {
     /// Checks a bearer token and returns the caller, pending accounts included
     /// (`Principal::pending` tells), for routes where the application decides what a pending
     /// account may do. A token with a `.` is a JSON Web Token, which only Microsoft sign-in
-    /// accepts; any other is a session token, which password and OpenID Connect sign-in issue.
+    /// accepts; any other is a session token, which every other method issues.
     /// Each kind goes only to its own place, and while no method that issues it is enabled the
     /// token is refused (`Unauthorized`) without being read. A session verifies only while the
     /// method it was established with is enabled.
@@ -589,8 +589,8 @@ impl AuthService {
     /// that no longer count, and (while `AUTH_MFA` is on) expired second-step challenges, stale
     /// unconfirmed authenticators, and second-step failures that never locked and no longer
     /// count, (while password sign-in is on) expired OPAQUE states and enrollments, and (while
-    /// passkey sign-in is on) expired passkey sign-in ceremonies; returns
-    /// how many rows in all. Applications call it periodically (hourly is
+    /// passkey sign-in is on) expired passkey sign-in ceremonies, and (while
+    /// `AUTH_ACCESS_TOKENS` is on) expired personal access tokens; returns how many rows in all. Applications call it periodically (hourly is
     /// plenty).
     pub async fn purge(&self) -> AuthResult<u64> {
         let mut purged = match &self.sessions {
