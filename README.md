@@ -66,6 +66,6 @@ Run `rsauth::migrate` before your own migrations, build `RsAuth` from your pool 
 
 [MIT](LICENSE).
 
-See [SECURITY.md](SECURITY.md) for the recommended ways to sign in and how to report a vulnerability.
+See [SECURITY.md](SECURITY.md) for the recommended ways to sign in, what end-to-end encryption changes, and how to report a vulnerability.
 
 See [BRANDING.md](BRANDING.md) for logo and icon reuse, including in forks.

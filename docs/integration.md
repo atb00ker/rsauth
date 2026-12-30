@@ -1600,18 +1600,9 @@ A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, 
 
 1. Give every client the sign-up step. When `GET /auth/setup` says `endToEndByDefault`, the client makes the recovery key, shows it, and waits until the person confirms that they saved it, before the first vault and the first record. A client that cannot show the key makes no vault and sends the person to one that can.
 2. Declare it with `RsAuth::builder().clients_show_recovery_key()`. Without it `build()` fails with `BuildError::EndToEndUnsupported`, so an operator never trusts an encryption that the clients do not make.
-3. Put `AUTH_END_TO_END_BY_DEFAULT=false` into the application's example env file, with one line on what stops in this application when it is on.
+3. Put `AUTH_END_TO_END_BY_DEFAULT=false` into the application's example env file, with a link to [SECURITY.md](https://github.com/atb00ker/rsauth/blob/main/SECURITY.md#end-to-end-encryption) and one line on what stops in this application when it is on.
 
-What stops without the server's key:
-
-| Case | What happens |
-| --- | --- |
-| Forgotten password | A new password opens the account again, but not the data. That needs the recovery key or a device that is still open. Without both, the data is lost |
-| New device | Signing in is not enough. The person needs a way of their own to unlock, or a device that is already open |
-| Work on the server | Everything that the server does with the data stops, such as search, exports, reminders and links to other applications |
-| Command-line clients and plugins | The server gives them no key, so they need a way to unlock as well |
-
-Limits: a dishonest server can tell a new sign-up that the setting is off, and the account then starts as every account does by default. Read from the vault itself whether end-to-end encryption is on, and show it. The setting is a default and no rule: people can open their account to the server later. A list is closed to the server only while everybody in it has end-to-end encryption on.
+What stops working for such an account, and the limits of the setting, are in [SECURITY.md](../SECURITY.md#end-to-end-encryption).
 
 ### Open It on a New Device
 
