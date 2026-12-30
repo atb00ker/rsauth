@@ -496,6 +496,17 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
                 .await;
             assert!(matches!(denied, Err(AuthError::Unauthorized)));
             foreign.rollback().await.expect("foreign rolled back");
+            let mut deleting = changes.clone();
+            deleting.delete = vec![id().to_string()];
+            let mut tx = pool.begin().await.expect("transaction");
+            let denied = auth
+                .sharing_on(&mut tx)
+                .change_groups_for(job, &deleting)
+                .await;
+            assert!(
+                matches!(denied, Err(AuthError::Validation { field, .. }) if field == "delete")
+            );
+            tx.rollback().await.expect("rolled back");
             let (status, body) = send(
                 &router,
                 "POST",

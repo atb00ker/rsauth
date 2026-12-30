@@ -73,6 +73,7 @@ impl Snapshot<'_> {
 
     fn write_shared(&self, id: GroupId, shared: &SharedChange, writes: &mut GroupWrites) {
         let before = self.stored.groups.get(&id);
+        let people = self.people(id);
         for header in shared.first.iter().chain(std::iter::once(&shared.last)) {
             writes
                 .headers
@@ -85,6 +86,9 @@ impl Snapshot<'_> {
                 user,
                 epoch,
                 manager,
+                accepted: people
+                    .and_then(|people| people.get(&user))
+                    .is_some_and(|&(_, accepted)| accepted),
                 grant: shared.grants.get(&user).cloned(),
             };
             if before.is_some_and(|row| row.members.contains_key(&user)) {

@@ -54,12 +54,15 @@ impl<'a> Snapshot<'a> {
                 let members = head
                     .own_people()
                     .map(|(user, manager)| {
-                        let accepted = user == changes.actor
-                            || stored
-                                .groups
-                                .get(&change.id)
-                                .and_then(|row| row.members.get(&user))
-                                .is_some_and(|&(_, accepted)| accepted);
+                        let before = stored
+                            .groups
+                            .get(&change.id)
+                            .and_then(|row| row.members.get(&user));
+                        // Signing a change accepts one's own place. A job signs without the person,
+                        // so it answers no invitation for them.
+                        let accepted = before.is_some_and(|&(_, accepted)| accepted)
+                            || (user == changes.actor
+                                && (changes.job.is_none() || before.is_none()));
                         (user, (manager, accepted))
                     })
                     .collect();

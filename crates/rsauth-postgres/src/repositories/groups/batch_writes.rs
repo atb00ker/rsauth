@@ -247,6 +247,7 @@ struct MemberColumns<'a> {
     groups: Vec<Uuid>,
     people: Vec<Uuid>,
     managers: Vec<bool>,
+    accepted: Vec<bool>,
     sealed: Vec<Option<&'a str>>,
 }
 
@@ -258,6 +259,7 @@ impl<'a> MemberColumns<'a> {
             columns.groups.push(row.group.as_uuid());
             columns.people.push(row.user.as_uuid());
             columns.managers.push(row.manager);
+            columns.accepted.push(row.accepted);
             columns
                 .sealed
                 .push(row.grant.as_ref().map(SealedGrant::as_str));
@@ -305,18 +307,18 @@ async fn members(
     if !keep.groups.is_empty() {
         sqlx::query(
             "UPDATE auth.sharing_members AS m SET manager = stay.manager, sealed = COALESCE(stay.sealed, m.sealed),
-                 accepted = m.accepted OR m.user_id = $1,
-                 invited_by = CASE WHEN m.user_id <> $1 THEN m.invited_by END,
-                 position = CASE WHEN m.user_id = $1 AND NOT m.accepted THEN $2 ELSE m.position END
-             FROM unnest($3::uuid[], $4::uuid[], $5::boolean[], $6::text[])
-                 AS stay (group_id, user_id, manager, sealed)
+                 accepted = stay.accepted,
+                 invited_by = CASE WHEN NOT stay.accepted THEN m.invited_by END,
+                 position = CASE WHEN stay.accepted AND NOT m.accepted THEN $1 ELSE m.position END
+             FROM unnest($2::uuid[], $3::uuid[], $4::boolean[], $5::boolean[], $6::text[])
+                 AS stay (group_id, user_id, manager, accepted, sealed)
              WHERE m.group_id = stay.group_id AND m.user_id = stay.user_id",
         )
-        .bind(actor)
         .bind(position)
         .bind(&keep.groups)
         .bind(&keep.people)
         .bind(&keep.managers)
+        .bind(&keep.accepted)
         .bind(&keep.sealed)
         .execute(&mut *conn)
         .await
@@ -326,9 +328,9 @@ async fn members(
         sqlx::query(
             "INSERT INTO auth.sharing_members
                  (joined_at, joined_epoch, position, group_id, user_id, invited_by, manager, accepted, sealed)
-             SELECT $1, new.epoch, $2, new.group_id, new.user_id, NULLIF($3, new.user_id), new.manager, new.user_id = $3, new.sealed
-             FROM unnest($4::bigint[], $5::uuid[], $6::uuid[], $7::boolean[], $8::text[])
-                 AS new (epoch, group_id, user_id, manager, sealed)",
+             SELECT $1, new.epoch, $2, new.group_id, new.user_id, CASE WHEN NOT new.accepted THEN $3 END, new.manager, new.accepted, new.sealed
+             FROM unnest($4::bigint[], $5::uuid[], $6::uuid[], $7::boolean[], $8::boolean[], $9::text[])
+                 AS new (epoch, group_id, user_id, manager, accepted, sealed)",
         )
         .bind(at.sql())
         .bind(position)
@@ -337,6 +339,7 @@ async fn members(
         .bind(&add.groups)
         .bind(&add.people)
         .bind(&add.managers)
+        .bind(&add.accepted)
         .bind(&add.sealed)
         .execute(conn)
         .await

@@ -66,7 +66,6 @@ impl<'a> SharingTransaction<'a> {
         tracing::info!(
             user_id = %job.user(),
             groups = input.groups.len(),
-            deleted = input.delete.len(),
             position = saved.position,
             reason = job.reason(),
             "rsauth.sharing.job-groups-changed"
