@@ -214,7 +214,10 @@ impl Trust {
 
     /// Forgets the position, so that [`VaultError::Restored`] ends. Call it only after the person
     /// confirmed that the server has an older copy of the data, then discard the ring, save the
-    /// trust and read again from the start. The accepted keys and the headers seen stay.
+    /// trust and read again from the start. The accepted keys and the headers seen stay. A vault
+    /// that changed after the restored backup is [`VaultError::Rollback`] or
+    /// [`VaultError::Unproven`] from [`crate::standing`] first: after the same confirmation,
+    /// forget the stored [`crate::Memory`] and any kept key, and ask it again.
     pub fn accept_restore(&mut self) {
         self.position = 0;
     }
