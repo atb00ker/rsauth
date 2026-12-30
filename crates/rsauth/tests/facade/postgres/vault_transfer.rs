@@ -8,7 +8,8 @@ use sqlx::PgPool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::postgres::{
-    PASSWORD, SERVER, SETUP, app, config, register, send, sharing_data, sharing_person, token,
+    PASSWORD, SERVER, SETUP, app, change, config, register, send, sharing_data, sharing_person,
+    token,
 };
 use axum::http::StatusCode;
 
@@ -245,4 +246,96 @@ async fn a_new_device_a_minute_ahead_of_the_server_can_start_a_transfer(pool: Pg
     assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
     let (status, response) = send(&router, "POST", base, Some(&receiver), Some(offer(59))).await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn the_session_that_changed_the_password_takes_part_in_a_transfer(pool: PgPool) {
+    const NEW: &str = "a brand new passphrase";
+    rsauth::migrate(&pool).await.expect("migrated");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config())
+        .build()
+        .await
+        .expect("auth");
+    let router = app(&auth);
+    let (status, registered) = register(&router, "ann", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let account = registered["data"]["user"]["id"].as_str().expect("account");
+    let open = sharing_person(&router, account, "ann", None).await;
+    let other = token(&router, "ann", PASSWORD).await;
+    let (status, response) = change(&router, &open.token, NEW).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let (status, response) = send(&router, "GET", "/api/auth/vault", Some(&open.token), None).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let header: Header = sharing_data(&response);
+    let local = Memory::new();
+    let context = || TransferContext {
+        origin: SERVER,
+        account,
+        header: &header,
+        memory: &local,
+        retired: &[],
+        now: i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("time")
+                .as_secs(),
+        )
+        .expect("seconds"),
+    };
+    let base = "/api/auth/vault/transfer";
+    let receiver = token(&router, "ann", NEW).await;
+    // A changed password and a changed address both end the access, as here.
+    for changed_address in [false, true] {
+        if changed_address {
+            sqlx::query("UPDATE auth.users SET access_ended_at = now()")
+                .execute(&pool)
+                .await
+                .expect("access ended");
+        }
+        let transfer = VaultTransfer::begin(&mut OsRandom, context()).expect("new offer");
+        let offer = serde_json::to_value(transfer.request()).expect("offer");
+        // The session that the change signed out stays out.
+        let (status, response) =
+            send(&router, "POST", base, Some(&other), Some(offer.clone())).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{response}");
+        let (status, response) = send(&router, "POST", base, Some(&receiver), Some(offer)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+        let qr = transfer.qr();
+        let id = transfer_request_id(&qr).expect("scan");
+        let (status, response) = send(
+            &router,
+            "POST",
+            &format!("{base}/offer"),
+            Some(&open.token),
+            Some(json!({ "requestId": id })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+        let request: TransferRequest = sharing_data(&response);
+        let sealed = approve_transfer(&mut OsRandom, context(), &open.keys, &request, &qr)
+            .expect("confirmed");
+        let proof = open.keys.proof();
+        let approval = json!({ "requestId": id, "proof": proof.as_str(), "sealed": sealed });
+        let (status, response) = send(
+            &router,
+            "POST",
+            &format!("{base}/approve"),
+            Some(&open.token),
+            Some(approval),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+        let (status, response) = send(
+            &router,
+            "POST",
+            &format!("{base}/collect"),
+            Some(&receiver),
+            Some(json!({ "requestId": id })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{response}");
+    }
 }

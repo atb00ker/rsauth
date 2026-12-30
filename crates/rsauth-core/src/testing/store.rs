@@ -2135,7 +2135,6 @@ impl VaultRepository for MemoryStore {
         if user.is_pending() {
             return Err(AuthError::AccountPending);
         }
-        let ended = user.access_ended_at;
         let vault = state
             .vaults
             .get(&caller.user)
@@ -2156,7 +2155,6 @@ impl VaultRepository for MemoryStore {
                     expires_at: session.expires_at,
                     methods: Some(session.methods.clone()),
                     via_device: false,
-                    ended,
                 })
                 .collect()
         };

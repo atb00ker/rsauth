@@ -128,12 +128,11 @@ async fn sessions(
         expires_at: jiff_sqlx::Timestamp,
         methods: Vec<String>,
         via_device: bool,
-        access_ended_at: Option<jiff_sqlx::Timestamp>,
     }
     let ids: Vec<Uuid> = required.iter().map(SessionId::as_uuid).collect();
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT s.id, s.created_at, s.expires_at, s.methods, s.via_device, u.access_ended_at
-         FROM auth.sessions s JOIN auth.users u ON u.id = s.user_id
+        "SELECT s.id, s.created_at, s.expires_at, s.methods, s.via_device
+         FROM auth.sessions s
          WHERE s.user_id = $1 AND s.id = ANY($2)
          ORDER BY s.id FOR SHARE OF s NOWAIT",
     )
@@ -165,7 +164,6 @@ async fn sessions(
                 .map(|method| AuthMethod::stored(method))
                 .collect(),
             via_device: row.via_device,
-            ended: row.access_ended_at.map(FromSql::jiff),
         })
         .collect())
 }
