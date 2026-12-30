@@ -202,7 +202,7 @@ impl State {
             .get(&user)
             .is_some_and(|factor| factor.confirmed_at.is_some());
         if keys().any(|key| key.sign_in) && !keys().any(|key| !key.sign_in) && !totp {
-            return Err(AuthError::password_enrollment_would_clear_mfa());
+            return Err(AuthError::enrollment_clears_mfa());
         }
         Ok(())
     }
@@ -474,7 +474,7 @@ impl UserRepository for MemoryStore {
         Ok(self.open()?.users.get(&id).cloned())
     }
 
-    async fn get_many(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
+    async fn find_many(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
         let state = self.open()?;
         let mut users: Vec<User> = state
             .users

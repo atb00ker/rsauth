@@ -4,7 +4,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use rsauth::vault::{
     Access, Caller, Current, Header, KeyRing, Keys, Operation, OsRandom, People, Planned,
-    RecoveryKey, State, changes_of, group_of, new_id, page_of,
+    RecoveryKey, State, new_id, to_changes, to_group, to_page,
 };
 use rsauth::{AuthConfig, AuthError, ChangesInput, GroupId, Principal, Refusal, RsAuth, admit};
 use rsauth_core::testing::sharing_batches::{input, member, private, shared};
@@ -548,7 +548,7 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
     else {
         panic!("private group creation must produce a plan");
     };
-    let changes = changes_of(plan.request().clone());
+    let changes = to_changes(plan.request().clone());
     auth.vault()
         .open_for_job(bob_principal.user_id, "test group changes", async |job| {
             let mut tx = one.begin().await.expect("transaction");
@@ -600,7 +600,7 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
         .group(&bob_principal, live_group, None)
         .await
         .unwrap();
-    let own = group_of(&stored).own.unwrap();
+    let own = to_group(&stored).own.unwrap();
     let original = own.open(&bob.keys, &group_id).unwrap();
     let mut round = ring.begin(Access::Server, &bob.trust);
     let page = auth
@@ -608,7 +608,7 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
         .page(&bob_principal, rsauth::Since::default())
         .await
         .unwrap();
-    assert!(!round.add(&bob.keys, page_of(&page)).unwrap());
+    assert!(!round.add(&bob.keys, to_page(&page)).unwrap());
     assert!(
         ring.apply(caller, &mut bob.trust, round)
             .unwrap()
@@ -629,7 +629,7 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
         .group(&bob_principal, live_group, None)
         .await
         .unwrap();
-    let own = group_of(&stored).own.unwrap();
+    let own = to_group(&stored).own.unwrap();
     assert_eq!(
         own.open(&fresh, &group_id).unwrap().keys.kid(),
         original.keys.kid()

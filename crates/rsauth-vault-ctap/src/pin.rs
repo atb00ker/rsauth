@@ -97,30 +97,30 @@ impl Shared {
 
     /// `plain` is a whole number of AES blocks.
     pub(crate) fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>, VaultError> {
-        let mut iv = [0; IV_BYTES];
+        let mut init_vector = [0; IV_BYTES];
         if self.protocol == Protocol::Two {
             SystemRandom::new()
-                .fill(&mut iv)
+                .fill(&mut init_vector)
                 .map_err(|_| failed("the system has no random source"))?;
         }
-        let sealed = cbc::Encryptor::<Aes256>::new((&*self.aes).into(), &iv.into())
+        let sealed = cbc::Encryptor::<Aes256>::new((&*self.aes).into(), &init_vector.into())
             .encrypt_padded_vec::<NoPadding>(plain);
         Ok(match self.protocol {
             Protocol::One => sealed,
-            Protocol::Two => [&iv[..], &sealed].concat(),
+            Protocol::Two => [&init_vector[..], &sealed].concat(),
         })
     }
 
     pub(crate) fn decrypt(&self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, VaultError> {
         let damaged = || failed("the security key sent a damaged answer");
-        let (iv, sealed) = match self.protocol {
+        let (init_vector, sealed) = match self.protocol {
             Protocol::One => ([0; IV_BYTES], sealed),
             Protocol::Two => {
-                let (iv, sealed) = sealed.split_first_chunk().ok_or_else(damaged)?;
-                (*iv, sealed)
+                let (init_vector, sealed) = sealed.split_first_chunk().ok_or_else(damaged)?;
+                (*init_vector, sealed)
             }
         };
-        cbc::Decryptor::<Aes256>::new((&*self.aes).into(), &iv.into())
+        cbc::Decryptor::<Aes256>::new((&*self.aes).into(), &init_vector.into())
             .decrypt_padded_vec::<NoPadding>(sealed)
             .map(Zeroizing::new)
             .map_err(|_| damaged())

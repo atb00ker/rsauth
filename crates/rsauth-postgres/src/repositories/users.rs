@@ -302,7 +302,7 @@ impl UserRepository for SqlxUserRepository {
         row.map(|row| row.decode(&self.names)).transpose()
     }
 
-    async fn get_many(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
+    async fn find_many(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }

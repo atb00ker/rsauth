@@ -3,8 +3,8 @@ use std::sync::Arc;
 use rsauth::ports::{ShaDigest, SharingRepository};
 use rsauth::vault::{
     Access, Caller, Identity, KeyRing, Keys, Operation, OsRandom, People, Plan, Planned, PublicKey,
-    Random, RecoveryKey, Round, SaveSharing, Trust, VaultError, changed_of, changes_of, group_of,
-    new_id, page_of, public_key_of, sharing_of,
+    Random, RecoveryKey, Round, SaveSharing, Trust, VaultError, new_id, to_changed, to_changes,
+    to_group, to_page, to_public_key, to_sharing,
 };
 use rsauth::{
     AuthConfig, AuthError, ClientInfo, EncryptionConfig, GroupId, NewVault, Principal, RsAuth,
@@ -222,7 +222,7 @@ impl Device {
 
     pub(super) async fn reload_trust(&mut self, auth: &RsAuth) {
         let stored = auth.sharing().get(&self.principal).await.unwrap();
-        (self.identity, self.trust) = sharing_of(&stored)
+        (self.identity, self.trust) = to_sharing(&stored)
             .open(
                 &self.keys,
                 self.identity.account(),
@@ -272,7 +272,7 @@ impl Device {
             } else {
                 auth.sharing().page(&self.principal, since).await.unwrap()
             };
-            if !round.add(&self.keys, page_of(&page)).unwrap() {
+            if !round.add(&self.keys, to_page(&page)).unwrap() {
                 break;
             }
         }
@@ -293,7 +293,7 @@ impl Device {
                 .group(&self.principal, group_id(&id), Some(from))
                 .await
             {
-                Ok(group) => full.push((id, Some(group_of(&group)))),
+                Ok(group) => full.push((id, Some(to_group(&group)))),
                 Err(AuthError::NotFound { .. }) => full.push((id, None)),
                 Err(error) => panic!("read failed: {error}"),
             }
@@ -341,7 +341,7 @@ impl Device {
                         people.extend(
                             found
                                 .into_iter()
-                                .map(|(id, key)| (id.to_string(), Some(public_key_of(&key)))),
+                                .map(|(id, key)| (id.to_string(), Some(to_public_key(&key)))),
                         );
                     }
                 }
@@ -353,9 +353,9 @@ impl Device {
     pub(super) async fn send(&mut self, auth: &RsAuth, plan: Plan) -> Result<(), AuthError> {
         let saved = auth
             .sharing()
-            .change_groups(&self.principal, &changes_of(plan.request().clone()))
+            .change_groups(&self.principal, &to_changes(plan.request().clone()))
             .await?;
-        let answer = changed_of(&saved);
+        let answer = to_changed(&saved);
         self.revision = answer.revision.unwrap_or(self.revision);
         self.ring.done(&mut self.trust, plan, &answer);
         Ok(())

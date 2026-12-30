@@ -1733,7 +1733,7 @@ While the server can open an account, its jobs (search, exports, reminders, an a
 let summary = auth
     .vault()
     .open_for(user_id, "weekly summary", |key| async move {
-        let keys = rsauth::vault::keys_of(&key)?; // feature `vault`; dropped with the job
+        let keys = rsauth::vault::to_keys(&key)?; // feature `vault`; dropped with the job
         summarize(&keys).await
     })
     .await;
@@ -1758,7 +1758,7 @@ A disabled account returns `Unauthorized`, a closed vault returns `VaultClosed`,
 
 For an action the account owner authorized, use `vault.open_for_job(owner, "share scheduled records", …)`. The fixed reason goes in the vault-open audit log. The callback borrows a `JobVault` valid for the account and RSAuth instance that opened it. Decide which requester may schedule the action and what application rows it may affect before opening the vault. Keep account keys inside the callback.
 
-Inside the callback, use `keys_of(opened.key())` and `auth.sharing().for_job(opened)`. Read the sealed sharing state with `get`, then open `sharing_of(&stored)` using `Access::Server` and `seen = 0`. Use the job's `page` and `group` to fill a new [key ring](#the-key-ring), `people` for requested public keys, and `KeyRing::plan` for the batch. Prepare the input with `changes_of` before starting the application transaction. The server does not record header trust for a server-readable account. [Job facade test](../crates/rsauth/tests/facade/postgres.rs)
+Inside the callback, use `to_keys(opened.key())` and `auth.sharing().for_job(opened)`. Read the sealed sharing state with `get`, then open `to_sharing(&stored)` using `Access::Server` and `seen = 0`. Use the job's `page` and `group` to fill a new [key ring](#the-key-ring), `people` for requested public keys, and `KeyRing::plan` for the batch. Prepare the input with `to_changes` before starting the application transaction. The server does not record header trust for a server-readable account. [Job facade test](../crates/rsauth/tests/facade/postgres.rs)
 
 Use `sharing_on(&mut tx).change_groups_for(opened, &changes)` as the first write in the application's transaction. Save the application rows afterward and commit once. The test runs the job with a single-connection pool and verifies that saving sharing changes uses the existing transaction. [Job transaction test](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
 
@@ -1893,7 +1893,7 @@ Only managers of both places approve a move. A shared parent supplies the manage
 
 Plan with `KeyRing::plan`. `Planned::Nothing` means the state already fits. For `Planned::People`, query `POST /auth/sharing/people` with at most 100 IDs at a time. Put every requested account in `People`, with `None` for accounts absent from a successful lookup. Repeat until `Planned::Ready`. An account with end-to-end encryption compares both people's sharing codes to verify a key. Show unfamiliar keys and save the person's decision with `trust.accept`. A server-readable account uses the fetched keys. With end-to-end encryption, the plan takes a fetched key that differs from the accepted one as not compared and keeps a notice ([Changed Keys](#changed-keys)). With "Stop Sharing When a Key Changes" on, a change that grants access to that person fails with `KeyChanged`; on a removal or renewal, leave them out of the plan by recording `None` for them. They come back once their new key is accepted.
 
-Send `plan.request()` as the batch and keep the successful receipt. Native clients can turn the request into a core input with `rsauth::vault::changes_of`. Use `ring.done` only after commit and keep the returned trust revision, when present. Keep the vault proof out of logs. On `SHARING_CONFLICT`, discard the plan and public-key lookup results, read again, and rebuild. If the reply is lost, the next read shows what committed. Use `ring.chores(caller, &trust)` to find pending renewals, with a read between batches. [Planner and conflict tests](../crates/rsauth/tests/facade/ring.rs)
+Send `plan.request()` as the batch and keep the successful receipt. Native clients can turn the request into a core input with `rsauth::vault::to_changes`. Use `ring.done` only after commit and keep the returned trust revision, when present. Keep the vault proof out of logs. On `SHARING_CONFLICT`, discard the plan and public-key lookup results, read again, and rebuild. If the reply is lost, the next read shows what committed. Use `ring.chores(caller, &trust)` to find pending renewals, with a read between batches. [Planner and conflict tests](../crates/rsauth/tests/facade/ring.rs)
 
 #### On the Application's Server
 
@@ -2034,9 +2034,9 @@ A hardware security key or a platform passkey can be a slot of its own, through 
 
 In the browser, `@rsauth/vault` builds every option and reads every result:
 
-1. **Add a key.** `newPrfSalt()`, then `securityKeyCreationOptions({ rpId, rpName, account, name }, salt, header.slots)` into `PublicKeyCredential.parseCreationOptionsFromJSON` and `navigator.credentials.create`. `readCreated(credential)` throws `NoPrf` for a browser or key without PRF: refuse it and offer another. When it has no `output`, evaluate one with `securityKeyEvaluationOptions(rpId, credentialId, salt)` and `navigator.credentials.get`, read with `readAsserted`.
+1. **Add a key.** `newPrfSalt()`, then `prfCreationOptions({ rpId, rpName, account, name }, salt, header.slots)` into `PublicKeyCredential.parseCreationOptionsFromJSON` and `navigator.credentials.create`. `readCreated(credential)` throws `NoPrf` for a browser or key without PRF: refuse it and offer another. When it has no `output`, evaluate one with `prfEvaluationOptions(rpId, credentialId, salt)` and `navigator.credentials.get`, read with `readAsserted`.
 2. **Unwrap before save.** `securityKeySlot(keys, id, label, credentialId, salt, output, rpId)`, then `confirmSlot(keys, slot, { kind: "security_key", output })` with the output of a fresh assertion; some platforms give another output later than at creation. Only then `change(keys, header, { insert: [slot] }, seen)`.
-3. **Unlock.** `securityKeyRequestOptions(rpId, header.slots)` allows every key with a slot for this relying party and evaluates each on its own salt; `openWithSecurityKey(header, credential, seen)` returns the keys and the slot id (for `POST /auth/vault/slots/{id}/used`).
+3. **Unlock.** `prfRequestOptions(rpId, header.slots)` allows every key with a slot for this relying party and evaluates each on its own salt; `openWithSecurityKey(header, credential, seen)` returns the keys and the slot id (for `POST /auth/vault/slots/{id}/used`).
 
 The package README has the full snippet. Options require user verification (a PIN or biometric): CTAP2 `hmac-secret` gives another output without it, and a lost key alone then opens nothing. The vault credential's user handle is derived from the account id but differs from the second factor's, so it never replaces a sign-in passkey on the device.
 

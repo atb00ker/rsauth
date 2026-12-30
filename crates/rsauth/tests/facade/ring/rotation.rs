@@ -1,6 +1,6 @@
 use rsauth::vault::{
     Access, Caller, Current, KeyRing, Keys, OsRandom, Random, RecoveryKey, State, VaultError,
-    group_of, new_id, page_of, sharing_of,
+    new_id, to_group, to_page, to_sharing,
 };
 use rsauth::{RsAuth, Since};
 
@@ -113,7 +113,7 @@ async fn the_old_account_key_opens_no_renewed_group() {
             .group(&a.principal, group_id(group), None)
             .await
             .unwrap();
-        let own = group_of(&stored).own.unwrap();
+        let own = to_group(&stored).own.unwrap();
         assert_eq!(
             own.open(&old_account, group).unwrap_err(),
             VaultError::Damaged
@@ -133,14 +133,14 @@ async fn closing_the_account_remembers_every_shared_group() {
             .group(&a.principal, group_id(group), None)
             .await
             .unwrap();
-        before.push((group.to_owned(), Some(group_of(&found))));
+        before.push((group.to_owned(), Some(to_group(&found))));
     }
     let old_revision = a.revision;
     a.act(&auth, &[renew(ROOT)]).await;
     assert!(a.read(&auth).await.is_empty());
     rotate(&auth, &mut a, true).await.unwrap();
     let stored = auth.sharing().get(&a.principal).await.unwrap();
-    let (identity, mut trust) = sharing_of(&stored)
+    let (identity, mut trust) = to_sharing(&stored)
         .open(&a.keys, &a.id(), old_revision, Access::EndToEnd)
         .unwrap();
     let caller = Caller {
@@ -162,7 +162,7 @@ async fn closing_the_account_remembers_every_shared_group() {
 async fn closing_waits_for_every_group() {
     let Team { auth, mut a, b, .. } = Team::new(Access::Server).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
-    let mut page = page_of(
+    let mut page = to_page(
         &auth
             .sharing()
             .page(&a.principal, Since::default())
@@ -195,7 +195,7 @@ async fn the_other_device_reads_again_after_the_account_was_closed() {
     let mut other = a.clone();
     rotate(&auth, &mut a, true).await.unwrap();
     let mut round = other.ring.begin(other.access, &other.trust);
-    let page = page_of(
+    let page = to_page(
         &auth
             .sharing()
             .page(&other.principal, Since::default())
@@ -210,7 +210,7 @@ async fn the_other_device_reads_again_after_the_account_was_closed() {
     other.keys = a.keys.clone();
     other.access = Access::EndToEnd;
     let stored = auth.sharing().get(&other.principal).await.unwrap();
-    (other.identity, other.trust) = sharing_of(&stored)
+    (other.identity, other.trust) = to_sharing(&stored)
         .open(&other.keys, &other.id(), other.revision, other.access)
         .unwrap();
     other.revision = stored.revision;

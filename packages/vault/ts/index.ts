@@ -506,32 +506,32 @@ function toResult(value: { credentialId: number[]; output?: number[]; discoverab
  * required, `prf` evaluated on `prfSalt` (from `newPrfSalt`, kept for the slot), and the
  * credentials of `slots` at the same relying party excluded.
  */
-export function securityKeyCreationOptions(
+export function prfCreationOptions(
   setup: KeySetup,
   prfSalt: Uint8Array,
   slots: Slot[] | null = null
 ): CreationOptionsJson {
-  return wasm.securityKeyCreationOptions(setup, prfSalt, slots);
+  return wasm.prfCreationOptions(setup, prfSalt, slots);
 }
 
 /**
  * Request options that unlock with any security key slot of `slots` usable at `rpId`: each
  * credential is allowed and evaluated on its own slot's salt. Throws `MissingSlot` when none is.
  */
-export function securityKeyRequestOptions(rpId: string, slots: Slot[]): RequestOptionsJson {
-  return wasm.securityKeyRequestOptions(rpId, slots);
+export function prfRequestOptions(rpId: string, slots: Slot[]): RequestOptionsJson {
+  return wasm.prfRequestOptions(rpId, slots);
 }
 
 /**
  * Request options that evaluate PRF on `prfSalt` with a credential that has no slot yet: after a
  * creation that returned no PRF result, and for the fresh unlock before a new slot is saved.
  */
-export function securityKeyEvaluationOptions(
+export function prfEvaluationOptions(
   rpId: string,
   credentialId: Uint8Array,
   prfSalt: Uint8Array
 ): RequestOptionsJson {
-  return wasm.securityKeyEvaluationOptions(rpId, credentialId, prfSalt);
+  return wasm.prfEvaluationOptions(rpId, credentialId, prfSalt);
 }
 
 /**
@@ -587,7 +587,7 @@ export function splitCredential(credential: CredentialSource): SplitCredential {
 /**
  * The credential id and, when the platform evaluated it at creation, the PRF output of a new
  * credential. Throws `NoPrf` when the browser or authenticator has no PRF: refuse that key. Without
- * `output`, evaluate it with `securityKeyEvaluationOptions` before making the slot.
+ * `output`, evaluate it with `prfEvaluationOptions` before making the slot.
  */
 export function readCreated(credential: CredentialSource): PrfResult {
   return toResult(wasm.readCreated(toJson(credential)));

@@ -4,7 +4,7 @@ use axum::Router;
 use axum::http::StatusCode;
 use rsauth::vault::{
     Access, Current, Header, Identity, KeyRing, Keys, OsRandom, RecoveryKey, State, Trust, new_id,
-    sharing_of,
+    to_sharing,
 };
 use rsauth::{
     AuthConfig, AuthError, AuthResult, GroupId, JobVault, Principal, RsAuth, UserChanges,
@@ -56,7 +56,7 @@ async fn rotation_request(
     assert_eq!(status, StatusCode::OK, "{body}");
     let header: Header = sharing_data(&body);
     let stored = auth.sharing().get(principal).await.unwrap();
-    let (identity, trust) = sharing_of(&stored)
+    let (identity, trust) = to_sharing(&stored)
         .open(&person.keys, person.identity.account(), 0, Access::Server)
         .unwrap();
     let slot = recovery_slot(fresh);

@@ -614,7 +614,7 @@ impl AuthConfig {
             Ok(config) if fields.is_empty() && ignored.is_empty() => Ok(config),
             _ => {
                 fields.sort_by_key(|field| ORDER.iter().position(|name| name == field));
-                ignored.sort_by(|a, b| a.name.cmp(&b.name));
+                ignored.sort_by(|left, right| left.name.cmp(&right.name));
                 Err(ConfigError { fields, ignored })
             }
         }

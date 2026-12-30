@@ -443,13 +443,13 @@ pub mod vault {
 
     /// The key that [`crate::VaultService::open_for`] gives a job, as this library holds it, to
     /// open the account's records on the server.
-    pub fn keys_of(key: &crate::AccountKey) -> Result<Keys, VaultError> {
+    pub fn to_keys(key: &crate::AccountKey) -> Result<Keys, VaultError> {
         let kid = Kid::parse(key.kid().as_str())?;
         Ok(Keys::new(DataKey::new(*key.bytes()), kid))
     }
 
     /// A sharing page as the client key ring reads it.
-    pub fn page_of(page: &crate::GroupPage) -> GroupPage {
+    pub fn to_page(page: &crate::GroupPage) -> GroupPage {
         GroupPage {
             history: page.history.to_string(),
             kid: page.kid.to_string(),
@@ -457,13 +457,13 @@ pub mod vault {
             revision: page.revision,
             more: page.more,
             after_group: page.after_group.map(|id| id.to_string()),
-            groups: page.groups.iter().map(group_of).collect(),
+            groups: page.groups.iter().map(to_group).collect(),
             gone: page.gone.iter().map(ToString::to_string).collect(),
         }
     }
 
     /// The client representation of a group fetched for one account.
-    pub fn group_of(item: &crate::GroupItem) -> GroupState {
+    pub fn to_group(item: &crate::GroupItem) -> GroupState {
         GroupState {
             id: item.id.to_string(),
             own: item.own.as_ref().map(|own| OwnSlot {
@@ -505,18 +505,18 @@ pub mod vault {
     }
 
     /// The sealed sharing key and trust as the client opens them.
-    pub fn sharing_of(key: &crate::SharingKey) -> Sharing {
+    pub fn to_sharing(key: &crate::SharingKey) -> Sharing {
         Sharing {
             revision: key.revision,
             kid: key.kid.to_string(),
-            public_key: public_key_of(&key.public_key),
+            public_key: to_public_key(&key.public_key),
             sealed: key.sealed.to_string(),
             trust: key.trust.to_string(),
         }
     }
 
     /// A public key from the sharing service, in the planner lookup format.
-    pub fn public_key_of(key: &crate::PublicKey) -> PublicKey {
+    pub fn to_public_key(key: &crate::PublicKey) -> PublicKey {
         PublicKey {
             scheme: key.scheme.clone(),
             encryption: key.encryption.to_string(),
@@ -525,7 +525,7 @@ pub mod vault {
     }
 
     /// Converts the client's batch into input for the sharing service.
-    pub fn changes_of(changes: SharingChanges) -> crate::ChangesInput {
+    pub fn to_changes(changes: SharingChanges) -> crate::ChangesInput {
         let groups = changes
             .groups
             .into_iter()
@@ -553,7 +553,7 @@ pub mod vault {
     }
 
     /// The committed receipt passed to [`KeyRing::done`].
-    pub fn changed_of(changed: &crate::Changed) -> Changed {
+    pub fn to_changed(changed: &crate::Changed) -> Changed {
         Changed {
             history: changed.history.to_string(),
             position: changed.position,

@@ -4,7 +4,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use rsauth::contracts::{DetailsResponse, SharingChanged, SharingChangesRequest};
-use rsauth::vault::{SharingChanges, changes_of};
+use rsauth::vault::{SharingChanges, to_changes};
 use rsauth::{AuthError, AuthUser, GroupId, HttpError, JsonBody, RsAuth, admit, base64url};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool};
@@ -94,7 +94,7 @@ async fn change(
     let changed = app
         .auth
         .sharing_on(&mut tx)
-        .change_groups(user.principal(), &changes_of(changes))
+        .change_groups(user.principal(), &to_changes(changes))
         .await?;
     // The group change holds a row that every group change needs until the commit, so write each
     // kind of change with one statement.

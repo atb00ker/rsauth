@@ -188,8 +188,8 @@ struct KeySetup {
 
 /// `PublicKeyCredentialCreationOptionsJSON` of a vault-only credential evaluating PRF on
 /// `prf_salt`, excluding the credentials of `slots` (`null` for none) at the same relying party.
-#[wasm_bindgen(js_name = securityKeyCreationOptions)]
-pub fn security_key_creation_options(
+#[wasm_bindgen(js_name = prfCreationOptions)]
+pub fn prf_creation_options(
     setup: JsValue,
     prf_salt: &[u8],
     slots: JsValue,
@@ -210,16 +210,16 @@ pub fn security_key_creation_options(
 }
 
 /// Request options that unlock with any security key slot of `slots` serving `rp_id`.
-#[wasm_bindgen(js_name = securityKeyRequestOptions)]
-pub fn security_key_request_options(rp_id: &str, slots: JsValue) -> Result<JsValue, JsValue> {
+#[wasm_bindgen(js_name = prfRequestOptions)]
+pub fn prf_request_options(rp_id: &str, slots: JsValue) -> Result<JsValue, JsValue> {
     let slots: Vec<Slot> = read(slots)?;
     let targets = Target::slots(rp_id, &slots).map_err(thrown)?;
     write(&prf::request_options(&mut system, rp_id, &targets).map_err(thrown)?)
 }
 
 /// Request options that evaluate PRF on `prf_salt` with one credential that has no slot yet.
-#[wasm_bindgen(js_name = securityKeyEvaluationOptions)]
-pub fn security_key_evaluation_options(
+#[wasm_bindgen(js_name = prfEvaluationOptions)]
+pub fn prf_evaluation_options(
     rp_id: &str,
     credential_id: &[u8],
     prf_salt: &[u8],

@@ -1,6 +1,6 @@
 use axum::Router;
 use rsauth::vault::{Access, GroupHeader, Operation};
-use rsauth::vault::{Identity, OsRandom, People, changes_of};
+use rsauth::vault::{Identity, OsRandom, People, to_changes};
 use rsauth::{AuthError, ChangesInput, RsAuth, SharingRenewal, UserId};
 use sqlx::PgPool;
 
@@ -255,7 +255,7 @@ async fn shared_by(
         .await
         .unwrap()
         .unwrap();
-    let mut input = changes_of(plan.request().clone());
+    let mut input = to_changes(plan.request().clone());
     edit(&mut input);
     auth.sharing()
         .change_groups(&who.principal, &input)

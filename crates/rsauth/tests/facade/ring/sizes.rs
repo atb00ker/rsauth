@@ -1,4 +1,4 @@
-use rsauth::vault::{Access, Operation, OsRandom, People, page_of};
+use rsauth::vault::{Access, Operation, OsRandom, People, to_page};
 use rsauth::{RsAuth, Since};
 use serde::Serialize;
 
@@ -125,7 +125,7 @@ async fn move_and_page() {
     assert!(!page.more);
     fits(
         "first page with fifty groups of three members",
-        &serde_json::json!({ "data": page_of(&page) }),
+        &serde_json::json!({ "data": to_page(&page) }),
         200_000,
     );
 }

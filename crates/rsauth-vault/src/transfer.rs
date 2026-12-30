@@ -278,10 +278,13 @@ fn check_origin(origin: &str) -> Result<(), VaultError> {
             return Err(invalid());
         }
     }
-    let valid = match host.strip_prefix('[').and_then(|v| v.strip_suffix(']')) {
+    let valid = match host
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
         Some(ip) => ip
             .parse::<std::net::Ipv6Addr>()
-            .is_ok_and(|v| v.to_string() == ip),
+            .is_ok_and(|address| address.to_string() == ip),
         None => host
             .bytes()
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_')),

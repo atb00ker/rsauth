@@ -1,6 +1,6 @@
 //! Turning on end-to-end encryption builds only on what the account accepted.
 use rsauth::RsAuth;
-use rsauth::vault::{Access, Familiarity, Identity, OsRandom, People, VaultError, changes_of};
+use rsauth::vault::{Access, Familiarity, Identity, OsRandom, People, VaultError, to_changes};
 
 use crate::ring::device::{Device, Team};
 use crate::ring::rotation::rotate_with;
@@ -26,7 +26,7 @@ async fn broken_invitation(auth: &RsAuth, inviter: &mut Device, invited: &str, g
         .await
         .unwrap()
         .unwrap();
-    let mut input = changes_of(plan.request().clone());
+    let mut input = to_changes(plan.request().clone());
     for change in &mut input.groups {
         for (account, sealed) in &mut change.grants {
             if account == invited {
