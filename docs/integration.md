@@ -169,6 +169,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
 | `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Approval mails per hour in all; requests per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (a vault after starting over, starting over, an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
+| `AUTH_END_TO_END_BY_DEFAULT` | `false` | New accounts start with end-to-end encryption: their first vault has no server slot. `build()` refuses it until the application calls `clients_show_recovery_key()` ([Start New Accounts With End-to-End Encryption](#start-new-accounts-with-end-to-end-encryption)) |
 
 - The `AUTH_MICROSOFT_*` variables of [Microsoft sign-in](#11-microsoft-sign-in) are read only while `microsoft` is in `AUTH_METHODS`, and the `AUTH_OIDC_*` variables of [OpenID Connect sign-in](#12-openid-connect-sign-in) only while `oidc` is.
 - While no active administrator exists and `AUTH_SETUP_TOKEN` is unset, `build()` generates a token and logs it once (`rsauth.setup.token-issued`); the operator copies it into the first registration (or the Microsoft or OpenID Connect setup route). Set `AUTH_SETUP_TOKEN` when several instances run, since each would generate its own.
@@ -1516,7 +1517,7 @@ let body = serde_json::to_string(&request)?; // POST /auth/vault, with the first
 let exported = keys.export(); // Keys::import(&text) reads it back
 ```
 
-For an application whose new accounts start with end-to-end encryption, pass slots and `None`:
+For an account that starts with end-to-end encryption ([below](#start-new-accounts-with-end-to-end-encryption)), pass slots and `None`:
 
 ```rust
 let id = new_id(&mut random);
@@ -1527,6 +1528,25 @@ let request = keys.create(&mut random, &identity, vec![slot], None, start)?;
 ```
 
 A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. With end-to-end encryption, encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
+
+### Start New Accounts With End-to-End Encryption
+
+`AUTH_END_TO_END_BY_DEFAULT=true` makes every new account start with end-to-end encryption, so the server never holds its key. It is off by default and changes no account that has a vault. The server refuses a first vault with a server slot (`400 VALIDATION_ERROR` on `slots`). Starting over is not covered: the person's client decides there.
+
+1. Give every client the sign-up step. When `GET /auth/setup` says `endToEndByDefault`, the client makes the recovery key, shows it, and waits until the person confirms that they saved it, before the first vault and the first record. A client that cannot show the key makes no vault and sends the person to one that can.
+2. Declare it with `RsAuth::builder().clients_show_recovery_key()`. Without it `build()` fails with `BuildError::EndToEndUnsupported`, so an operator never trusts an encryption that the clients do not make.
+3. Put `AUTH_END_TO_END_BY_DEFAULT=false` into the application's example env file, with one line on what stops in this application when it is on.
+
+What stops without the server's key:
+
+| Case | What happens |
+| --- | --- |
+| Forgotten password | A new password opens the account again, but not the data. That needs the recovery key or a device that is still open. Without both, the data is lost |
+| New device | Signing in is not enough. The person needs a way of their own to unlock, or a device that is already open |
+| Work on the server | Everything that the server does with the data stops, such as search, exports, reminders and links to other applications |
+| Command-line clients and plugins | The server gives them no key, so they need a way to unlock as well |
+
+Limits: a dishonest server can tell a new sign-up that the setting is off, and the account then starts as every account does by default. Read from the vault itself whether end-to-end encryption is on, and show it. The setting is a default and no rule: people can open their account to the server later. A list is closed to the server only while everybody in it has end-to-end encryption on.
 
 ### Open It on a New Device
 

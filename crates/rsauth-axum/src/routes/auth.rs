@@ -47,6 +47,7 @@ pub(crate) async fn setup(
         password_recovery: status.password_recovery,
         administrator_password_enrollment: status.administrator_password_enrollment,
         administrator_mfa_reset: status.administrator_mfa_reset,
+        end_to_end_by_default: status.end_to_end_by_default,
     }))
 }
 

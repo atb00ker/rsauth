@@ -613,6 +613,8 @@ export const setupStatusResponseSchema = z.object({
   administratorPasswordEnrollment: z.boolean().default(false),
   /** Administrator MFA reset is explicitly enabled on this deployment. */
   administratorMfaReset: z.boolean().default(false),
+  /** New accounts start with end-to-end encryption: show the recovery key before the first vault. */
+  endToEndByDefault: z.boolean().default(false),
 }) satisfies z.ZodType<SetupStatusResponse>;
 
 export const microsoftSetupRequestSchema = z.object({

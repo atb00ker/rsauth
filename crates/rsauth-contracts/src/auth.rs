@@ -129,6 +129,10 @@ pub struct SetupStatusResponse {
     /// The deployment explicitly enables administrator reset of another account's MFA.
     #[serde(default)]
     pub administrator_mfa_reset: bool,
+    /// New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`): the client
+    /// makes the first vault without a server slot, after the person saved the recovery key.
+    #[serde(default)]
+    pub end_to_end_by_default: bool,
 }
 
 /// Who may create an account themselves (`AUTH_REGISTRATION`, `GET /auth/setup`).
@@ -387,6 +391,7 @@ mod tests {
             password_recovery: false,
             administrator_password_enrollment: true,
             administrator_mfa_reset: false,
+            end_to_end_by_default: false,
         };
         assert_eq!(
             serde_json::to_value(&status).expect("serializes"),
@@ -397,6 +402,7 @@ mod tests {
                 "passwordRecovery": false,
                 "administratorPasswordEnrollment": true,
                 "administratorMfaReset": false,
+                "endToEndByDefault": false,
             })
         );
         assert!(
@@ -433,6 +439,7 @@ mod tests {
             password_recovery: false,
             administrator_password_enrollment: false,
             administrator_mfa_reset: false,
+            end_to_end_by_default: false,
         };
         assert_eq!(
             serde_json::to_value(&oidc).expect("serializes")["oidc"],

@@ -594,6 +594,8 @@ pub struct VaultService {
     transfer_origin: String,
     session_max: SignedDuration,
     transfer_methods: Vec<AuthMethod>,
+    /// New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`).
+    end_to_end_by_default: bool,
 }
 
 name_only_debug!(VaultService);
@@ -627,6 +629,7 @@ impl VaultService {
             transfer_origin: config.public_url().to_owned(),
             session_max: config.session_max(),
             transfer_methods: config.methods().to_vec(),
+            end_to_end_by_default: config.end_to_end_by_default(),
         })
     }
 
@@ -681,8 +684,10 @@ impl VaultService {
     /// first sign-in without a question, so the first vault needs no more than the sign-in. A
     /// later one replaces a vault the person deleted, and needs a recent sign-in (`ReauthRequired`).
     /// `VaultExists` when the caller has a vault; `VaultConflict` when the epoch is not above the
-    /// last deleted vault's ([`VaultService::next`]); `Validation` for a bad value or slot set, or
-    /// when `input.server_key` does not hold this vault's key.
+    /// last deleted vault's ([`VaultService::next`]); `Validation` for a bad value or slot set,
+    /// when `input.server_key` does not hold this vault's key, or for a first vault with a server
+    /// slot while new accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`).
+    /// The setting covers only the first vault: after starting over, the person's client decides.
     pub async fn create(&self, principal: &Principal, input: NewVault) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
@@ -698,6 +703,12 @@ impl VaultService {
         let mut vault = build(principal.user_id, &input, "", now, &record)?;
         if input.epoch < 1 {
             return Err(AuthError::validation("epoch", "Must be at least 1."));
+        }
+        if retired.is_empty() && self.end_to_end_by_default && vault.server_can_open() {
+            return Err(AuthError::validation(
+                "slots",
+                "New accounts on this server start with end-to-end encryption: leave out the server slot.",
+            ));
         }
         unused(&vault.kid, &retired, "kid")?;
         if input.epoch <= last(&retired) {

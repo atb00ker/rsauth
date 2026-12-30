@@ -126,6 +126,7 @@ async fn microsoft_only_mounts_no_password_route() {
             "passwordRecovery": false,
             "administratorPasswordEnrollment": false,
             "administratorMfaReset": false,
+            "endToEndByDefault": false,
         })
     );
 }

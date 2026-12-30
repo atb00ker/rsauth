@@ -878,7 +878,7 @@ Only the routes of the enabled methods are mounted (the Method column; `any` and
 
 | Route | Method | Auth | Purpose |
 | --- | --- | --- | --- |
-| `GET /auth/setup` | any | public | Setup, sign-in methods, provider settings, and deployment-wide `passwordRecovery`, `administratorPasswordEnrollment`, and `administratorMfaReset` flags. See the [account recovery contract](../account-recovery.md) |
+| `GET /auth/setup` | any | public | Setup, sign-in methods, provider settings, and deployment-wide `passwordRecovery`, `administratorPasswordEnrollment`, `administratorMfaReset`, and `endToEndByDefault` flags. See the [account recovery contract](../account-recovery.md) |
 | `GET /auth/me` | any | user, pending too | current user (`pending` tells) |
 | `PATCH /auth/me` | any | user | `displayName` |
 | `GET /admin/users` | any | administrator | paginated list |
@@ -1053,6 +1053,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_SIGNUP_PER_HOUR` | `20` | Approval mails per hour in all; over it requests are stored but not mailed |
 | `AUTH_SIGNUP_IP_PER_HOUR` | `3` | Signup requests per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in (or, while `AUTH_MFA` is on, a step-up) (or a confirmed password) must be for an address change (`POST /auth/email/change`), to create a vault (`POST /auth/vault`), and for the step-up window of sensitive operations, 1 to 1440 |
+| `AUTH_END_TO_END_BY_DEFAULT` | `false` | `true` starts new accounts with end-to-end encryption: `VaultService::create` refuses a first vault with a server slot. A vault after starting over is not covered. The facade refuses it unless the application calls `clients_show_recovery_key()` (`BuildError::EndToEndUnsupported`) |
 
 Validation: numbers are whole and at least 1; session lifetimes are at most 3650 days and lockout lengths at most one year; `AUTH_SESSION_MAX_DAYS` must be at least `AUTH_SESSION_TTL_DAYS` and `AUTH_LOCKOUT_MAX_MINUTES` at least `AUTH_LOCKOUT_MINUTES`; `AUTH_SETUP_TOKEN` needs 16 or more characters without whitespace; `AUTH_REGISTRATION` is `off`, `pending`, or `open` (any letter case); `AUTH_METHODS` lists at least one known method; the Microsoft ids are GUIDs, and the scope and audiences hold no whitespace or commas; blank values count as unset. The `AUTH_MICROSOFT_*` variables are read only while `microsoft` is enabled, the `AUTH_OIDC_*` variables only while `oidc` is, `AUTH_REGISTRATION` and `AUTH_LOCKOUT_*` only while `password` is, `AUTH_SESSION_*` only while a method other than `microsoft` is, `AUTH_ACCESS_TOKEN_MAX_DAYS` only while `AUTH_ACCESS_TOKENS` is, and the `AUTH_EMAIL_*` variables only while `email` is (`max_attempts`, five wrong codes per challenge, exists only on `EmailConfig::builder`); `max_age` (ten minutes, how old an ID token may be at the exchange) exists only on `OidcConfig::builder`. One `ConfigError` (`rsauth.config.invalid AUTH_...`) names every invalid variable. Two settings exist only on the builder: `failure_window` (15 minutes, the account and per-IP failure window) and `touch_interval` (1 hour). Per-IP limits count IPv6 clients under their /64, their /56 (4 times the limit), and their /48 (16 times); see [ADR-002](../adr/002-lockout-and-upgrades.md).
 

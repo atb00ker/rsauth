@@ -1941,3 +1941,54 @@ async fn moving_a_private_group_without_renewing_refuses_a_stale_rotation() {
     assert_eq!(own.sealed.as_str(), moved_slot);
     assert_eq!(own.parent.unwrap().to_string(), *parent);
 }
+
+/// With `AUTH_END_TO_END_BY_DEFAULT` the first vault never gives the server its key. The person
+/// can still open the account to the server later, and a vault after starting over is the
+/// client's choice.
+#[tokio::test]
+async fn new_accounts_can_start_with_end_to_end_encryption() {
+    let harness = Harness::with(
+        AuthConfig::builder()
+            .public_url(SERVER)
+            .end_to_end_by_default(true),
+    )
+    .await;
+    let setup = Setup {
+        vault: harness.auth.vault().clone(),
+        caller: harness.root().await,
+        harness,
+    };
+    let error = setup
+        .vault
+        .create(&setup.caller, server_only(&setup, 1))
+        .await
+        .expect_err("refused");
+    assert_eq!(field(&error), "slots");
+    assert_eq!(
+        setup
+            .vault
+            .status(setup.caller.user_id)
+            .await
+            .expect("read"),
+        None
+    );
+    let vault = setup.vault.create(&setup.caller, new_vault()).await;
+    assert!(!vault.expect("created").server_can_open());
+
+    let open = VaultChange::new(1, proof(1), seal(2))
+        .insert(SlotInput::server(SERVER_SLOT))
+        .server_key(sent(&setup, 1));
+    let opened = setup.vault.change(&setup.caller, open).await;
+    assert!(opened.expect("the person may open it").server_can_open());
+
+    setup
+        .vault
+        .start_over(&setup.caller, &kid(1))
+        .await
+        .expect("started over");
+    let next = setup.vault.next(&setup.caller).await.expect("read");
+    let mut again = server_only(&setup, 2).epoch(next);
+    again.sharing = sharing(0, 2);
+    let vault = setup.vault.create(&setup.caller, again).await;
+    assert!(vault.expect("the client decides").server_can_open());
+}
