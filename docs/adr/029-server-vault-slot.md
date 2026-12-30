@@ -35,7 +35,7 @@ Who can open an account is a fact of the sealed header, never a field the server
 
 ### What a Device Remembers
 
-A device keeps, for each server address and username as the person typed them, the last header it checked and who could open the account then (`Memory`). It holds no secret and outlives a sign-out. `standing` reads it before anything is written:
+A device keeps, for each server address and username as the person typed them (for a sign-in without a typed name, the method for its first account and a local name for each further one), the last header it checked and who could open the account then (`Memory`). It holds no secret and outlives a sign-out. `standing` reads it before anything is written:
 
 - While the memory says that the server can open the account, or is empty, the device follows the server. Nothing asks, warns, or compares.
 - Once the device saw the account closed, every check of ADR-007, 023, and 024 applies: an older header is a rollback, a missing vault or a key that no holder of the remembered one put in its place is unproven, and a server slot is accepted only in a header that a key the device holds sealed. `DeviceKey::open` refuses a key that the server offers for such an account (`EndToEnd`).

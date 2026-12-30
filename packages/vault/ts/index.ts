@@ -481,6 +481,12 @@ export function repair(
 /**
  * Where to keep the device's `Memory` of an account: the server's address and the username as the
  * person typed it, never anything the server answers.
+ *
+ * For a sign-in that types no name, `username` is a name of the device's own: the method
+ * (`google`) for the first account of that method on this device, and the method, a colon, and
+ * what the person calls the account (`google:work`) for each further one. Before such a sign-in,
+ * let the person pick an account that this device knows or add a new one. Do not ask for the name
+ * as free text again: another spelling starts an empty memory.
  */
 export function memoryPlace(server: string, username: string): string {
   return wasm.memoryPlace(server, username);

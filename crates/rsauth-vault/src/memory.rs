@@ -67,8 +67,14 @@ impl Memory {
     }
 
     /// Where to store the memory of an account: under the server's address and the username as the
-    /// person typed it, never under an account id, which the server could change. For a sign-in
-    /// that types no name, pass the name of the method.
+    /// person typed it, never under anything the server answers, such as an account id, which the
+    /// server could change.
+    ///
+    /// For a sign-in that types no name, `username` is a name of the device's own: the method
+    /// (`google`) for the first account of that method on this device, and the method, a colon,
+    /// and what the person calls the account (`google:work`) for each further one. Before such a
+    /// sign-in, the person picks an account that this device knows or adds a new one. Do not ask
+    /// for the name as free text again: another spelling starts an empty memory.
     pub fn place(server: &str, username: &str) -> String {
         let server = server.trim().trim_end_matches('/').to_lowercase();
         let username = username.trim().to_lowercase();
