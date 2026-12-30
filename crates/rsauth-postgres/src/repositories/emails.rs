@@ -11,7 +11,9 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{ChallengeRow, UserRow, challenge_columns, user_columns};
 use crate::repositories::shared::ToSql;
-use crate::repositories::shared::{admit, count, end_access, internal, spend_mailed, violates};
+use crate::repositories::shared::{
+    admit, count, end_access, internal, refer, spend_mailed, violates,
+};
 use crate::repositories::users::SqlxUserRepository;
 
 /// First key of the two-integer advisory lock taken per address (the second is a hash of the
@@ -105,11 +107,14 @@ impl EmailRepository for SqlxEmailRepository {
         const KEY: &str = "rsauth.email-challenges.insert.failed";
         let mailbox = challenge.email.mailbox();
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        // The account first, then the mailbox: every transaction takes them in this order.
+        // The order of `shared`: the advisory locks, the account's row, then its codes.
         if let Some(user) = challenge.user_id {
             Self::lock(&mut tx, &format!("account:{user}"), KEY).await?;
         }
         Self::lock(&mut tx, &mailbox, KEY).await?;
+        if let Some(user) = challenge.user_id {
+            refer(&mut tx, user, KEY).await?;
+        }
         let recent: i64 = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM auth.email_challenges ",
             "WHERE mailbox = $1 AND created_at > $2"

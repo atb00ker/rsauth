@@ -97,7 +97,7 @@ fn slots() -> Vec<KeySlot> {
     ]
 }
 
-fn vault(user: UserId, byte: u8) -> Vault {
+pub(crate) fn vault(user: UserId, byte: u8) -> Vault {
     Vault::new(
         user,
         VaultScheme::RsAuthV1,
@@ -110,7 +110,7 @@ fn vault(user: UserId, byte: u8) -> Vault {
 }
 
 /// The key of `vault`, retired with none after it.
-fn retired(vault: &Vault) -> RetiredKey {
+pub(crate) fn retired(vault: &Vault) -> RetiredKey {
     RetiredKey::new(vault, None, at(20))
 }
 
@@ -142,7 +142,11 @@ fn with_server(mut vault: Vault) -> Vault {
 }
 
 /// Stores `vault` with its first sharing key, and `copy` as the server's.
-async fn insert(vaults: &SqlxVaultRepository, vault: &Vault, copy: Option<&[u8]>) -> bool {
+pub(crate) async fn insert(
+    vaults: &SqlxVaultRepository,
+    vault: &Vault,
+    copy: Option<&[u8]>,
+) -> bool {
     let stored = vaults.insert(vault, &sharing(vault, 1), copy).await;
     stored.expect("answered")
 }

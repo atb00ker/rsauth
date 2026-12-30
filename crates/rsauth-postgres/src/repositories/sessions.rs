@@ -106,11 +106,15 @@ impl SessionRepository for SqlxSessionRepository {
     }
 
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
-        let done = sqlx::query("DELETE FROM auth.sessions WHERE expires_at <= $1")
-            .bind(before.sql())
-            .execute(&self.pool)
-            .await
-            .map_err(internal("rsauth.sessions.purge.failed"))?;
+        // A locked session is being ended or used right now: a later cleanup takes it.
+        let done = sqlx::query(
+            "DELETE FROM auth.sessions WHERE id IN (SELECT id FROM auth.sessions \
+             WHERE expires_at <= $1 FOR UPDATE SKIP LOCKED)",
+        )
+        .bind(before.sql())
+        .execute(&self.pool)
+        .await
+        .map_err(internal("rsauth.sessions.purge.failed"))?;
         Ok(done.rows_affected())
     }
 
