@@ -3,6 +3,8 @@
 // digits as serde and Postgres write them. Run with `pnpm test` (Node strips the types).
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
   AUTH_ERROR_CODES,
@@ -1155,6 +1157,20 @@ test("binds a value to one server, as `rsauth::bind_to_server` does", async () =
     await bindToServer("https://other.example", "value"),
     "aAgbm3Ppo5hHcjKB8ZG6kNKYpT9CVV5mk7FFTbzqa80"
   );
+});
+
+test("reads an address as `rsauth::bind_to_server` does", async () => {
+  const list = new URL("./server-addresses.json", import.meta.url);
+  const addresses: [string, string | null][] = JSON.parse(readFileSync(list, "utf8"));
+  for (const [address, origin] of addresses) {
+    if (origin === null) {
+      await assert.rejects(bindToServer(address, "value"), TypeError, address);
+      await assert.rejects(codeForServer(address, "ABCD-EFGH-E35D"), TypeError, address);
+    } else {
+      const expected = createHash("sha256").update(`${origin}\nvalue`).digest("base64url");
+      assert.equal(await bindToServer(address, "value"), expected, address);
+    }
+  }
 });
 
 test("sends a mailed code only to its server, as `rsauth::code_for_server` does", async () => {

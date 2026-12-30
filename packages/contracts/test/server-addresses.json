@@ -1,0 +1,19 @@
+[
+  ["https://auth.example.com", "https://auth.example.com"],
+  ["https://auth.example.com/", "https://auth.example.com"],
+  ["HTTPS://Auth.Example.COM", "https://auth.example.com"],
+  ["https://auth.example.com:443", "https://auth.example.com"],
+  ["http://localhost:80", "http://localhost"],
+  ["https://auth.example.com:8443/api/?a=1#b", "https://auth.example.com:8443"],
+  ["https://user:secret@auth.example.com/api", "https://auth.example.com"],
+  ["http://127.0.0.1:3000/", "http://127.0.0.1:3000"],
+  ["http://[0:0:0:0:0:0:0:1]:3000", "http://[::1]:3000"],
+  ["https://bücher.example", "https://xn--bcher-kva.example"],
+  [" https://auth.example.com ", "https://auth.example.com"],
+  ["auth.example.com", null],
+  ["auth.example.com:443", null],
+  ["ftp://auth.example.com", null],
+  ["/api", null],
+  ["https://", null],
+  ["", null]
+]

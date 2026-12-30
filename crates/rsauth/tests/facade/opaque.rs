@@ -99,7 +99,7 @@ async fn login(
 /// What the Rust client of the server at [`SERVER`] sends with a finalization.
 fn proof(logged: &rsauth::opaque::LoggedIn) -> String {
     let key = rsauth::base64url::encode(&logged.session_key);
-    rsauth::bind_to_server(SERVER, &key)
+    rsauth::bind_to_server(SERVER, &key).expect("bound")
 }
 
 async fn principal(auth: &RsAuth, signed: &SignedIn) -> Principal {
@@ -652,7 +652,7 @@ async fn refuses_a_real_sign_in_relayed_through_another_server() {
         .finish(PASSWORD, &step.response)
         .expect("the password");
     let key = rsauth::base64url::encode(&logged.session_key);
-    let relayed = rsauth::bind_to_server("https://other.example", &key);
+    let relayed = rsauth::bind_to_server("https://other.example", &key).expect("bound");
     let error = opaque
         .login_finish(
             step.token.expose(),

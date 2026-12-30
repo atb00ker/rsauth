@@ -1987,8 +1987,10 @@ dependencies = [
  "jiff",
  "rsauth-core",
  "rsauth-vault",
+ "serde_json",
  "sha1",
  "sha2 0.11.3",
+ "url",
 ]
 
 [[package]]

@@ -188,7 +188,7 @@ async fn login(router: &Router, username: &str, password: &str) -> Option<(Statu
 /// What the client of the server at [`SERVER`] sends with a finalization.
 fn server_proof(logged: &rsauth::opaque::LoggedIn) -> String {
     let key = encode(&logged.session_key);
-    rsauth::bind_to_server(SERVER, &key)
+    rsauth::bind_to_server(SERVER, &key).expect("bound")
 }
 
 /// Confirms `password` in the session of `token`, with the real client.
@@ -762,7 +762,7 @@ async fn serves_security_keys_on_postgres(pool: PgPool) {
     // What the client hands the browser: the challenge, made its server's (ADR-027).
     let challenge = |options: &Value| {
         let challenge = options["data"]["challenge"].as_str().expect("set");
-        decode(&rsauth::bind_to_server(SERVER, challenge))
+        decode(&rsauth::bind_to_server(SERVER, challenge).expect("bound"))
     };
     let assertion = |options: &Value, count: u32| {
         let made = FakeKeys::assertion(b"key-1", b"public-1", &challenge(options), count);

@@ -52,7 +52,7 @@ async fn password_step(router: &Router, origin: &str, token: Option<&str>) -> (S
         Some(json!({
             "login": challenge["data"]["login"],
             "credentialFinalization": encode(&logged.finalization),
-            "serverProof": rsauth::bind_to_server(origin, &encode(&logged.session_key))
+            "serverProof": rsauth::bind_to_server(origin, &encode(&logged.session_key)).expect("bound")
         })),
     )
     .await
