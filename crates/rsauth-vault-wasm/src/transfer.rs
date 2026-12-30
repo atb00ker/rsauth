@@ -107,7 +107,7 @@ pub fn approve_transfer(
             .map_err(thrown)?;
     write(&Approval {
         request_id: request.request_id,
-        proof: Zeroizing::new(keys.proof()),
+        proof: keys.proof(),
         sealed,
     })
 }

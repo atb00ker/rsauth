@@ -11,6 +11,7 @@ use rsauth_vault::encoding::{decode, encode};
 use rsauth_vault::prf::native::{Authenticator, hmac_salt};
 use rsauth_vault::prf::{CreationOptions, Descriptor, RequestOptions};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroizing;
 
@@ -194,12 +195,11 @@ impl<P: Prompt> SecurityKeys<P> {
             );
             // The time the person types does not count against the key.
             device.deadline += asked.elapsed();
-            let pin: Zeroizing<String> = Zeroizing::new(pin.nfc().collect());
-            let hash = digest(&SHA256, pin.as_bytes());
+            let hash = pin_hash(&pin);
             let mut parameters = client_pin(protocol, GET_PIN_TOKEN);
             parameters.extend([
                 (3, shared.public.clone()),
-                (6, Value::Bytes(shared.encrypt(&hash.as_ref()[..16])?)),
+                (6, Value::Bytes(shared.encrypt(&hash[..16])?)),
             ]);
             if info.permissions {
                 parameters[1].1 = integer(TOKEN_BY_PIN);
@@ -456,6 +456,16 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
 /// When the ceremony that starts now has to be over: one limit for all of its commands.
 fn deadline(timeout: u32) -> Instant {
     Instant::now() + Duration::from_millis(timeout.into())
+}
+
+/// SHA-256 of the PIN in NFC, leaving no other copy of the PIN or its hash behind.
+fn pin_hash(pin: &str) -> Zeroizing<[u8; 32]> {
+    // NFC makes no string more than three times as long in UTF-8, so the buffer never grows.
+    let mut normal = Zeroizing::new(String::with_capacity(pin.len() * 3));
+    normal.extend(pin.nfc());
+    let mut hash = Zeroizing::new([0; 32]);
+    Sha256::new_with_prefix(normal.as_bytes()).finalize_into((&mut *hash).into());
+    hash
 }
 
 fn protocol(info: &Info) -> Protocol {

@@ -94,7 +94,7 @@ impl NewVault {
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     pub epoch: i64,
-    pub proof: String,
+    pub proof: Zeroizing<String>,
     pub seal: String,
     pub add: Vec<Slot>,
     pub replace: Vec<Slot>,
@@ -109,7 +109,7 @@ pub struct Change {
 #[serde(rename_all = "camelCase")]
 pub struct Rotation {
     pub epoch: i64,
-    pub proof: String,
+    pub proof: Zeroizing<String>,
     pub scheme: String,
     pub kid: String,
     pub verifier: String,
@@ -225,8 +225,8 @@ impl Keys {
     }
 
     /// The proof of key possession the server checks on every change, base64url.
-    pub fn proof(&self) -> String {
-        encode(self.proof_bytes().as_ref())
+    pub fn proof(&self) -> Zeroizing<String> {
+        Zeroizing::new(encode(self.proof_bytes().as_ref()))
     }
 
     fn proof_bytes(&self) -> Zeroizing<[u8; KEY_BYTES]> {

@@ -345,7 +345,7 @@ async fn a_password_vault_slot_follows_the_password() {
     let save = &request.sharing;
     let sharing = rsauth::SharingInput::new(
         save.revision,
-        save.proof.clone(),
+        save.proof.as_str(),
         save.kid.clone(),
         (
             save.public_key.scheme.clone(),
@@ -432,7 +432,7 @@ async fn a_password_vault_slot_follows_the_password() {
         .replace(rewrapped)
         .finish()
         .expect("change");
-    let mut patch = VaultChange::new(request.epoch, request.proof.clone(), request.seal.clone());
+    let mut patch = VaultChange::new(request.epoch, request.proof.as_str(), request.seal.clone());
     for slot in &request.replace {
         patch = patch.replace(input(slot));
     }

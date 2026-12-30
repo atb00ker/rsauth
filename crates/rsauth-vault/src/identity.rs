@@ -266,7 +266,7 @@ impl Identity {
 #[serde(rename_all = "camelCase")]
 pub struct SaveSharing {
     pub revision: i64,
-    pub proof: String,
+    pub proof: Zeroizing<String>,
     pub kid: String,
     pub public_key: PublicKey,
     pub sealed: String,

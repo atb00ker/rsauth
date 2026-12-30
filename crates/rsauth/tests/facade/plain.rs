@@ -1009,7 +1009,7 @@ pub(crate) mod agreement {
     fn sharing(save: &SaveSharing) -> SharingInput {
         SharingInput::new(
             save.revision,
-            save.proof.clone(),
+            save.proof.as_str(),
             save.kid.clone(),
             (
                 save.public_key.scheme.clone(),
@@ -1057,7 +1057,7 @@ pub(crate) mod agreement {
         };
         rsauth::Rotation::new(
             rotation.epoch,
-            rotation.proof.clone(),
+            rotation.proof.as_str(),
             vault,
             rotation.retired_seal.clone(),
             rotation.retired_wrap.clone(),
@@ -1077,7 +1077,7 @@ pub(crate) mod agreement {
     }
 
     pub(crate) fn change(change: &rsauth::vault::Change) -> VaultChange {
-        let mut core = VaultChange::new(change.epoch, change.proof.clone(), change.seal.clone());
+        let mut core = VaultChange::new(change.epoch, change.proof.as_str(), change.seal.clone());
         core.add = change.add.iter().map(input).collect();
         core.replace = change.replace.iter().map(input).collect();
         core.remove.clone_from(&change.remove);

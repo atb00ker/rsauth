@@ -137,6 +137,7 @@ export default {
         "ring",
         "rsauth-vault",
         "serde_json",
+        "sha2",
         "unicode-normalization",
         "zeroize",
       ],

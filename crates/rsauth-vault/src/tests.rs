@@ -934,7 +934,7 @@ fn single_typos_never_read_as_another_key() {
             let mut typo = text.clone();
             typo.replace_range(position..position + 1, &symbol.to_string());
             match RecoveryKey::parse(&typo) {
-                Ok(read) => assert_eq!(read, key, "{typo} read as another key"),
+                Ok(read) => assert_eq!(read, key, "{} read as another key", *typo),
                 Err(error) => {
                     assert_eq!(error, VaultError::RecoveryTypo);
                     typos += 1;

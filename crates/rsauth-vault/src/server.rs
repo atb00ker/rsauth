@@ -167,7 +167,7 @@ impl DeviceKey {
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Repair {
-    pub proof: String,
+    pub proof: Zeroizing<String>,
     pub server_key: String,
 }
 

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::group::{Grant, SignedHeader};
 use crate::group_slots::OwnSlot;
@@ -13,7 +14,7 @@ use crate::trust::Trust;
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SharingChanges {
-    pub proof: String,
+    pub proof: Zeroizing<String>,
     #[serde(default)]
     pub groups: Vec<GroupEdit>,
     #[serde(default)]

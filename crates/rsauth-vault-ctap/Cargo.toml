@@ -15,6 +15,7 @@ ciborium = { workspace = true }
 ring = { workspace = true }
 rsauth-vault = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true, features = ["zeroize"] }
 unicode-normalization = { workspace = true, features = ["std"] }
 zeroize = { workspace = true }
 

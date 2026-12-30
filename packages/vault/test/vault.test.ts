@@ -47,6 +47,7 @@ import {
   transferRequestId,
   VaultTransfer,
 } from "@rsauth/vault";
+import { FileSealer } from "#pkg/rsauth_vault_wasm.js";
 
 type Vectors = {
   dataKey: string;
@@ -369,6 +370,17 @@ describe("records and files", () => {
         isVaultError(error, "Damaged")
       );
     }
+  });
+
+  test("a file that fails while it is read frees the sealer", async (context) => {
+    const free = context.mock.method(FileSealer.prototype, "free");
+    const file = new Blob(["plain"]);
+    file.slice = () => {
+      throw new Error("the file is gone");
+    };
+    const stream = sealFile(generateKeys(), "my-app/file/v1", "1", file);
+    await assert.rejects(new Response(stream).arrayBuffer(), /the file is gone/);
+    assert.equal(free.mock.callCount(), 1);
   });
 
   test("a file with its own key survives a new group key", async () => {

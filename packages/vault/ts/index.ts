@@ -913,19 +913,24 @@ export function sealFile(
   let start = -1;
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (start < 0) {
-        start = 0;
-        controller.enqueue(sealer.header());
-        return;
-      }
-      const end = Math.min(start + FILE_CHUNK_BYTES, file.size);
-      const chunk = new Uint8Array(await file.slice(start, end).arrayBuffer());
-      const last = end === file.size;
-      controller.enqueue(sealer.seal(chunk, last));
-      start = end;
-      if (last) {
+      try {
+        if (start < 0) {
+          start = 0;
+          controller.enqueue(sealer.header());
+          return;
+        }
+        const end = Math.min(start + FILE_CHUNK_BYTES, file.size);
+        const chunk = new Uint8Array(await file.slice(start, end).arrayBuffer());
+        const last = end === file.size;
+        controller.enqueue(sealer.seal(chunk, last));
+        start = end;
+        if (last) {
+          sealer.free();
+          controller.close();
+        }
+      } catch (error) {
         sealer.free();
-        controller.close();
+        throw error;
       }
     },
     cancel() {

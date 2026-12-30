@@ -47,16 +47,20 @@ impl RecoveryKey {
     }
 
     /// The key as the user writes it down: `XXXXX-XXXXX-...` (11 groups).
-    pub fn format(&self) -> String {
+    pub fn format(&self) -> Zeroizing<String> {
         let mut bytes = Zeroizing::new(Vec::with_capacity(KEY_BYTES + CHECKSUM));
         bytes.extend_from_slice(&self.0);
         bytes.extend_from_slice(&checksum(&self.0));
         let text = Zeroizing::new(alphabet().encode(&bytes));
-        text.as_bytes()
-            .chunks(GROUP)
-            .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
-            .collect::<Vec<_>>()
-            .join("-")
+        // Room for the dashes from the start, so no part of the key is left behind.
+        let mut groups = Zeroizing::new(String::with_capacity(text.len() + text.len() / GROUP));
+        for (index, symbol) in text.chars().enumerate() {
+            if index > 0 && index % GROUP == 0 {
+                groups.push('-');
+            }
+            groups.push(symbol);
+        }
+        groups
     }
 
     /// Reads a typed key. A wrong checksum or length is [`VaultError::RecoveryTypo`].

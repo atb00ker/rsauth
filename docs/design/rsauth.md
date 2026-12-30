@@ -89,7 +89,7 @@ Dependency rules (checked by `scripts/boundaries.mjs`, like the template):
 | `rsauth-opaque` | `axum`, `http`, `hyper`, `reqwest`, `rustls`, `sqlx`, `tokio`, `utoipa`, every rsauth crate but `rsauth-core` (pure protocol on bytes) |
 | `rsauth-smtp` | `axum`, `hyper`, `native-tls`, `openssl`, `sqlx`, `utoipa`, every rsauth crate but `rsauth-core` (rule `smtp-no-infrastructure`: the core `Mailer` port over SMTP, no database, HTTP, or OpenAPI) |
 | `rsauth-vault` | every other rsauth crate, `aws-lc-rs`, `axum`, `http`, `hyper`, `reqwest`, `ring`, `rustls`, `sqlx`, `tokio`, `utoipa` (the pure client of the vault; it builds for `wasm32-unknown-unknown`) |
-| `rsauth-vault-ctap` | everything but `rsauth-vault` and the crates CTAP2 needs (`aes`, `cbc`, `ciborium`, `libc`, `ring`, `serde_json`, `unicode-normalization`, `zeroize`) |
+| `rsauth-vault-ctap` | everything but `rsauth-vault` and the crates CTAP2 needs (`aes`, `cbc`, `ciborium`, `libc`, `ring`, `serde_json`, `sha2`, `unicode-normalization`, `zeroize`) |
 | `rsauth-contracts` | `sqlx`, `axum`, `rsauth-postgres` |
 | `rsauth-axum` | `sqlx`, `rsauth-postgres`, `rsauth-microsoft`, `rsauth-oidc`, `rsauth-opaque`, `rsauth-smtp` (it talks to core services only) |
 | `rsauth-https` | any other rsauth crate, `axum`, `sqlx`, `utoipa` |

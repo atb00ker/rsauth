@@ -464,7 +464,7 @@ fn a_server_that_lost_its_copy_gets_it_again() {
         .keys()
         .repair(&mut stream(1), world.header(), renewed.public(), ALICE)
         .expect("repair");
-    assert!(!format!("{repair:?}").contains(&repair.proof));
+    assert!(!format!("{repair:?}").contains(repair.proof.as_str()));
     let kid = device.keys().kid();
     let received = renewed
         .receive(ALICE, kid, &repair.server_key)
