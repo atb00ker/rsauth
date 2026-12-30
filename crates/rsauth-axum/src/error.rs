@@ -244,7 +244,6 @@ mod tests {
                 },
                 429,
             ),
-            (AuthError::MfaRequired, 401),
             (AuthError::MfaEnrollmentRequired, 401),
             (AuthError::StepUpRequired, 401),
             (AuthError::FactorExists, 409),

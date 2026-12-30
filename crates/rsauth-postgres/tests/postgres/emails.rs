@@ -629,8 +629,10 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         .expect("delivered");
     let mail = fakes.mailer.last(JANE).expect("mailed");
     let signed = service
-        .verify_token(&FakeMailer::token(&mail).expect("token"), &client)
+        .redeem_token(&FakeMailer::token(&mail).expect("token"), &client)
         .await
+        .expect("redeemed")
+        .session()
         .expect("signed in");
     assert!(signed.user.is_pending());
     let principal = auth.identify(signed.token.expose()).await.expect("session");
@@ -662,7 +664,7 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         .expect("gate closed");
     let running = tokio::spawn({
         let service = service.clone();
-        async move { service.verify_code(JANE, &mail.code()[..9], &client).await }
+        async move { service.redeem_code(JANE, &mail.code()[..9], &client).await }
     });
     crate::support::blocked(&mut gate, 1).await;
     sqlx::raw_sql("UPDATE auth.users SET email = NULL, email_verified_at = NULL")

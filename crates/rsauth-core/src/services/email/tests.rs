@@ -3,6 +3,7 @@
 //! address; accounts are found by verified email only and created as the configuration says;
 //! first-run setup needs the setup token; and the limits hold per address and per client IP.
 
+use crate::services::fixture::{by_code, by_token};
 use crate::testing::SERVER;
 use jiff::SignedDuration;
 
@@ -86,8 +87,7 @@ async fn the_mailed_code_carries_the_tag_of_this_server() {
     let hash = fakes.tokens.hash(&format!("{SERVER}\n{code}"));
     assert_eq!(tag, code_tag(&hash));
     // The server takes the code alone: a client that skips the check is refused.
-    let error = email
-        .verify_code("jane@example.com", &shown, &client())
+    let error = by_code(&email, "jane@example.com", &shown, &client())
         .await
         .expect_err("the tag is not part of the code");
     assert!(matches!(error, AuthError::InvalidCode));
@@ -101,14 +101,14 @@ async fn a_code_signs_in_once_and_creates_an_account_when_open() {
     send(&email, "Jane.Doe@Example.com").await;
     let mail = last(&fakes, "jane.doe@example.com");
     assert_eq!(mail.purpose(), Purpose::SignIn);
-    let signed = email
-        .verify_code(
-            "jane.doe@example.com",
-            &code(&mail).to_lowercase(),
-            &client(),
-        )
-        .await
-        .expect("signed in");
+    let signed = by_code(
+        &email,
+        "jane.doe@example.com",
+        &code(&mail).to_lowercase(),
+        &client(),
+    )
+    .await
+    .expect("signed in");
     assert_eq!(signed.user.username.as_str(), "jane_doe");
     assert_eq!(signed.user.display_name.as_str(), "jane.doe");
     assert_eq!(signed.user.role, Role::User);
@@ -121,22 +121,23 @@ async fn a_code_signs_in_once_and_creates_an_account_when_open() {
     let principal = auth.verify(signed.token.expose()).await.expect("session");
     assert_eq!(principal.method, AuthMethod::Email);
     // Used once: neither the code nor the link works again.
-    let error = email
-        .verify_code("jane.doe@example.com", &code(&mail), &client())
+    let error = by_code(&email, "jane.doe@example.com", &code(&mail), &client())
         .await
         .expect_err("used");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
-    let error = email
-        .verify_token(&token(&mail), &client())
+    let error = by_token(&email, &token(&mail), &client())
         .await
         .expect_err("used");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     // A second sign-in finds the same account.
     send(&email, "jane.doe@example.com").await;
-    let again = email
-        .verify_token(&token(&last(&fakes, "jane.doe@example.com")), &client())
-        .await
-        .expect("signed in");
+    let again = by_token(
+        &email,
+        &token(&last(&fakes, "jane.doe@example.com")),
+        &client(),
+    )
+    .await
+    .expect("signed in");
     assert_eq!(again.user.id, signed.user.id);
 }
 
@@ -151,8 +152,7 @@ async fn the_link_signs_in_and_burns_the_code() {
         mail.link()
             .is_some_and(|link| link.starts_with("https://app.example/auth/email#token="))
     );
-    let signed = email
-        .verify_token(&token(&mail), &client())
+    let signed = by_token(&email, &token(&mail), &client())
         .await
         .expect("signed in");
     assert!(signed.user.is_pending());
@@ -161,8 +161,7 @@ async fn the_link_signs_in_and_burns_the_code() {
         .await
         .expect_err("pending");
     assert!(matches!(error, AuthError::AccountPending));
-    let error = email
-        .verify_code(JANE, &code(&mail), &client())
+    let error = by_code(&email, JANE, &code(&mail), &client())
         .await
         .expect_err("used by the link");
     assert!(matches!(error, AuthError::InvalidCode));
@@ -177,8 +176,8 @@ async fn expired_challenges_fail() {
     let mail = last(&fakes, JANE);
     fakes.clock.advance(SignedDuration::from_mins(15));
     for result in [
-        email.verify_code(JANE, &code(&mail), &client()).await,
-        email.verify_token(&token(&mail), &client()).await,
+        by_code(&email, JANE, &code(&mail), &client()).await,
+        by_token(&email, &token(&mail), &client()).await,
     ] {
         assert!(matches!(result, Err(AuthError::InvalidCode)), "{result:?}");
     }
@@ -193,26 +192,24 @@ async fn wrong_codes_end_the_code_but_not_the_link() {
     send(&email, JANE).await;
     let mail = last(&fakes, JANE);
     for _ in 0..5 {
-        let error = email
-            .verify_code(JANE, &wrong(&code(&mail)), &client())
+        let error = by_code(&email, JANE, &wrong(&code(&mail)), &client())
             .await
             .expect_err("wrong");
         assert!(matches!(error, AuthError::InvalidCode));
     }
-    let result = email.verify_code(JANE, &code(&mail), &client()).await;
+    let result = by_code(&email, JANE, &code(&mail), &client()).await;
     assert!(matches!(result, Err(AuthError::InvalidCode)), "{result:?}");
     let challenge = fakes.store.all_challenges().pop().expect("stored");
     assert_eq!(challenge.attempts, 5);
     // A stranger's guesses cannot cancel the mail: its link, too long to guess, still works.
-    email
-        .verify_token(&token(&mail), &client())
+    by_token(&email, &token(&mail), &client())
         .await
         .expect("the link still signs in");
     // Malformed codes and tokens fail the same way.
     for result in [
-        email.verify_code(JANE, "nope", &client()).await,
-        email.verify_token("not a token!", &client()).await,
-        email.verify_token("", &client()).await,
+        by_code(&email, JANE, "nope", &client()).await,
+        by_token(&email, "not a token!", &client()).await,
+        by_token(&email, "", &client()).await,
     ] {
         assert!(matches!(result, Err(AuthError::InvalidCode)), "{result:?}");
     }
@@ -228,13 +225,12 @@ async fn a_new_challenge_supersedes_the_old_one() {
     send(&email, JANE).await;
     let second = last(&fakes, JANE);
     for result in [
-        email.verify_code(JANE, &code(&first), &client()).await,
-        email.verify_token(&token(&first), &client()).await,
+        by_code(&email, JANE, &code(&first), &client()).await,
+        by_token(&email, &token(&first), &client()).await,
     ] {
         assert!(matches!(result, Err(AuthError::InvalidCode)), "{result:?}");
     }
-    email
-        .verify_code(JANE, &code(&second), &client())
+    by_code(&email, JANE, &code(&second), &client())
         .await
         .expect("the newest works");
 }
@@ -247,8 +243,7 @@ async fn a_code_of_one_address_does_not_redeem_another() {
     send(&email, JANE).await;
     send(&email, "john@example.com").await;
     let jane = last(&fakes, JANE);
-    let error = email
-        .verify_code("john@example.com", &code(&jane), &client())
+    let error = by_code(&email, "john@example.com", &code(&jane), &client())
         .await
         .expect_err("another address");
     assert!(matches!(error, AuthError::InvalidCode));
@@ -294,14 +289,12 @@ async fn starts_answer_alike_and_mail_only_known_addresses_while_off() {
     assert_eq!(fakes.mailer.sent().len(), 1);
     // A challenge is stored for both, so redeeming behaves alike.
     assert_eq!(fakes.store.all_challenges().len(), 2);
-    let error = email
-        .verify_code("nobody@example.com", "AAAA-AAAA", &client())
+    let error = by_code(&email, "nobody@example.com", "AAAA-AAAA", &client())
         .await
         .expect_err("no mail");
     assert!(matches!(error, AuthError::InvalidCode));
     // The password account signs in by email with its verified address.
-    let signed = email
-        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+    let signed = by_code(&email, JANE, &code(&last(&fakes, JANE)), &client())
         .await
         .expect("signed in");
     assert_eq!(signed.user.id, root.user.id);
@@ -319,8 +312,7 @@ async fn unverified_emails_never_select_an_account() {
     let auth = start(&fakes, Signups::Open).await;
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
-    let created = email
-        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+    let created = by_code(&email, JANE, &code(&last(&fakes, JANE)), &client())
         .await
         .expect("created");
     // Mark the address unverified: the next redemption creates a new account instead.
@@ -329,8 +321,7 @@ async fn unverified_emails_never_select_an_account() {
     assert_eq!(user.id, created.user.id);
     fakes.store.unverify(user.id);
     send(&email, JANE).await;
-    let other = email
-        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+    let other = by_code(&email, JANE, &code(&last(&fakes, JANE)), &client())
         .await
         .expect("signed in");
     assert_ne!(other.user.id, created.user.id);
@@ -344,8 +335,7 @@ async fn disabled_accounts_get_no_mail_and_cannot_sign_in() {
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
     let mail = last(&fakes, JANE);
-    let signed = email
-        .verify_code(JANE, &code(&mail), &client())
+    let signed = by_code(&email, JANE, &code(&mail), &client())
         .await
         .expect("created");
     let patch = UserPatch {
@@ -383,7 +373,7 @@ async fn closed_sign_ups_refuse_a_valid_code_without_an_account() {
     let error = closed
         .email()
         .expect("enabled")
-        .verify_code(JANE, &code(&mail), &client())
+        .redeem_code(JANE, &code(&mail), &client())
         .await
         .expect_err("closed");
     assert!(matches!(error, AuthError::RegistrationClosed), "{error:?}");
@@ -423,14 +413,12 @@ async fn limits_starts_and_failures_per_client_ip() {
         .expect("another client");
     // Failed redemptions count toward the per-IP failure limit (30 by default).
     for _ in 0..30 {
-        let error = email
-            .verify_token("unknown-token", &from)
+        let error = by_token(&email, "unknown-token", &from)
             .await
             .expect_err("unknown");
         assert!(matches!(error, AuthError::InvalidCode));
     }
-    let error = email
-        .verify_code(JANE, "AAAA-AAAA", &from)
+    let error = by_code(&email, JANE, "AAAA-AAAA", &from)
         .await
         .expect_err("limited");
     assert!(matches!(error, AuthError::RateLimited { .. }), "{error:?}");
@@ -465,8 +453,7 @@ async fn changes_and_confirms_an_address_by_code() {
     assert_eq!(mail.purpose(), Purpose::Change);
     assert_eq!(mail.link(), None);
     // A change code does not sign anyone in.
-    let error = email
-        .verify_code(JANE, &code(&mail), &client())
+    let error = by_code(&email, JANE, &code(&mail), &client())
         .await
         .expect_err("not a sign-in code");
     assert!(matches!(error, AuthError::InvalidCode));
@@ -518,8 +505,7 @@ async fn setup_needs_the_setup_token_and_an_email_sign_in() {
     let auth = start(&fakes, Signups::Pending).await;
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
-    let signed = email
-        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+    let signed = by_code(&email, JANE, &code(&last(&fakes, JANE)), &client())
         .await
         .expect("signed in");
     // Email sign-in never makes an administrator by itself.
@@ -580,8 +566,7 @@ async fn a_confirmed_change_notifies_the_previous_address() {
     let auth = start(&fakes, Signups::Open).await;
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
-    let signed = email
-        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+    let signed = by_code(&email, JANE, &code(&last(&fakes, JANE)), &client())
         .await
         .expect("signed in");
     let principal = auth.verify(signed.token.expose()).await.expect("session");
@@ -840,8 +825,7 @@ async fn plus_addressed_variants_share_one_sending_limit() {
     assert_eq!(fakes.mailer.sent().len(), 5);
     // Only the limit is shared: each variant is its own address and account.
     let mail = last(&fakes, "jane+0@example.com");
-    let signed = email
-        .verify_code("jane+0@example.com", &code(&mail), &client())
+    let signed = by_code(&email, "jane+0@example.com", &code(&mail), &client())
         .await
         .expect("signed in");
     assert_eq!(
@@ -889,12 +873,10 @@ async fn a_rotated_secret_still_verifies_as_the_previous_one() {
         .expect("valid");
     let after = start_with(&fakes, &[AuthMethod::Email], rotated).await;
     let email = after.email().expect("enabled").clone();
-    email
-        .verify_code(JANE, &code(&first), &client())
+    by_code(&email, JANE, &code(&first), &client())
         .await
         .expect("code under the previous secret");
-    email
-        .verify_token(&token(&second), &client())
+    by_token(&email, &token(&second), &client())
         .await
         .expect("link under the previous secret");
     // New challenges use the new secret, and work once the previous one is dropped.
@@ -908,8 +890,7 @@ async fn a_rotated_secret_still_verifies_as_the_previous_one() {
         .expect("valid");
     let later = start_with(&fakes, &[AuthMethod::Email], only_new).await;
     let email = later.email().expect("enabled").clone();
-    email
-        .verify_code(JANE, &code(&fresh), &client())
+    by_code(&email, JANE, &code(&fresh), &client())
         .await
         .expect("code under the new secret");
     // A challenge issued under the new secret does not verify under another one.
@@ -921,7 +902,7 @@ async fn a_rotated_secret_still_verifies_as_the_previous_one() {
     let error = elsewhere
         .email()
         .expect("enabled")
-        .verify_token(&token(&stale), &client())
+        .redeem_token(&token(&stale), &client())
         .await
         .expect_err("another secret");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
@@ -967,8 +948,7 @@ async fn an_account_without_a_password_keeps_the_address_it_signs_in_with() {
     let auth = start(&fakes, Signups::Open).await;
     let email = auth.email().expect("enabled").clone();
     send(&email, JANE).await;
-    let signed = email
-        .verify_code(JANE, &code(&last(&fakes, JANE)), &client())
+    let signed = by_code(&email, JANE, &code(&last(&fakes, JANE)), &client())
         .await
         .expect("signed in");
     let principal = auth.verify(signed.token.expose()).await.expect("session");

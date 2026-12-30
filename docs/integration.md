@@ -1427,7 +1427,8 @@ let delivery = email.start(&address, &client)?; // Validation or RateLimited onl
 tokio::spawn(delivery.send()); // looks the address up, stores the challenge, calls the Mailer
 // answer 202 { "data": { "expiresInSecs": ... } } (delivery.lifetime(), read before spawning)
 
-let signed_in = email.verify_code(&address, &code, &client).await?; // or verify_token(&token, &client)
+// A `SignIn`: a session, or the second step the account needs (section 15).
+let outcome = email.redeem_code(&address, &code, &client).await?; // or redeem_token(&token, &client)
 ```
 
 `auth.service().purge()` also deletes old challenges (and, with OpenID Connect sign-in, the records of exchanged ID tokens).
@@ -2049,7 +2050,7 @@ match auth.opaque().expect("password enabled").login_finish(&login, &finalizatio
 }
 ```
 
-The older email calls `verify_code` and `verify_token` keep returning `SignedIn` and fail with `MFA_REQUIRED` or `MFA_ENROLLMENT_REQUIRED` where a second step is due, so code that has not moved yet refuses those accounts instead of skipping the factor. A challenge is single use and lasts `AUTH_MFA_CHALLENGE_MINUTES`; wrong codes count toward a lockout of their own (`429 MFA_LOCKED` with `Retry-After`) and the per-IP failure limit.
+A challenge is single use and lasts `AUTH_MFA_CHALLENGE_MINUTES`; wrong codes count toward a lockout of their own (`429 MFA_LOCKED` with `Retry-After`) and the per-IP failure limit.
 
 ### Manage Factors
 

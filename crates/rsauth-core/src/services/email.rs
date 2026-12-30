@@ -1,7 +1,7 @@
 //! `EmailService`: the `email` sign-in method. [`EmailService::start`] creates a challenge for an
 //! address and mails it as an 8-character code and a link; either one redeems the challenge
-//! once, for a normal RSAuth session ([`EmailService::verify_code`],
-//! [`EmailService::verify_token`]). Signed-in people confirm a new address the same way, by
+//! once, for a normal RSAuth session ([`EmailService::redeem_code`],
+//! [`EmailService::redeem_token`]). Signed-in people confirm a new address the same way, by
 //! code ([`EmailService::change`], [`EmailService::confirm`]).
 //!
 //! `start` answers the same for every address: it validates the input and checks the client's
@@ -40,7 +40,7 @@ use crate::ports::{
 };
 use crate::services::email::message::compose;
 use crate::services::guard::LoginGuard;
-use crate::services::inputs::{SignIn, SignedIn};
+use crate::services::inputs::SignIn;
 use crate::services::limiter::RateLimiter;
 use crate::services::mfa::{MfaService, Proved};
 use crate::services::notices::Notices;
@@ -207,39 +207,15 @@ impl EmailService {
     }
 
     /// Redeems a sign-in challenge of `email` with the `code` from its mail, for a session
-    /// (`methods` `{email}`). Every failure (wrong, expired, used, or superseded code, too many
-    /// attempts, no challenge) is `InvalidCode` and counts against the client's IP
-    /// (`RateLimited` over `AUTH_IP_FAILURE_LIMIT`). Then as [`EmailService::verify_token`].
-    ///
-    /// While two-factor authentication is on, an account that needs a second step fails with
-    /// `MfaRequired` or `MfaEnrollmentRequired`; [`EmailService::redeem_code`] answers its
-    /// challenge instead.
-    pub async fn verify_code(
-        &self,
-        email: &str,
-        code: &str,
-        client: &ClientInfo,
-    ) -> AuthResult<SignedIn> {
-        session(self.code(email, code, client, false).await?)
-    }
-
-    /// Redeems a sign-in code as [`EmailService::verify_code`], but answers a second step as a
-    /// value (see `OpaqueService::login_finish`).
+    /// (`methods` `{email}`) or the second step the account needs (see
+    /// `OpaqueService::login_finish`). Every failure (wrong, expired, used, or superseded code,
+    /// too many attempts, no challenge) is `InvalidCode` and counts against the client's IP
+    /// (`RateLimited` over `AUTH_IP_FAILURE_LIMIT`). Then as [`EmailService::redeem_token`].
     pub async fn redeem_code(
         &self,
         email: &str,
         code: &str,
         client: &ClientInfo,
-    ) -> AuthResult<SignIn> {
-        self.code(email, code, client, true).await
-    }
-
-    async fn code(
-        &self,
-        email: &str,
-        code: &str,
-        client: &ClientInfo,
-        issue: bool,
     ) -> AuthResult<SignIn> {
         let email = Email::new(email)?;
         let slot = self.guard.admit(client)?;
@@ -259,26 +235,16 @@ impl EmailService {
             return Err(AuthError::InvalidCode);
         };
         drop(slot);
-        self.sign_in(challenge, client, issue).await
+        self.sign_in(challenge, client).await
     }
 
     /// Redeems a sign-in challenge with the token from its link, for a session (`methods`
-    /// `{email}`). An unknown, expired, used, or superseded token is `InvalidCode` and counts
-    /// against the client's IP. The account with the verified address signs in (a disabled one
-    /// fails with `Forbidden`); without one, `AUTH_EMAIL_NEW_ACCOUNTS` decides: `off` fails with
-    /// `RegistrationClosed`, `pending` and `open` create an account (role `user`). A second step
-    /// fails as for [`EmailService::verify_code`].
-    pub async fn verify_token(&self, token: &str, client: &ClientInfo) -> AuthResult<SignedIn> {
-        session(self.token(token, client, false).await?)
-    }
-
-    /// Redeems a link token as [`EmailService::verify_token`], but answers a second step as a
-    /// value (see `OpaqueService::login_finish`).
+    /// `{email}`) or the second step the account needs. An unknown, expired, used, or
+    /// superseded token is `InvalidCode` and counts against the client's IP. The account with
+    /// the verified address signs in (a disabled one fails with `Forbidden`); without one,
+    /// `AUTH_EMAIL_NEW_ACCOUNTS` decides: `off` fails with `RegistrationClosed`, `pending` and
+    /// `open` create an account (role `user`).
     pub async fn redeem_token(&self, token: &str, client: &ClientInfo) -> AuthResult<SignIn> {
-        self.token(token, client, true).await
-    }
-
-    async fn token(&self, token: &str, client: &ClientInfo, issue: bool) -> AuthResult<SignIn> {
         let slot = self.guard.admit(client)?;
         let challenge = if valid_token(token) {
             let hashes = self.token_hashes(token);
@@ -294,7 +260,7 @@ impl EmailService {
             return Err(AuthError::InvalidCode);
         };
         drop(slot);
-        self.sign_in(challenge, client, issue).await
+        self.sign_in(challenge, client).await
     }
 
     /// Starts confirming `email` as the caller's address: as [`EmailService::start`], but the
@@ -519,12 +485,7 @@ impl EmailService {
     }
 
     /// The session of a redeemed sign-in challenge, or the second step the account needs.
-    async fn sign_in(
-        &self,
-        challenge: Challenge,
-        client: &ClientInfo,
-        issue: bool,
-    ) -> AuthResult<SignIn> {
+    async fn sign_in(&self, challenge: Challenge, client: &ClientInfo) -> AuthResult<SignIn> {
         let user = match self.users.find_by_email(&challenge.email).await? {
             Some(user) => user,
             None => self.provision(&challenge.email).await?,
@@ -533,9 +494,7 @@ impl EmailService {
             return Err(AuthError::forbidden("This account is disabled."));
         }
         if let Some(mfa) = &self.mfa
-            && let Some(step) = mfa
-                .screen(&user, Proved::Email(&challenge.email), issue)
-                .await?
+            && let Some(step) = mfa.screen(&user, Proved::Email(&challenge.email)).await?
         {
             return Ok(step);
         }
@@ -764,12 +723,6 @@ struct Plan {
     /// The account of a change or a recovery; `None` for sign-in.
     user: Option<UserId>,
     mailed: bool,
-}
-
-/// The session of an outcome without a second step (`screen` without a challenge fails
-/// instead of returning one).
-fn session(outcome: SignIn) -> AuthResult<SignedIn> {
-    outcome.session().ok_or(AuthError::MfaRequired)
 }
 
 /// What a code's keyed hash covers: a label, the challenge's key, and the code. The labels keep

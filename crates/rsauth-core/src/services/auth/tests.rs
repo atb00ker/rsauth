@@ -2,6 +2,7 @@
 //! only the method that issues its kind, and the code of a method that is off never runs (its
 //! ports are sealed here: any call to them fails the test).
 
+use crate::services::fixture::by_code;
 use crate::testing::SERVER;
 use crate::testing::bind;
 use std::sync::Arc;
@@ -463,8 +464,7 @@ async fn email_sign_in(auth: &AuthService, fakes: &Fakes, address: &str) -> Sign
         .await
         .expect("delivered");
     let mail = fakes.mailer.last(address).expect("mailed");
-    email
-        .verify_code(address, &mail.code()[..9], &client())
+    by_code(&email, address, &mail.code()[..9], &client())
         .await
         .expect("signed in")
 }

@@ -278,14 +278,11 @@ impl MfaService {
     #[cfg(any(feature = "email", feature = "password"))]
     /// The second step a correct first factor of `user` needs, which `proved`: `None` when it
     /// needs none (MFA does not cover the method, or the account has no factor and its role
-    /// does not require one). Otherwise a challenge bound to what the first factor proved when
-    /// `issue` is set, else `MfaRequired` or `MfaEnrollmentRequired` for the calls that predate
-    /// the second step.
+    /// does not require one). Otherwise a challenge bound to what the first factor proved.
     pub(crate) async fn screen(
         &self,
         user: &User,
         proved: Proved<'_>,
-        issue: bool,
     ) -> AuthResult<Option<SignIn>> {
         let method = proved.method();
         if !self.config.covers(method) {
@@ -299,12 +296,6 @@ impl MfaService {
         } else {
             return Ok(None);
         };
-        if !issue {
-            return Err(match purpose {
-                MfaPurpose::Verify => AuthError::MfaRequired,
-                MfaPurpose::Enroll => AuthError::MfaEnrollmentRequired,
-            });
-        }
         let now = self.clock.now();
         let (token, token_hash) = self.tokens.issue();
         let challenge = MfaChallenge {

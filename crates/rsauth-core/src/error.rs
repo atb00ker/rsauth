@@ -148,12 +148,6 @@ pub enum AuthError {
     #[error("Make somebody else a manager first.")]
     LastManager,
 
-    /// The first factor was right and the account has a second factor, but the call cannot
-    /// continue to it: use the call that returns a `SignIn` outcome (`OpaqueService::login_finish`,
-    /// `EmailService::redeem_code`, `EmailService::redeem_token`). Maps to 401.
-    #[error("Enter the code from your authenticator app to finish signing in.")]
-    MfaRequired,
-
     /// The first factor was right and the account's role requires two-factor authentication,
     /// which it has not set up, but the call cannot continue to enrollment: use the call that
     /// returns a `SignIn` outcome. Maps to 401.
@@ -277,7 +271,6 @@ impl AuthError {
             Self::ServerKeyLost => "SERVER_KEY_LOST",
             Self::VaultInUse => "VAULT_IN_USE",
             Self::LastManager => "LAST_MANAGER",
-            Self::MfaRequired => "MFA_REQUIRED",
             Self::MfaEnrollmentRequired => "MFA_ENROLLMENT_REQUIRED",
             Self::MfaLocked { .. } => "MFA_LOCKED",
             Self::StepUpRequired => "STEP_UP_REQUIRED",
@@ -306,7 +299,6 @@ impl AuthError {
             | Self::Unauthorized
             | Self::InvalidCode
             | Self::ReauthRequired
-            | Self::MfaRequired
             | Self::MfaEnrollmentRequired
             | Self::StepUpRequired
             | Self::PasskeyRejected => 401,
@@ -397,7 +389,6 @@ mod tests {
             (AuthError::ServerKeyLost, "SERVER_KEY_LOST"),
             (AuthError::VaultInUse, "VAULT_IN_USE"),
             (AuthError::LastManager, "LAST_MANAGER"),
-            (AuthError::MfaRequired, "MFA_REQUIRED"),
             (AuthError::MfaEnrollmentRequired, "MFA_ENROLLMENT_REQUIRED"),
             (
                 AuthError::MfaLocked {
@@ -540,7 +531,6 @@ mod tests {
             (AuthError::VaultInUse, 409),
             (AuthError::LastManager, 422),
             (AuthError::LastAdministrator, 422),
-            (AuthError::MfaRequired, 401),
             (AuthError::MfaEnrollmentRequired, 401),
             (
                 AuthError::MfaLocked {

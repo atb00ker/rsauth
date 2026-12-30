@@ -148,7 +148,7 @@ async fn login(auth: &AuthService, username: &str, password: &str) -> AuthResult
         .await?;
     match signed.outcome {
         SignIn::Session(signed) => Ok(*signed),
-        _ => Err(AuthError::MfaRequired),
+        _ => panic!("a second step is due"),
     }
 }
 

@@ -841,11 +841,6 @@ async fn email_sign_in_takes_the_second_step_too() {
         .expect("confirms");
     fakes.clock.advance(SignedDuration::from_secs(30));
     let code_text = redeem().await;
-    let refused = email
-        .verify_code("jane@example.com", &code_text, &client())
-        .await;
-    assert!(matches!(refused, Err(AuthError::MfaRequired)));
-    let code_text = redeem().await;
     let outcome = email
         .redeem_code("jane@example.com", &code_text, &client())
         .await

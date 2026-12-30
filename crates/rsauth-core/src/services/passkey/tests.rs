@@ -2,6 +2,7 @@
 //! rule of the assertion check, the lockout, accounts that may not sign in, the sealed ports
 //! while the method is off, and the administrator reset of second factors.
 
+use crate::services::fixture::by_code;
 use crate::testing::SERVER;
 use crate::testing::bind_challenge;
 use std::sync::Arc;
@@ -197,11 +198,8 @@ async fn a_password_sign_in_of_an_account_with_a_passkey_needs_the_second_step()
     let root = root(&harness).await;
     let mut blue = SoftKey::new("blue");
     enroll(&mfa, &root, &mut blue).await;
-    let error = harness
-        .login("root", PASSWORD)
-        .await
-        .expect_err("second step");
-    assert!(matches!(error, AuthError::MfaRequired));
+    let outcome = harness.sign_in("root", PASSWORD).await.expect("first step");
+    assert!(matches!(outcome, SignIn::MfaRequired(_)));
 }
 
 #[tokio::test]
@@ -1184,8 +1182,7 @@ async fn an_account_without_a_password_confirms_with_a_mailed_code() {
             .code()[..9],
     )
     .expect("code");
-    let signed = email
-        .verify_code("jane@example.com", &code, &client())
+    let signed = by_code(email, "jane@example.com", &code, &client())
         .await
         .expect("signs in");
     let principal = unconfirmed(&harness, &signed).await;

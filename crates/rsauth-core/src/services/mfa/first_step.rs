@@ -11,6 +11,7 @@ use crate::config::{AuthConfig, EmailConfig, MfaConfig, Signups};
 use crate::entities::*;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::*;
+use crate::services::fixture::by_code;
 use crate::services::fixture::{PASSWORD, SETUP, client, enroll, register, sign_in};
 use crate::services::{AdminService, AuthService, Invitee, OpaqueService, SignIn};
 use crate::testing::{FakeClock, FakeOpaque, Fakes, MemoryStore, SERVER};
@@ -343,8 +344,7 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
         .send()
         .await
         .unwrap();
-    let signed = email
-        .verify_code("jane@example.com", &first(&fakes), &client())
+    let signed = by_code(&email, "jane@example.com", &first(&fakes), &client())
         .await
         .unwrap();
     let jane = auth.verify(signed.token.expose()).await.unwrap();
