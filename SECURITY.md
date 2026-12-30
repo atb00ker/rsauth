@@ -34,6 +34,30 @@ A client that lets people add a server can be connected to a dishonest one, whic
 - `microsoft` sends an access token with every request. An application that connects to servers of other people must not get a token for an API it was not configured for.
 - A pasted secret (setup or enrollment token), and two servers under paths of one origin.
 
+## End-to-End Encryption
+
+What changes for an account with end-to-end encryption, and what the setting can and cannot promise. Every account is encrypted. By default the server holds a copy of the key and can open the account ([ADR-029](docs/adr/029-server-vault-slot.md)). With "Enable End-to-End Encryption" only the person's own devices and secrets can open it.
+
+### New Accounts
+
+`AUTH_END_TO_END_BY_DEFAULT=true` starts every new account with end-to-end encryption, so the server never holds its key. It is off by default and changes no account that already has a vault. The [integration guide](docs/integration.md#start-new-accounts-with-end-to-end-encryption) has the steps for an application.
+
+### What Stops Working
+
+| Without the server's key | What happens |
+| --- | --- |
+| Forgotten password | A new password opens the account again, but not the data. That needs the recovery key or a device that is still open. Without both, the data is lost |
+| New device | Signing in is not enough. The person needs a way of their own to unlock, such as a passphrase, a security key or the recovery key, or a device that is already open |
+| Work on the server | Everything that the server does with the data stops, such as search, exports, reminders and links to other applications |
+| Command-line clients and plugins | The server gives them no key, so they need a way to unlock as well |
+
+### Limits of the Setting
+
+- A dishonest server can tell a new sign-up that the setting is off. The account then starts as every account does by default. The application reads from the vault itself whether end-to-end encryption is on, and shows it.
+- The setting is a default and no rule. People can open their account to the server later.
+- Turning end-to-end encryption on later protects only what is written from then on, because the server had the earlier keys.
+- A shared list is closed to the server only while everybody in it has end-to-end encryption on.
+
 ## For Reviewers
 
 - Every new sign-in step must be refused when it arrives through another server. A new mail with a typed code carries the tag, and every screen that takes one calls `codeForServer`.
