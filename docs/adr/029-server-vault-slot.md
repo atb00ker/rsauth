@@ -18,7 +18,7 @@ The server must be able to open an account for its own jobs (search, exports, re
 
 ### One Format for Every Account
 
-Every account gets a vault and a sharing key at its first sign-in, for every sign-in method, without a question. Creating the first vault needs a sign-in, not a recent one: nothing exists yet that a stolen session could take, sessions may be old, and a Microsoft token may not say when its person signed in. Starting over and every later vault need a recent sign-in ([ADR-007](./007-e2ee-vault.md#consequences)). `AUTH_VAULT` and turning encryption off are gone; the vault routes and the sharing routes are always there. `admit` refuses a readable record always, since no account stores plaintext.
+Every account gets a vault and a sharing key at its first sign-in, for every sign-in method, without a question. Creating the first vault needs a sign-in, not a recent one: nothing exists yet that a stolen session could take, sessions may be old, and a Microsoft token may not say when its person signed in. Starting over, every later vault, and a new key for an account that the server can open need a recent sign-in ([ADR-007](./007-e2ee-vault.md#consequences)). `AUTH_VAULT` and turning encryption off are gone; the vault routes and the sharing routes are always there. `admit` refuses a readable record always, since no account stores plaintext.
 
 The application chooses the setting for new accounts. The default is a vault whose only slot is the server's.
 

@@ -246,7 +246,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/vault/next` | vault | user | The epoch a new vault of the caller starts at |
 | `POST /auth/vault/transfer`, `POST /auth/vault/transfer/offer`, `POST /auth/vault/transfer/approve`, `POST /auth/vault/transfer/collect` | vault | user | Relay the key from an unlocked device to a waiting new one ([ADR-032](./adr/032-device-vault-transfer.md)) |
 | `GET /auth/vault/retired` | vault | user | The keys the account no longer uses, with the proof of their end. Up to 100 by epoch; after a full answer, ask with `after`, its last epoch. |
-| `POST /auth/vault/rotate` | vault | user, proof | Replace the data key and all slots |
+| `POST /auth/vault/rotate` | vault | user, proof, a recent sign-in while the server can open the account | Replace the data key and all slots |
 | `GET /auth/vault/server` | vault | user | The server's public key, which devices seal its copy of the key to |
 | `PUT /auth/vault/server` | vault | user, proof | Give the server its copy again for a `stale` server slot |
 | `POST /auth/vault/open` | vault | full session (no access token, pending account, or owed second factor) | The key, sealed to a key the device made for this request; only with a server slot |

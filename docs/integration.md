@@ -172,7 +172,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
 | `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Approval mails per hour in all; requests per client IP per hour |
-| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (a vault after starting over, starting over, an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
+| `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (a vault after starting over, starting over, a new vault key while the server can open the account, an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
 | `AUTH_END_TO_END_BY_DEFAULT` | `false` | New accounts start with end-to-end encryption: their first vault has no server slot. `build()` refuses it until the application calls `clients_show_recovery_key()` ([Start New Accounts With End-to-End Encryption](#start-new-accounts-with-end-to-end-encryption)) |
 
 - The `AUTH_MICROSOFT_*` variables of [Microsoft sign-in](#11-microsoft-sign-in) are read only while `microsoft` is in `AUTH_METHODS`, and the `AUTH_OIDC_*` variables of [OpenID Connect sign-in](#12-openid-connect-sign-in) only while `oidc` is.
@@ -858,7 +858,7 @@ One single-tenant app registration serves both the web app and the API:
 3. **Expose an API**: Application ID URI `api://<client-id>`, and a scope `access_as_user` (or another name, then set `AUTH_MICROSOFT_SCOPE`).
 4. **Manifest**: set `accessTokenAcceptedVersion` (or `api.requestedAccessTokenVersion`) to `2`. RSAuth accepts only v2.0 tokens (`iss` `https://login.microsoftonline.com/<tenant-id>/v2.0`); a v1.0 token is refused.
 5. **Token configuration** (optional): add the `email` optional claim if `preferred_username` does not hold an address in your tenant. The username of a new account comes from the email's local part, the display name from `name`.
-6. **Token configuration**: add the optional claim `auth_time` to the **access** token. It says when the person last signed in. [Starting over](#start-over) and every vault created after it need it: without the claim RSAuth answers them `401 REAUTH_REQUIRED`. To sign the person in again, have MSAL ask for the password anew (`prompt: "login"`) and send the new token, not a cached one.
+6. **Token configuration**: add the optional claim `auth_time` to the **access** token. It says when the person last signed in. [Starting over](#start-over), every vault created after it, and a [new key](#rotate-the-key) for an account that the server can open need it: without the claim RSAuth answers them `401 REAUTH_REQUIRED`. To sign the person in again, have MSAL ask for the password anew (`prompt: "login"`) and send the new token, not a cached one.
 7. To limit who may sign in, turn on **Assignment required** on the enterprise application and assign users or groups. Everyone else gets no token for the API.
 8. Set the scope's **Who can consent** to admins only, so other apps cannot get tokens for the API on a user's consent alone, and list the apps you expect in `AUTH_MICROSOFT_CLIENTS`.
 
@@ -1588,7 +1588,7 @@ rsauth = { workspace = true, default-features = false, features = ["vault"] }
 getrandom = "0.4.3" # or any source of secure randomness
 ```
 
-The first vault needs only a sign-in, for every method. Every later write needs the proof of key possession, so a stolen session token cannot remove slots, add its own, open the account to the server, or rotate.
+The first vault needs only a sign-in, for every method. Every later write needs the proof of key possession. While only the person's devices open the account, a stolen session token therefore cannot remove slots, add its own, open the account to the server, or rotate. While the server can open the account, any full sign-in gets the key and with it the proof. The server slot then stays with every slot change, so the person keeps a way in, and replacing the key needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED`).
 
 ### Follow the Vault
 
@@ -1741,7 +1741,7 @@ let body = serde_json::to_string(&change)?;
 
 ### Switch the Setting
 
-**Turning on end-to-end encryption.** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry. Show the new recovery key and wait until the person confirms that they stored it, before you send the request: the server replaces every slot when it accepts the rotation, so after a lost answer the new secret is the only way in.
+**Turning on end-to-end encryption.** It needs a recent sign-in, as every [rotation](#rotate-the-key) of an account that the server can open. One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry. Show the new recovery key and wait until the person confirms that they stored it, before you send the request: the server replaces every slot when it accepts the rotation, so after a lost answer the new secret is the only way in.
 
 ```rust
 # use rsauth::vault::{Keys, OsRandom, new_id};
@@ -1783,7 +1783,7 @@ A refused switch back already gave the server the key: rotate to take it back.
 
 ### Rotate the Key
 
-Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction. Every new secret, such as a recovery key or a passphrase, is stored by the person before the request is sent, as for [the switch](#switch-the-setting):
+Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. While the header has a server slot, it also needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES`, by the session or, with Microsoft sign-in, by the token's [`auth_time`](#register-the-application-in-entra-id). Look at the sign-in time before the person writes down a new secret, and on `401 REAUTH_REQUIRED` sign the person in again and send the same request: nothing was stored. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction. Every new secret, such as a recovery key or a passphrase, is stored by the person before the request is sent, as for [the switch](#switch-the-setting):
 
 ```rust
 # use rsauth::vault::{Current, Keys, OsRandom, State, new_id};
@@ -2112,7 +2112,7 @@ The server sees the collections that records belong to, their nesting and member
 
 `@rsauth/contracts` has the vault types and Zod schemas (`vaultBodySchema`, `createVaultRequestSchema`, `changeVaultRequestSchema`, `rotateVaultRequestSchema`, `vaultServerBodySchema`, `openVaultRequestSchema`, `openVaultBodySchema`, `restoreServerKeyRequestSchema`, `startOverRequestSchema`), the routes (`authRoutes.vault`, `rotateVault`, `vaultServer`, `openVault`, `startOver`, `vaultSlotUsed`), and the error codes `VAULT_EXISTS`, `VAULT_MISSING`, `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `LAST_SLOT`. The cryptography is the package `@rsauth/vault` ([packages/vault](../packages/vault/README.md)): `rsauth-vault` compiled to WebAssembly with a typed wrapper (`generateKeys`, `passphraseSlot`, `recoverySlot`, `securityKeySlot`, `createVault`, `standing`, `memoryPlace`, `DeviceKey`, `deposit`, `repair`, `open`, `check`, `change`, `rotate`, `enableEndToEnd`, `encrypt`, `decrypt`, and the security key helpers below), taking randomness from `crypto.getRandomValues`. Unlike `@rsauth/contracts`, it does not install from git, because its module is built from the Rust sources: check out RSAuth at the pinned commit, run `make vault` there and depend on `file:../rsauth/packages/vault`, as [its README](../packages/vault/README.md#install) shows. An application that already ships its own WebAssembly module can call `rsauth-vault` from it instead. Request bodies refuse unknown fields, so a body that carries a passphrase or recovery key fails validation instead of reaching storage.
 
-Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on starting over (ask the person to sign in again).
+Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on starting over, on a vault after it, and on a rotation while the server can open the account (ask the person to sign in again).
 
 ### Open a New Device From an Unlocked Device
 

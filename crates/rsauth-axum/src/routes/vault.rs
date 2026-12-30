@@ -269,7 +269,7 @@ pub(crate) async fn change(
     responses(
         (status = 200, description = "The vault under the new key", body = DetailsResponse<VaultResponse>),
         (status = 400, description = "A bad value or slot set, a key id used before, a server slot added by a new key, or the old sharing key on an account that the server can no longer open (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or the server can open the account and the sign-in is too old (`REAUTH_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
         (status = 409, description = "The vault (`VAULT_CONFLICT`) or sharing data (`SHARING_CONFLICT`) changed since it was read", body = ErrorResponse),

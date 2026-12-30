@@ -355,6 +355,12 @@ impl VaultService {
 
     /// Replaces the data key: a new key id, verifier, and slot set, proven with the old key.
     /// Errors as for [`VaultService::change`]; a key id the account used before is `Validation`.
+    ///
+    /// While the server can open the account, every full sign-in gets the old key
+    /// ([`VaultService::open`]), so its proof says nothing about the person: the rotation then needs
+    /// a recent sign-in too (`ReauthRequired`). [`VaultService::change`] needs none, because the
+    /// server slot stays and with it the person's way in.
+    ///
     /// The old key joins [`VaultService::retired`].
     ///
     /// `rotation.vault.sharing` is the sharing key sealed under the new key, with the stored revision
@@ -371,6 +377,9 @@ impl VaultService {
         let current = self
             .unlocked(principal, &rotation.proof, rotation.epoch)
             .await?;
+        if current.server_can_open() {
+            self.fresh(principal)?;
+        }
         let now = self.clock.now();
         let record = self.record(principal, &rotation.vault.slots, &[]).await?;
         let built = build(principal.user_id, &rotation.vault, "vault.", now, &record)?;
