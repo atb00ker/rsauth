@@ -34,6 +34,23 @@ In a pull request review, search the issues and decisions only for what the diff
 
 When the request names no kind, a link to a pull request means a pull request review. For a repository, take a full review when there was none before, and a follow-up when issues of an earlier review were fixed since. Otherwise ask. A second full review happens only when the owner asks for it by name. Good moments are before 1.0.0 and after a large redesign. A merged fix is no reason.
 
+## Effort and Parallel Reviews
+
+These apply to every agent.
+
+- Review at high reasoning effort or above.
+- Run types of review that do not depend on each other at the same time, such as security and compatibility, each in its own helper. A type is a pillar of the checklist or a group of them.
+
+## Claude Models
+
+This section applies only to Claude models. Other agents choose their own.
+
+| Work | Model | Effort |
+| --- | --- | --- |
+| Finding, with security and data safety always here | Opus 5.6 | Extra or max |
+| Pillars and sub-tasks where somewhat less is enough, to lower the cost | Sonnet 5.6 | Extra or high |
+| A separate check of whether the claims in the findings hold, and nothing else | Sonnet 5.6 | Extra or high |
+
 ## Go Through the Checklist
 
 Open the [checklist](CHECKLIST.md) and take the pillars in its order. Give every item one result.
@@ -48,7 +65,7 @@ Open the [checklist](CHECKLIST.md) and take the pillars in its order. Give every
 - Rules of one group that pass may share one line, such as `DAT-01` to `DAT-05`. Security gets one result for each area, with the checks that failed.
 - Go once. Do not start another sweep, ask what else could be wrong or add items during a review.
 - When you find a problem, search for every other place with the same cause and keep them together.
-- Follow [models and tokens](../../shared/MODELS.md). A helper may take a whole pillar, and never a second opinion on the same one.
+- Follow [models and tokens](../../shared/MODELS.md). A helper may take a whole pillar. No second helper reviews the same pillar, and checking the claims of its findings is not a second review.
 - A new kind of problem that the list missed goes into the report as a proposal for the checklist. With the owner's approval it counts from the next full review.
 
 ## What Counts as a Finding
@@ -87,6 +104,14 @@ Security uses the [severities of the security check](../security-check/SKILL.md#
 
 Rate what happens today and not what may happen one day. Between two levels, take the lower one and say why.
 
+### Whom the Repository Defends Against
+
+The repository states this once, in its security or architecture document. It names the attackers it defends against, what each of them already holds, and the limits it accepts.
+
+Medium or above needs a case that happens in normal use or that one of these attackers can cause. Every other finding is Low. An accepted limit is no finding. A promise in a document that the code breaks for nobody on that list is at most Low, and correcting the sentence can be the fix.
+
+When the repository has no such statement, count a stranger on the network, a signed-in account acting against another and a stolen session, plus every attacker that its documents name. Say in the report that the statement is missing and propose its text. The owner decides what it says.
+
 ## File the Issues
 
 File every Critical, High and Medium finding. File a Low one only when all three points hold. It is a one-time job, it breaks a written rule or a named recommendation, and someone would notice the difference. Leave out the rest and give only their number in the report.
@@ -101,7 +126,7 @@ File every Critical, High and Medium finding. File a Low one only when all three
 
 ## Follow Up
 
-Read each filed issue that has a fix and the diff of that fix, and run its "Done When". An issue without a fix gets one line in the report. The owner turned it down, it is blocked or nobody has built it yet, so leave it and its labels alone. It is no open point. Comment on the issue with the number of the follow-up, such as "Follow-up 1 of 2", the result and the proof. Open an issue again when it is not resolved. Do not look for new problems. Report one only when a fix caused it and it is Critical or High. The one exception is a Critical problem that you happen to see.
+Read each filed issue that has a fix and the diff of that fix, and run its "Done When". When the issue is about a broken rule, check every path that has to keep the rule, not only the case in the issue. An issue without a fix gets one line in the report. The owner turned it down, it is blocked or nobody has built it yet, so leave it and its labels alone. It is no open point. Comment on the issue with the number of the follow-up, such as "Follow-up 1 of 2", the result and the proof. Open an issue again when it is not resolved. Do not look for new problems. Report one only when a fix caused it and it is Critical or High. The one exception is a Critical problem that you happen to see.
 
 When a fix causes a second new problem in the same place, or the second follow-up still has open points, stop. The design needs a decision by the owner and not another round, so give the open issues the `human-blocked` label.
 
