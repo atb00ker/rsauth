@@ -126,3 +126,50 @@ async fn a_new_session_opens_an_only_my_devices_vault_with_a_scan(pool: PgPool) 
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_new_device_a_minute_ahead_of_the_server_can_start_a_transfer(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    let auth = RsAuth::builder()
+        .pool(pool)
+        .config(config())
+        .build()
+        .await
+        .expect("auth");
+    let router = app(&auth);
+    let (status, registered) = register(&router, "ann", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let account = registered["data"]["user"]["id"].as_str().expect("account");
+    sharing_person(&router, account, "ann", None).await;
+    let receiver = token(&router, "ann", PASSWORD).await;
+    let (status, response) = send(&router, "GET", "/api/auth/vault", Some(&receiver), None).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let header: Header = sharing_data(&response);
+    let local = Memory::new();
+    let server_now = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_secs(),
+    )
+    .expect("seconds");
+    let offer = |ahead: i64| {
+        let context = TransferContext {
+            origin: SERVER,
+            account,
+            header: &header,
+            memory: &local,
+            retired: &[],
+            now: server_now + ahead,
+        };
+        let transfer = VaultTransfer::begin(&mut OsRandom, context).expect("new offer");
+        serde_json::to_value(transfer.request()).expect("offer")
+    };
+    let base = "/api/auth/vault/transfer";
+
+    let (status, response) = send(&router, "POST", base, Some(&receiver), Some(offer(70))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    let (status, response) = send(&router, "POST", base, Some(&receiver), Some(offer(59))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+}

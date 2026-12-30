@@ -54,7 +54,7 @@ impl Account {
             wire["requestId"],
             transfer_request_id(&transfer.qr()).unwrap()
         );
-        assert_eq!(wire["expiresAt"], NOW + 300);
+        assert_eq!(wire["expiresAt"], NOW + 240);
         assert_eq!(wire["recipientPublic"]["scheme"], crate::SHARING_SCHEME);
         assert_eq!(wire.as_object().unwrap().len(), 7);
         let request: TransferRequest = serde_json::from_value(wire).unwrap();
@@ -134,6 +134,46 @@ fn both_devices_enforce_the_deadline() {
         ..account.new_device()
     };
     assert!(transfer.finish(late, &approval).is_err());
+}
+
+#[test]
+fn an_open_device_a_minute_behind_accepts_the_request() {
+    let account = Account::new();
+    let transfer = account.request();
+    let behind = TransferContext {
+        now: NOW - 59,
+        ..account.open_device()
+    };
+    let approval = approve_transfer(
+        &mut stream(180),
+        behind,
+        &account.keys,
+        transfer.request(),
+        &transfer.qr(),
+    )
+    .unwrap();
+    let (keys, _) = transfer.finish(account.new_device(), &approval).unwrap();
+    assert_eq!(keys.verifier(), account.keys.verifier());
+}
+
+#[test]
+fn an_end_more_than_five_minutes_away_is_refused() {
+    let account = Account::new();
+    let transfer = account.request();
+    let behind = TransferContext {
+        now: transfer.request().expires_at - 301,
+        ..account.open_device()
+    };
+    assert!(
+        approve_transfer(
+            &mut stream(180),
+            behind,
+            &account.keys,
+            transfer.request(),
+            &transfer.qr()
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -742,7 +742,7 @@ export type TransferRequest = {
   expiresAt: number;
 };
 
-/** A five-minute request for an Only My Devices account. Keep it in memory on the new device. */
+/** A four-minute request for an Only My Devices account. Keep it in memory on the new device. */
 export class VaultTransfer {
   readonly #inner: InstanceType<typeof wasm.VaultTransfer>;
 

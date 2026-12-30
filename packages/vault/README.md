@@ -76,7 +76,7 @@ For Only My Devices, a person can confirm a new device on one that is already op
 2. On the open device, scan the new device's display locally. Use only `transferRequestId(scanned)` to fetch the request from the current server. After the person confirms, send `approveTransfer(context, keys, request, scanned)` to the server. This body includes the vault proof.
 3. On the new device, wait for the sealed response. Call `transfer.finish(context, sealed)` once with current local state. Store the returned `memory` and give the returned `keys` to `kept.standing`. Call `transfer.free()` in a `finally` block, including on cancellation.
 
-The request lasts five minutes. If it expires, start again. When no open device is available, use an existing recovery method. See [ADR-032](../../docs/adr/032-device-vault-transfer.md).
+The request lasts four minutes, and clocks that differ by up to a minute still accept it. If it expires, start again. When no open device is available, use an existing recovery method. See [ADR-032](../../docs/adr/032-device-vault-transfer.md).
 
 ## Stay Unlocked
 
