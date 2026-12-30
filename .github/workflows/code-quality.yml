@@ -196,7 +196,7 @@ jobs:
         run: cargo test -p rsauth-smtp --locked
 
       - name: Run database tests
-        run: cargo test --workspace --all-features --all-targets --locked -- --include-ignored --skip real_browser_device_approval
+        run: cargo test --workspace --all-features --all-targets --locked -- --include-ignored --skip real_browser_device_approval --skip fetches_microsoft_keys
 
       - name: Check contract bindings are current
         run: |

@@ -44,7 +44,7 @@ make install         # pnpm and Cargo dependencies
 make check           # format, lint, API docs, type-check, test, boundaries
 pnpm db:start        # local Postgres on port 5433
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
-  cargo test --workspace --all-features --all-targets -- --ignored --skip real_browser_device_approval   # tests that need Postgres, one throwaway database each
+  cargo test --workspace --all-features --all-targets -- --ignored --skip real_browser_device_approval --skip fetches_microsoft_keys   # tests that need Postgres, one throwaway database each
 make contracts       # regenerate TypeScript bindings after changing a contract
 make package         # install both npm packages into scratch apps from HEAD; needs what make vault needs
 make audit           # cargo deny (advisories, licenses, sources) and pnpm audit --prod; needs cargo-deny

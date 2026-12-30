@@ -21,6 +21,7 @@ mod services;
 mod sessions;
 mod sharing;
 mod signups;
+mod statements;
 mod support;
 mod users;
 mod vaults;

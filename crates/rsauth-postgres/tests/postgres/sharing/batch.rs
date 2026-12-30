@@ -11,6 +11,7 @@ use crate::sharing::{
     AuthError, GroupId, PgPool, SharingRepository, SqlxSharingRepository, UserId, Uuid, at, encode,
     id, kid, past, people,
 };
+use crate::statements;
 
 struct FixtureDigest;
 
@@ -382,7 +383,7 @@ async fn one_of_two_requests_at_once_is_a_conflict(pool: PgPool) {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
-async fn a_request_with_1000_groups_takes_less_than_two_seconds(pool: PgPool) {
+async fn a_request_with_1000_groups_takes_a_fixed_number_of_statements(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let root = shared(
@@ -444,13 +445,9 @@ async fn a_request_with_1000_groups_takes_less_than_two_seconds(pool: PgPool) {
         }))
         .collect();
     let parsed = parsed(ann, &input(renewed));
-    let start = Instant::now();
-    let saved = sharing
-        .change_groups(&parsed)
-        .await
-        .expect("renewed 1,000 groups");
-    let duration = start.elapsed();
-    assert!(duration < Duration::from_secs(2), "{duration:?}");
+    let (saved, statements) = statements::counted(sharing.change_groups(&parsed)).await;
+    let saved = saved.expect("renewed 1,000 groups");
+    assert!((1..=30).contains(&statements), "{statements}");
     let count: (i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM auth.sharing_groups WHERE position = $1),
                 (SELECT count(*) FROM auth.sharing_past_keys WHERE position = $1),

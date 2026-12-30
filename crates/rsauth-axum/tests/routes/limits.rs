@@ -2,11 +2,11 @@
 
 use axum::http::StatusCode;
 use jiff::SignedDuration;
-use rsauth_core::testing::SERVER;
-use rsauth_core::{AuthConfig, IpRange};
+use rsauth_core::testing::{FAKE_ISSUER, SERVER};
+use rsauth_core::{AuthConfig, AuthMethod, IpRange, OidcConfig, SignupConfig, Signups};
 use serde_json::json;
 
-use crate::support::{App, PASSWORD, WRONG, get, post};
+use crate::support::{App, PASSWORD, SETUP, WRONG, get, post};
 
 #[tokio::test]
 async fn public_routes_are_rate_limited_per_client_ip() {
@@ -184,5 +184,33 @@ async fn storage_failures_answer_500_without_details() {
                 "requestId": "req-500",
             })
         );
+    }
+}
+
+#[tokio::test]
+async fn setup_and_decision_routes_are_rate_limited() {
+    let signup = SignupConfig::builder("https://app.example/admin/signup")
+        .build()
+        .expect("valid");
+    let oidc = OidcConfig::builder(FAKE_ISSUER, "my-app")
+        .build()
+        .expect("valid");
+    let setup = || post("/auth/oidc/setup").json(json!({ "setupToken": SETUP }));
+    let review = || post("/auth/signup/review").json(json!({ "token": "not-a-link" }));
+    for [first, second] in [[setup(), setup()], [review(), review()]] {
+        let app = App::with(
+            AuthConfig::builder()
+                .public_url(SERVER)
+                .methods(vec![AuthMethod::Password, AuthMethod::Oidc])
+                .oidc(oidc.clone())
+                .registration(Signups::Pending)
+                .signup(signup.clone())
+                .rate_limit_per_minute(1),
+        )
+        .await;
+        assert_eq!(app.send(first).await.status, StatusCode::UNAUTHORIZED);
+        app.send(second)
+            .await
+            .assert_error(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED");
     }
 }
