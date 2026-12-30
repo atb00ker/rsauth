@@ -25,7 +25,7 @@ use rsauth_core::{PublicKeyInput, VaultTransferOfferInput};
         (status = 204, description = "Public offer accepted"),
         (status = 400, description = "Invalid offer", body = ErrorResponse),
         (status = 401, description = "Sign-in or session assurance required", body = ErrorResponse),
-        (status = 403, description = "Transfer disabled or account pending", body = ErrorResponse),
+        (status = 403, description = "Transfer is off (`METHOD_DISABLED`) or the account is pending (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "Vault unavailable", body = ErrorResponse),
         (status = 409, description = "Vault or transfer changed", body = ErrorResponse),
     )
@@ -65,7 +65,7 @@ pub(crate) async fn begin(
         (status = 200, description = "Public transfer offer", body = DetailsResponse<VaultTransferOffer>),
         (status = 400, description = "Invalid request ID", body = ErrorResponse),
         (status = 401, description = "Sign-in or session assurance required", body = ErrorResponse),
-        (status = 403, description = "Transfer disabled or account pending", body = ErrorResponse),
+        (status = 403, description = "Transfer is off (`METHOD_DISABLED`) or the account is pending (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "Offer unavailable", body = ErrorResponse),
         (status = 409, description = "Vault or transfer changed", body = ErrorResponse),
     )
@@ -109,7 +109,7 @@ pub(crate) async fn offer(
         (status = 204, description = "Sealed reply accepted"),
         (status = 400, description = "Invalid approval", body = ErrorResponse),
         (status = 401, description = "Sign-in or recent confirmation required", body = ErrorResponse),
-        (status = 403, description = "Approval or vault proof refused", body = ErrorResponse),
+        (status = 403, description = "A wrong vault proof (`PROOF_INVALID`), transfer is off (`METHOD_DISABLED`), or the account is pending (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "Offer unavailable", body = ErrorResponse),
         (status = 409, description = "Vault or transfer changed", body = ErrorResponse),
     )
@@ -138,7 +138,7 @@ pub(crate) async fn approve(
         (status = 200, description = "Sealed reply, or null while awaiting approval", body = DetailsResponse<VaultTransferResponse>),
         (status = 400, description = "Invalid request ID", body = ErrorResponse),
         (status = 401, description = "Sign-in or session assurance required", body = ErrorResponse),
-        (status = 403, description = "Transfer disabled or account pending", body = ErrorResponse),
+        (status = 403, description = "Transfer is off (`METHOD_DISABLED`) or the account is pending (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "Reply unavailable", body = ErrorResponse),
         (status = 409, description = "Vault or transfer changed", body = ErrorResponse),
         (status = 429, description = "Polling too quickly", body = ErrorResponse,
