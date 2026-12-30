@@ -1324,6 +1324,67 @@ fn a_ring_survives_being_stored() {
     );
 }
 
+/// A new key for a parent needs one for every group inside it, so a ring never forgets where a group
+/// that waits belongs.
+#[test]
+fn a_waiting_group_keeps_its_parent() {
+    let mut shared = Shared::new();
+    let account = shared.account.clone();
+    let inside = [(GROUP, OTHER)];
+    let shared_state = shared.state();
+
+    // A header that does not open.
+    let mut inner = child(&mut shared, false);
+    inner.slot = None;
+    let mut ring = KeyRing::new();
+    let states = vec![shared_state.clone(), inner.clone()];
+    assert_eq!(
+        read(&mut ring, &mut shared.bob, &account, 1, states).len(),
+        1
+    );
+    assert_eq!(ring.inner_groups().collect::<Vec<_>>(), inside);
+
+    // A stored ring, and an answer without headers.
+    let sealed = ring.seal(&mut stream(16), &account, BOB).unwrap();
+    let mut ring = KeyRing::unseal(&account, BOB, &sealed).unwrap();
+    inner.headers.clear();
+    let problems = retry(
+        &mut ring,
+        &mut shared.bob,
+        &account,
+        vec![(OTHER, Some(inner))],
+    );
+    assert_eq!(problems.len(), 1);
+    assert_eq!(ring.inner_groups().collect::<Vec<_>>(), inside);
+
+    // An own slot that does not open.
+    let keys = Keys::generate(&mut stream(12));
+    let mut own = private(&account, OTHER, &keys, &account, Some(GROUP));
+    own.own.as_mut().unwrap().sealed = "AA".to_owned();
+    let mut ring = KeyRing::new();
+    assert_eq!(
+        read(&mut ring, &mut shared.bob, &account, 1, vec![own]).len(),
+        1
+    );
+    assert_eq!(ring.inner_groups().collect::<Vec<_>>(), inside);
+
+    // An open invitation, when the account is closed to the server.
+    shared.bob.access = Access::Server;
+    let mut shared = Shared {
+        alice: shared.alice,
+        bob: shared.bob,
+        ..Shared::new()
+    };
+    let mut invited = child(&mut shared, true);
+    invited.accepted = false;
+    let mut ring = KeyRing::new();
+    let states = vec![shared_state, invited];
+    assert!(read(&mut ring, &mut shared.bob, &account, 1, states).is_empty());
+    let closed = ring.close(BOB, &mut shared.bob.trust).unwrap();
+    assert!(closed.group(OTHER).is_none());
+    assert_eq!(closed.inner_groups().collect::<Vec<_>>(), inside);
+}
+
 fn before_rotation() -> (Shared, KeyRing, String) {
     let mut shared = Shared::new();
     let mut ring = KeyRing::new();

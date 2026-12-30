@@ -59,13 +59,11 @@ impl<'a> Draft<'a> {
         operations: &[Operation],
     ) -> Result<Self, VaultError> {
         let mut children = BTreeMap::<_, BTreeSet<_>>::new();
-        for (id, group) in ring.groups() {
-            if let Some(parent) = group.parent() {
-                children
-                    .entry(parent.to_owned())
-                    .or_default()
-                    .insert(id.to_owned());
-            }
+        for (parent, id) in ring.inner_groups() {
+            children
+                .entry(parent.to_owned())
+                .or_default()
+                .insert(id.to_owned());
         }
         let mut draft = Self {
             ring,

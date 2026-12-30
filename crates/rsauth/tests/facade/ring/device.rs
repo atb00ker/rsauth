@@ -52,6 +52,13 @@ impl Team {
     }
 
     pub(super) async fn in_memory() -> (RsAuth, Arc<dyn SharingRepository>) {
+        Self::over(|sharing| sharing).await
+    }
+
+    /// An instance in memory whose sharing storage is what `wrap` makes of the usual one.
+    pub(super) async fn over(
+        wrap: impl FnOnce(Arc<dyn SharingRepository>) -> Arc<dyn SharingRepository>,
+    ) -> (RsAuth, Arc<dyn SharingRepository>) {
         let config = AuthConfig::builder()
             .public_url(SERVER)
             .setup_token(SETUP)
@@ -63,7 +70,8 @@ impl Team {
         let mut ports = Fakes::new().ports();
         ports.vault.digest = Arc::new(ShaDigest);
         ports.vault.keys = VaultKeys::new(Arc::new(MfaCipher), Arc::new(VaultBoxes), &encryption);
-        let sharing = ports.vault.sharing.clone();
+        let sharing = wrap(ports.vault.sharing);
+        ports.vault.sharing = sharing.clone();
         let auth = RsAuth::builder()
             .ports(ports)
             .config(config)

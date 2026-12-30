@@ -197,6 +197,12 @@ impl KeyRing {
             if waiting.ask.is_some_and(|epoch| epoch < 0) {
                 return Err(VaultError::Seal);
             }
+            if let Some(parent) = waiting.parent.as_deref() {
+                check_id(parent)?;
+                if parent == id {
+                    return Err(VaultError::Seal);
+                }
+            }
         }
         let groups = stored
             .groups

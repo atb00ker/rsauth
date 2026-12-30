@@ -35,13 +35,16 @@ pub struct KeyRing {
 }
 
 /// A group that did not open and is read again on its own.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Waiting {
     /// The epoch to read from, when the group asked for an older one.
     ask: Option<i64>,
     /// Whether the account accepted its place, so that an open invitation never holds anything.
     accepted: bool,
+    /// The group it lies in, as its newest header or own slot says. The server refuses a new key for
+    /// that group without one for every group inside it, so it waits too.
+    parent: Option<String>,
 }
 
 impl fmt::Debug for KeyRing {
@@ -256,6 +259,7 @@ impl KeyRing {
                     Waiting {
                         ask: None,
                         accepted: false,
+                        parent: group.parent().map(str::to_owned),
                     },
                 );
                 continue;
@@ -371,6 +375,22 @@ impl KeyRing {
 
     pub fn groups(&self) -> impl Iterator<Item = (&str, &HeldGroup)> {
         self.groups.iter().map(|(id, group)| (id.as_str(), group))
+    }
+
+    /// Every group that lies in another one, after the id of that one, whether it opened or waits.
+    pub(crate) fn inner_groups(&self) -> impl Iterator<Item = (&str, &str)> {
+        let opened = self
+            .groups
+            .iter()
+            .filter(|(id, _)| !self.waiting.contains_key(*id))
+            .map(|(id, group)| (id, group.parent()));
+        let waiting = self
+            .waiting
+            .iter()
+            .map(|(id, waiting)| (id, waiting.parent.as_deref()));
+        opened
+            .chain(waiting)
+            .filter_map(|(id, parent)| Some((parent?, id.as_str())))
     }
 
     /// The current key IDs for groups that opened, captured before reading records.
