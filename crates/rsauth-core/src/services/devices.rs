@@ -113,12 +113,14 @@ impl DeviceService {
         ))
     }
 
-    /// Approve or decline the code typed by the person. Rate limit this route as well.
+    /// Approve or decline the code typed by the person. Rate limit this route as well. The log
+    /// names the account, the deciding session and `client`'s address, never the code.
     pub async fn decide(
         &self,
         principal: &Principal,
         typed: &str,
         approve: bool,
+        client: &ClientInfo,
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
         if principal.session_id.is_none() || principal.pending {
@@ -144,6 +146,13 @@ impl DeviceService {
                 .await?
         {
             return Err(invalid());
+        }
+        let (user_id, session_id, ip) = (principal.user_id, principal.session_id, client.ip());
+        let client_id = &self.client.id;
+        if approve {
+            tracing::info!(%user_id, ?session_id, ?ip, %client_id, "rsauth.device.approved");
+        } else {
+            tracing::info!(%user_id, ?session_id, ?ip, %client_id, "rsauth.device.refused");
         }
         Ok(())
     }
@@ -236,6 +245,14 @@ impl DeviceService {
         {
             return Ok(DevicePoll::Expired);
         }
+        tracing::info!(
+            user_id = %user.id,
+            session_id = %session.id,
+            approved_by = %browser.id,
+            ip = ?peer.ip(),
+            client_id = %self.client.id,
+            "rsauth.session.created"
+        );
         Ok(DevicePoll::Approved(Box::new(SignedIn {
             token,
             session,

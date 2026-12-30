@@ -83,7 +83,7 @@ pub(crate) async fn decision(
     state.limiter().check(client.ip())?;
     state
         .devices()?
-        .decide(&user, &body.user_code, body.approve)
+        .decide(&user, &body.user_code, body.approve, &client)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

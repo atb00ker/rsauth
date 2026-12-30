@@ -115,14 +115,16 @@ impl AdminService {
         let UserChanges { mut patch } = changes;
         patch.end_access = true;
         let caller = actor.caller(Role::Administrator);
+        let before = self.fetch(id).await?;
         let removed = match patch.remove_email {
-            true => self.fetch(id).await?.verified_email().cloned(),
+            true => before.verified_email().cloned(),
             false => None,
         };
         let mut user = self
             .users
             .update(Some(&caller), id, &patch, self.clock.now())
             .await?;
+        log_changes(actor, &before, &user);
         if let Some(address) = removed {
             self.notices.removed(id, address).await;
         }
@@ -341,6 +343,40 @@ impl AdminService {
             .get(id)
             .await?
             .ok_or(AuthError::not_found("User"))
+    }
+}
+
+/// Logs a changed role and a changed state with the old and the new value, so a new
+/// administrator does not look like a corrected name.
+fn log_changes(actor: &Principal, before: &User, after: &User) {
+    if after.role != before.role {
+        tracing::info!(
+            actor_id = %actor.user_id,
+            user_id = %after.id,
+            from = %before.role,
+            to = %after.role,
+            "rsauth.admin.role-changed"
+        );
+    }
+    if state(after) != state(before) {
+        tracing::info!(
+            actor_id = %actor.user_id,
+            user_id = %after.id,
+            from = %state(before),
+            to = %state(after),
+            "rsauth.admin.state-changed"
+        );
+    }
+}
+
+/// The state an administrator's change can move an account between, for the log.
+fn state(user: &User) -> &'static str {
+    if user.is_disabled() {
+        "disabled"
+    } else if user.is_pending() {
+        "pending"
+    } else {
+        "active"
     }
 }
 
