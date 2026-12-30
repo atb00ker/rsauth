@@ -83,6 +83,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- PostgreSQL 16 is the oldest supported version, tested in CI, and the documents match the code ([#352](https://github.com/atb00ker/rsauth/issues/352)).
 - The API description says what the server does: the form of a mailed code, the username and password rules, `429` on every rate-limited route, `403 ACCOUNT_PENDING` on every route that refuses a pending account, and `408`, `413` and `415` for bodies. `@rsauth/contracts` leaves out sign-in methods, factor kinds and token scopes it does not know instead of refusing the answer ([#350](https://github.com/atb00ker/rsauth/issues/350)).
 - A vault slot's scheme is `rsauth/v1`, the setup status always carries its switches, the vault's proof and wrap labels are `/v1`, and `@rsauth/vault/kept` stores keys in the `rsauth-kept` database. `rsauth::Scheme` is now `VaultScheme`, and the error code `SHARING_MISSING`, which no route sent, is gone ([#351](https://github.com/atb00ker/rsauth/issues/351)).
 - `scripts/check-integration.sh` judges each match on a line, knows the email columns and quoted names, and also refuses private columns named before `auth.users`. The example server purges hourly and stops cleanly on SIGTERM, and CI checks it with the script and no longer cancels runs on `main` ([#349](https://github.com/atb00ker/rsauth/issues/349)).

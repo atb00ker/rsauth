@@ -252,7 +252,7 @@ A password change, a reset by an administrator, or a recovery by email registers
 
 ## Secrets in JavaScript
 
-The data key reaches JavaScript as the `kid.key` text of `generateKeys` and `open`, passphrases and recovery keys arrive as strings, and OPAQUE export keys as `Uint8Array`s that the application should `fill(0)` when it is done with them. JavaScript strings cannot be wiped, so they stay in memory until the garbage collector reuses it. The WebAssembly side wipes its own copies (keys, key-encryption keys, Argon2id output) when it is done with them. Keep the key text in one place (the platform's secret store or a worker), drop references to it when the vault locks, and never log or post it.
+The data key reaches JavaScript as the `kid.key` text of `generateKeys` and `open`, and passphrases, recovery keys, and OPAQUE export keys are strings too. JavaScript strings cannot be wiped, so they stay in memory until the garbage collector reuses it. The WebAssembly side wipes its working copies (keys, key-encryption keys, Argon2id output), but not every copy it made to hand a key to JavaScript. Keep the key text in one place (the platform's secret store or a worker), drop references to it when the vault locks, and never log or post it.
 
 ## Test
 

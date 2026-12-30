@@ -46,7 +46,7 @@ A group is a set of accounts with one random key of the same kind as an account'
 - **Leaving** also declines an invitation. The server drops the member at once. The next device of a manager sees that somebody is gone and replaces the key.
 - A member whose sharing key changed counts as removed and added: managers take the new key, and the group gets a new one.
 - A new key of a parent renews every group inside it in one request, so a group and the groups inside it list at most 3,000 people together. The device and the server refuse what goes past it.
-- A group has at most 100 members, one account manages at most 1000 groups, and the last manager cannot leave others behind. Everybody else can always leave, also when the managers' accounts are gone.
+- A group has at most 100 members, one account manages at most 20,000 groups, and the last manager cannot leave others behind. Everybody else can always leave, also when the managers' accounts are gone.
 
 ### Invitations
 

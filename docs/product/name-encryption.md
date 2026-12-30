@@ -16,8 +16,8 @@ No other table stores a person's name. Passkey and vault slot labels are text th
 End to end means only the person's own devices hold the key, as with the vault ([ADR-007](../adr/007-e2ee-vault.md)).
 
 - **Username: no.** The server must find the account from the username before the person has proved anything, and keep lockout state for names with no account. A value only the client can decrypt cannot be looked up. A keyed hash (a blind index) would allow lookup, but the key then sits on the server, so that is server-side encryption, not end to end. The username is also the sign-in name people type, so it is the wrong place for a real name: applications that care can tell people to pick a handle.
-- **Display name: only for people with a vault, and only in their own view.** A client that holds the vault's data key could seal the name as a record and the server would store ciphertext. But:
-  - The vault is optional and per person; people without one still need a readable name.
+- **Display name: only in the person's own view.** A client that holds the vault's data key could seal the name as a record and the server would store ciphertext. But:
+  - Every account has a vault ([ADR-029](../adr/029-server-vault-slot.md)), and by default the server can open it, so sealing with it is not end to end there.
   - Administrators are other people. They would see no name in the user list or in the approval mail of a self-signup, which defeats the purpose of both.
   - At Microsoft, Google, Apple, Okta, Auth0, and OpenID Connect sign-in the server reads the name from the ID token itself, so it sees the name in plain text there anyway; encrypting it end to end afterwards protects only the stored copy, which server-side encryption also does.
   - WebAuthn registration sends the name to the authenticator; the client would have to fill it in after decrypting.

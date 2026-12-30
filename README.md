@@ -32,6 +32,8 @@ One library for authentication and authorization on sqlx and Postgres, so securi
 
 ## Get Started
 
+Storage needs PostgreSQL 16 or later.
+
 Add the crate, pinned to a commit until the first release tag exists:
 
 ```toml

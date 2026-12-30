@@ -1,6 +1,6 @@
 # Integration Guide
 
-How a sqlx + Postgres application adopts RSAuth, step by step: the Rust dependency, the migrate step, the database contract, configuration, calling the services, the optional axum adapter, error mapping, tests, the web client, Microsoft sign-in, OpenID Connect sign-in, email sign-in, the key vault, two-factor authentication, and OPAQUE password authentication. The design behind each step is in [design/rsauth.md](./design/rsauth.md).
+How a sqlx + Postgres application adopts RSAuth, step by step: the Rust dependency, the migrate step, the database contract, configuration, calling the services, the optional axum adapter, error mapping, tests, the web client, Microsoft sign-in, OpenID Connect sign-in, email sign-in, the key vault, two-factor authentication, and OPAQUE password authentication. The design behind each step is in [design/rsauth.md](./design/rsauth.md). RSAuth needs PostgreSQL 16 or later.
 
 The library is functions first. Every operation is a method on its services, and the request helpers (`bearer`, `client_ip`, `AuthError::status`, `AuthError::public_message`) work on plain strings, so an application on any HTTP framework, gRPC, or no server at all uses it the same way (step 5). Axum applications can also turn on the `axum` feature for ready routes, a guard layer, and extractors (step 6).
 

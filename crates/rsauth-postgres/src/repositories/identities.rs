@@ -22,7 +22,7 @@ const IDENTITY_LOCK: i32 = i32::from_be_bytes(*b"ruid");
 /// `link` creates the account and its link in one transaction that first takes an advisory lock
 /// on the identity, so a concurrent first sign-in of the same person waits and then finds the
 /// account the first one linked. `claim` takes the same advisory lock as
-/// `UserRepository::register`, so first-run setup is decided once across both sign-in methods.
+/// `OpaqueRepository::sign_up`, so first-run setup is decided once across both sign-in methods.
 #[derive(Clone, Debug)]
 pub struct SqlxIdentityRepository {
     pool: PgPool,

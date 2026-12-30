@@ -133,7 +133,7 @@ opaque! {
 }
 
 opaque! {
-    /// What an account knows about others (ADR-024), sealed under its sharing key.
+    /// What an account knows about others (ADR-024), sealed under its data key.
     SealedTrust, TRUST_BYTES
 }
 

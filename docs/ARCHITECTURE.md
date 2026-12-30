@@ -29,7 +29,7 @@ This is a library workspace, so there is no `apps/` folder. Rust crates are in `
 | Part | Reason to Exist | RSAuth Parts It Depends On |
 | --- | --- | --- |
 | `rsauth-core` | Rules, services and ports without IO | None |
-| `rsauth` | Facade and composition root | Every crate below except `rsauth-https` and `rsauth-vault-wasm` |
+| `rsauth` | Facade, composition root, and the job that renews shared groups | Every crate below except `rsauth-https` and `rsauth-vault-wasm` |
 | `rsauth-postgres` | Keeps sqlx and migrations out of the core | core |
 | `rsauth-crypto` | Keeps cryptographic libraries behind core ports | core, vault |
 | `rsauth-https` | The one place that makes outbound HTTP requests | None |
