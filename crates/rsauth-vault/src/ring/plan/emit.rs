@@ -301,15 +301,16 @@ impl<'a> Emitter<'a> {
             if self.trust.held(account) {
                 return Err(VaultError::KeyChanged(account.to_owned()));
             }
-            let known = self
-                .trust
-                .pin(account)
-                .map(|pin| (pin.fingerprint.as_str(), pin.signing.as_str()))
-                .or_else(|| {
-                    listed.map(|member| (member.fingerprint.as_str(), member.signing.as_str()))
-                })
+            // Somebody whom another manager added: their key goes on as listed, or, unless changes
+            // stop here, as the server reports it now. It is not accepted by that.
+            let pin = self.trust.pin(account);
+            let (fingerprint, signing) = pin
+                .map(|pin| (&pin.fingerprint, &pin.signing))
+                .or_else(|| listed.map(|member| (&member.fingerprint, &member.signing)))
                 .ok_or_else(|| VaultError::Untrusted(account.to_owned()))?;
-            if known.0 != public.fingerprint(account)? || known.1 != public.signing {
+            if (pin.is_some() || self.trust.stops_on_change())
+                && (*fingerprint != public.fingerprint(account)? || *signing != public.signing)
+            {
                 return Err(VaultError::KeyChanged(account.to_owned()));
             }
         }

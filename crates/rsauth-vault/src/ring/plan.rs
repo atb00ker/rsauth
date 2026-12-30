@@ -10,7 +10,7 @@ use crate::group::{Caller, MAX_CHANGES, MAX_LISTED};
 use crate::memory::Access;
 use crate::ring::plan::draft::Draft;
 use crate::ring::{
-    Changed, KeyRing, Operation, People, Plan, Planned, SealedTrust, SharingChanges,
+    Changed, HeldGroup, KeyRing, Operation, People, Plan, Planned, SealedTrust, SharingChanges,
 };
 use crate::trust::Trust;
 
@@ -87,6 +87,17 @@ impl KeyRing {
             if let Some(trust) = &mut saved
                 && let crate::ring::Place::Shared { header, digest, .. } = &group.place
             {
+                if let Some(before) = self.group(id).and_then(HeldGroup::header) {
+                    let actor = caller.identity.account();
+                    for member in header.members.iter().filter(|one| one.account != actor) {
+                        if before
+                            .member(&member.account)
+                            .is_some_and(|old| !old.same_key(member))
+                        {
+                            trust.gave_other_key(member);
+                        }
+                    }
+                }
                 trust.see(id, header.epoch, digest.clone());
             }
             edits.push(edit);

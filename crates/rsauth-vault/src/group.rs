@@ -52,6 +52,12 @@ pub struct Member {
     pub inherited: bool,
 }
 
+impl Member {
+    pub(crate) fn same_key(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint && self.signing == other.signing
+    }
+}
+
 /// The group another group lies in, and its key when this header was signed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

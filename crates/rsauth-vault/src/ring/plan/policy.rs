@@ -133,8 +133,10 @@ impl KeyRing {
             let count = 1 + follows.len();
             let people: usize = together().map(|group| group.members().len()).sum();
             let stopped = caller.access == Access::EndToEnd
-                && together().flat_map(HeldGroup::members).any(|person| {
-                    person.account != caller.identity.account() && stops(trust, person)
+                && together().any(|group| {
+                    group.members().iter().any(|person| {
+                        person.account != caller.identity.account() && stops(trust, group, person)
+                    })
                 });
             if stopped || count > MAX_CHANGES || people > MAX_GRANTS {
                 blocked_parents.insert(id);
@@ -155,21 +157,19 @@ impl KeyRing {
         Ok(found)
     }
 
-    /// Accounts whose reported signing key differs from the accepted key.
+    /// Accounts whose reported signing key differs from the accepted key, or from the listed one for
+    /// somebody whose key was never accepted here.
     pub fn changed(&self, caller: Caller<'_>, trust: &Trust) -> Vec<String> {
         if caller.access == Access::Server {
             return Vec::new();
         }
         self.groups()
             .filter(|(id, _)| self.manages(caller.identity.account(), id))
-            .flat_map(|(_, group)| group.members())
-            .filter(|person| {
-                person.account != caller.identity.account()
-                    && trust
-                        .pin(&person.account)
-                        .is_some_and(|pin| pin.signing != person.signing)
+            .flat_map(|(_, group)| group.members().iter().map(move |person| (group, person)))
+            .filter(|(group, person)| {
+                person.account != caller.identity.account() && other_key(trust, group, person)
             })
-            .map(|person| person.account.clone())
+            .map(|(_, person)| person.account.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -177,12 +177,21 @@ impl KeyRing {
 }
 
 /// Whether no new key may go to `person` until somebody compared the changed one.
-fn stops(trust: &Trust, person: &Person) -> bool {
-    trust.held(&person.account)
-        || (trust.stops_on_change()
-            && trust
-                .pin(&person.account)
-                .is_some_and(|pin| pin.signing != person.signing))
+fn stops(trust: &Trust, group: &HeldGroup, person: &Person) -> bool {
+    trust.held(&person.account) || (trust.stops_on_change() && other_key(trust, group, person))
+}
+
+/// Whether the server reports another key for `person` than the accepted one. The signed header of
+/// `group` stands in for a key that was never accepted.
+fn other_key(trust: &Trust, group: &HeldGroup, person: &Person) -> bool {
+    let known = match trust.pin(&person.account) {
+        Some(pin) => Some(&pin.signing),
+        None => group
+            .header()
+            .and_then(|header| header.member(&person.account))
+            .map(|member| &member.signing),
+    };
+    known.is_some_and(|signing| signing != &person.signing)
 }
 
 fn key_is_due(
@@ -203,11 +212,14 @@ fn key_is_due(
         return Ok(true);
     }
     if caller.access == Access::EndToEnd {
-        return Ok(trust.pin(account).is_some_and(|pin| {
-            pin.signing != member.signing
+        if let Some(pin) = trust.pin(account) {
+            return Ok(pin.signing != member.signing
                 || pin.fingerprint != member.fingerprint
-                || (!trust.stops_on_change() && reported(group, parent, account, &pin.signing))
-        }));
+                || (!trust.stops_on_change() && reported(group, parent, account, &pin.signing)));
+        }
+        if trust.stops_on_change() {
+            return Ok(false);
+        }
     }
     if let Some(Some(key)) = asked {
         return Ok(key.signing != member.signing || key.fingerprint(account)? != member.fingerprint);
