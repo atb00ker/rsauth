@@ -6,7 +6,8 @@ use crate::ports::{
     VAULT_TRANSFER, VaultTransferOffer, VaultTransferOp, VaultTransferReply, VaultTransferSession,
     transfer_id,
 };
-use crate::services::vault::{VaultService, approved};
+use crate::services::shared::approved;
+use crate::services::vault::VaultService;
 use crate::values::base64;
 
 const LIFETIME: SignedDuration = SignedDuration::from_secs(300);

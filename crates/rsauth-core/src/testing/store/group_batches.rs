@@ -2,13 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 
-use crate::entities::{Changed, Vault};
+use crate::entities::{Changed, GroupChanges, Vault};
 use crate::error::{AuthError, AuthResult};
 use crate::testing::store::{State, StoredGroup, StoredMember};
 use crate::values::{GroupId, UserId};
-use crate::{
-    GroupChanges, GroupRow, GroupWrites, StoredGroup as GroupSnapshot, StoredGroups, StoredVault,
-};
+use crate::{GroupRow, GroupWrites, StoredGroup as GroupSnapshot, StoredGroups, StoredVault};
 
 impl State {
     pub(super) fn change_groups(&mut self, changes: &GroupChanges) -> AuthResult<Changed> {

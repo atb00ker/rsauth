@@ -7,6 +7,7 @@
 
 mod access_token;
 mod challenge;
+mod group_changes;
 mod identity;
 mod lockout;
 mod mfa;
@@ -15,6 +16,7 @@ mod passkey;
 mod principal;
 mod session;
 mod sharing;
+mod sharing_input;
 mod signup;
 mod user;
 mod vault;
@@ -25,6 +27,10 @@ pub use crate::entities::access_token::{
 pub use crate::entities::challenge::{
     Attempt, CODE_ALPHABET, CODE_CHARS, Challenge, ChallengeKey, Purpose, TAG_CHARS, code,
     code_tag, display_code, read_code, read_tagged_code,
+};
+pub use crate::entities::group_changes::GroupChanges;
+pub(crate) use crate::entities::group_changes::{
+    GroupChange, Head, Listed, Next, ParsedHeader, SharedChange,
 };
 #[cfg(feature = "email")]
 pub(crate) use crate::entities::identity::derive_username;
@@ -51,6 +57,7 @@ pub use crate::entities::sharing::{
     MAX_PRIVATE_GROUPS, Membership, OwnSlot, PageEntry, PastKey, PublicKey, SHARING_SCHEME,
     SharingKey, SignedHeader, Since,
 };
+pub use crate::entities::sharing_input::{OwnSlotInput, PublicKeyInput, SharingInput};
 pub use crate::entities::signup::{MAX_NOTE_CHARS, SignupRequest, Verdict};
 pub use crate::entities::user::{
     Admission, NewUser, RegisterPolicy, User, UserPatch, check_setup_open,

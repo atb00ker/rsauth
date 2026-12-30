@@ -25,8 +25,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    KeySlot, MAX_SLOTS, Principal, RetiredKey, SharingKey, StartedOver, Successor, Vault,
-    VaultStatus,
+    KeySlot, MAX_SLOTS, Principal, RetiredKey, SharingInput, SharingKey, StartedOver, Successor,
+    Vault, VaultStatus,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -35,7 +35,7 @@ use crate::ports::{
     VaultRepository,
 };
 use crate::services::setups::Setups;
-use crate::services::sharing::SharingInput;
+use crate::services::shared::approved;
 use crate::services::stepup::StepUp;
 use crate::services::vault::inputs::Record;
 pub use crate::services::vault::inputs::{
@@ -742,15 +742,6 @@ impl VaultService {
         } else {
             Err(AuthError::VaultConflict)
         }
-    }
-}
-
-/// Refuses pending accounts, which may not set up anything yet.
-pub(crate) fn approved(principal: &Principal) -> AuthResult<()> {
-    if principal.pending {
-        Err(AuthError::AccountPending)
-    } else {
-        Ok(())
     }
 }
 

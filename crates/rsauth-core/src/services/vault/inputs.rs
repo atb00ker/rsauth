@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 
-use crate::entities::{KeySlot, MAX_PRIVATE_GROUPS, OwnSlot};
+use crate::entities::{KeySlot, MAX_PRIVATE_GROUPS, OwnSlot, OwnSlotInput, SharingInput};
 use crate::error::{AuthError, AuthResult};
-use crate::services::sharing::{OwnSlotInput, SharingInput};
 use crate::values::{
     CredentialId, GroupId, KdfParams, Kid, Label, PrfSalt, RpId, Salt, Scheme, SealedOwnSlot,
     SlotId, SlotKind, Wrap,

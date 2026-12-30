@@ -1,12 +1,12 @@
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use crate::entities::PublicKeyInput;
 use crate::entities::Session;
 use crate::entities::{PublicKey, SHARING_SCHEME, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::Clock;
-use crate::services::PublicKeyInput;
 use crate::values::{AuthMethod, EncryptionKey, Kid, SessionId, SigningKey, UserId};
 
 pub(crate) const VAULT_TRANSFER: &str = "vault_transfer";

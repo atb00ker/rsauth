@@ -7,11 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 
-use crate::entities::{MAX_CHANGES, PastKey, SignedHeader, VaultStatus};
+use crate::entities::{
+    GroupChange, GroupChanges, Head, MAX_CHANGES, Next, OwnSlotInput, ParsedHeader, PastKey,
+    SharedChange, SignedHeader, VaultStatus,
+};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::Digest;
-use crate::services::sharing::changes::header::{Head, ParsedHeader, account, header_error};
+use crate::services::sharing::changes::header::{account, header_error};
 use crate::values::{
     GroupId, Kid, Proof, RetiredWrap, SealedGrant, SealedOwnSlot, SealedParentSlot, SealedTrust,
     UserId, Verifier,
@@ -32,14 +35,6 @@ pub struct ChangesInput {
 pub struct TrustInput {
     pub revision: i64,
     pub sealed: String,
-}
-
-/// The caller's own slot of a private group.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OwnSlotInput {
-    pub kid: String,
-    pub sealed: String,
-    pub parent: Option<String>,
 }
 
 /// A group header and its signature.
@@ -105,42 +100,6 @@ impl GroupChangeInput {
             past: None,
         }
     }
-}
-
-/// A parsed batch. The repository loads these inputs and checks them in its write transaction.
-pub struct GroupChanges {
-    pub(crate) actor: UserId,
-    pub(crate) at: Timestamp,
-    proof: [u8; 32],
-    groups: Vec<GroupChange>,
-    delete: BTreeSet<GroupId>,
-    trust: Option<(i64, SealedTrust)>,
-    job: Option<VaultStatus>,
-}
-
-name_only_debug!(GroupChanges);
-
-struct GroupChange {
-    id: GroupId,
-    new: bool,
-    next: Next,
-    past: Option<(Kid, RetiredWrap)>,
-}
-
-enum Next {
-    Private {
-        kid: Kid,
-        sealed: SealedOwnSlot,
-        parent: Option<GroupId>,
-    },
-    Shared(Box<SharedChange>),
-}
-
-struct SharedChange {
-    first: Option<ParsedHeader>,
-    last: ParsedHeader,
-    grants: BTreeMap<UserId, SealedGrant>,
-    slot: Option<SealedParentSlot>,
 }
 
 impl GroupChange {

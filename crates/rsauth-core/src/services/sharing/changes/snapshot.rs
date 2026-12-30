@@ -3,9 +3,9 @@ mod writes;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::entities::{GroupChange, GroupChanges, Head};
 use crate::error::{AuthError, AuthResult};
-use crate::services::sharing::changes::header::Head;
-use crate::services::sharing::changes::{GroupChange, GroupChanges, StoredGroup, StoredGroups};
+use crate::services::sharing::changes::{StoredGroup, StoredGroups};
 use crate::values::{GroupId, Kid, UserId};
 
 struct Snapshot<'a> {
