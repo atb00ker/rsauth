@@ -346,7 +346,7 @@ pub(crate) async fn rename(
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), no recent step-up (`STEP_UP_REQUIRED`), or a wrong factor (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "The caller holds no such key (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 422, description = "The caller's role requires two-factor authentication and this is the last authenticator or key (`LAST_FACTOR`), or the server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
+        (status = 422, description = "The caller's role requires two-factor authentication and this is the last authenticator or key (`LAST_FACTOR`), no enabled method would sign in to the account without this passkey (`LAST_SIGN_IN`), or the server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
         (status = 429, description = "Too many failed factors (`MFA_LOCKED`) or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )

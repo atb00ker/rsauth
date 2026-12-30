@@ -323,11 +323,11 @@ pub mod ports {
         PasskeyRepository, PasskeyVerifier, RS256, Rejection, Removal, Verified,
     };
     pub use rsauth_core::{
-        AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock,
-        DeviceClient, DeviceRepository, DeviceTiming, EmailRepository, Identity, IdentityKey,
-        IdentityRepository, IdentityVerifier, KeyedHasher, NewUser, Ports, Provider,
-        RegisterPolicy, ReplayRepository, Reservation, SessionRepository, SignupRepository,
-        Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
+        AcceptedWays, AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId,
+        ChallengeKey, Clock, DeviceClient, DeviceRepository, DeviceTiming, EmailRepository,
+        Identity, IdentityKey, IdentityRepository, IdentityVerifier, KeyedHasher, NewUser, Ports,
+        Provider, RegisterPolicy, ReplayRepository, Reservation, SessionRepository, SignInWays,
+        SignupRepository, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,

@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{Caller, Challenge, ChallengeKey, NewUser, Purpose, User};
+use crate::entities::{AcceptedWays, Caller, Challenge, ChallengeKey, NewUser, Purpose, User};
 use crate::error::AuthResult;
 use crate::values::{Email, TokenHash, UserId};
 
@@ -69,7 +69,14 @@ pub trait EmailRepository: Send + Sync {
     /// spends the open challenges of the account and of that address and the account's password
     /// enrollment, as [`EmailRepository::verify`] does, and ends the account's access but for the caller's session, as a password change does, setting
     /// [`User::access_ended_at`] to `at`. Returns the account and the address it had verified.
-    async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)>;
+    /// Refuses to take away the last of the `accepted` ways to sign in
+    /// ([`SignInWays::ensure_left`](crate::SignInWays::ensure_left)), checked under a lock on the account.
+    async fn remove(
+        &self,
+        caller: &Caller,
+        at: Timestamp,
+        accepted: &AcceptedWays,
+    ) -> AuthResult<(User, Option<Email>)>;
 
     /// First-run setup by email: under the `register` lock, while no active administrator
     /// exists, the account becomes an approved administrator; `Forbidden` otherwise.

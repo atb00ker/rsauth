@@ -23,9 +23,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{
-    AccessTokenChoice, Assertion, Caller, CeremonyPurpose, Enrolling, Factors, Lockout,
-    MfaChallenge, MfaPurpose, MustRemain, Passkey, Principal, RECOVERY_CODES, Removal, Reservation,
-    TotpFactor, User, display_recovery, read_recovery, recovery_code,
+    AcceptedWays, AccessTokenChoice, Assertion, Caller, CeremonyPurpose, Enrolling, Factors,
+    Lockout, MfaChallenge, MfaPurpose, MustRemain, Passkey, Principal, RECOVERY_CODES, Removal,
+    Reservation, TotpFactor, User, display_recovery, read_recovery, recovery_code,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -196,6 +196,8 @@ pub struct MfaService {
     /// Whether passkey sign-in is enabled (`passkey` in `AUTH_METHODS`, ADR-015): only then are
     /// keys registered as sign-in passkeys.
     passkey: bool,
+    /// The ways to sign in, one of which has to stay usable when a passkey goes.
+    accepted: AcceptedWays,
     /// Whether a changed factor needs the person's choice about their access tokens
     /// ([`AuthConfig::access_token_choice`]).
     token_choice: bool,
@@ -256,6 +258,7 @@ impl MfaService {
                 .then(|| ports.opaque_records.clone())
                 .flatten(),
             passkey: config.passkey().is_some(),
+            accepted: config.accepted(),
             token_choice: config.access_token_choice(),
         })
     }

@@ -248,6 +248,12 @@ mod tests {
             (AuthError::StepUpRequired, 401),
             (AuthError::FactorExists, 409),
             (AuthError::LastFactor, 422),
+            (
+                AuthError::LastSignIn {
+                    hint: "Change the address instead.".to_owned(),
+                },
+                422,
+            ),
             (AuthError::AccessTokenChoiceRequired, 422),
             (
                 AuthError::MfaLocked {

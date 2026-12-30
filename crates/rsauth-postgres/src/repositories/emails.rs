@@ -4,15 +4,15 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    Attempt, AuthError, AuthResult, Caller, Challenge, ChallengeKey, Email, EmailRepository, Names,
-    NewUser, Purpose, TokenHash, User, UserId,
+    AcceptedWays, Attempt, AuthError, AuthMethod, AuthResult, Caller, Challenge, ChallengeKey,
+    Email, EmailRepository, Names, NewUser, Purpose, SignInWays, TokenHash, User, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::rows::{ChallengeRow, UserRow, challenge_columns, user_columns};
 use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{
-    admit, count, end_access, internal, refer, spend_mailed, violates,
+    admit, count, end_access, internal, refer, sign_in_ways, spend_mailed, violates,
 };
 use crate::repositories::users::SqlxUserRepository;
 
@@ -336,13 +336,25 @@ impl EmailRepository for SqlxEmailRepository {
         Ok((account, previous))
     }
 
-    async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)> {
+    async fn remove(
+        &self,
+        caller: &Caller,
+        at: Timestamp,
+        accepted: &AcceptedWays,
+    ) -> AuthResult<(User, Option<Email>)> {
         const KEY: &str = "rsauth.users.remove-email.failed";
         let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         SqlxUserRepository::hold(&mut tx, user, KEY).await?;
         admit(&mut tx, caller, KEY).await?;
         let before = Self::account(&mut tx, &self.names, user, KEY).await?;
+        if before.verified_email().is_some() {
+            let left = SignInWays {
+                email: false,
+                ..sign_in_ways(&mut tx, user, KEY).await?
+            };
+            left.ensure_left(AuthMethod::Email, accepted)?;
+        }
         if let Some(address) = &before.email {
             spend_mailed(&mut tx, user, address.as_str(), at, KEY).await?;
         }

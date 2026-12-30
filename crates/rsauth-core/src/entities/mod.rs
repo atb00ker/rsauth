@@ -34,7 +34,7 @@ pub(crate) use crate::entities::group_changes::{
 };
 #[cfg(feature = "email")]
 pub(crate) use crate::entities::identity::derive_username;
-pub use crate::entities::identity::{Identity, IdentityKey, Provider};
+pub use crate::entities::identity::{AcceptedWays, Identity, IdentityKey, Provider, SignInWays};
 pub use crate::entities::lockout::{Lockout, Reservation, Subject};
 pub use crate::entities::mfa::{
     Factors, MfaChallenge, MfaPurpose, RECOVERY_CHARS, RECOVERY_CODES, TotpFactor,

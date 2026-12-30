@@ -15,9 +15,9 @@ use super::*;
 use crate::config::EmailConfig;
 use crate::config::{AuthConfigBuilder, MfaConfig, Signups};
 use crate::entities::{
-    AccessTokenChoice, Added, Attestation, Caller, Ceremony, CeremonyPurpose, Enrolling,
-    Expectation, Lockout, MAX_PASSKEYS, NewCredential, Passkey, Principal, Rejection, Removal,
-    Session, User, Verified,
+    AcceptedWays, AccessTokenChoice, Added, Attestation, Caller, Ceremony, CeremonyPurpose,
+    Enrolling, Expectation, Lockout, MAX_PASSKEYS, NewCredential, Passkey, Principal, Rejection,
+    Removal, Session, User, Verified,
 };
 #[cfg(all(feature = "email", feature = "password"))]
 use crate::entities::{Purpose, read_code};
@@ -651,8 +651,9 @@ impl PasskeyRepository for SealedSignIn {
         id: PasskeyId,
         keep: bool,
         tokens: AccessTokenChoice,
+        accepted: &AcceptedWays,
     ) -> AuthResult<Removal> {
-        PasskeyRepository::remove(self.0.as_ref(), caller, id, keep, tokens).await
+        PasskeyRepository::remove(self.0.as_ref(), caller, id, keep, tokens, accepted).await
     }
     async fn used(
         &self,
@@ -1167,10 +1168,9 @@ async fn mfa_factors(harness: &Harness, user: UserId) -> bool {
         .any()
 }
 
+/// Signs jane in by a mailed code, which makes the account without a password.
 #[cfg(all(feature = "email", feature = "password"))]
-#[tokio::test]
-async fn an_account_without_a_password_confirms_with_a_mailed_code() {
-    let (harness, _, mfa) = started(Harness::with(with_email()).await);
+async fn by_mail(harness: &Harness) -> SignedIn {
     harness.root().await;
     let email = harness.auth.email().expect("email on");
     email
@@ -1188,14 +1188,60 @@ async fn an_account_without_a_password_confirms_with_a_mailed_code() {
             .code()[..9],
     )
     .expect("code");
-    let signed = by_code(email, "jane@example.com", &code, &client())
+    by_code(email, "jane@example.com", &code, &client())
         .await
-        .expect("signs in");
+        .expect("signs in")
+}
+
+#[cfg(all(feature = "email", feature = "password"))]
+#[tokio::test]
+async fn an_account_without_a_password_confirms_with_a_mailed_code() {
+    let (harness, _, mfa) = started(Harness::with(with_email()).await);
+    let signed = by_mail(&harness).await;
     let principal = unconfirmed(&harness, &signed).await;
     let refused = mfa.begin(&principal).await;
     assert!(matches!(refused, Err(AuthError::ReauthRequired)));
     confirm_address(&harness, &principal, "jane@example.com").await;
     mfa.begin(&principal).await.expect("confirmed by mail");
+}
+
+#[cfg(all(feature = "email", feature = "password"))]
+#[tokio::test]
+async fn an_account_keeps_its_last_way_in() {
+    for passkey_first in [true, false] {
+        let (harness, passkey, mfa) = started(Harness::with(with_email()).await);
+        let signed = by_mail(&harness).await;
+        let jane = harness.principal(&signed).await;
+        confirm_address(&harness, &jane, "jane@example.com").await;
+        let mut blue = SoftKey::new("blue");
+        let key = enroll(&mfa, &jane, &mut blue).await;
+        let jane = harness.principal(&signed).await;
+        let email = harness.auth.email().expect("email on");
+        let proof = async || {
+            let options = mfa.step_up_options(&jane).await.expect("options");
+            blue.assert(&options.challenge, 1)
+        };
+        let refused = if passkey_first {
+            mfa.remove_key(&jane, key.id, &proof().await, &client(), None)
+                .await
+                .expect("the address is left");
+            email.remove(&jane).await.map(drop)
+        } else {
+            email.remove(&jane).await.expect("the passkey is left");
+            mfa.remove_key(&jane, key.id, &proof().await, &client(), None)
+                .await
+        };
+        let error = refused.expect_err("the last way in");
+        assert!(matches!(error, AuthError::LastSignIn { .. }), "{error:?}");
+        if !passkey_first {
+            assert_eq!(
+                error.to_string(),
+                "This is the only way left to sign in to your account. \
+                 First add an email address or ask an administrator for a password."
+            );
+            sign_in(&passkey, &blue, 2).await.expect("still signs in");
+        }
+    }
 }
 
 /// A server that passes this server's options on: the client is connected to it, so what the

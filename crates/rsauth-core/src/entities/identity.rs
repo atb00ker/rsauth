@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::error::AuthError;
-use crate::values::{DisplayName, Username};
+use crate::error::{AuthError, AuthResult};
+use crate::values::{AuthMethod, DisplayName, Username};
 
 /// An identity provider whose tokens or assertions RSAuth accepts. Stored as text (`microsoft`,
 /// `oidc`, `google`, `apple`, `okta`, `auth0`, `forward`); more
@@ -70,6 +70,77 @@ impl FromStr for Provider {
                 "Identity provider must be microsoft, oidc, google, apple, okta, auth0, or forward.",
             )),
         }
+    }
+}
+
+/// The ways into an account, read in the transaction that takes one of them away.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SignInWays {
+    /// The account has a password.
+    pub password: bool,
+    /// It has a verified email address.
+    pub email: bool,
+    /// It has a sign-in passkey.
+    pub passkey: bool,
+    /// The provider and the tenant of each identity it is linked to ([`IdentityKey::tenant`]).
+    pub links: Vec<(Provider, String)>,
+}
+
+/// The ways to sign in this server accepts ([`AuthConfig::accepted`](crate::AuthConfig::accepted)).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AcceptedWays {
+    /// The enabled sign-in methods.
+    pub methods: Vec<AuthMethod>,
+    /// The provider and the configured tenant of each enabled provider method. An identity of
+    /// another tenant signs nobody in.
+    pub tenants: Vec<(Provider, String)>,
+}
+
+impl SignInWays {
+    /// Fails with [`AuthError::LastSignIn`] when nothing here signs in with one of the
+    /// `accepted` ways any more, now that `taken` (the address or a sign-in passkey) is gone. A
+    /// way of a method that is off signed nobody in, so taking it away is always fine.
+    pub fn ensure_left(&self, taken: AuthMethod, accepted: &AcceptedWays) -> AuthResult<()> {
+        let methods = &accepted.methods;
+        let left = methods.iter().any(|method| match method {
+            AuthMethod::Password => self.password,
+            AuthMethod::Email => self.email,
+            AuthMethod::Passkey => self.passkey,
+            _ => false,
+        }) || self
+            .links
+            .iter()
+            .any(|link| accepted.tenants.contains(link));
+        if left || !methods.contains(&taken) {
+            return Ok(());
+        }
+        Err(AuthError::LastSignIn {
+            hint: hint(taken, methods),
+        })
+    }
+}
+
+/// What to do before `taken` can go, by the `enabled` methods. The account has no password then,
+/// which only an administrator's enrollment gives a signed-in person, and confirming someone for
+/// a new sign-in passkey takes a password or a mailed code.
+fn hint(taken: AuthMethod, enabled: &[AuthMethod]) -> String {
+    let (other, add) = match taken {
+        AuthMethod::Email => (AuthMethod::Passkey, "add a passkey"),
+        _ => (AuthMethod::Email, "add an email address"),
+    };
+    let ways: Vec<&str> = [
+        (other, add),
+        (AuthMethod::Password, "ask an administrator for a password"),
+    ]
+    .into_iter()
+    .filter_map(|(method, way)| enabled.contains(&method).then_some(way))
+    .collect();
+    let ways = ways.join(" or ");
+    match (taken, ways.is_empty()) {
+        (AuthMethod::Email, true) => "Change the address instead.".to_owned(),
+        (AuthMethod::Email, false) => format!("Change the address instead, or first {ways}."),
+        (_, true) => "First ask an administrator for another way to sign in.".to_owned(),
+        (_, false) => format!("First {ways}."),
     }
 }
 
@@ -244,6 +315,68 @@ mod tests {
 
     fn username(email: Option<&str>, suffix: Option<&str>) -> String {
         identity(email, None).username(suffix).as_str().to_owned()
+    }
+
+    #[test]
+    fn only_an_accepted_way_counts() {
+        const ISSUER: &str = "https://id.example.com";
+        let ways = SignInWays {
+            password: true,
+            email: false,
+            passkey: false,
+            links: vec![(Provider::Oidc, ISSUER.to_owned())],
+        };
+        let refused = |taken, methods: &[AuthMethod], tenants: &[(Provider, &str)]| {
+            let accepted = AcceptedWays {
+                methods: methods.to_vec(),
+                tenants: tenants
+                    .iter()
+                    .map(|(provider, tenant)| (*provider, (*tenant).to_owned()))
+                    .collect(),
+            };
+            ways.ensure_left(taken, &accepted).is_err()
+        };
+        let (email, passkey) = (AuthMethod::Email, AuthMethod::Passkey);
+        assert!(!refused(email, &[email, AuthMethod::Password], &[]));
+        let oidc = [email, AuthMethod::Oidc];
+        assert!(!refused(email, &oidc, &[(Provider::Oidc, ISSUER)]));
+        let other = "https://other.example.com";
+        assert!(refused(email, &oidc, &[(Provider::Oidc, other)]));
+        let okta = [email, passkey, AuthMethod::Okta];
+        assert!(refused(email, &okta, &[(Provider::Okta, ISSUER)]));
+        assert!(!refused(passkey, &oidc, &[]), "it signed in nobody");
+    }
+
+    #[test]
+    fn the_refusal_names_what_the_person_can_do() {
+        let (password, email, passkey) =
+            (AuthMethod::Password, AuthMethod::Email, AuthMethod::Passkey);
+        for (taken, enabled, expected) in [
+            (email, vec![email], "Change the address instead."),
+            (
+                email,
+                vec![password, email, passkey],
+                "Change the address instead, or first add a passkey or ask an administrator for a \
+                 password.",
+            ),
+            (
+                passkey,
+                vec![password, email, passkey],
+                "First add an email address or ask an administrator for a password.",
+            ),
+            (
+                passkey,
+                vec![password, passkey],
+                "First ask an administrator for a password.",
+            ),
+            (
+                passkey,
+                vec![passkey],
+                "First ask an administrator for another way to sign in.",
+            ),
+        ] {
+            assert_eq!(hint(taken, &enabled), expected);
+        }
     }
 
     #[test]

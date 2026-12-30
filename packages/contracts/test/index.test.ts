@@ -696,6 +696,7 @@ test("two-factor sign-in answers a challenge and skips unknown factor kinds", ()
     "MFA_LOCKED",
     "STEP_UP_REQUIRED",
     "LAST_FACTOR",
+    "LAST_SIGN_IN",
     "ACCESS_TOKEN_CHOICE_REQUIRED",
   ] as const) {
     assert.ok(AUTH_ERROR_CODES.includes(code));

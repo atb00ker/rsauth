@@ -5,15 +5,18 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AccessTokenChoice, Added, AuthError, AuthResult, BoxError, Caller, Ceremony, CeremonyPurpose,
-    Enrolling, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, TokenHash, UserId,
+    AcceptedWays, AccessTokenChoice, Added, AuthError, AuthMethod, AuthResult, BoxError, Caller,
+    Ceremony, CeremonyPurpose, Enrolling, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository,
+    Removal, TokenHash, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::mfa::HAS_PRIMARY;
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{admit, count, end_sessions, internal, orphaned, violates};
+use crate::repositories::shared::{
+    admit, count, end_sessions, internal, orphaned, sign_in_ways, violates,
+};
 use crate::repositories::users::SqlxUserRepository;
 
 /// The account `$1`'s keys as [`PasskeyRow`]s, oldest first.
@@ -230,22 +233,24 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         id: PasskeyId,
         keep: bool,
         tokens: AccessTokenChoice,
+        accepted: &AcceptedWays,
     ) -> AuthResult<Removal> {
         const KEY: &str = "rsauth.passkeys.remove.failed";
         let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         SqlxUserRepository::hold(&mut tx, user, KEY).await?;
         admit(&mut tx, caller, KEY).await?;
-        let removed = sqlx::query("DELETE FROM auth.passkeys WHERE id = $2 AND user_id = $1")
-            .bind(user.as_uuid())
-            .bind(id.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(internal(KEY))?
-            .rows_affected();
-        if removed == 0 {
+        let removed: Option<bool> = sqlx::query_scalar(
+            "DELETE FROM auth.passkeys WHERE id = $2 AND user_id = $1 RETURNING sign_in",
+        )
+        .bind(user.as_uuid())
+        .bind(id.as_uuid())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        let Some(sign_in) = removed else {
             return Ok(Removal::Missing);
-        }
+        };
         let primary: bool = sqlx::query_scalar(HAS_PRIMARY)
             .bind(user.as_uuid())
             .fetch_one(&mut *tx)
@@ -254,6 +259,10 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         if keep && !primary {
             // Dropping the transaction rolls the delete back.
             return Ok(Removal::Last);
+        }
+        if sign_in {
+            let left = sign_in_ways(&mut tx, user, KEY).await?;
+            left.ensure_left(AuthMethod::Passkey, accepted)?;
         }
         if !primary {
             sqlx::query("DELETE FROM auth.recovery_codes WHERE user_id = $1")

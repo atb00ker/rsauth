@@ -24,3 +24,4 @@ mod signups;
 mod support;
 mod users;
 mod vaults;
+mod ways;
