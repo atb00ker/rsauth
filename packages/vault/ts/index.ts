@@ -220,7 +220,6 @@ export type Edit = {
  */
 export type Sealed = Uint8Array;
 
-/** Which authenticators a new vault credential may live on (ADR-012). */
 let loading: Promise<unknown> | undefined;
 
 /** Loads the WebAssembly module (once). A failed load is not kept, so a later call tries again. */
