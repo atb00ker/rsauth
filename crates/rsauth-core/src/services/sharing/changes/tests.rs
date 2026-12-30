@@ -1173,3 +1173,41 @@ fn header_values_are_base64url_of_their_size() {
         }
     }
 }
+
+#[test]
+fn a_tree_lists_no_more_people_than_one_request_renews() {
+    let crowd = |count: u128| {
+        std::iter::once(own(ANN, true))
+            .chain((0..count - 1).map(|index| own(1_000 + index, false)))
+            .collect::<Vec<_>>()
+    };
+    // The root lists one person and 30 groups inside it list 2,999.
+    let mut state = stored_pair();
+    let root = root_header(1, 1);
+    state
+        .groups
+        .insert(group_id(ROOT), row(&root, &[(ANN, true, true)]));
+    state.groups.remove(&group_id(CHILD));
+    let mut inside = |id: u128, count: u128| {
+        let head = header(id, 1, 2, Some((ROOT, 1)), crowd(count));
+        state.groups.insert(group_id(id), row(&head, &[]));
+    };
+    (100..129).for_each(|id| inside(id, 100));
+    inside(129, 98);
+    let add = |people: &[u128]| {
+        let members = people.iter().map(|&id| own(id, false));
+        let list = std::iter::once(inherited(ANN)).chain(members).collect();
+        let mut change = shared(&header(OTHER, 1, 3, Some((ROOT, 1)), list), true, people);
+        change.slot = Some(text(6, 105));
+        change
+    };
+    check(&state, vec![add(&[])]).unwrap();
+    refuse(check(&state, vec![add(&[BOB])]), "VALIDATION_ERROR");
+    // A tree that is too large already may lose people.
+    let mut inside = |id: u128, count: u128| {
+        let head = header(id, 1, 2, Some((ROOT, 1)), crowd(count));
+        state.groups.insert(group_id(id), row(&head, &[]));
+    };
+    inside(130, 100);
+    check(&state, vec![shared(&root_header(2, 1), false, &[])]).unwrap();
+}

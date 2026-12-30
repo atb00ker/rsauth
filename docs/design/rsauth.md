@@ -338,7 +338,7 @@ The group change validator prepares writes from a parsed batch and one stored sn
 | 19 | A first share, new key or change in manager accounts or keys requires all remaining children to follow. When an already shared parent gets a new key, the remaining children change keys too. | `SHARING_CONFLICT` |
 | 20 | Delete only empty private groups that belong to the caller. | `SHARING_CONFLICT`, `ENTITY_NOT_FOUND` for another owner's private group |
 | 21 | Each new member has an active account with a sharing key. | `VALIDATION_ERROR` |
-| 22 | A batch cannot increase a count past 20,000 owned groups, 20,000 managed groups, 1,000 children in one group or 1,000 open invitations of one account. The answer does not name the account. | `VALIDATION_ERROR` |
+| 22 | A batch cannot increase a count past 20,000 owned groups, 20,000 managed groups, 1,000 children in one group, 3,000 people listed in the headers of a group and its children together, or 1,000 open invitations of one account. The answer does not name the account. | `VALIDATION_ERROR` |
 | 23 | A trust update carries the current stored revision. | `SHARING_CONFLICT` |
 
 Deleting a parent can clear a child's stored parent id while preserving its last signed header. Its own members keep their place. Any later change to that child requires a new key.

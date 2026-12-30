@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entities::{
-    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_MANAGED_GROUPS,
-    MAX_PRIVATE_GROUPS, Next, SharedChange,
+    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_LISTED,
+    MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS, Next, SharedChange,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::services::sharing::changes::header::header_error;
@@ -329,7 +329,35 @@ impl Snapshot<'_> {
                 ));
             }
         }
+        if self.over_listed() {
+            return Err(AuthError::validation(
+                "groups",
+                format!("A group and the groups inside it list at most {MAX_LISTED} people."),
+            ));
+        }
         Ok(())
+    }
+
+    fn over_listed(&self) -> bool {
+        let roots: BTreeSet<_> = self
+            .requested
+            .keys()
+            .map(|&id| self.parent(id).unwrap_or(id))
+            .collect();
+        roots.into_iter().any(|root| {
+            let inside = self.before_inside.get(&root).into_iter().flatten();
+            let before: usize = std::iter::once(&root)
+                .chain(inside)
+                .filter_map(|id| self.heads.get(id))
+                .map(|head| head.members.len())
+                .sum();
+            let after: usize = std::iter::once(&root)
+                .chain(self.inside(root))
+                .filter_map(|&id| self.head(id))
+                .map(|head| head.members.len())
+                .sum();
+            after > before && after > MAX_LISTED
+        })
     }
 
     fn over_invited(&self) -> bool {
