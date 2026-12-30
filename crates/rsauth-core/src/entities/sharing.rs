@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use crate::entities::VaultStatus;
+use crate::error::{AuthError, AuthResult};
 use crate::values::{
     EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedOwnSlot,
     SealedParentSlot, SealedTrust, Signature, SigningKey, UserId,
@@ -289,6 +290,28 @@ impl Membership {
     /// For [`crate::admit`]: records of the group are encrypted under its current key.
     pub fn status(&self) -> VaultStatus {
         VaultStatus::new(self.kid.clone(), self.epoch)
+    }
+}
+
+/// A member who leaves a group, as the store locked it. Every store checks [`Leaving::check`].
+#[derive(Clone, Copy, Debug)]
+pub struct Leaving {
+    /// The group has no parent.
+    pub standalone: bool,
+    pub manager: bool,
+    pub accepted: bool,
+    /// Another accepted manager stays.
+    pub successor: bool,
+}
+
+impl Leaving {
+    /// The only accepted manager of a standalone group cannot leave it (`LastManager`): they
+    /// appoint another manager first.
+    pub fn check(self) -> AuthResult<()> {
+        if self.standalone && self.manager && self.accepted && !self.successor {
+            return Err(AuthError::LastManager);
+        }
+        Ok(())
     }
 }
 

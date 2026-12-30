@@ -35,6 +35,15 @@ pub struct User {
     pub access_ended_at: Option<Timestamp>,
 }
 
+/// First-run setup with a sign-in method that has no password claims the first administrator
+/// only while none is active. Stores check it under the lock that orders registrations.
+pub fn check_setup_open(administrators: u64) -> AuthResult<()> {
+    if administrators > 0 {
+        return Err(AuthError::forbidden("Setup is already complete."));
+    }
+    Ok(())
+}
+
 impl User {
     /// The email address, while it is verified.
     pub fn verified_email(&self) -> Option<&Email> {

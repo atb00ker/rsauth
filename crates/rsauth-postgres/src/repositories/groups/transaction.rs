@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use rsauth_core::{AuthError, AuthResult, GroupId, Kid, Membership, UserId};
+use rsauth_core::{AuthError, AuthResult, GroupId, Kid, Leaving, Membership, UserId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -96,9 +96,13 @@ pub async fn leave(conn: &mut PgConnection, group: GroupId, user: UserId) -> Aut
     let Some((manager, accepted, standalone, successor)) = state else {
         return Ok(false);
     };
-    if standalone && manager && accepted && !successor {
-        return Err(AuthError::LastManager);
+    Leaving {
+        standalone,
+        manager,
+        accepted,
+        successor,
     }
+    .check()?;
     let position = tick(conn, key).await.map_err(retry_auth)?;
     sqlx::query(
             "INSERT INTO auth.sharing_gone (position, user_id, group_id)

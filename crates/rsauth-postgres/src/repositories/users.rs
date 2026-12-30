@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Caller, Email, Lockout, Names, NewUser, Page, Reservation, Role,
-    Subject, User, UserId, UserPatch, UserRepository, Username,
+    Subject, User, UserId, UserPatch, UserRepository, Username, check_setup_open,
 };
 use sqlx::{PgConnection, PgPool};
 
@@ -87,9 +87,7 @@ impl SqlxUserRepository {
     ) -> AuthResult<User> {
         let mut tx = pool.begin().await.map_err(internal(key))?;
         advisory_lock(&mut tx, key).await?;
-        if Self::administrators_on(&mut tx, key).await? > 0 {
-            return Err(AuthError::forbidden("Setup is already complete."));
-        }
+        check_setup_open(Self::administrators_on(&mut tx, key).await?)?;
         let row: Option<UserRow> = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET role = $2, pending_since = NULL, updated_at = $3 ",
             "WHERE u.id = $1 RETURNING ",

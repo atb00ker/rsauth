@@ -44,8 +44,9 @@ pub use crate::ports::signups::SignupRepository;
 pub use crate::ports::tokens::TokenIssuer;
 pub use crate::ports::users::UserRepository;
 pub use crate::ports::vaults::{
-    Digest, KeyBoxes, Replaced, VaultRepository, VaultTransferOffer, VaultTransferOp,
-    VaultTransferReply, VaultTransferSession,
+    Digest, HeldSession, KeyBoxes, Replaced, StoredTransfer, TRANSFER_ATTEMPTS, TRANSFER_POLL,
+    TransferVault, VaultRepository, VaultTransferOffer, VaultTransferOp, VaultTransferReply,
+    VaultTransferSession,
 };
 pub(crate) use crate::ports::vaults::{VAULT_TRANSFER, transfer_id};
 

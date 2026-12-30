@@ -16,19 +16,20 @@ use uuid::Uuid;
 
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
-    Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Lockout,
-    MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, NewRecord, NewUser,
-    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey,
-    PasskeyChallenge, PastKey, PublicKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal,
-    Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignedHeader,
-    SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
-    Verdict,
+    Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving,
+    Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, NewRecord,
+    NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry,
+    Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy,
+    Removal, Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey,
+    SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault,
+    VaultStatus, Verdict, check_setup_open,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
-    AccessTokenRepository, EmailRepository, IdentityRepository, OpaqueRepository,
+    AccessTokenRepository, EmailRepository, HeldSession, IdentityRepository, OpaqueRepository,
     PasskeyRepository, Replaced, ReplayRepository, SessionRepository, SharingRepository,
-    SignupRepository, UserRepository, VaultRepository,
+    SignupRepository, StoredTransfer, TransferVault, UserRepository, VaultRepository,
+    VaultTransferOp, VaultTransferReply, VaultTransferSession,
 };
 use crate::services::GroupChanges;
 use crate::values::{
@@ -90,6 +91,8 @@ struct State {
     proofs: HashMap<SessionId, Timestamp>,
     /// Personal access tokens.
     access_tokens: HashMap<AccessTokenId, AccessToken>,
+    /// Vault transfers between two devices of an account.
+    transfers: HashMap<Uuid, StoredTransfer>,
 }
 
 /// A sharing group with everything in it.
@@ -1220,9 +1223,7 @@ impl IdentityRepository for MemoryStore {
 
     async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
         let mut state = self.open()?;
-        if state.administrators() > 0 {
-            return Err(AuthError::forbidden("Setup is already complete."));
-        }
+        check_setup_open(state.administrators())?;
         let patch = UserPatch {
             role: Some(Role::Administrator),
             approve: true,
@@ -1889,14 +1890,16 @@ impl SharingRepository for MemoryStore {
             return Ok(false);
         };
         let accepted = member.accepted;
-        let mut others = stored.members.iter().filter(|(id, _)| **id != user);
-        if stored.parent.is_none()
-            && member.manager
-            && accepted
-            && !others.any(|(_, member)| member.manager && member.accepted)
-        {
-            return Err(AuthError::LastManager);
+        Leaving {
+            standalone: stored.parent.is_none(),
+            manager: member.manager,
+            accepted,
+            successor: stored
+                .members
+                .iter()
+                .any(|(id, other)| *id != user && other.manager && other.accepted),
         }
+        .check()?;
         let affected: Vec<_> = state
             .groups
             .iter()
@@ -1966,6 +1969,82 @@ impl SharingRepository for MemoryStore {
 
 #[async_trait]
 impl VaultRepository for MemoryStore {
+    async fn relay_transfer(
+        &self,
+        caller: VaultTransferSession<'_>,
+        operation: VaultTransferOp<'_>,
+    ) -> AuthResult<VaultTransferReply> {
+        let mut state = self.open()?;
+        let user = state
+            .users
+            .get(&caller.user)
+            .ok_or(AuthError::Unauthorized)?;
+        if user.is_disabled() {
+            return Err(AuthError::Unauthorized);
+        }
+        if user.is_pending() {
+            return Err(AuthError::AccountPending);
+        }
+        let ended = user.access_ended_at;
+        let vault = state
+            .vaults
+            .get(&caller.user)
+            .ok_or(AuthError::VaultMissing)?;
+        let vault = TransferVault {
+            status: vault.status(),
+            server: vault.server_can_open(),
+        };
+        vault.relayable()?;
+        let held = |state: &State, required: &[SessionId]| -> Vec<HeldSession> {
+            required
+                .iter()
+                .filter_map(|id| state.sessions.get(id))
+                .filter(|session| session.user_id == caller.user)
+                .map(|session| HeldSession {
+                    id: session.id,
+                    created_at: session.created_at,
+                    expires_at: session.expires_at,
+                    methods: Some(session.methods.clone()),
+                    via_device: false,
+                    ended,
+                })
+                .collect()
+        };
+        if let VaultTransferOp::Begin(offer) = operation {
+            caller.check_offer(&vault, offer)?;
+            let required = [caller.session];
+            let now = caller.admit(&held(&state, &required), &required)?;
+            let transfer = StoredTransfer::begin(offer, caller.session, now)?;
+            state
+                .transfers
+                .retain(|_, stored| stored.account != caller.user || stored.expires_at > now);
+            if state.transfers.contains_key(&transfer.request_id) {
+                return Err(AuthError::VaultConflict);
+            }
+            state.transfers.insert(transfer.request_id, transfer);
+            return Ok(VaultTransferReply::Stored);
+        }
+        let id = match operation {
+            VaultTransferOp::Offer(id)
+            | VaultTransferOp::CheckApproval(id)
+            | VaultTransferOp::Collect(id)
+            | VaultTransferOp::Approve { request_id: id, .. } => id,
+            VaultTransferOp::Begin(_) => return Err(StoredTransfer::missing()),
+        };
+        let mut transfer = state
+            .transfers
+            .get(&id)
+            .filter(|stored| stored.account == caller.user && stored.origin == caller.origin)
+            .cloned()
+            .ok_or_else(StoredTransfer::missing)?;
+        transfer.check(&vault)?;
+        let required = transfer.sessions(caller.session);
+        let now = caller.admit(&held(&state, &required), &required)?;
+        let reply = transfer.advance(caller.session, now, &operation)?;
+        state.transfers.insert(id, transfer);
+        Ok(reply)
+    }
+
     async fn find(&self, user: UserId) -> AuthResult<Option<Vault>> {
         Ok(self.open()?.vaults.get(&user).cloned())
     }

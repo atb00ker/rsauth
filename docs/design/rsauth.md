@@ -263,6 +263,7 @@ trait EmailRepository {
 }
 // Key vault (fields `vaults`, `sharing`, `digest`, and `vault_keys` of `Ports`, all required: `BuildError::VaultUnavailable` otherwise; the facade fills them under its `postgres` and `crypto` features, `vault_keys` from `AUTH_ENCRYPTION_KEY`).
 trait VaultRepository {
+    async fn relay_transfer(&self, session: VaultTransferSession, operation: VaultTransferOp) -> Result<VaultTransferReply>; // locks the vault, the transfer and its sessions, applies `StoredTransfer`, saves it
     async fn find(&self, user: UserId) -> Result<Option<Vault>>;                       // slots sorted by id
     async fn status(&self, user: UserId) -> Result<Option<VaultStatus>>;               // key id and epoch, no slots
     async fn insert(&self, vault: &Vault, sharing: &SharingKey, server_key: Option<&[u8]>) -> Result<bool>; // one transaction with the sharing key and the server's copy; false when the user has a vault
@@ -363,7 +364,7 @@ trait PasskeyVerifier {                                                         
 
 `RegisterPolicy` holds what the service decided before the lock (`registration`, the setup token check result) and `decide` returns an `Admission` (role, and whether the account is pending); the repository repeats the count of active administrators inside the lock and returns `SetupRequired` or `RegistrationClosed` when the state changed. `UserPatch::approve` clears `pending_since`. `administrators()` has a default (any account counts as one) so implementations written for 0.1 keep compiling.
 
-The rules the repositories apply inside their transactions are defined in core so every implementation shares them: `RegisterPolicy::decide(count)` (first administrator), `User::ensure_admin_remains(next, others)` (last-administrator guard), and `Lockout::reserve` / `Lockout::lock` / `Lockout::holds` / `Lockout::is_stale` (the lockout steps). The services receive their adapters bundled as `Ports`.
+The rules the repositories apply inside their transactions are defined in core so every implementation shares them: `RegisterPolicy::decide(count)` (first administrator), `User::ensure_admin_remains(next, others)` (last-administrator guard), `Lockout::reserve` / `Lockout::lock` / `Lockout::holds` / `Lockout::is_stale` (the lockout steps), `check_setup_open(count)` (first-run setup without a password), `Leaving::check` (the last manager of a group), `DeviceTiming::advance` (device sign-in polls), and `VaultTransferSession::admit` with `StoredTransfer::begin` and `StoredTransfer::advance` (a vault transfer's sessions, polls, attempts and single delivery). The services receive their adapters bundled as `Ports`.
 
 ### Services
 
