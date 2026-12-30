@@ -54,6 +54,11 @@ auth0?: OidcProviderResponse,
  */
 passwordRecovery: boolean, 
 /**
+ * `POST /auth/email/start` and `POST /auth/password/forgot` need the answer to a challenge of
+ * `GET /auth/email/captcha` (`AUTH_EMAIL_CAPTCHA`).
+ */
+emailCaptcha: boolean, 
+/**
  * The deployment allows administrator-assisted local password enrollment.
  */
 administratorPasswordEnrollment: boolean, 

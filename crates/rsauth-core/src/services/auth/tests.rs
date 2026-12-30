@@ -2,7 +2,7 @@
 //! only the method that issues its kind, and the code of a method that is off never runs (its
 //! ports are sealed here: any call to them fails the test).
 
-use crate::services::fixture::by_code;
+use crate::services::fixture::{by_code, start_mail};
 use crate::testing::SERVER;
 use crate::testing::bind;
 use std::sync::Arc;
@@ -12,9 +12,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signups};
 use crate::entities::{
-    AcceptedWays, Caller, Challenge, ChallengeKey, Ended, Identity, IdentityKey, NewRecord,
-    NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose,
-    RegisterPolicy, Session, User, UserPatch,
+    AcceptedWays, Caller, Challenge, Ended, Guess, Identity, IdentityKey, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose, RegisterPolicy,
+    Session, User, UserPatch,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -273,8 +273,7 @@ impl EmailRepository for Sealed {
 
     async fn redeem(
         &self,
-        _key: &ChallengeKey,
-        _code_hashes: &[TokenHash],
+        _guess: &Guess,
         _at: Timestamp,
         _max_attempts: u32,
     ) -> AuthResult<Option<Challenge>> {
@@ -337,6 +336,10 @@ impl KeyedHasher for Sealed {
     fn hash(&self, _key: &[u8], _message: &str) -> TokenHash {
         self.touched()
     }
+
+    fn stretch(&self, _password: &[u8], _salt: &[u8], _rounds: u32) -> [u8; 32] {
+        self.touched()
+    }
 }
 
 #[async_trait]
@@ -375,6 +378,7 @@ const NONCE: &str = "nonce-for-tests";
 
 fn email() -> EmailConfig {
     EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
+        .captcha(false)
         .new_accounts(Signups::Open)
         .build()
         .expect("valid")
@@ -466,14 +470,9 @@ fn email_only(fakes: &Fakes) -> Ports {
 /// Signs in by email through `auth` with the mail the fake mailer kept.
 async fn email_sign_in(auth: &AuthService, fakes: &Fakes, address: &str) -> SignedIn {
     let email = auth.email().expect("email").clone();
-    email
-        .start(address, &client())
-        .expect("started")
-        .send()
-        .await
-        .expect("delivered");
+    let request = start_mail(&email, address).await;
     let mail = fakes.mailer.last(address).expect("mailed");
-    by_code(&email, address, &mail.code()[..9], &client())
+    by_code(&email, address, &mail.code()[..9], &request, &client())
         .await
         .expect("signed in")
 }

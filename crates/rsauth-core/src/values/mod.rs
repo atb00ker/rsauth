@@ -29,7 +29,7 @@ pub use crate::values::compare::same;
 pub use crate::values::display_name::DisplayName;
 pub use crate::values::email::Email;
 pub use crate::values::factor::FactorKind;
-pub use crate::values::ids::{AccessTokenId, ChallengeId, PasskeyId, SessionId, UserId};
+pub use crate::values::ids::{AccessTokenId, ChallengeId, DeviceId, PasskeyId, SessionId, UserId};
 pub use crate::values::ip_range::IpRange;
 pub use crate::values::method::{Assurance, AuthMethod};
 pub use crate::values::page::Page;

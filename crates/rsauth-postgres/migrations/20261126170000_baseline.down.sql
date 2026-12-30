@@ -26,7 +26,7 @@ DROP TABLE auth.vault_server_keys;
 DROP TABLE auth.vault_slots;
 DROP TABLE auth.vaults;
 DROP TABLE auth.email_challenges;
-DROP TABLE auth.oidc_exchanges;
+DROP TABLE auth.replays;
 DROP TABLE auth.identities;
 DROP TABLE auth.login_failures;
 DROP TABLE auth.access_tokens;

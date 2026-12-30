@@ -78,10 +78,16 @@ pub enum AuthError {
     #[error("The {method} sign-in method is not enabled.")]
     MethodDisabled { method: &'static str },
 
-    /// An email sign-in code or link is wrong, expired, used, superseded, or out of attempts;
+    /// An email sign-in code or link is wrong, expired, used, or out of attempts;
     /// deliberately does not say which. Maps to 401.
     #[error("The code or link is invalid or has expired. Request a new one.")]
     InvalidCode,
+
+    /// The captcha answer of a request for a mail is missing, wrong, expired, or used
+    /// (`AUTH_EMAIL_CAPTCHA`); deliberately does not say which. Solve a new challenge. Maps to
+    /// 400.
+    #[error("The captcha was not solved, or its answer has expired. Try again.")]
+    InvalidCaptcha,
 
     /// Another account already verified this email address. Maps to 409.
     #[error("Another account already uses this email address.")]
@@ -276,6 +282,7 @@ impl AuthError {
             Self::AccountPending => "ACCOUNT_PENDING",
             Self::MethodDisabled { .. } => "METHOD_DISABLED",
             Self::InvalidCode => "INVALID_CODE",
+            Self::InvalidCaptcha => "INVALID_CAPTCHA",
             Self::EmailTaken => "EMAIL_TAKEN",
             Self::ReauthRequired => "REAUTH_REQUIRED",
             Self::VaultExists => "VAULT_EXISTS",
@@ -330,7 +337,7 @@ impl AuthError {
             | Self::AccountPending
             | Self::MethodDisabled { .. }
             | Self::ProofInvalid => 403,
-            Self::Validation { .. } | Self::LeftGroup => 400,
+            Self::Validation { .. } | Self::InvalidCaptcha | Self::LeftGroup => 400,
             Self::NotFound { .. } | Self::VaultMissing => 404,
             Self::UsernameTaken
             | Self::UserInUse
@@ -457,6 +464,7 @@ mod tests {
                 "ACCOUNT_LOCKED",
             ),
             (AuthError::AccountPending, "ACCOUNT_PENDING"),
+            (AuthError::InvalidCaptcha, "INVALID_CAPTCHA"),
             (
                 AuthError::MethodDisabled { method: "password" },
                 "METHOD_DISABLED",
@@ -557,6 +565,7 @@ mod tests {
             (AuthError::AccountPending, 403),
             (AuthError::MethodDisabled { method: "password" }, 403),
             (AuthError::validation("username", "Bad."), 400),
+            (AuthError::InvalidCaptcha, 400),
             (AuthError::not_found("User"), 404),
             (AuthError::UsernameTaken, 409),
             (AuthError::UserInUse, 409),

@@ -18,6 +18,7 @@ use crate::entities::{
     Reservation, TotpFactor, read_code,
 };
 use crate::ports::{Clock, MfaCrypto, MfaRepository};
+use crate::services::fixture::start_mail;
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
 use crate::services::{AuthService, Invitee, SignIn, SignupInput};
 use crate::testing::{FakeMailer, Fakes};
@@ -794,6 +795,7 @@ async fn email_sign_in_takes_the_second_step_too() {
         "https://app.example/auth/email",
         "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
     )
+    .captcha(false)
     .new_accounts(Signups::Open)
     .build()
     .expect("valid");
@@ -812,18 +814,14 @@ async fn email_sign_in_takes_the_second_step_too() {
     let email = auth.email().expect("email").clone();
     let mfa = auth.mfa().expect("on").clone();
     let redeem = || async {
-        email
-            .start("jane@example.com", &client())
-            .expect("started")
-            .send()
-            .await
-            .expect("sent");
+        let request = start_mail(&email, "jane@example.com").await;
         let mail = fakes.mailer.last("jane@example.com").expect("mail");
-        read_code(&mail.code()[..9]).expect("code")
+        let code = read_code(&mail.code()[..9]).expect("code");
+        (code, request)
     };
-    let code_text = redeem().await;
+    let (code_text, request) = redeem().await;
     let SignIn::Session(signed) = email
-        .redeem_code("jane@example.com", &code_text, &client())
+        .redeem_code("jane@example.com", &code_text, &request, &client())
         .await
         .expect("signs in")
     else {
@@ -846,9 +844,9 @@ async fn email_sign_in_takes_the_second_step_too() {
         .await
         .expect("confirms");
     fakes.clock.advance(SignedDuration::from_secs(30));
-    let code_text = redeem().await;
+    let (code_text, request) = redeem().await;
     let outcome = email
-        .redeem_code("jane@example.com", &code_text, &client())
+        .redeem_code("jane@example.com", &code_text, &request, &client())
         .await
         .expect("first step");
     let signed = mfa
@@ -1098,16 +1096,11 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
         .expect("no step-up, no challenges to revoke");
     // Email sign-in answers a session, and an address change needs no step-up.
     let email = auth.email().expect("email sign-in").clone();
-    email
-        .start("jane@example.com", &client())
-        .expect("started")
-        .send()
-        .await
-        .expect("sent");
+    let request = start_mail(&email, "jane@example.com").await;
     let mail = fakes.mailer.last("jane@example.com").expect("mail");
     let code = read_code(&mail.code()[..9]).expect("code");
     let outcome = email
-        .redeem_code("jane@example.com", &code, &client())
+        .redeem_code("jane@example.com", &code, &request, &client())
         .await
         .expect("signs in");
     let SignIn::Session(jane) = outcome else {
@@ -1179,6 +1172,7 @@ fn email_settings() -> EmailConfig {
         "https://app.example/auth/email",
         "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
     )
+    .captcha(false)
     .new_accounts(Signups::Open)
     .build()
     .expect("valid")

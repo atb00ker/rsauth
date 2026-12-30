@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{AcceptedWays, Caller, Challenge, ChallengeKey, NewUser, Purpose, User};
+use crate::entities::{AcceptedWays, Caller, Challenge, Guess, NewUser, Purpose, User};
 use crate::error::AuthResult;
 use crate::values::{Email, TokenHash, UserId};
 
@@ -13,22 +13,20 @@ use crate::values::{Email, TokenHash, UserId};
 /// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 #[async_trait]
 pub trait EmailRepository: Send + Sync {
-    /// Stores `challenge` and marks the open challenges it supersedes (same purpose, and the
-    /// same address for sign-in or the same account for a change or a recovery) as consumed, in
-    /// one transaction serialized per mailbox (and per account for a challenge of an account).
-    /// Stores nothing and returns `false` when `limit` challenges were created after `since` for
-    /// the address's mailbox ([`Email::mailbox`], so plus-addressed variants count together),
-    /// or, for a challenge of an account, `limit` challenges for the account.
+    /// Stores `challenge`, in one transaction serialized per mailbox (and per account for an
+    /// address change). Earlier challenges stay open, except that an address change marks the
+    /// account's open ones as consumed. Stores nothing and returns `false` when `limit`
+    /// challenges with the same [`Challenge::device`] (or, like this one, without a device) were
+    /// created after `since` for the address's mailbox ([`Email::mailbox`], so plus-addressed
+    /// variants count together), or, for an address change, `limit` of the account.
     async fn issue(&self, challenge: &Challenge, since: Timestamp, limit: u32) -> AuthResult<bool>;
 
-    /// Presents a code (its hashes under each accepted secret, `code_hashes`) to the newest
-    /// open challenge of `key`, in one transaction that locks it and applies
-    /// [`Challenge::attempt`]: a redeemed challenge is consumed and returned; a wrong code is
-    /// counted once. `None` for every failure.
+    /// Presents a code to the open challenges of its key, in one transaction serialized per key
+    /// that applies [`Guess::attempt`]: a redeemed challenge is consumed and returned; a wrong
+    /// code is counted once. `None` for every failure.
     async fn redeem(
         &self,
-        key: &ChallengeKey,
-        code_hashes: &[TokenHash],
+        guess: &Guess,
         at: Timestamp,
         max_attempts: u32,
     ) -> AuthResult<Option<Challenge>>;

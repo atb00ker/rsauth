@@ -18,6 +18,8 @@
 //! # }
 //! ```
 
+#[cfg(feature = "email")]
+mod captcha;
 mod clock;
 mod keys;
 mod mailer;
@@ -29,6 +31,8 @@ mod verifier;
 
 use std::sync::Arc;
 
+#[cfg(feature = "email")]
+pub use crate::testing::captcha::solve_captcha;
 pub use crate::testing::clock::FakeClock;
 pub use crate::testing::keys::{FAKE_PRESENT, FakeKeys};
 pub use crate::testing::mailer::FakeMailer;

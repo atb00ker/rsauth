@@ -201,14 +201,14 @@ pub use rsauth_core::{
     Assertion, Attestation, CreationOptions, KeyDescriptor, MAX_PASSKEYS, Passkey, PasskeyId,
     RequestOptions, WebAuthnBuilder, WebAuthnConfig, check_credential, check_prf,
 };
+/// Email sign-in: [`EmailService`] at `auth.email()` while `email` is enabled (feature `email`).
+#[cfg(feature = "email")]
+pub use rsauth_core::{CaptchaChallenge, CaptchaParameters, Delivery, EmailService, KnownDevice};
 /// Self-signup with administrator approval (ADR-014), while `AUTH_SIGNUP_LINK_URL` is set.
 pub use rsauth_core::{
     Decided, MAX_NOTE_CHARS, Notice, Review, SignupBuilder, SignupConfig, SignupInput,
     SignupRequest, SignupService, Verdict,
 };
-/// Email sign-in: [`EmailService`] at `auth.email()` while `email` is enabled (feature `email`).
-#[cfg(feature = "email")]
-pub use rsauth_core::{Delivery, EmailService};
 
 /// What a Rust client sends for the server it talks to (ADR-027): provider nonces, passkey and
 /// security key challenges, and the OPAQUE server proof.
@@ -326,11 +326,11 @@ pub mod ports {
     };
     pub use rsauth_core::{
         AcceptedWays, AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId,
-        ChallengeKey, Clock, DeviceClient, DeviceRepository, DeviceTiming, EmailRepository,
-        Identity, IdentityKey, IdentityRepository, IdentityVerifier, KeyedHasher, NewUser, Ports,
-        Provider, RegisterPolicy, ReplayRepository, Reservation, SessionRepository, SignInWays,
-        SignupRepository, Spawner, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch,
-        UserRepository, Work,
+        ChallengeKey, Clock, DeviceClient, DeviceId, DeviceRepository, DeviceTiming,
+        EmailRepository, Guess, Identity, IdentityKey, IdentityRepository, IdentityVerifier,
+        KeyedHasher, NewUser, Ports, Provider, RegisterPolicy, ReplayRepository, Reservation,
+        SessionRepository, SignInWays, SignupRepository, Spawner, Subject, SystemClock, TokenHash,
+        TokenIssuer, UserPatch, UserRepository, Work,
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,
@@ -358,6 +358,8 @@ pub mod ports {
 /// fake keeps passwords in the clear and the tokens are predictable.
 #[cfg(feature = "testing")]
 pub mod testing {
+    #[cfg(feature = "email")]
+    pub use rsauth_core::testing::solve_captcha;
     pub use rsauth_core::testing::{
         FAKE_AUTH0_DOMAIN, FAKE_ISSUER, FAKE_OKTA_ISSUER, FAKE_PRESENT, FAKE_TENANT, FakeClock,
         FakeKeys, FakeMailer, FakeOpaque, FakeTokens, FakeVerifier, Fakes, MemoryStore, SERVER,

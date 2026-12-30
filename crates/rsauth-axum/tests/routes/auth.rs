@@ -22,6 +22,7 @@ async fn setup_status_reports_the_first_run() {
             "passwordMinLength": 15,
             "administratorPasswordEnrollment": true,
             "administratorMfaReset": false,
+            "emailCaptcha": false,
             "endToEndByDefault": false,
             "accessTokenChoice": false,
         } })

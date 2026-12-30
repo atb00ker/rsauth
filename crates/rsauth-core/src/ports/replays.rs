@@ -1,5 +1,5 @@
-//! `ReplayRepository`: the ID tokens OpenID Connect sign-in already exchanged, shared by every
-//! instance, so each token mints one session in the whole deployment.
+//! `ReplayRepository`: what may be used once and was used, shared by every instance: the ID
+//! tokens OpenID Connect sign-in exchanged and the captcha answers of requests for mails.
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -7,16 +7,16 @@ use jiff::Timestamp;
 use crate::error::AuthResult;
 use crate::values::TokenHash;
 
-/// Storage of exchanged ID tokens by hash (`auth.oidc_exchanges`). Only `OidcService` uses it,
-/// and only while `oidc` is enabled.
+/// Storage of used ID tokens and captcha answers by hash (`auth.replays`). `OidcService` uses it
+/// while a method with ID tokens is enabled, and `EmailService` while its captcha is on.
 #[async_trait]
 pub trait ReplayRepository: Send + Sync {
-    /// Records `hash` as exchanged until `until`, atomically: `true` when it was not recorded
-    /// (or its record ended at or before `now`), `false` when another exchange holds it. Of
+    /// Records `hash` as used until `until`, atomically: `true` when it was not recorded
+    /// (or its record ended at or before `now`), `false` when another use holds it. Of
     /// concurrent calls with one hash, on any instance, exactly one gets `true`.
     async fn take(&self, hash: &TokenHash, until: Timestamp, now: Timestamp) -> AuthResult<bool>;
 
-    /// Forgets `hash`, after an exchange that failed, so the token may be tried again.
+    /// Forgets `hash`, after a use that failed, so it may be tried again.
     async fn release(&self, hash: &TokenHash) -> AuthResult<()>;
 
     /// Deletes records that ended before `before`; returns how many.

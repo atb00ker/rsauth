@@ -223,7 +223,8 @@ pub(crate) async fn end_access(
 }
 
 /// What a new password ends, at `at` on `conn`: the account's access ([`end_access`]) and its
-/// sign-in passkeys (ADR-015), with the recovery codes when no primary factor remains.
+/// sign-in passkeys (ADR-015), with the recovery codes when no primary factor remains, and every
+/// open recovery mail, so that one recovery cannot follow another.
 pub(crate) async fn end_password(
     conn: &mut PgConnection,
     user: UserId,
@@ -232,6 +233,15 @@ pub(crate) async fn end_password(
     key: &'static str,
 ) -> AuthResult<Ended> {
     let sessions = end_access(conn, user, keep, at, key).await?;
+    sqlx::query(concat!(
+        "UPDATE auth.email_challenges SET consumed_at = $1 ",
+        "WHERE user_id = $2 AND purpose = 'recover' AND consumed_at IS NULL"
+    ))
+    .bind(at.sql())
+    .bind(user.as_uuid())
+    .execute(&mut *conn)
+    .await
+    .map_err(internal(key))?;
     let passkeys = sqlx::query("DELETE FROM auth.passkeys WHERE user_id = $1 AND sign_in")
         .bind(user.as_uuid())
         .execute(&mut *conn)

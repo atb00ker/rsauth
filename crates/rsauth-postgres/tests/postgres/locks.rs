@@ -27,6 +27,8 @@ fn change(user: UserId, address: &Email, seed: u8) -> Challenge {
         user_id: Some(user),
         code_hash: TokenHash::new([seed; TokenHash::LEN]),
         token_hash: TokenHash::new([seed.wrapping_add(100); TokenHash::LEN]),
+        request_hash: TokenHash::new([seed; TokenHash::LEN]),
+        device: None,
         attempts: 0,
         created_at: at(0),
         expires_at: at(15),

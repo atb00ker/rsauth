@@ -20,6 +20,10 @@ import {
   deviceDecisionRequestSchema,
   deviceTokenRequestSchema,
   deviceTokenResponseSchema,
+  emailCaptchaResponseSchema,
+  emailChangeBodySchema,
+  emailDeviceBodySchema,
+  emailStartBodySchema,
   emailStartRequestSchema,
   emailVerifyRequestSchema,
   enrollmentBodySchema,
@@ -115,6 +119,7 @@ function issue(result: { success: boolean; error?: { issues: { message: string }
 
 /** The switches every setup status carries. */
 const switches = {
+  emailCaptcha: true,
   administratorPasswordEnrollment: false,
   administratorMfaReset: false,
   endToEndByDefault: false,
@@ -502,20 +507,51 @@ test("email sign-in takes a code with its address or the token of a link", () =>
   assert.equal(authRoutes.emailStart, "/auth/email/start");
   assert.equal(authRoutes.emailVerify, "/auth/email/verify");
   assert.ok(AUTH_ERROR_CODES.includes("INVALID_CODE"));
+  assert.ok(AUTH_ERROR_CODES.includes("INVALID_CAPTCHA"));
   assert.ok(AUTH_ERROR_CODES.includes("REAUTH_REQUIRED"));
   assert.equal(emailStartRequestSchema.safeParse({ email: "not an address" }).success, false);
   assert.equal(emailStartRequestSchema.safeParse({ email: "jane@example.com" }).success, true);
-  const code = { email: "jane@example.com", code: "ABCD-EFGH" };
+  const code = { email: "jane@example.com", code: "ABCD-EFGH", request: "handle" };
   assert.equal(emailVerifyRequestSchema.safeParse(code).success, true);
   assert.equal(emailVerifyRequestSchema.safeParse({ token: "a-token" }).success, true);
   assert.equal(emailVerifyRequestSchema.safeParse({ ...code, token: "a-token" }).success, false);
   assert.equal(emailVerifyRequestSchema.safeParse({}).success, false);
+  const { request: _, ...bare } = code;
+  assert.equal(emailVerifyRequestSchema.safeParse(bare).success, false);
+  assert.equal(passwordResetRequestSchema.safeParse(bare).success, false);
+});
+
+test("asking for a mail sends the captcha and the device token", () => {
+  assert.equal(authRoutes.emailCaptcha, "/auth/email/captcha");
+  assert.equal(authRoutes.emailDevice, "/auth/email/device");
+  const challenge = {
+    parameters: {
+      algorithm: "PBKDF2/SHA-256",
+      cost: 5000,
+      expiresAt: 1798624619,
+      keyLength: 32,
+      keyPrefix: "00",
+      nonce: "56e66766314a962a2edc90f0d7df9860",
+      salt: "feffab6fe096dce5752d907aee94b222",
+    },
+    signature: "d4ba55cd",
+  };
+  assert.deepEqual(emailCaptchaResponseSchema.parse(challenge), challenge);
+  const start = { email: "jane@example.com", captcha: "answer", device: "known" };
+  assert.deepEqual(emailStartRequestSchema.parse(start), start);
+  const started = { data: { expiresInSecs: 900, request: "handle" } };
+  assert.deepEqual(emailStartBodySchema.parse(started), started);
+  const changed = { data: { expiresInSecs: 900 } };
+  assert.equal(emailStartBodySchema.safeParse(changed).success, false);
+  assert.deepEqual(emailChangeBodySchema.parse(changed), changed);
+  const device = { data: { device: "known", expiresAt: "2027-03-30T09:00:00Z" } };
+  assert.deepEqual(emailDeviceBodySchema.parse(device), device);
 });
 
 test("password recovery takes a code with its address or the token of a link", () => {
   assert.equal(authRoutes.passwordForgot, "/auth/password/forgot");
   assert.equal(authRoutes.passwordReset, "/auth/password/reset");
-  const code = { email: "jane@example.com", code: "ABCD-EFGH" };
+  const code = { email: "jane@example.com", code: "ABCD-EFGH", request: "handle" };
   assert.equal(passwordResetRequestSchema.safeParse(code).success, true);
   assert.equal(passwordResetRequestSchema.safeParse({ token: "a-token" }).success, true);
   assert.equal(passwordResetRequestSchema.safeParse({ ...code, token: "a-token" }).success, false);
@@ -530,6 +566,7 @@ test("password recovery takes a code with its address or the token of a link", (
   const complete = {
     ...status,
     passwordRecovery: true,
+    emailCaptcha: true,
     administratorPasswordEnrollment: false,
     administratorMfaReset: true,
     endToEndByDefault: true,
@@ -1227,7 +1264,7 @@ test("sends a mailed code only to its server, as `rsauth::code_for_server` does"
 test("recovery client completes the typed OPAQUE enrollment without sending the password", async () => {
   const expiry = "2026-12-09T18:15:34Z";
   const responses = [
-    { data: { expiresInSecs: 900 } },
+    { data: { expiresInSecs: 900, request: "handle" } },
     {
       data: {
         user: admin,
@@ -1252,10 +1289,19 @@ test("recovery client completes the typed OPAQUE enrollment without sending the 
     calls.push({ route, body });
     return responses.shift();
   };
-  const mail = await startPasswordRecovery(post, "jane@example.com");
+  const mail = await startPasswordRecovery(post, {
+    email: "jane@example.com",
+    captcha: "answer",
+  });
   assert.equal(mail.expiresInSecs, 900);
+  assert.equal(mail.request, "handle");
   await assert.rejects(
-    redeemPasswordRecovery(post, { email: "jane@example.com", token: "both", code: "ABCD-EFGH" })
+    redeemPasswordRecovery(post, {
+      email: "jane@example.com",
+      token: "both",
+      code: "ABCD-EFGH",
+      request: "handle",
+    })
   );
   const proof = await redeemPasswordRecovery(post, { token: "mail" });
   assert.equal(proof.passkeysEnded, 1);
@@ -1279,7 +1325,7 @@ test("recovery client completes the typed OPAQUE enrollment without sending the 
   );
   assert.equal(result.contentNeedsKey, true);
   assert.deepEqual(calls, [
-    { route: authRoutes.passwordForgot, body: { email: "jane@example.com" } },
+    { route: authRoutes.passwordForgot, body: { email: "jane@example.com", captcha: "answer" } },
     { route: authRoutes.passwordReset, body: { token: "mail" } },
     {
       route: authRoutes.opaqueEnrollStart,

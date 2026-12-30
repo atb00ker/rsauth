@@ -21,6 +21,8 @@ pub(crate) const NEW_ACCOUNTS: &str = "AUTH_EMAIL_NEW_ACCOUNTS";
 pub(crate) const TTL_MINUTES: &str = "AUTH_EMAIL_TTL_MINUTES";
 pub(crate) const PER_HOUR: &str = "AUTH_EMAIL_PER_HOUR";
 pub(crate) const IP_PER_HOUR: &str = "AUTH_EMAIL_IP_PER_HOUR";
+/// Whether a request for a mail needs a solved captcha.
+pub(crate) const CAPTCHA: &str = "AUTH_EMAIL_CAPTCHA";
 /// Builder-only: wrong codes a challenge takes before it ends.
 pub(crate) const MAX_ATTEMPTS: &str = "email.max_attempts";
 
@@ -149,6 +151,7 @@ pub struct EmailConfig {
     per_hour: u32,
     ip_per_hour: u32,
     max_attempts: u32,
+    captcha: bool,
 }
 
 impl EmailConfig {
@@ -176,6 +179,7 @@ impl EmailConfig {
                 per_hour: DEFAULT_PER_HOUR,
                 ip_per_hour: DEFAULT_IP_PER_HOUR,
                 max_attempts: DEFAULT_MAX_ATTEMPTS,
+                captcha: true,
             },
         }
     }
@@ -238,7 +242,8 @@ impl EmailConfig {
         self.ttl
     }
 
-    /// Challenges per address per hour; more are not created (and not mailed). Default 5.
+    /// Challenges per address per hour; more are not created (and not mailed). A device that
+    /// signed in before has the same number for itself. Default 5.
     pub fn per_hour(&self) -> u32 {
         self.per_hour
     }
@@ -251,6 +256,12 @@ impl EmailConfig {
     /// Wrong codes a challenge takes before it ends (its link with it). Default 5.
     pub fn max_attempts(&self) -> u32 {
         self.max_attempts
+    }
+
+    /// Whether starting a sign-in or a recovery needs a solved captcha (`AUTH_EMAIL_CAPTCHA`).
+    /// Default `true`.
+    pub fn captcha(&self) -> bool {
+        self.captcha
     }
 
     /// Reads the `AUTH_EMAIL_*` variables; `None` when any is invalid (each is reported to
@@ -271,7 +282,9 @@ impl EmailConfig {
         let ttl = reader.number(TTL_MINUTES, DEFAULT_TTL_MINUTES, MAX_TTL_MINUTES);
         let per_hour = reader.number(PER_HOUR, DEFAULT_PER_HOUR, MAX_PER_HOUR);
         let ip_per_hour = reader.number(IP_PER_HOUR, DEFAULT_IP_PER_HOUR, u32::MAX);
+        let captcha = reader.flag(CAPTCHA, true);
         let mut builder = Self::builder(link_url?, secret?)
+            .captcha(captcha)
             .new_accounts(new_accounts)
             .ttl(SignedDuration::from_mins(ttl.into()))
             .per_hour(per_hour)
@@ -365,6 +378,14 @@ impl EmailBuilder {
     #[must_use]
     pub fn max_attempts(mut self, attempts: u32) -> Self {
         self.config.max_attempts = attempts;
+        self
+    }
+
+    /// Whether starting a sign-in or a recovery needs a solved captcha. Turn it off for a server
+    /// whose clients are all native.
+    #[must_use]
+    pub fn captcha(mut self, required: bool) -> Self {
+        self.config.captcha = required;
         self
     }
 

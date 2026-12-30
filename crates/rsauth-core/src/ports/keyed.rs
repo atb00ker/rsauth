@@ -9,4 +9,8 @@ use crate::values::TokenHash;
 pub trait KeyedHasher: Send + Sync {
     /// The keyed hash of `message` under `key`.
     fn hash(&self, key: &[u8], message: &str) -> TokenHash;
+
+    /// PBKDF2-HMAC-SHA256 (RFC 8018) of `password` with `salt`: 32 bytes after `rounds` rounds.
+    /// The work of a captcha answer (ADR-006), never the hash of a password.
+    fn stretch(&self, password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32];
 }

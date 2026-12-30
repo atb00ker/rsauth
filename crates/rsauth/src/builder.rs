@@ -65,7 +65,7 @@ pub enum BuildError {
 
     /// The configuration enables a sign-in method this build cannot serve: `microsoft`, `oidc`,
     /// `google`, `apple`, `okta`, or `auth0` without its feature, custom ports without the storage
-    /// it needs (identities, the record of exchanged ID tokens, email challenges), or `email`
+    /// it needs (identities, the record of used ID tokens and captcha answers, email challenges), or `email`
     /// without a mailer (or, without the `crypto` feature, without a keyed hasher).
     #[error("The {method} sign-in method is enabled but {missing}")]
     MethodUnavailable {
@@ -860,6 +860,15 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
                 missing: "the ports have no keyed hasher (Ports::keyed)",
             });
         }
+        let captcha = config
+            .email()
+            .is_some_and(rsauth_core::EmailConfig::captcha);
+        if captcha && ports.replays.is_none() {
+            return Err(BuildError::MethodUnavailable {
+                method: AuthMethod::Email.as_str(),
+                missing: "the ports have no record of used captcha answers (Ports::replays)",
+            });
+        }
     }
     if config.enabled(AuthMethod::Microsoft) {
         if ports.microsoft.is_none() {
@@ -1005,7 +1014,7 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 
 /// The Postgres repositories with the default crypto adapters, plus identity storage while
 /// Microsoft, OpenID Connect, Google, Apple, Okta, or Auth0 sign-in is enabled, the record of
-/// exchanged ID tokens while OpenID Connect, Google, Apple, Okta, or Auth0 sign-in is, email
+/// used ID tokens and captcha answers while one of them or email sign-in is, email
 /// storage while email sign-in is, vault and sharing storage, two-factor
 /// storage while `AUTH_MFA` is on, security key storage while `AUTH_MFA_WEBAUTHN` is on too, OPAQUE
 /// storage while password sign-in is enabled, and signup requests while `AUTH_SIGNUP_LINK_URL` is
@@ -1084,11 +1093,13 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     #[cfg(any(
         feature = "apple",
         feature = "auth0",
+        feature = "email",
         feature = "google",
         feature = "oidc",
         feature = "okta"
     ))]
-    let ports = if config.enabled(AuthMethod::Oidc)
+    let ports = if config.enabled(AuthMethod::Email)
+        || config.enabled(AuthMethod::Oidc)
         || config.enabled(AuthMethod::Google)
         || config.enabled(AuthMethod::Apple)
         || config.enabled(AuthMethod::Okta)

@@ -111,9 +111,11 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 ///   `POST /auth/okta/setup` (signed in, pending accounts too, rate limited).
 /// - Auth0 sign-in: `POST /auth/auth0/session` (public, rate limited) and
 ///   `POST /auth/auth0/setup` (signed in, pending accounts too, rate limited).
-/// - Email sign-in: `POST /auth/email/start` and `POST /auth/email/verify` (public, rate
-///   limited), `POST /auth/email/change`, `POST /auth/email/confirm`, and `DELETE /auth/email`
-///   (signed in), and `POST /auth/email/setup` (signed in, pending accounts too, rate limited).
+/// - Email sign-in: `POST /auth/email/start`, `POST /auth/email/verify`, and, while
+///   `AUTH_EMAIL_CAPTCHA` is on, `GET /auth/email/captcha` (public, rate limited), `POST
+///   /auth/email/device`, `POST /auth/email/change`, `POST /auth/email/confirm`, and `DELETE
+///   /auth/email` (signed in), and `POST /auth/email/setup` (signed in, pending accounts too, rate
+///   limited).
 /// - Device sign-in, while the application opts in: `POST /auth/device/code`,
 ///   `POST /auth/device/token`, and `POST /auth/device/cancel` (public, rate limited), and
 ///   `POST /auth/device/decision` (signed in).
@@ -288,8 +290,8 @@ fn optional_routes(
             .routes(routes!(tokens::revoke));
     }
     #[cfg(feature = "email")]
-    if auth.email().is_some() {
-        let (start, account) = email_routes();
+    if let Some(email) = auth.email() {
+        let (start, account) = email_routes(email.config().captcha());
         public = public.merge(start);
         signed_in = signed_in.merge(account);
     }
@@ -414,12 +416,17 @@ fn webauthn_routes() -> (
 }
 
 #[cfg(feature = "email")]
-/// The routes of email sign-in besides setup: the public ones and the signed-in ones.
-fn email_routes() -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
-    let public = OpenApiRouter::default()
+/// The routes of email sign-in besides setup: the public ones, with the captcha's while it is on,
+/// and the signed-in ones.
+fn email_routes(captcha: bool) -> (OpenApiRouter<AuthState>, OpenApiRouter<AuthState>) {
+    let mut public = OpenApiRouter::default()
         .routes(routes!(email::start))
         .routes(routes!(email::verify));
+    if captcha {
+        public = public.routes(routes!(email::captcha));
+    }
     let signed_in = OpenApiRouter::default()
+        .routes(routes!(email::device))
         .routes(routes!(email::change))
         .routes(routes!(email::confirm))
         .routes(routes!(email::remove));

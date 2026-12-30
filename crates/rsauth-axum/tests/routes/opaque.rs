@@ -83,6 +83,7 @@ fn unmounted(status: StatusCode, route: &str) {
 #[tokio::test]
 async fn only_password_sign_in_mounts_the_opaque_routes() {
     let email = EmailConfig::builder("https://app.example/auth/email", EMAIL_SECRET)
+        .captcha(false)
         .build()
         .expect("valid");
     let app = App::with(

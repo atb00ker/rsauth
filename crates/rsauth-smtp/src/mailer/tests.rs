@@ -30,6 +30,7 @@ const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 async fn mail() -> Mail {
     let fakes = Fakes::new();
     let email = EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
+        .captcha(false)
         .new_accounts(Signups::Open)
         .product("Example")
         .build()
@@ -45,7 +46,8 @@ async fn mail() -> Mail {
         .expect("starts");
     auth.email()
         .expect("email")
-        .start(JANE, &ClientInfo::new(None, "test"))
+        .start(JANE, None, &ClientInfo::new(None, "test"))
+        .await
         .expect("started")
         .send()
         .await

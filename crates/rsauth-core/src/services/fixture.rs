@@ -176,15 +176,26 @@ pub(crate) async fn login(
     }
 }
 
+/// Starts an email sign-in, without the captcha, and sends the mail; returns the handle.
+#[cfg(feature = "email")]
+pub(crate) async fn start_mail(email: &Arc<EmailService>, address: &str) -> String {
+    let started = email.start(address, None, &client()).await;
+    let delivery = started.expect("started");
+    let request = delivery.request().expose().to_owned();
+    delivery.send().await.expect("delivered");
+    request
+}
+
 /// Redeems a mailed sign-in code of an account without a second step.
 #[cfg(feature = "email")]
 pub(crate) async fn by_code(
     email: &EmailService,
     address: &str,
     code: &str,
+    request: &str,
     client: &ClientInfo,
 ) -> AuthResult<SignedIn> {
-    let outcome = email.redeem_code(address, code, client).await?;
+    let outcome = email.redeem_code(address, code, request, client).await?;
     Ok(outcome.session().expect("no second step"))
 }
 

@@ -66,6 +66,9 @@ pub struct SetupStatus {
     /// Password recovery by email is on (`AUTH_PASSWORD_RECOVERY_URL`), so a sign-in screen
     /// offers "Forgot password".
     pub password_recovery: bool,
+    /// Starting email sign-in or password recovery needs a solved captcha
+    /// (`AUTH_EMAIL_CAPTCHA`; always `false` while email sign-in is off).
+    pub email_captcha: bool,
     /// Administrators can issue OPAQUE enrollments while password sign-in is enabled.
     pub administrator_password_enrollment: bool,
     /// Administrators can reset another account's MFA when explicitly enabled.

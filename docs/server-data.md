@@ -35,9 +35,9 @@ The [vault](adr/007-e2ee-vault.md) is the part that is end to end. It holds the 
 | `opaque_credentials` | OPAQUE record, identifier, server key, suite | The password never reaches the server | With the database and `AUTH_OPAQUE_KEY` together, somebody can still guess weak passwords |
 | `opaque_states` | Username, IP address and state of a sign-in under way | Readable, short-lived | Two steps of one exchange |
 | `opaque_enrollments` | Token | Hashed | |
-| `email_challenges` | Email address, purpose, attempts | Readable, short-lived | Sends and checks a code |
-| `email_challenges` | Code and token | Hashed | |
-| `oidc_exchanges` | Token | Hashed | Refuses a second use |
+| `email_challenges` | Email address, purpose, attempts, id of a known device | Readable, short-lived | Sends and checks a code, and counts requests |
+| `email_challenges` | Code, token and request handle | Hashed | |
+| `replays` | OpenID Connect token, captcha answer | Hashed, short-lived | Refuses a second use |
 | `signup_requests` | Email address, the person's note, method | Readable until somebody decides, then deleted | An administrator reads it to decide |
 
 ## Second Factors

@@ -3,7 +3,7 @@
 //! lockout; recovery challenges never sign in, and sign-in challenges never reset; and recovery
 //! exists only while both methods and the recovery page are configured.
 
-use crate::services::fixture::{by_code, by_token};
+use crate::services::fixture::{by_code, by_token, start_mail};
 use crate::testing::SERVER;
 use std::sync::Arc;
 
@@ -27,6 +27,7 @@ const RESET_PAGE: &str = "https://app.example/auth/reset";
 
 fn settings(recovery: bool) -> EmailConfig {
     let builder = EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
+        .captcha(false)
         .new_accounts(Signups::Open)
         .product("Example");
     let builder = if recovery {
@@ -150,13 +151,13 @@ fn owner(user_id: UserId) -> Caller {
     }
 }
 
-async fn forgot(recovery: &RecoveryService, address: &str) {
-    recovery
-        .forgot(address, &client())
-        .expect("started")
-        .send()
-        .await
-        .expect("delivered");
+/// Starts a recovery and sends its mail; returns the handle.
+async fn forgot(recovery: &RecoveryService, address: &str) -> String {
+    let started = recovery.forgot(address, None, &client()).await;
+    let delivery = started.expect("started");
+    let request = delivery.request().expose().to_owned();
+    delivery.send().await.expect("delivered");
+    request
 }
 
 fn last(fakes: &Fakes, address: &str) -> Mail {
@@ -252,12 +253,13 @@ async fn a_code_resets_and_clears_the_lockout() {
         matches!(error, AuthError::AccountLocked { .. }),
         "{error:?}"
     );
-    forgot(&recovery, JANE).await;
+    let request = forgot(&recovery, JANE).await;
     let mail = last(&fakes, JANE);
     let enrollment = recovery
         .reset_code(
             "Jane@Example.com",
             &mail.code()[..9].to_lowercase(),
+            &request,
             &client(),
         )
         .await
@@ -276,12 +278,7 @@ async fn only_enabled_password_accounts_with_a_verified_address_are_mailed() {
     forgot(&recovery, "nobody@example.com").await;
     // An account that signs in by email only has no password.
     let email = auth.email().expect("enabled").clone();
-    email
-        .start("mail@example.com", &client())
-        .expect("started")
-        .send()
-        .await
-        .expect("delivered");
+    start_mail(&email, "mail@example.com").await;
     let sign_in = last(&fakes, "mail@example.com");
     by_token(&email, &token(&sign_in), &client())
         .await
@@ -317,24 +314,19 @@ async fn recovery_and_sign_in_challenges_do_not_mix() {
     let (auth, recovery) = both(&fakes).await;
     account(&fakes, &auth, "root", JANE).await;
     let email = auth.email().expect("enabled").clone();
-    forgot(&recovery, JANE).await;
+    let request = forgot(&recovery, JANE).await;
     let reset = last(&fakes, JANE);
     // A recovery link or code does not sign in.
     let error = by_token(&email, &token(&reset), &client())
         .await
         .expect_err("not a sign-in link");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
-    let error = by_code(&email, JANE, reset.code(), &client())
+    let error = by_code(&email, JANE, reset.code(), &request, &client())
         .await
         .expect_err("not a sign-in code");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     // A sign-in link or code does not reset.
-    email
-        .start(JANE, &client())
-        .expect("started")
-        .send()
-        .await
-        .expect("delivered");
+    let request = start_mail(&email, JANE).await;
     let sign_in = last(&fakes, JANE);
     assert_eq!(sign_in.purpose(), Purpose::SignIn);
     let error = recovery
@@ -343,7 +335,7 @@ async fn recovery_and_sign_in_challenges_do_not_mix() {
         .expect_err("not a recovery link");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     let error = recovery
-        .reset_code(JANE, sign_in.code(), &client())
+        .reset_code(JANE, sign_in.code(), &request, &client())
         .await
         .expect_err("not a recovery code");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
@@ -355,28 +347,21 @@ async fn recovery_and_sign_in_challenges_do_not_mix() {
 }
 
 #[tokio::test]
-async fn expired_superseded_and_moved_challenges_fail() {
+async fn expired_and_moved_challenges_fail() {
     let fakes = Fakes::new();
     let (auth, recovery) = both(&fakes).await;
     let (jane, _) = account(&fakes, &auth, "root", JANE).await;
     forgot(&recovery, JANE).await;
     let first = last(&fakes, JANE);
-    forgot(&recovery, JANE).await;
-    let second = last(&fakes, JANE);
-    let error = recovery
-        .reset_token(&token(&first), &client())
-        .await
-        .expect_err("superseded");
-    assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     fakes.clock.advance(SignedDuration::from_mins(15));
     let error = recovery
-        .reset_token(&token(&second), &client())
+        .reset_token(&token(&first), &client())
         .await
         .expect_err("expired");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
     // The address moved to another one after the mail went out.
     forgot(&recovery, JANE).await;
-    let third = last(&fakes, JANE);
+    let second = last(&fakes, JANE);
     let moved = Email::new("jane@example.org").expect("valid");
     fakes
         .store
@@ -388,10 +373,100 @@ async fn expired_superseded_and_moved_challenges_fail() {
         .await
         .expect("moved");
     let error = recovery
-        .reset_token(&token(&third), &client())
+        .reset_token(&token(&second), &client())
         .await
         .expect_err("moved");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
+}
+
+#[tokio::test]
+async fn another_client_leaves_the_recovery_usable() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    account(&fakes, &auth, "root", JANE).await;
+    let owner = forgot(&recovery, JANE).await;
+    let mail = last(&fakes, JANE);
+    let stranger = forgot(&recovery, JANE).await;
+    let from = client_at("192.0.2.66");
+    for _ in 0..6 {
+        let guess = recovery
+            .reset_code(JANE, "AAAA-AAAA", &stranger, &from)
+            .await;
+        assert!(matches!(guess, Err(AuthError::InvalidCode)), "{guess:?}");
+    }
+    let code = &mail.code()[..9];
+    let unknown = recovery.reset_code(JANE, code, "unknown", &from).await;
+    assert!(
+        matches!(unknown, Err(AuthError::InvalidCode)),
+        "{unknown:?}"
+    );
+    recovery
+        .reset_code(JANE, code, &owner, &client())
+        .await
+        .expect("the owner's code");
+}
+
+/// One recovery ends the others of the account, by code and by link; sign-in mails stay.
+#[tokio::test]
+async fn a_recovery_ends_the_other_recovery_mails() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    account(&fakes, &auth, "root", JANE).await;
+    let email = auth.email().expect("enabled").clone();
+    let request = start_mail(&email, JANE).await;
+    let sign_in = last(&fakes, JANE);
+    let earlier = forgot(&recovery, JANE).await;
+    let mail = last(&fakes, JANE);
+    forgot(&recovery, JANE).await;
+    recovery
+        .reset_token(&token(&last(&fakes, JANE)), &client())
+        .await
+        .expect("reset");
+    for result in [
+        recovery.reset_token(&token(&mail), &client()).await,
+        recovery
+            .reset_code(JANE, &mail.code()[..9], &earlier, &client())
+            .await,
+    ] {
+        assert!(matches!(result, Err(AuthError::InvalidCode)), "{result:?}");
+    }
+    by_code(&email, JANE, &sign_in.code()[..9], &request, &client())
+        .await
+        .expect("signed in");
+}
+
+/// Sign-in and recovery share the allowance of an address, and each account's own limit is for
+/// its address changes alone.
+#[tokio::test]
+async fn sign_ins_and_recoveries_count_together() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    account(&fakes, &auth, "root", JANE).await;
+    let email = auth.email().expect("enabled").clone();
+    for _ in 0..3 {
+        start_mail(&email, JANE).await;
+        forgot(&recovery, JANE).await;
+    }
+    assert_eq!(fakes.mailer.sent().len(), 5);
+}
+
+#[tokio::test]
+async fn a_known_device_recovers_with_its_own_allowance() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    let (jane, _) = account(&fakes, &auth, "root", JANE).await;
+    let email = auth.email().expect("enabled").clone();
+    let device = email.remember_device(&jane).await.expect("known");
+    for _ in 0..6 {
+        forgot(&recovery, JANE).await;
+    }
+    assert_eq!(fakes.mailer.sent().len(), 5);
+    let known = client().with_device(Some(device.token.expose().to_owned()));
+    for _ in 0..6 {
+        let started = recovery.forgot(JANE, None, &known).await;
+        started.expect("started").send().await.expect("delivered");
+    }
+    assert_eq!(fakes.mailer.sent().len(), 10);
 }
 
 #[tokio::test]
@@ -399,10 +474,13 @@ async fn wrong_codes_count_against_the_client() {
     let fakes = Fakes::new();
     let (auth, recovery) = both(&fakes).await;
     account(&fakes, &auth, "root", JANE).await;
-    forgot(&recovery, JANE).await;
+    let request = forgot(&recovery, JANE).await;
     let mut limited = false;
     for _ in 0..40 {
-        match recovery.reset_code(JANE, "AAAA-AAAA", &client()).await {
+        match recovery
+            .reset_code(JANE, "AAAA-AAAA", &request, &client())
+            .await
+        {
             Err(AuthError::InvalidCode) => {}
             Err(AuthError::RateLimited { .. }) => {
                 limited = true;
@@ -515,14 +593,9 @@ async fn an_administrator_removes_a_planted_address() {
     let admin = auth.verify(admin.token.expose()).await.expect("session");
     let (jane, _) = account(&fakes, &auth, "jane", JANE).await;
     // A code and a recovery link are already in the mailbox.
-    email
-        .start(JANE, &client())
-        .expect("started")
-        .send()
-        .await
-        .expect("delivered");
+    start_mail(&email, JANE).await;
     let code = last(&fakes, JANE).code().to_owned();
-    forgot(&recovery, JANE).await;
+    let request = forgot(&recovery, JANE).await;
     let link = token(&last(&fakes, JANE));
 
     let users = AdminService::new(fakes.ports(), auth.config());
@@ -542,7 +615,7 @@ async fn an_administrator_removes_a_planted_address() {
     assert_eq!(reset.access.sign_in_email, None);
     enroll(&auth, &reset, NEW).await;
 
-    let error = by_code(&email, JANE, &code, &client()).await;
+    let error = by_code(&email, JANE, &code, &request, &client()).await;
     assert!(matches!(error, Err(AuthError::InvalidCode)), "{error:?}");
     let error = recovery.reset_token(&link, &client()).await;
     assert!(matches!(error, Err(AuthError::InvalidCode)), "{error:?}");
