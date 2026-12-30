@@ -1,7 +1,7 @@
 // Dependency boundaries between workspace crates, checked by `pnpm boundaries`
 // (scripts/boundaries.mjs). Cargo already limits a crate to what its Cargo.toml lists; these
-// rules stop the wrong entries from being added there. The table in docs/design/rsauth.md
-// ("Repository Layout") is the source for these rules.
+// rules stop the wrong entries from being added there. The reasons are in docs/design/rsauth.md
+// ("Repository Layout").
 //
 // `from` is a crate name; `to` lists crates it must not depend on directly (normal or build
 // dependencies; dev-dependencies are only compiled for tests and are not checked).
