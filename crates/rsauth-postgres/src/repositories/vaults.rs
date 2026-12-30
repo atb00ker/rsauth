@@ -635,7 +635,7 @@ impl VaultRepository for SqlxVaultRepository {
         }
         let position = tick(&mut tx, KEY).await?;
         stamp(&mut tx, position, user, KEY).await?;
-        delete_unreachable(&mut tx, &locked, user)
+        delete_unreachable(&mut tx, &locked, Some(user), position)
             .await
             .map_err(in_use(KEY))?;
         sqlx::query("DELETE FROM auth.sharing_gone WHERE user_id = $1")

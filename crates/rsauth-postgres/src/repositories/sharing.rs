@@ -331,6 +331,15 @@ impl SharingRepository for SqlxSharingRepository {
         Ok(changed)
     }
 
+    async fn decline_all(&self, user: UserId) -> AuthResult<usize> {
+        let key = "rsauth.sharing.decline.failed";
+        let mut tx = self.pool.begin().await.map_err(retryable(key))?;
+        write(&mut tx, key).await.map_err(retry_auth)?;
+        let declined = transaction::decline_all(&mut tx, user).await?;
+        tx.commit().await.map_err(retryable(key))?;
+        Ok(declined)
+    }
+
     async fn remove(&self, groups: &[GroupId]) -> AuthResult<usize> {
         let key = "rsauth.sharing.remove.failed";
         let mut tx = self.pool.begin().await.map_err(retryable(key))?;

@@ -122,6 +122,8 @@ struct StoredGroup {
 struct StoredMember {
     manager: bool,
     accepted: bool,
+    /// Who sent an open invitation, `None` once their account is deleted.
+    invited_by: Option<UserId>,
     joined: i64,
     grant: SealedGrant,
     position: i64,
@@ -336,6 +338,13 @@ impl State {
             self.account_lost_groups(id);
         }
         self.users.remove(&id);
+        for member in self
+            .groups
+            .values_mut()
+            .flat_map(|group| group.members.values_mut())
+        {
+            member.invited_by = member.invited_by.filter(|&inviter| inviter != id);
+        }
         self.sessions.retain(|_, session| session.user_id != id);
         self.access_tokens.retain(|_, token| token.user_id != id);
         self.identities.retain(|_, user| *user != id);
@@ -1564,13 +1573,19 @@ impl State {
             .collect();
         let position = self.tick_sharing();
         self.stamp_memberships(user, position);
-        self.delete_unreachable(&affected, Some(user));
+        self.delete_unreachable(&affected, Some(user), position);
     }
 
-    fn delete_unreachable(&mut self, ids: &[GroupId], except: Option<UserId>) {
-        let has_people =
-            |group: &StoredGroup| group.members.keys().any(|&user| Some(user) != except);
-        let empty = ids
+    /// Deletes those of `ids` that nobody accepted or is invited to manage, and tells the invited.
+    /// The places of `going` are about to disappear, so they do not count.
+    fn delete_unreachable(&mut self, ids: &[GroupId], going: Option<UserId>, position: i64) {
+        let has_people = |group: &StoredGroup| {
+            group
+                .members
+                .iter()
+                .any(|(&user, member)| going != Some(user) && (member.accepted || member.manager))
+        };
+        let empty: BTreeSet<_> = ids
             .iter()
             .copied()
             .filter(|id| {
@@ -1583,7 +1598,44 @@ impl State {
                         .is_some_and(has_people)
             })
             .collect();
+        for &id in &empty {
+            for &user in self.groups[&id].members.keys() {
+                if going != Some(user) {
+                    self.gone.insert((user, id), position);
+                }
+            }
+        }
         self.remove_groups(&empty);
+    }
+
+    /// Takes `user` out of `left`, which lists groups with a place of theirs.
+    fn depart(&mut self, user: UserId, left: &BTreeSet<GroupId>) {
+        let affected: Vec<_> = self
+            .groups
+            .iter()
+            .filter_map(|(&id, stored)| {
+                (left.contains(&id) || stored.parent.is_some_and(|parent| left.contains(&parent)))
+                    .then_some(id)
+            })
+            .collect();
+        let seen: Vec<_> = affected
+            .iter()
+            .copied()
+            .filter(|&id| self.access(id, user).is_some())
+            .collect();
+        let position = self.tick_sharing();
+        for id in left {
+            let stored = self.groups.get_mut(id).expect("group is locked");
+            stored.members.remove(&user);
+            stored.left.insert(user);
+            stored.position = position;
+        }
+        for id in seen {
+            if self.access(id, user).is_none() {
+                self.gone.insert((user, id), position);
+            }
+        }
+        self.delete_unreachable(&affected, None, position);
     }
 
     fn remove_groups(&mut self, removed: &BTreeSet<GroupId>) {
@@ -1960,6 +2012,7 @@ impl SharingRepository for MemoryStore {
         if !member.accepted {
             *position += 1;
             member.accepted = true;
+            member.invited_by = None;
             member.position = *position;
             stored.position = *position;
             for (&id, _) in groups
@@ -1986,38 +2039,37 @@ impl SharingRepository for MemoryStore {
         let Some(member) = stored.members.get(&user) else {
             return Ok(false);
         };
-        let accepted = member.accepted;
         Leaving {
             standalone: stored.parent.is_none(),
             manager: member.manager,
-            accepted,
+            accepted: member.accepted,
             successor: stored
                 .members
                 .iter()
                 .any(|(id, other)| *id != user && other.manager && other.accepted),
         }
         .check()?;
-        let affected: Vec<_> = state
+        state.depart(user, &BTreeSet::from([group]));
+        Ok(true)
+    }
+
+    async fn decline_all(&self, user: UserId) -> AuthResult<usize> {
+        let mut state = self.open()?;
+        let open: BTreeSet<_> = state
             .groups
             .iter()
-            .filter_map(|(&id, stored)| (id == group || stored.parent == Some(group)).then_some(id))
+            .filter_map(|(&id, group)| {
+                group
+                    .members
+                    .get(&user)
+                    .is_some_and(|member| !member.accepted)
+                    .then_some(id)
+            })
             .collect();
-        let position = state.tick_sharing();
-        let stored = state.groups.get_mut(&group).expect("group is locked");
-        stored.members.remove(&user);
-        stored.left.insert(user);
-        stored.position = position;
-        for id in affected
-            .iter()
-            .copied()
-            .filter(|id| accepted || *id == group)
-        {
-            if state.access(id, user).is_none() {
-                state.gone.insert((user, id), position);
-            }
+        if !open.is_empty() {
+            state.depart(user, &open);
         }
-        state.delete_unreachable(&affected, None);
-        Ok(true)
+        Ok(open.len())
     }
 
     async fn remove(&self, groups: &[GroupId]) -> AuthResult<usize> {
@@ -2906,6 +2958,7 @@ mod tests {
         let member = StoredMember {
             manager: false,
             accepted: true,
+            invited_by: None,
             joined: 1,
             grant: SealedGrant::parse(&crate::values::base64::encode(&[1; 1136]), "grant")
                 .expect("grant"),
@@ -2919,7 +2972,7 @@ mod tests {
             child,
             make_group(Some(parent), BTreeMap::from([(granted, member)])),
         );
-        state.delete_unreachable(&[parent, child], None);
+        state.delete_unreachable(&[parent, child], Some(UserId::generate()), 2);
         assert!(!state.groups.contains_key(&parent));
         let child = &state.groups[&child];
         assert_eq!(child.parent, None);

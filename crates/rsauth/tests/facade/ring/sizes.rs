@@ -1,5 +1,6 @@
 use rsauth::vault::{Access, MAX_LISTED, Operation, OsRandom, People, VaultError, to_page};
 use rsauth::{RsAuth, Since};
+use rsauth_core::entities::MAX_INVITATIONS_FROM_ONE;
 use serde::Serialize;
 
 use crate::ring::device::{Device, Team};
@@ -40,7 +41,7 @@ async fn measure_and_send(
 }
 
 /// Accounts that `device` accepted.
-async fn peers(auth: &RsAuth, device: &mut Device, count: usize) -> Vec<String> {
+async fn peers(auth: &RsAuth, device: &mut Device, count: usize) -> Vec<Device> {
     let mut people = Vec::new();
     for index in 0..count {
         let name = format!("peer{index}");
@@ -49,25 +50,33 @@ async fn peers(auth: &RsAuth, device: &mut Device, count: usize) -> Vec<String> 
             .trust
             .accept(&peer.id(), &peer.identity.public(), true)
             .unwrap();
-        people.push(peer.id());
+        people.push(peer);
     }
     people
 }
 
 /// Shares ROOT with `audience` and `inside` groups that list everybody in it by themselves too.
-async fn grow(auth: &RsAuth, owner: &mut Device, audience: &[String], inside: usize) {
-    make_shared(auth, owner, ROOT, audience.to_vec()).await;
-    let operations: Vec<_> = (0..inside)
-        .map(numbered_group)
-        .flat_map(|id| [create(&id, Some(ROOT)), add(&id, audience.to_vec())])
-        .collect();
-    for batch in operations.chunks(2_000) {
-        owner.act(auth, batch).await;
+/// Everybody answers before they get more invitations than one account may send them.
+async fn grow(auth: &RsAuth, owner: &mut Device, audience: &[Device], inside: usize) {
+    let people: Vec<_> = audience.iter().map(Device::id).collect();
+    make_shared(auth, owner, ROOT, people.clone()).await;
+    let inner: Vec<_> = (0..inside).map(numbered_group).collect();
+    for batch in inner.chunks(MAX_INVITATIONS_FROM_ONE - 1) {
+        let operations: Vec<_> = batch
+            .iter()
+            .flat_map(|id| [create(id, Some(ROOT)), add(id, people.clone())])
+            .collect();
+        owner.act(auth, &operations).await;
+        for person in audience {
+            for id in batch {
+                person.accept(auth, id).await;
+            }
+        }
     }
 }
 
 /// Removes somebody from the parent of a tree that is as large as it may be.
-async fn renew_largest(auth: &RsAuth, owner: &mut Device, audience: &[String], inside: usize) {
+async fn renew_largest(auth: &RsAuth, owner: &mut Device, audience: &[Device], inside: usize) {
     assert_eq!((audience.len() + 1) * (inside + 1), MAX_LISTED);
     grow(auth, owner, audience, inside).await;
     assert!(owner.read(auth).await.is_empty());
@@ -78,7 +87,7 @@ async fn renew_largest(auth: &RsAuth, owner: &mut Device, audience: &[String], i
     let inner = numbered_group(0);
     let before = [kid(owner, ROOT), kid(owner, &inner)];
     let label = format!("removal with {inside} groups inside");
-    let removal = [remove(ROOT, audience[..1].to_vec())];
+    let removal = [remove(ROOT, vec![audience[0].id()])];
     measure_and_send(owner, auth, &label, &removal, BODY).await;
     assert_ne!([kid(owner, ROOT), kid(owner, &inner)], before);
 
@@ -96,7 +105,7 @@ async fn the_largest_tree_with_many_groups_gets_a_new_key() {
     let Team {
         auth, mut a, b, c, ..
     } = Team::new(Access::EndToEnd).await;
-    renew_largest(&auth, &mut a, &[b.id(), c.id()], 999).await;
+    renew_largest(&auth, &mut a, &[b, c], 999).await;
 }
 
 #[tokio::test]
@@ -125,7 +134,8 @@ async fn initial_shares_and_removal() {
     .await;
 
     let mut audience = vec![b.id(), c.id(), d.id()];
-    audience.extend(peers(&auth, &mut a, 7).await);
+    let others = peers(&auth, &mut a, 7).await;
+    audience.extend(others.iter().map(Device::id));
 
     let children: Vec<_> = (0..100).map(numbered_group).collect();
     let mut create_batch = vec![create(ROOT, None)];

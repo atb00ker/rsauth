@@ -3,6 +3,7 @@
 //! vault.
 
 mod batch;
+mod invitations;
 mod pages;
 mod restore;
 
@@ -516,32 +517,6 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
             .expect("group ids");
     let ids: Vec<_> = ids.into_iter().map(GroupId::from).collect();
     assert_eq!(places(&pool, ann, &ids).await.len(), MAX_MANAGED_GROUPS);
-}
-
-#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "needs Postgres (set DATABASE_URL)"]
-async fn open_invitations_are_limited(pool: PgPool) {
-    use rsauth_core::entities::MAX_INVITATIONS;
-
-    let (ann, bob) = people(&pool).await;
-    let sharing = SqlxSharingRepository::new(pool.clone());
-    let mut invite = update(
-        1,
-        10,
-        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
-    );
-    for index in 0..MAX_INVITATIONS {
-        invite.id = GroupId::from(Uuid::from_u128(1_000 + index as u128));
-        write(&sharing, &invite).await.expect("invited");
-    }
-    let last = invite.id;
-    invite.id = GroupId::from(Uuid::from_u128(1));
-    assert!(matches!(
-        write(&sharing, &invite).await,
-        Err(AuthError::Validation { .. })
-    ));
-    sharing.accept(last, bob).await.expect("accepted");
-    write(&sharing, &invite).await.expect("invited");
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

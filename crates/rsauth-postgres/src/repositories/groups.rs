@@ -7,7 +7,7 @@ pub(super) mod transaction;
 pub use crate::repositories::groups::batch::change_groups;
 pub(super) use crate::repositories::groups::batch::save as save_group_changes;
 pub use crate::repositories::groups::transaction::{
-    accept, leave, lock, memberships, rejoin, remove,
+    accept, decline_all, leave, lock, memberships, rejoin, remove,
 };
 
 use rsauth_core::{AuthError, AuthResult, PublicKey};
@@ -100,7 +100,8 @@ pub(super) fn key_changed(stored: &(String, String, String), next: &PublicKey) -
         || stored.2 != next.signing.as_str()
 }
 
-/// Read groups only after locking the account's sharing key.
+/// The groups an account is in, and those with an open invitation from it, which its deletion
+/// changes too. Read them only after locking the account's sharing key.
 pub(super) async fn groups_of(
     conn: &mut PgConnection,
     user: Uuid,
@@ -108,7 +109,7 @@ pub(super) async fn groups_of(
 ) -> AuthResult<Vec<Uuid>> {
     sqlx::query_scalar(
         "SELECT id FROM auth.sharing_groups WHERE owner_id = $1
-         UNION SELECT group_id FROM auth.sharing_members WHERE user_id = $1",
+         UNION SELECT group_id FROM auth.sharing_members WHERE user_id = $1 OR invited_by = $1",
     )
     .bind(user)
     .fetch_all(conn)
@@ -135,19 +136,34 @@ pub(super) async fn stamp(
     Ok(())
 }
 
+/// Deletes those of the locked groups that nobody accepted, directly or through the parent, or is
+/// invited to manage: a manager who has not answered yet can still take a group over. Everybody else
+/// who was invited to such a group is told that it is gone. `going` is an account whose places are
+/// all about to disappear, so they do not count. After leaving or declining it is `None`, because the
+/// places that the account still has keep their groups.
 pub(super) async fn delete_unreachable(
     conn: &mut PgConnection,
     locked: &[Uuid],
-    user: Uuid,
+    going: Option<Uuid>,
+    position: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "DELETE FROM auth.sharing_groups AS g WHERE g.id = ANY($1) AND g.epoch > 0 AND NOT EXISTS (
-           SELECT 1 FROM auth.sharing_members AS m
-           WHERE m.user_id <> $2 AND (m.group_id = g.id OR m.group_id = g.parent_id)
-         )",
+        "WITH lost AS (
+           DELETE FROM auth.sharing_groups AS g WHERE g.id = ANY($1) AND g.epoch > 0 AND NOT EXISTS (
+             SELECT 1 FROM auth.sharing_members AS m
+             WHERE m.user_id IS DISTINCT FROM $2 AND (m.accepted OR m.manager)
+               AND (m.group_id = g.id OR m.group_id = g.parent_id)
+           ) RETURNING g.id
+         )
+         INSERT INTO auth.sharing_gone (position, user_id, group_id)
+         SELECT $3, m.user_id, m.group_id
+           FROM auth.sharing_members AS m JOIN lost ON lost.id = m.group_id
+          WHERE m.user_id IS DISTINCT FROM $2
+         ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",
     )
     .bind(locked)
-    .bind(user)
+    .bind(going)
+    .bind(position)
     .execute(conn)
     .await?;
     Ok(())

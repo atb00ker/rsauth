@@ -341,22 +341,28 @@ CREATE TABLE auth.sharing_headers (
 );
 
 -- Who is in a group now or invited to it, since which epoch, and the current group key wrapped
--- for them. accepted is false until they accept the invitation.
+-- for them. accepted is false until they accept the invitation, and until then invited_by says who
+-- sent it, while that account exists.
 CREATE TABLE auth.sharing_members (
   joined_at    timestamptz NOT NULL,
   joined_epoch bigint      NOT NULL CHECK (joined_epoch >= 1),
   position     bigint      NOT NULL CHECK (position >= 1),
   group_id     uuid        NOT NULL REFERENCES auth.sharing_groups (id) ON DELETE CASCADE,
   user_id      uuid        NOT NULL REFERENCES auth.sharing_keys (user_id) ON DELETE CASCADE,
+  invited_by   uuid        REFERENCES auth.users (id) ON DELETE SET NULL,
   manager      boolean     NOT NULL,
   accepted     boolean     NOT NULL,
   sealed       text        NOT NULL,
-  PRIMARY KEY (group_id, user_id)
+  PRIMARY KEY (group_id, user_id),
+  CONSTRAINT sharing_members_invited_by_check CHECK (invited_by IS NULL OR NOT accepted)
 );
 
 CREATE INDEX sharing_members_user_id_idx ON auth.sharing_members (user_id);
--- The open invitations of an account, which are limited.
-CREATE INDEX sharing_members_invited_idx ON auth.sharing_members (user_id) WHERE NOT accepted;
+-- The open invitations of an account, which are limited, also from each other account.
+CREATE INDEX sharing_members_invited_idx ON auth.sharing_members (user_id, invited_by)
+  WHERE NOT accepted;
+CREATE INDEX sharing_members_invited_by_idx ON auth.sharing_members (invited_by)
+  WHERE invited_by IS NOT NULL;
 
 -- Who left a group, or declined it: they are not invited again until they ask.
 CREATE TABLE auth.sharing_departures (

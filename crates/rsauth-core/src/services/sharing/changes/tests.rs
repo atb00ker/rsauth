@@ -2,7 +2,10 @@ use super::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::entities::{MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS};
+use crate::entities::{
+    MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_INVITATIONS_FROM_ONE, MAX_MANAGED_GROUPS,
+    MAX_PRIVATE_GROUPS,
+};
 use crate::services::sharing::changes::header::GROUP_SCHEME;
 use crate::testing::FakeTokens;
 use crate::values::base64::encode;
@@ -864,7 +867,31 @@ fn invitations_are_limited_until_they_are_answered() {
     state.invited.insert(account_id(BOB), MAX_INVITATIONS - 1);
     check(&state, vec![invite.clone()]).unwrap();
     state.invited.insert(account_id(BOB), MAX_INVITATIONS);
-    refuse(check(&state, vec![invite]), "VALIDATION_ERROR");
+    refuse(check(&state, vec![invite.clone()]), "VALIDATION_ERROR");
+
+    // Of all of them, one account sends only its share.
+    let mut many = vec![invite.clone()];
+    state.invited.insert(account_id(BOB), 0);
+    for (open, fits) in [
+        (MAX_INVITATIONS_FROM_ONE - 1, true),
+        (MAX_INVITATIONS_FROM_ONE, false),
+    ] {
+        state.invited_by_caller.insert(account_id(BOB), open);
+        assert_eq!(check(&state, many.clone()).is_ok(), fits, "{open}");
+    }
+    state
+        .invited_by_caller
+        .insert(account_id(BOB), MAX_INVITATIONS_FROM_ONE - 1);
+    many.push(shared(
+        &header(OTHER + 1, 1, 4, None, vec![own(ANN, true), own(BOB, false)]),
+        true,
+        &[ANN, BOB],
+    ));
+    refuse(check(&state, many), "VALIDATION_ERROR");
+    state
+        .invited_by_caller
+        .insert(account_id(BOB), MAX_INVITATIONS_FROM_ONE);
+    state.invited.insert(account_id(BOB), MAX_INVITATIONS);
 
     // A group that already invited the person goes on.
     let keep = shared(

@@ -9,7 +9,7 @@ use rsauth_core::values::base64::encode;
 use rsauth_core::{AccountKey, AuthConfig};
 use serde_json::{Value, json};
 
-use crate::support::{App, PASSWORD, get, patch, post, put};
+use crate::support::{App, PASSWORD, delete, get, patch, post, put};
 
 const PASSPHRASE: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000001";
 const RECOVERY: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000002";
@@ -668,6 +668,10 @@ async fn sharing_routes_page_changes_and_hide_groups_from_non_members() {
 
     let hidden = app.send(get(&path).token(&bob)).await;
     hidden.assert_error(StatusCode::NOT_FOUND, "ENTITY_NOT_FOUND");
+
+    let decline = delete("/auth/sharing/invitations");
+    let none = app.send(decline.token(&bob)).await;
+    assert_eq!(none.status, StatusCode::NO_CONTENT, "{}", none.body);
 }
 
 #[tokio::test]

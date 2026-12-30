@@ -372,6 +372,8 @@ export const authRoutes = {
   acceptSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/accept`,
   rejoinSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/rejoin`,
   leaveSharingGroup: (id: string) => `/auth/sharing/groups/${encodeURIComponent(id)}/leave`,
+  /** `DELETE` declines every open invitation. */
+  sharingInvitations: "/auth/sharing/invitations",
   mfaVerify: "/auth/mfa/verify",
   mfaStepUp: "/auth/mfa/step-up",
   totpBegin: "/auth/mfa/totp/begin",

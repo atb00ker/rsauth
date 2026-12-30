@@ -9,7 +9,7 @@ use rsauth_core::{
 
 use crate::sharing::{
     AuthError, GroupId, PgPool, SharingRepository, SqlxSharingRepository, UserId, Uuid, at, encode,
-    id, kid, past, people, person, places,
+    id, kid, past, people, places,
 };
 use crate::statements;
 
@@ -785,50 +785,4 @@ async fn memberships_count_the_parent_and_private_groups(pool: PgPool) {
         .expect("manager");
     assert!(manager.manager);
     assert_eq!(manager.through, Some(id()));
-}
-
-#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "needs Postgres (set DATABASE_URL)"]
-async fn invitations_from_several_people_at_once_keep_the_limit(pool: PgPool) {
-    const GROUPS: u128 = 600;
-    let bob = person(&pool, "bob", 2).await;
-    let mut inviters = Vec::new();
-    for name in ["ann", "carol", "dave", "erin"] {
-        inviters.push(person(&pool, name, 1).await);
-    }
-    let mut tasks = tokio::task::JoinSet::new();
-    for (index, inviter) in (0u128..).zip(inviters) {
-        let groups = (0..GROUPS)
-            .map(|offset| {
-                shared(
-                    next(index * GROUPS + offset),
-                    true,
-                    inviter,
-                    (1, 10),
-                    None,
-                    vec![member(inviter, true, false), member(bob, false, false)],
-                    &[inviter, bob],
-                )
-            })
-            .collect();
-        let sharing = SqlxSharingRepository::new(pool.clone());
-        tasks.spawn(async move { save(&sharing, inviter, groups).await });
-    }
-    let (saved, refused): (Vec<_>, Vec<_>) =
-        tasks.join_all().await.into_iter().partition(Result::is_ok);
-    assert_eq!(saved.len(), 1);
-    for error in refused {
-        assert!(
-            matches!(error, Err(AuthError::Validation { .. })),
-            "{error:?}"
-        );
-    }
-    let open: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM auth.sharing_members WHERE user_id = $1 AND NOT accepted",
-    )
-    .bind(bob.as_uuid())
-    .fetch_one(&pool)
-    .await
-    .expect("counted");
-    assert_eq!(open, 600);
 }
