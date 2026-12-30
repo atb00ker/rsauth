@@ -1,7 +1,8 @@
 //! `SmtpMailer`: the core [`Mailer`] port over SMTP with lettre (tokio, rustls). Each mail goes
-//! out as plain text and HTML alternatives, from the configured sender. Failures log
-//! `rsauth.mail.send.failed` with the masked recipient only; the URL and its credentials are
-//! never logged.
+//! out as plain text and HTML alternatives, from the configured sender, on a connection of its
+//! own that is sent or failed within the configured timeout. Failures log
+//! `rsauth.mail.send.failed` with the masked recipient; the server's answers, the URL, and its
+//! credentials are never logged.
 
 use std::fmt;
 use std::time::Duration;
@@ -17,6 +18,8 @@ use crate::config::{Delivery, SmtpConfig, mailbox};
 /// ([`SmtpConfig::log`]).
 pub struct SmtpMailer {
     transport: Option<AsyncSmtpTransport<Tokio1Executor>>,
+    /// The longest a send or a check may take.
+    limit: Duration,
     from: Mailbox,
     reply_to: Option<Mailbox>,
 }
@@ -28,8 +31,7 @@ impl fmt::Debug for SmtpMailer {
 }
 
 impl SmtpMailer {
-    /// The mailer for `config`; connects on the first mail. Must run inside a Tokio runtime (the
-    /// connection pool). Use [`SmtpMailer::start`] to honor `AUTH_SMTP_CHECK`.
+    /// The mailer for `config`; connects for each mail. Use [`SmtpMailer::start`] to honor `AUTH_SMTP_CHECK`.
     pub fn new(config: &SmtpConfig) -> AuthResult<Self> {
         let from = mailbox(&config.from).ok_or_else(|| {
             AuthError::internal(
@@ -46,15 +48,16 @@ impl SmtpMailer {
             })?),
             None => None,
         };
-        let transport = match &config.delivery {
-            Delivery::Smtp { url, timeout, .. } => Some(transport(url, *timeout)?),
+        let (transport, limit) = match &config.delivery {
+            Delivery::Smtp { url, timeout, .. } => (Some(transport(url, *timeout)?), *timeout),
             Delivery::Log => {
                 tracing::warn!("rsauth.mail.log-only");
-                None
+                (None, Duration::ZERO)
             }
         };
         Ok(Self {
             transport,
+            limit,
             from,
             reply_to,
         })
@@ -76,17 +79,16 @@ impl SmtpMailer {
         let Some(transport) = &self.transport else {
             return Ok(());
         };
-        match transport.test_connection().await {
-            Ok(true) => {
+        let failure = match tokio::time::timeout(self.limit, transport.test_connection()).await {
+            Ok(Ok(true)) => {
                 tracing::info!("rsauth.mail.checked");
-                Ok(())
+                return Ok(());
             }
-            Ok(false) => Err(AuthError::internal(
-                "rsauth.mail.check.failed",
-                "the SMTP server did not answer",
-            )),
-            Err(error) => Err(AuthError::internal("rsauth.mail.check.failed", error)),
-        }
+            Ok(Ok(false)) => "the SMTP server did not answer".to_owned(),
+            Ok(Err(error)) => failure(&error),
+            Err(_) => TIMED_OUT.to_owned(),
+        };
+        Err(AuthError::internal("rsauth.mail.check.failed", failure))
     }
 
     /// The message for `mail`: plain text and HTML alternatives.
@@ -119,16 +121,30 @@ impl Mailer for SmtpMailer {
             logged(mail);
             return Ok(());
         };
-        match transport.send(message).await {
-            Ok(_) => {
+        let failure = match tokio::time::timeout(self.limit, transport.send(message)).await {
+            Ok(Ok(_)) => {
                 tracing::info!(to = %mail.recipient(), purpose = %mail.purpose(), "rsauth.mail.sent");
-                Ok(())
+                return Ok(());
             }
-            Err(error) => {
-                tracing::warn!(to = %mail.recipient(), purpose = %mail.purpose(), error = %error, "rsauth.mail.send.failed");
-                Err(AuthError::internal("rsauth.mail.send.failed", error))
-            }
-        }
+            Ok(Err(error)) => failure(&error),
+            Err(_) => TIMED_OUT.to_owned(),
+        };
+        tracing::warn!(to = %mail.recipient(), purpose = %mail.purpose(), error = %failure, "rsauth.mail.send.failed");
+        Err(AuthError::internal("rsauth.mail.send.failed", failure))
+    }
+}
+
+const TIMED_OUT: &str = "the SMTP server took longer than AUTH_SMTP_TIMEOUT_SECONDS";
+
+/// What to log of `error`. A server's answer often repeats the address, so a refusal is named
+/// by its status code alone, and an answer that could not be read is not quoted either.
+fn failure(error: &lettre::transport::smtp::Error) -> String {
+    if let Some(status) = error.status() {
+        format!("the SMTP server refused with status {status}")
+    } else if error.is_response() {
+        "the SMTP server sent an answer that could not be read".to_owned()
+    } else {
+        error.to_string()
     }
 }
 

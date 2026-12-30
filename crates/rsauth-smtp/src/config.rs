@@ -106,7 +106,7 @@ impl SmtpConfig {
     /// | `AUTH_SMTP_URL` | none | Server and credentials (see [`SmtpConfig::builder`]) |
     /// | `AUTH_SMTP_FROM` | required | Sender, `Name <address>` or an address |
     /// | `AUTH_SMTP_REPLY_TO` | none | Reply address |
-    /// | `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Connect and command timeout, 1 to 120 |
+    /// | `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Longest a mail or the startup check may take, 1 to 120 |
     /// | `AUTH_SMTP_CHECK` | `false` | Connect once at startup ([`crate::SmtpMailer::check`]) |
     /// | `AUTH_SMTP_ALLOW_PLAIN` | `false` | Accept a URL without TLS (a local mail catcher) |
     /// | `AUTH_SMTP_LOG` | `false` | Development: log mails instead of sending; no URL then |
@@ -276,7 +276,7 @@ impl SmtpBuilder {
         self
     }
 
-    /// The connect and command timeout: 1 to 120 seconds. Default 10.
+    /// The longest a mail or the startup check may take: 1 to 120 seconds. Default 10.
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
