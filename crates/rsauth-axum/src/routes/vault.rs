@@ -5,7 +5,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
-    ChangeVaultRequest, CreateVaultRequest, DetailsResponse, ErrorResponse, ListResponse,
+    ChangeVaultRequest, CreateVaultRequest, DetailsResponse, ErrorResponse, ItemsResponse,
     OpenVaultRequest, OpenVaultResponse, RestoreServerKeyRequest, RotateVaultRequest,
     StartOverRequest, VaultKdf, VaultNextResponse, VaultResponse, VaultRetiredKeyResponse,
     VaultRetiredQuery, VaultServerResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
@@ -174,7 +174,7 @@ fn to_retired(retired: RetiredKey) -> VaultRetiredKeyResponse {
     security(("bearerAuth" = [])),
     params(VaultRetiredQuery),
     responses(
-        (status = 200, description = "Up to 100 retired keys by epoch, also after the person started over", body = ListResponse<VaultRetiredKeyResponse>),
+        (status = 200, description = "Up to 100 retired keys by epoch, also after the person started over", body = ItemsResponse<VaultRetiredKeyResponse>),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
     )
 )]
@@ -182,11 +182,10 @@ pub(crate) async fn retired(
     State(state): State<AuthState>,
     user: AuthUser,
     QueryParams(query): QueryParams<VaultRetiredQuery>,
-) -> Result<Json<ListResponse<VaultRetiredKeyResponse>>, HttpError> {
+) -> Result<Json<ItemsResponse<VaultRetiredKeyResponse>>, HttpError> {
     let retired = state.vault().retired(&user, query.after).await?;
-    let items: Vec<_> = retired.into_iter().map(to_retired).collect();
-    let total = items.len() as u64;
-    Ok(Json(ListResponse { items, total }))
+    let items = retired.into_iter().map(to_retired).collect();
+    Ok(Json(ItemsResponse { items }))
 }
 
 /// Creates the caller's vault with their sharing key. The first one needs only the sign-in, a
@@ -274,6 +273,7 @@ pub(crate) async fn change(
         (status = 403, description = "The proof does not match (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
         (status = 409, description = "The vault (`VAULT_CONFLICT`) or sharing data (`SHARING_CONFLICT`) changed since it was read", body = ErrorResponse),
+        (status = 413, description = "The body exceeds 15 MiB (`PAYLOAD_TOO_LARGE`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn rotate(

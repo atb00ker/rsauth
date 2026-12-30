@@ -22,8 +22,10 @@ pub(crate) const WRAP_BYTES: std::ops::RangeInclusive<usize> = 16..=256;
 pub(crate) const SALT_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
 /// Shortest and longest seal in bytes.
 pub(crate) const SEAL_BYTES: std::ops::RangeInclusive<usize> = 16..=64;
+/// The longest sealed trust of an account in bytes.
+pub const MAX_TRUST_BYTES: usize = 4 * 1024 * 1024;
 /// Shortest and longest sealed trust of an account in bytes.
-pub(crate) const TRUST_BYTES: std::ops::RangeInclusive<usize> = 40..=4 * 1024 * 1024;
+pub(crate) const TRUST_BYTES: std::ops::RangeInclusive<usize> = 40..=MAX_TRUST_BYTES;
 /// Shortest and longest wrap of a group key in bytes (X-Wing's ciphertext is 1120).
 pub(crate) const GRANT_BYTES: std::ops::RangeInclusive<usize> = 1136..=2048;
 /// Size of an Ed25519 signature in bytes.

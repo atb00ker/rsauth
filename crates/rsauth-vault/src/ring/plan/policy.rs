@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::VaultError;
-use crate::group::{Caller, Member, Person};
+use crate::group::{Caller, MAX_CHANGES, Member, Person};
 use crate::memory::Access;
-use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_GRANTS, MAX_PLAN_GROUPS};
+use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_GRANTS};
 use crate::ring::{HeldGroup, KeyRing, Operation, People, Place};
 use crate::trust::Trust;
 
@@ -134,12 +134,12 @@ impl KeyRing {
                 && together().flat_map(HeldGroup::members).any(|person| {
                     person.account != caller.identity.account() && stops(trust, person)
                 });
-            if stopped || count > MAX_PLAN_GROUPS || people > MAX_GRANTS {
+            if stopped || count > MAX_CHANGES || people > MAX_GRANTS {
                 blocked_parents.insert(id);
                 continue;
             }
             if !found.is_empty()
-                && (groups + count > MAX_PLAN_GROUPS || grants + people > MAX_CHORE_GRANTS)
+                && (groups + count > MAX_CHANGES || grants + people > MAX_CHORE_GRANTS)
             {
                 break;
             }

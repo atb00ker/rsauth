@@ -45,8 +45,8 @@ pub use crate::config::{
 };
 pub use crate::entities::{
     ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenChoice, GROUPS_PAGE, MANAGERS_PAGE,
-    MAX_ACCESS_TOKENS, MAX_SESSIONS, MAX_TOKEN_NAME_CHARS, PageEntry, RETIRED_KEYS_PAGE,
-    SHARING_ANSWER_BYTES, SHARING_GROUPS_BYTES, STARTED_OVER_PAGE,
+    MAX_ACCESS_TOKENS, MAX_CHANGES, MAX_PRIVATE_GROUPS, MAX_SESSIONS, MAX_TOKEN_NAME_CHARS,
+    PageEntry, RETIRED_KEYS_PAGE, SHARING_ANSWER_BYTES, SHARING_GROUPS_BYTES, STARTED_OVER_PAGE,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
@@ -56,11 +56,11 @@ pub use crate::entities::{
 };
 pub use crate::entities::{
     AcceptedWays, Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity,
-    IdentityKey, KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose,
-    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal,
-    Provider, Purpose, Refusal, RegisterPolicy, Reservation, RetiredKey, ServerCopy, Session,
-    SignInWays, SignupRequest, StartedOver, Subject, Successor, TotpFactor, User, UserPatch, Vault,
-    VaultStatus, Verdict, admit,
+    IdentityKey, KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MAX_SLOTS, MfaChallenge,
+    MfaPurpose, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
+    Principal, Provider, Purpose, Refusal, RegisterPolicy, Reservation, RetiredKey, ServerCopy,
+    Session, SignInWays, SignupRequest, StartedOver, Subject, Successor, TotpFactor, User,
+    UserPatch, Vault, VaultStatus, Verdict, admit,
 };
 pub use crate::entities::{
     Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, GroupRest, Leaving, MAX_MEMBERS,
@@ -75,9 +75,9 @@ pub use crate::ports::{
     AccessTokenRepository, Clock, DeviceClient, DevicePoll, DeviceRepository, DeviceTiming, Digest,
     EmailRepository, HeldSession, IdentityRepository, IdentityVerifier, KeyBoxes, KeyedHasher,
     Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository,
-    PasskeyVerifier, Ports, Replaced, ReplayRepository, SessionRepository, SharingRepository,
-    SignupRepository, Spawner, StoredTransfer, SystemClock, TRANSFER_ATTEMPTS, TRANSFER_POLL,
-    TokenIssuer, TransferVault, UserRepository, VaultRepository, VaultTransferOffer,
+    PasskeyVerifier, Ports, Replaced, ReplayRepository, RetiredSummary, SessionRepository,
+    SharingRepository, SignupRepository, Spawner, StoredTransfer, SystemClock, TRANSFER_ATTEMPTS,
+    TRANSFER_POLL, TokenIssuer, TransferVault, UserRepository, VaultRepository, VaultTransferOffer,
     VaultTransferOfferInput, VaultTransferOp, VaultTransferReply, VaultTransferSession, Work,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
@@ -109,10 +109,10 @@ pub use crate::services::{
 pub use crate::services::{Delivery, EmailService};
 pub use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName,
-    Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label, Page, PasskeyId,
-    Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt, Scheme, Scope, Seal, SealedGrant,
-    SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust, SessionId, SessionToken,
-    Signature, SigningKey, SlotId, SlotKind, TokenHash, UserId, Username, VaultScheme, Verifier,
-    Wrap,
+    Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label, MAX_TRUST_BYTES,
+    Page, PasskeyId, Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt, Scheme, Scope, Seal,
+    SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust, SessionId,
+    SessionToken, Signature, SigningKey, SlotId, SlotKind, TokenHash, UserId, Username,
+    VaultScheme, Verifier, Wrap,
 };
 pub use crate::vault_keys::{AccountKey, VaultKeys};

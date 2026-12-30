@@ -430,17 +430,23 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
     assert!(!stale.expect("refused"));
     let late = vaults.delete(&retired(&first), at(9)).await;
     assert!(!late.expect("refused"));
-    assert_eq!(vaults.retired(user.id).await.expect("none"), Vec::new());
+    assert_eq!(
+        vaults.retired_after(user.id, 0).await.expect("none"),
+        Vec::new()
+    );
     let rotated = vaults.save(&second, 7, Some(rotation), None).await;
     assert!(rotated.expect("saved"));
     let last = retired(&second);
     assert!(vaults.delete(&last, at(0)).await.expect("deleted"));
     assert_eq!(
-        vaults.retired(user.id).await.expect("both"),
+        vaults.retired_after(user.id, 0).await.expect("both"),
         [replaced, last]
     );
     assert!(users.delete(None, user.id).await.expect("account deleted"));
-    assert_eq!(vaults.retired(user.id).await.expect("gone"), Vec::new());
+    assert_eq!(
+        vaults.retired_after(user.id, 0).await.expect("gone"),
+        Vec::new()
+    );
 }
 
 /// The server's copy follows the server slot: it stays while the slot does, moves with a new key,
@@ -644,7 +650,7 @@ async fn a_rotation_takes_all_own_slots(pool: PgPool) {
         .collect();
     assert_eq!(own_slots(&pool, user).await, expected);
     assert_eq!(vaults.find(user).await.unwrap().unwrap().kid, second.kid);
-    assert_eq!(vaults.retired(user).await.unwrap(), [retired]);
+    assert_eq!(vaults.retired_after(user, 0).await.unwrap(), [retired]);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -684,7 +690,7 @@ async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation(pool: PgPool) {
     }
     assert_eq!(own_slots(&pool, user).await, before);
     assert_eq!(vaults.find(user).await.unwrap(), Some(first));
-    assert!(vaults.retired(user).await.unwrap().is_empty());
+    assert!(vaults.retired_after(user, 0).await.unwrap().is_empty());
     assert_eq!(groups.find(user).await.unwrap().unwrap().revision, 1);
     groups
         .change_groups(&private_changes(
@@ -766,5 +772,5 @@ async fn a_group_created_during_a_rotation_makes_it_a_conflict(pool: PgPool) {
     assert_eq!(own_slots(&pool, user).await.len(), 1);
     let vaults = SqlxVaultRepository::new(pool);
     assert_eq!(vaults.find(user).await.unwrap().unwrap().epoch, 1);
-    assert!(vaults.retired(user).await.unwrap().is_empty());
+    assert!(vaults.retired_after(user, 0).await.unwrap().is_empty());
 }

@@ -197,8 +197,12 @@ impl VaultService {
         principal.require_sign_in()?;
         approved(principal)?;
         let current = self.vaults.status(principal.user_id).await?;
-        let retired = self.vaults.retired(principal.user_id).await?;
-        next(current.map_or(0, |status| status.epoch).max(last(&retired)))
+        let retired = self.vaults.retired_summary(principal.user_id, None).await?;
+        next(
+            current
+                .map_or(0, |status| status.epoch)
+                .max(retired.last_epoch),
+        )
     }
 
     /// The keys the caller's vaults no longer use, oldest first (ADR-023): the proof that a
@@ -229,8 +233,9 @@ impl VaultService {
     pub async fn create(&self, principal: &Principal, input: NewVault) -> AuthResult<Vault> {
         principal.require_sign_in()?;
         approved(principal)?;
-        let retired = self.vaults.retired(principal.user_id).await?;
-        if retired.is_empty() {
+        let retired = self.vaults.retired_summary(principal.user_id, None).await?;
+        let first = retired.last_epoch == 0;
+        if first {
             self.step.assure(principal).await?;
         } else {
             self.fresh(principal)?;
@@ -242,14 +247,19 @@ impl VaultService {
         if input.epoch < 1 {
             return Err(AuthError::validation("epoch", "Must be at least 1."));
         }
-        if retired.is_empty() && self.end_to_end_by_default && vault.server_can_open() {
+        if first && self.end_to_end_by_default && vault.server_can_open() {
             return Err(AuthError::validation(
                 "slots",
                 "New accounts on this server start with end-to-end encryption: leave out the server slot.",
             ));
         }
-        unused(&vault.kid, &retired, "kid")?;
-        if input.epoch <= last(&retired) {
+        let used = self
+            .vaults
+            .retired_summary(principal.user_id, Some(&vault.kid))
+            .await?
+            .used;
+        unused(used, "kid")?;
+        if input.epoch <= retired.last_epoch {
             return Err(AuthError::VaultConflict);
         }
         vault.epoch = input.epoch;
@@ -376,8 +386,11 @@ impl VaultService {
                 "A new key needs a new key id.",
             ));
         }
-        let earlier = self.vaults.retired(principal.user_id).await?;
-        unused(&built.kid, &earlier, "vault.kid")?;
+        let earlier = self
+            .vaults
+            .retired_summary(principal.user_id, Some(&built.kid))
+            .await?;
+        unused(earlier.used, "vault.kid")?;
         let next_key = Successor {
             kid: built.kid.clone(),
             seal: Seal::parse(&rotation.retired_seal, "retiredSeal")?,
@@ -779,11 +792,6 @@ fn next(epoch: i64) -> AuthResult<i64> {
         .ok_or_else(|| AuthError::internal("rsauth.vault.epoch-overflow", "epoch overflow"))
 }
 
-/// The highest epoch among `retired`, 0 for none.
-fn last(retired: &[RetiredKey]) -> i64 {
-    retired.iter().map(|key| key.epoch).max().unwrap_or(0)
-}
-
 /// The stored form of `input`, which has to follow `earlier` and be sealed under `vault`'s key.
 fn sealed_under(
     input: &SharingInput,
@@ -805,8 +813,8 @@ fn sealed_under(
 }
 
 /// Refuses a key id the account used before: its retired entry would speak for the new key.
-fn unused(kid: &Kid, retired: &[RetiredKey], field: &str) -> AuthResult<()> {
-    if retired.iter().any(|key| key.kid == *kid) {
+fn unused(used: bool, field: &str) -> AuthResult<()> {
+    if used {
         return Err(AuthError::validation(
             field,
             "This key id was used before. Make a new key.",

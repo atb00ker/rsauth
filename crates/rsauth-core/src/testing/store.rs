@@ -29,9 +29,9 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     AccessTokenRepository, EmailRepository, HeldSession, IdentityRepository, OpaqueRepository,
-    PasskeyRepository, Replaced, ReplayRepository, SessionRepository, SharingRepository,
-    SignupRepository, StoredTransfer, TransferVault, UserRepository, VaultRepository,
-    VaultTransferOp, VaultTransferReply, VaultTransferSession,
+    PasskeyRepository, Replaced, ReplayRepository, RetiredSummary, SessionRepository,
+    SharingRepository, SignupRepository, StoredTransfer, TransferVault, UserRepository,
+    VaultRepository, VaultTransferOp, VaultTransferReply, VaultTransferSession,
 };
 use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, GroupId, Kid, Page, PasskeyId, Role,
@@ -2323,15 +2323,22 @@ impl VaultRepository for MemoryStore {
     }
 
     async fn retired_after(&self, user: UserId, after: i64) -> AuthResult<Vec<RetiredKey>> {
-        let mut keys = self.retired(user).await?;
+        let mut keys = self.open()?.retired.get(&user).cloned().unwrap_or_default();
         keys.retain(|key| key.epoch > after);
         keys.sort_by_key(|key| key.epoch);
         keys.truncate(RETIRED_KEYS_PAGE as usize);
         Ok(keys)
     }
 
-    async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {
-        Ok(self.open()?.retired.get(&user).cloned().unwrap_or_default())
+    async fn retired_summary(&self, user: UserId, kid: Option<&Kid>) -> AuthResult<RetiredSummary> {
+        let state = self.open()?;
+        let keys = state.retired.get(&user).into_iter().flatten();
+        Ok(
+            keys.fold(RetiredSummary::default(), |found, key| RetiredSummary {
+                last_epoch: found.last_epoch.max(key.epoch),
+                used: found.used || Some(&key.kid) == kid,
+            }),
+        )
     }
 
     async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {

@@ -14,6 +14,15 @@ pub struct ListResponse<T> {
     pub total: u64,
 }
 
+/// `200` response of a list that is read page by page and not counted: `{ items }`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::ItemsResponse<T>)]
+pub struct ItemsResponse<T> {
+    pub items: Vec<T>,
+}
+
 /// `200` or `201` details response: `{ data }`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

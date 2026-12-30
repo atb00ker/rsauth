@@ -309,7 +309,7 @@ pub(crate) async fn group(
         (status = 403, description = "The caller lacks permission (`FORBIDDEN`), or the proof is wrong (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "No such group visible to the caller (`ENTITY_NOT_FOUND`), or the vault is missing (`VAULT_MISSING`)", body = ErrorResponse),
         (status = 409, description = "The request conflicts with stored state (`SHARING_CONFLICT`)", body = ErrorResponse),
-        (status = 413, description = "The body exceeds 8 MiB (`PAYLOAD_TOO_LARGE`)", body = ErrorResponse),
+        (status = 413, description = "The body exceeds 12 MiB (`PAYLOAD_TOO_LARGE`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn changes(
