@@ -121,7 +121,7 @@ impl User {
     }
 }
 
-/// A user to insert. `UserRepository::register` ignores `role`: the role comes from
+/// A user to insert. `OpaqueRepository::sign_up` ignores `role`: the role comes from
 /// [`RegisterPolicy::decide`] inside the repository lock.
 #[derive(Clone, Debug)]
 pub struct NewUser {

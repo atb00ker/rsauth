@@ -39,7 +39,7 @@ pub trait IdentityRepository: Send + Sync {
 
     /// First-run setup with an identity provider: makes `user` an approved administrator and deletes
     /// its request for approval, in one
-    /// transaction that takes the same lock as `UserRepository::register` and checks that no
+    /// transaction that takes the same lock as `OpaqueRepository::sign_up` and checks that no
     /// active administrator ([`User::is_active_administrator`]) exists yet. Fails with
     /// `AuthError::Forbidden` when one does, and `NotFound` when the user is missing.
     async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User>;

@@ -13,7 +13,7 @@ The export key is bound to one registration of the password, not to the password
 - The server must never see the export key or the key derived from it.
 - Sign-in methods stay isolated ([ADR-003](./003-sign-in-methods.md)): the vault must not call into the OPAQUE service, and a vault without password sign-in must not touch OPAQUE storage.
 - Formats carry their version and algorithm (issue #13), like every other slot kind.
-- No compatibility is promised before 1.0.0, but migrations stay append-only.
+- No compatibility is promised before 1.0.0, and the baseline migration is edited in place ([migration rules](../../.claude/rules/migrations.md)).
 
 ## Decision
 

@@ -29,7 +29,7 @@ Options policy (fixed in the library so every client sends the same):
 | `userVerification` | `required` | CTAP2 `hmac-secret` derives two different secrets, one with and one without user verification, so the state must be the same at creation and at every unlock. It also means a lost key alone, without its PIN or biometric, opens nothing |
 | `residentKey` | `preferred`; `discouraged` with `Attachment::SecurityKey` | Passkey providers and Android's Credential Manager need discoverable credentials for PRF; roaming keys get non-discoverable ones so vault credentials do not fill their resident storage. Unlock always names the credentials in `allowCredentials` |
 | `hints`, `authenticatorAttachment` | none; `security-key` and `cross-platform`; `client-device` and `platform` | The three `Attachment` choices |
-| `user.id` | `SHA-256(frame("rsauth/vault/user/v1", [account id]))` | Derived from the account id but different from the second factor's handle (the id's bytes), so a platform that keeps one passkey per RP id and user handle never replaces a sign-in passkey with a vault one |
+| `user.id` | `SHA-256(frame("rsauth/vault/user/v1", [account id]))` | Derived from the account id but different from the second factor's handle (an HMAC of the account id, [ADR-015](./015-passkey-sign-in.md)), so a platform that keeps one passkey per RP id and user handle never replaces a sign-in passkey with a vault one |
 | `attestation` | `none` | Nothing is verified |
 | `extensions` | `prf: { eval: { first: prf_salt } }`, `credProps: true` | Always ask for PRF at creation: some CTAP 2.0 and 2.1 keys only evaluate it later if it was requested then |
 
@@ -132,7 +132,7 @@ WebKitGTK has no WebAuthn, so `rsauth-vault-ctap` (facade feature `vault-ctap`, 
 | --- | --- |
 | Verify vault ceremonies on the server | Proves possession of the key, which the wrap already proves at unlock; adds a WebAuthn path, state, and a second challenge store for nothing |
 | User verification `preferred` | `hmac-secret` gives another output without user verification, so a key that gains or loses its PIN would stop opening its slot |
-| The second factor's user handle (the account id's bytes) for vault credentials | A platform keeping one credential per RP id and handle could replace the sign-in passkey with the vault one |
+| The second factor's user handle for vault credentials | A platform keeping one credential per RP id and handle could replace the sign-in passkey with the vault one |
 | `residentKey: "discouraged"` everywhere | Android and passkey providers then fall back to credentials without PRF |
 | Leave the RP id out of the seal | A server could point a slot at another RP id, so clients offer it in the wrong place or hide it |
 | Change the HKDF info to `rsauth/vault/kek/prf/v1` | A format change for a name; the existing info already separates the kinds |
