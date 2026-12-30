@@ -240,7 +240,7 @@ pub(crate) async fn spend_mailed(
 ) -> AuthResult<()> {
     sqlx::query(concat!(
         "UPDATE auth.email_challenges SET consumed_at = $1 ",
-        "WHERE consumed_at IS NULL AND (user_id = $2 OR lower(email) = lower($3))"
+        "WHERE consumed_at IS NULL AND (user_id = $2 OR email = lower($3))"
     ))
     .bind(at.sql())
     .bind(user.as_uuid())

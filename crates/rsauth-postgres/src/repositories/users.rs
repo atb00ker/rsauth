@@ -111,11 +111,11 @@ impl SqlxUserRepository {
         conn: &mut PgConnection,
         key: &'static str,
     ) -> AuthResult<u64> {
+        // The role is written out so that the partial index on administrators applies.
         let total: i64 = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM auth.users ",
-            "WHERE role = $1 AND disabled_at IS NULL AND pending_since IS NULL"
+            "WHERE role = 'administrator' AND disabled_at IS NULL AND pending_since IS NULL"
         ))
-        .bind(Role::Administrator.as_str())
         .fetch_one(conn)
         .await
         .map_err(internal(key))?;

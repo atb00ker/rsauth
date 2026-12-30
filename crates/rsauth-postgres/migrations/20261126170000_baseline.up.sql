@@ -32,6 +32,9 @@ CREATE TABLE auth.users (
 
 -- Usernames are stored as typed and unique case-insensitively; lookups use the same expression.
 CREATE UNIQUE INDEX users_username_key ON auth.users (lower(username));
+-- The setup state, which anyone may ask for, counts these.
+CREATE INDEX users_administrators_idx ON auth.users (id)
+  WHERE role = 'administrator' AND disabled_at IS NULL AND pending_since IS NULL;
 
 -- The accounts with these usernames, for a lookup inside a query or transaction of the application
 -- (part of the database contract, ADR-025).
@@ -151,8 +154,6 @@ CREATE TABLE auth.email_challenges (
 
 CREATE INDEX email_challenges_email_idx ON auth.email_challenges (email, created_at);
 CREATE INDEX email_challenges_mailbox_idx ON auth.email_challenges (mailbox, created_at);
-CREATE INDEX email_challenges_user_id_idx ON auth.email_challenges (user_id)
-  WHERE user_id IS NOT NULL;
 CREATE INDEX email_challenges_user_created_idx ON auth.email_challenges (user_id, created_at)
   WHERE user_id IS NOT NULL;
 CREATE INDEX email_challenges_expires_at_idx ON auth.email_challenges (expires_at);
@@ -299,6 +300,7 @@ CREATE TABLE auth.sharing_groups (
     CHECK ((epoch = 0) = (owner_id IS NOT NULL) AND (owner_id IS NULL) = (own IS NULL)),
   CONSTRAINT sharing_groups_slot_check CHECK (slot IS NULL OR epoch > 0)
 );
+CREATE INDEX sharing_groups_position_idx ON auth.sharing_groups (position);
 CREATE INDEX sharing_groups_owner_id_idx ON auth.sharing_groups (owner_id, position)
   WHERE owner_id IS NOT NULL;
 CREATE INDEX sharing_groups_parent_id_idx ON auth.sharing_groups (parent_id, position)
@@ -399,6 +401,7 @@ CREATE TABLE auth.mfa_challenges (
   method     text        NOT NULL CHECK (method IN ('password', 'email'))
 );
 
+CREATE INDEX mfa_challenges_user_id_idx ON auth.mfa_challenges (user_id);
 CREATE INDEX mfa_challenges_expires_at_idx ON auth.mfa_challenges (expires_at);
 
 -- The lockout of the second step, apart from the password lockout on auth.users.

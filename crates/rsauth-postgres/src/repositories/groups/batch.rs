@@ -137,8 +137,12 @@ async fn group_state(
         "SELECT g.id, g.epoch, g.kid, g.parent_id, g.owner_id, h.header
            FROM auth.sharing_groups AS g
            LEFT JOIN auth.sharing_headers AS h ON h.group_id = g.id AND h.epoch = g.epoch
-         WHERE g.id = ANY($1) OR g.parent_id = ANY($1)
-            OR g.id IN (SELECT parent_id FROM auth.sharing_groups WHERE id = ANY($1))",
+         WHERE g.id = ANY(ARRAY(
+             SELECT unnest($1::uuid[])
+             UNION SELECT id FROM auth.sharing_groups WHERE parent_id = ANY($1)
+             UNION SELECT parent_id FROM auth.sharing_groups
+                 WHERE id = ANY($1) AND parent_id IS NOT NULL
+         ))",
     )
     .bind(named)
     .fetch_all(&mut *conn)
