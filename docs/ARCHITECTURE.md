@@ -40,11 +40,13 @@ This is a library workspace, so there is no `apps/` folder. Rust crates are in `
 | `rsauth-smtp` | Optional mailer, keeps the mail library out | core |
 | `rsauth-vault` | Client cryptography that also builds for WebAssembly | None |
 | `rsauth-vault-wasm` | Separate build target for browsers | vault |
+| `rsauth-vault-ctap` | Optional USB security keys for native clients | vault |
 | `rsauth-contracts` | Request and response shapes | core |
 | `rsauth-axum` | Optional HTTP adapter | core, contracts |
 | `packages/contracts` (`@rsauth/contracts`) | Types, schemas and routes for TypeScript clients | Types generated from the Rust shapes |
 | `packages/vault` (`@rsauth/vault`) | Vault for browsers | Build output of `rsauth-vault-wasm` |
 | `examples/server` | Shows and smoke tests the supported integration | `rsauth` |
+| `interop/soft-key` | Tests `rsauth-vault-ctap` against a software security key, in a workspace of its own for its license | vault, vault-ctap |
 
 ## Data
 
@@ -56,7 +58,7 @@ RSAuth tables are in the Postgres schema `auth`, with embedded migrations tracke
 - Optional HTTP routes and a guard layer for axum ([routes](./reference.md#http-api-axum-adapter)). Other frameworks use the core's [request helpers](./design/rsauth.md#request-helpers).
 - Sign-in gives opaque bearer tokens that are stored as hashes. Device clients get theirs through a [browser approval](./integration.md#browser-approval-for-a-device).
 - Contracts are generated from Rust DTOs to TypeScript and checked for drift in CI.
-- Planned are opening a new device from an open one ([#197](https://github.com/atb00ker/rsauth/issues/197), waiting for the owner's go-ahead) and a vault check for server jobs tied to the caller's transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)).
+- A new device can get the key from an open one ([ADR-032](./adr/032-device-vault-transfer.md)), and a server job can tie its vault check to the application's transaction with `RsAuth::check_job_on`.
 
 ## Shared Concerns
 
@@ -93,7 +95,7 @@ The [index](./adr/README.md) has the rest.
 ## Risks
 
 - Before 1.0.0 any release may break applications, and a changed baseline migration means recreating the `auth` schema.
-- Losing the server encryption key loses the accounts that only the server can open.
+- Losing the server encryption key keeps accounts working but loses what was sealed with it, including the data of accounts that only the server can open ([ADR-028](./adr/028-server-side-encryption.md#a-lost-key)).
 - Per-IP limits are kept in memory for each instance.
 - Security key slots are not yet tested on a manual hardware matrix ([#57](https://github.com/atb00ker/rsauth/issues/57)).
 - Moving to a newer OPAQUE library waits for its stable release ([#134](https://github.com/atb00ker/rsauth/issues/134)).
