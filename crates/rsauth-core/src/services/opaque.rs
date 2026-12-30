@@ -250,7 +250,7 @@ impl OpaqueService {
                 return Err(AuthError::InvalidCredentials);
             };
             if let Some(step) = mfa
-                .screen(&user, Proved::Password(&record.identifier), true)
+                .screen(&user, Proved::Password(&record.identifier))
                 .await?
             {
                 let rekey = self.offer(&user, &record, &state).await?;

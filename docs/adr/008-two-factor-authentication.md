@@ -63,7 +63,7 @@ pub enum SignIn {
 }
 ```
 
-returned by `OpaqueService::login_finish` (password sign-in, [ADR-011](./011-opaque-password-authentication.md)), `EmailService::redeem_code`, and `EmailService::redeem_token`. `EmailService::verify_code` and `verify_token` return a session only: while MFA is on they answer a session for an account that needs no second step, and fail with `MFA_REQUIRED` or `MFA_ENROLLMENT_REQUIRED` (both `401`) instead of issuing a challenge, so they can never hand out a one-factor session for a protected account.
+returned by `OpaqueService::login_finish` (password sign-in, [ADR-011](./011-opaque-password-authentication.md)), `EmailService::redeem_code`, and `EmailService::redeem_token`.
 
 **HTTP shape.** `POST /auth/opaque/login/finish` and `POST /auth/email/verify` answer `200` with a session, or `202 Accepted` with `{ "data": { "status": "mfa_required" | "mfa_enrollment_required", "challenge", "factors", "expiresAt" } }`. Only accounts with MFA, and only while `AUTH_MFA` is on, ever see `202`. `202` was chosen over an error with the token in `details`: a challenge token is a credential and belongs in a success body, and error bodies are logged by clients and proxies more readily.
 
@@ -92,7 +92,7 @@ returned by `OpaqueService::login_finish` (password sign-in, [ADR-011](./011-opa
 
 ### Errors
 
-New codes, with statuses and messages in the core: `MFA_REQUIRED` (401) and `MFA_ENROLLMENT_REQUIRED` (401) from the existing calls, `MFA_LOCKED` (429), `STEP_UP_REQUIRED` (401), `LAST_FACTOR` (422), and `FACTOR_EXISTS` (409, an authenticator is already confirmed). A wrong, replayed, or expired code and an unknown or spent challenge reuse `INVALID_CODE`.
+New codes, with statuses and messages in the core: `MFA_ENROLLMENT_REQUIRED` (401), `MFA_LOCKED` (429), `STEP_UP_REQUIRED` (401), `LAST_FACTOR` (422), and `FACTOR_EXISTS` (409, an authenticator is already confirmed). A wrong, replayed, or expired code and an unknown or spent challenge reuse `INVALID_CODE`.
 
 ### Routes
 

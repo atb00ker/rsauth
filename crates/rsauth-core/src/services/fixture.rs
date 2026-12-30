@@ -7,6 +7,8 @@ use std::sync::Arc;
 use crate::config::{AuthConfig, AuthConfigBuilder};
 use crate::entities::{Principal, User};
 use crate::error::AuthResult;
+#[cfg(feature = "email")]
+use crate::services::EmailService;
 use crate::services::{AdminService, AuthService, Invitee, OpaqueService, SignIn, SignedIn};
 use crate::testing::{FakeOpaque, Fakes};
 use crate::values::{ClientInfo, Role};
@@ -161,8 +163,7 @@ pub(crate) async fn sign_in(
         .map(|signed| signed.outcome)
 }
 
-/// Signs in with `password` from `client`, without a second step (`MfaRequired` when one is
-/// due).
+/// Signs in with `password` from `client`; panics when a second step is due.
 pub(crate) async fn login(
     opaque: &OpaqueService,
     username: &str,
@@ -171,8 +172,31 @@ pub(crate) async fn login(
 ) -> AuthResult<SignedIn> {
     match sign_in(opaque, username, password, client).await? {
         SignIn::Session(signed) => Ok(*signed),
-        _ => Err(crate::error::AuthError::MfaRequired),
+        _ => panic!("a second step is due"),
     }
+}
+
+/// Redeems a mailed sign-in code of an account without a second step.
+#[cfg(feature = "email")]
+pub(crate) async fn by_code(
+    email: &EmailService,
+    address: &str,
+    code: &str,
+    client: &ClientInfo,
+) -> AuthResult<SignedIn> {
+    let outcome = email.redeem_code(address, code, client).await?;
+    Ok(outcome.session().expect("no second step"))
+}
+
+/// Redeems a mailed sign-in link of an account without a second step.
+#[cfg(feature = "email")]
+pub(crate) async fn by_token(
+    email: &EmailService,
+    token: &str,
+    client: &ClientInfo,
+) -> AuthResult<SignedIn> {
+    let outcome = email.redeem_token(token, client).await?;
+    Ok(outcome.session().expect("no second step"))
 }
 
 /// Changes the caller's password from `current` to `new`, in two round trips.

@@ -3,6 +3,7 @@
 //! lockout; recovery challenges never sign in, and sign-in challenges never reset; and recovery
 //! exists only while both methods and the recovery page are configured.
 
+use crate::services::fixture::{by_code, by_token};
 use crate::testing::SERVER;
 use std::sync::Arc;
 
@@ -282,8 +283,7 @@ async fn only_enabled_password_accounts_with_a_verified_address_are_mailed() {
         .await
         .expect("delivered");
     let sign_in = last(&fakes, "mail@example.com");
-    email
-        .verify_token(&token(&sign_in), &client())
+    by_token(&email, &token(&sign_in), &client())
         .await
         .expect("account created");
     forgot(&recovery, "mail@example.com").await;
@@ -320,13 +320,11 @@ async fn recovery_and_sign_in_challenges_do_not_mix() {
     forgot(&recovery, JANE).await;
     let reset = last(&fakes, JANE);
     // A recovery link or code does not sign in.
-    let error = email
-        .verify_token(&token(&reset), &client())
+    let error = by_token(&email, &token(&reset), &client())
         .await
         .expect_err("not a sign-in link");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
-    let error = email
-        .verify_code(JANE, reset.code(), &client())
+    let error = by_code(&email, JANE, reset.code(), &client())
         .await
         .expect_err("not a sign-in code");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
@@ -544,7 +542,7 @@ async fn an_administrator_removes_a_planted_address() {
     assert_eq!(reset.access.sign_in_email, None);
     enroll(&auth, &reset, NEW).await;
 
-    let error = email.verify_code(JANE, &code, &client()).await;
+    let error = by_code(&email, JANE, &code, &client()).await;
     assert!(matches!(error, Err(AuthError::InvalidCode)), "{error:?}");
     let error = recovery.reset_token(&link, &client()).await;
     assert!(matches!(error, Err(AuthError::InvalidCode)), "{error:?}");
