@@ -53,6 +53,7 @@ Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `
 | `webauthn` (opt-in) | `rsauth::webauthn::WebAuthnVerifier`, which the builder uses while `AUTH_MFA_WEBAUTHN` is on; aws-lc-rs ([TLS and Build Requirements](#tls-and-build-requirements)), no OpenSSL, no IO | the crate that serves requests, when security keys are on |
 | `vault` (opt-in) | `rsauth::vault`, the client side of the end-to-end encryption vault; pure Rust, builds for `wasm32-unknown-unknown` with `default-features = false` | a client crate (native, Tauri, WebAssembly) |
 | `vault-ctap` (opt-in) | `rsauth::vault::ctap`, USB security keys for vault slots over CTAP2, on Linux ([ADR-012](./adr/012-vault-security-keys.md#usb-security-keys-on-linux)) | a Linux desktop client |
+| `vault-os` (opt-in) | `rsauth::vault::OsRandom`, the operating system's random generator (turns on `vault`); with `postgres`, `RsAuth::renew_shared_groups` | a native client, or the server that runs the renewal job |
 | `testing` | `rsauth::testing::Fakes`, in-memory ports for tests without Postgres | `[dev-dependencies]` |
 | `ts` | `ts_rs::TS` on `rsauth::contracts::*`, for applications whose own ts-rs types embed them (turns on `contracts`) | contracts crate |
 
@@ -132,7 +133,8 @@ CREATE INDEX widgets_owner_id_idx ON widgets (owner_id);
 - What belongs to one session, such as a push registration, references it: `session_id uuid NOT NULL REFERENCES auth.sessions (id) ON DELETE CASCADE`, with an index. `Principal::session_id` is the id. The row goes when the person signs out, the session is revoked, or `purge` deletes it after its end. Always use `ON DELETE CASCADE`: any other reference makes signing out fail.
 - Records that nobody can read without the account's vault reference it: `REFERENCES auth.vaults (user_id) ON DELETE CASCADE`, so that they go when the person starts over ([ADR-029](./adr/029-server-vault-slot.md)). Without `ON DELETE CASCADE`, starting over answers `409 VAULT_IN_USE` until they are gone. Add `REFERENCES auth.users (id) ON DELETE CASCADE` on the same column, so that deleting the account still deletes them.
 - To resolve usernames inside a query or transaction of your own, such as the people a text mentions, use `SELECT id FROM auth.accounts_named($1) WHERE is_active` with an array of usernames. It compares them case-insensitively and leaves out unknown ones. Do not tell the caller what it found for people they have no relation to.
-- These three and `auth.users (id)` are the whole database contract ([ADR-025](./adr/025-what-applications-may-rely-on.md)). Never write to `auth` tables and never read them directly: they can change in any release, and they hold OPAQUE records and token hashes. Use the services (`auth.service()`, `auth.admin()`) and the HTTP routes. If the application needs account data that the library does not offer, add it to the library as a general capability.
+- An operator or a tool that reaches the database unlocks a locked account with `SELECT auth.unlock_account($1)` ([A Locked-Out Administrator](#16-opaque-password-authentication)).
+- These four and `auth.users (id)` are the whole database contract ([ADR-025](./adr/025-what-applications-may-rely-on.md)). Never write to `auth` tables and never read them directly: they can change in any release, and they hold OPAQUE records and token hashes. Use the services (`auth.service()`, `auth.admin()`) and the HTTP routes. If the application needs account data that the library does not offer, add it to the library as a general capability.
 - Work outside a signed-in request (background jobs, schedulers) reads accounts with `auth.service().user(id)` or, for many at once, `auth.service().users(&ids)`: role, disabled state, username, and display name, without an administrator caller. Select the application's own rows first, then resolve their user ids this way instead of joining `auth.users` for anything but `id`.
 - People who invite or share with each other type a username or an email address: `auth.service().find_user(handle)` answers the account, by verified addresses only. A disabled or pending account is not found, like one that does not exist. The answer still tells whether an active account exists, so call it for a signed-in caller after checking that they may invite, and limit how often each caller may ask. Show the caller only the handle they typed: the account carries the person's other handle too.
 - Do not grant read-only reporting roles access to the `auth` schema.
@@ -374,6 +376,8 @@ fn answer(error: &AuthError) -> (u16, Vec<(&'static str, String)>, Value) {
 
 To send the same envelope as the axum adapter (which the web package parses), turn on the `contracts` feature and fill `rsauth::contracts::ErrorResponse`: `field` from `AuthError::Validation`, `details.entityName` from `AuthError::NotFound`, and `details.retryAfterSecs` from `retry_after_secs()`. `AuthError` is `#[non_exhaustive]`; `status()` and `code()` already cover variants added later.
 
+The axum adapter logs server errors as `rsauth.http.internal-error`, and every other error answer, `401` and `403` included, as `rsauth.http.client-error` at debug level only. To watch refused requests, turn that level on for `rsauth_axum` or count statuses in the application's own request log.
+
 ### Clean Up
 
 Delete expired sessions, and the sign-in failure records of usernames without an account that no longer count, now and then with `auth.service().purge()`:
@@ -423,6 +427,15 @@ axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).a
 - Without `into_make_service_with_connect_info`, per-IP limits are off and `rsauth.client.peer-unknown` is logged once.
 - Error bodies echo the `X-Request-Id` request header as `requestId`, and `rsauth.http.*` logs carry it as `request_id`. An application middleware that generates ids for requests without one must write the id into that request header (not only into a request extension or its own task-local) and run outside the auth router and the guard, for example as the outermost layer.
 - A web app on another origin needs CORS that allows the `Authorization` and `Content-Type` request headers. Bodies of `429` responses repeat `Retry-After` as `details.retryAfterSecs`, so the header need not be exposed.
+
+### Compress Large Answers
+
+The routes send their answers uncompressed, and a full page of `GET /auth/sharing/groups` can be about 1.9 MB. Compress such lists in the reverse proxy or in a layer of the application, by path. Never compress an answer that carries a token or a secret, such as a sign-in, since its size can then leak the content. In Caddy:
+
+```caddyfile
+@lists path /api/auth/sharing/groups* /api/admin/users
+encode @lists zstd gzip
+```
 
 ### Requests Held Open
 
@@ -567,7 +580,7 @@ The library tests exercise the API and storage. Each application must also verif
 
 ### Personal Access Tokens
 
-Service clients (an MCP client, a script) use personal access tokens instead of sessions ([ADR-022](./adr/022-personal-access-tokens.md)). Set `AUTH_ACCESS_TOKENS=true`; a person then creates a token from a signed-in session with `POST /auth/tokens` (`authRoutes.accessTokens`), with a name, the scopes `read` and `write`, and `expiresInDays` (1 to `AUTH_ACCESS_TOKEN_MAX_DAYS`). The answer shows the token once; it starts with `rsauth_pat_`. Creating one needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`). `GET /auth/tokens` lists them without the secret and `DELETE /auth/tokens/{id}` revokes one; both need a session.
+Service clients (an MCP client, a script) use personal access tokens instead of sessions ([ADR-022](./adr/022-personal-access-tokens.md)). Set `AUTH_ACCESS_TOKENS=true`; a person then creates a token from a signed-in session with `POST /auth/tokens` (`authRoutes.accessTokens`), with a name, the scopes `read` and `write`, and `expiresInDays` (1 to `AUTH_ACCESS_TOKEN_MAX_DAYS`). The answer shows the token once; it starts with `rsauth_pat_`. Creating one needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`). An account has at most 50 unexpired tokens (`MAX_ACCESS_TOKENS`); revoke one to create another. `GET /auth/tokens` lists them without the secret and `DELETE /auth/tokens/{id}` revokes one; both need a session.
 
 Mount the routes for service clients behind a guard that names a scope:
 
@@ -601,6 +614,7 @@ The `testing` feature builds the real services (and, with axum, the real router 
 use rsauth::testing::Fakes;
 
 let config = AuthConfig::builder()
+    .public_url("https://app.example")
     .setup_token("a-long-enough-setup-token")
     .opaque_setup(Fakes::SETUP) // password sign-in needs an OPAQUE setup
     .build()?;
@@ -1087,8 +1101,8 @@ const server = window.location.origin;
 
 const status = setupStatusBodySchema.parse(await (await fetch(`/api${authRoutes.setup}`)).json()).data;
 // status.oidc: { name, issuer, clientId } while the server enables "oidc".
+if (!status.oidc) throw new Error("OpenID Connect sign-in is off.");
 const provider = status.oidc;
-if (!provider) throw new Error("OpenID Connect sign-in is off.");
 const discovery = await (await fetch(`${provider.issuer}/.well-known/openid-configuration`)).json();
 const redirectUri = `${window.location.origin}/auth/callback`;
 
@@ -1240,7 +1254,20 @@ With `email` in `AUTH_METHODS`, people sign in without a password: they enter th
 
 ### Implement the Mailer
 
-`Mailer` has one method. `Mail` carries the recipient (`to()`), `subject()`, plain `text()`, and `html()` ready to send, and the `code()` and `link()` on their own for applications that render their own template (`link()` is `None` for an address change, whose mail holds a code only). `purpose()` tells the kinds apart: `SignIn`, `Change`, and `Changed`, the notice to an account's previous address after its address changed, which has no code (`code()` is empty) and no link. A failure is logged as `rsauth.email.delivery-failed`; the person sees the same answer either way and can ask again.
+`Mailer` has one method. `Mail` carries the recipient (`to()`), `subject()`, plain `text()`, and `html()` ready to send, and the `code()` and `link()` on their own for applications that render their own template `purpose()` tells the kinds apart, and an application with templates of its own renders each one:
+
+| `purpose()` | Mail | `code()` | `link()` |
+| --- | --- | --- | --- |
+| `SignIn` | Sign in with the address | yes | yes |
+| `Change` | Confirm a new address | yes | none |
+| `Changed` | Notice to the previous address after it changed | empty | none |
+| `Recover` | Set a new password | yes | yes |
+| `Signup` | Asks administrators to decide on a pending account | empty | approve link, and `reject_link()` |
+| `Approved` | The account was approved | empty | none |
+| `Rejected` | The request was rejected | empty | none |
+| `Security` | A second factor or passkey was added or removed | empty | none |
+
+`Purpose` is `#[non_exhaustive]`: send `subject()`, `text()`, and `html()` for a kind the templates do not know. A failure is logged as `rsauth.email.delivery-failed`; the person sees the same answer either way and can ask again.
 
 With SMTP through [`lettre`](https://crates.io/crates/lettre), in the application's own crate (RSAuth does not depend on it; check the `lettre` documentation of your version for the exact builder calls):
 
@@ -1627,13 +1654,15 @@ let body = serde_json::to_string(&change)?;
 
 ### Switch the Setting
 
-**Turning on end-to-end encryption.** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry:
+**Turning on end-to-end encryption.** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry. Show the new recovery key and wait until the person confirms that they stored it, before you send the request: the server replaces every slot when it accepts the rotation, so after a lost answer the new secret is the only way in.
 
 ```rust
-use rsauth::vault::{Current, State};
+use rsauth::vault::{Current, RecoveryKey, State};
 
 let fresh = Keys::generate(&mut random);
-let slot = fresh.recovery(&mut random, &new_id(&mut random), "Recovery key", &recovery)?;
+let recovery = RecoveryKey::generate(&mut random);
+let id = new_id(&mut random);
+let slot = fresh.recovery(&mut random, &id, "Recovery key", &recovery)?;
 let (identity, trust) = sharing.open(&keys, account, seen_revision, header.access())?;
 let closing = fresh.enable_end_to_end(
     &mut random,
@@ -1658,7 +1687,7 @@ A refused switch back already gave the server the key: rotate to take it back.
 
 ### Rotate the Key
 
-Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction:
+Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction. Every new secret, such as a recovery key or a passphrase, is stored by the person before the request is sent, as for [the switch](#switch-the-setting):
 
 ```rust
 let fresh = Keys::generate(&mut random);
@@ -1669,7 +1698,7 @@ let state = State { identity: &identity, trust: &trust, revision: sharing.revisi
 let (rotation, next) = fresh.rotate(&mut random, Current { keys: &keys, header: &header, seen }, vec![slot], state, &ring, server)?;
 ```
 
-`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server answers `409 SHARING_CONFLICT` if sharing state or the private group set, keys, or placement changed while the request was prepared. Read the vault and groups again before retrying. Use a slot change to add server access.
+`next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server answers `409 SHARING_CONFLICT` if sharing state or the private group set, keys, or placement changed while the request was prepared. Read the vault and groups again before retrying. When another change to the vault came first, it can answer `409 VAULT_CONFLICT` instead: read again the same way. Use a slot change to add server access.
 
 Run `ring.chores(caller, &trust)` until there are no pending group changes. The device renews private group keys and, after closing the account, replaces its old sharing key in managed groups. Send up to 2,000 group changes at a time. Work can pause and resume on any device. Private group keys become available for writing when their renewal is saved.
 
@@ -1917,7 +1946,7 @@ Offer **Accept** only after the ring opens the invited group. An invitation appe
 
 **Start on a second device.** Load the sealed sharing state and use a local stored ring if this device has one. Try `KeyRing::unseal` under the current account key and any earlier keys recovered with `open_retired`. If none opens it, start with an empty ring and a full read. When rotating the account key on a device with an open ring, seal that ring under the new key after commit. [Ring storage tests](../crates/rsauth-vault/src/ring_tests.rs)
 
-**After a device was stolen.** End its session. Read all groups and finish the individual retries. With end-to-end encryption, use `trust.replace` and rotate with a new passphrase, recovery key, and sharing key. Run the group chores and re-encrypt records under the renewed keys. Other managers need to accept the replacement sharing key. For a server-readable account, rotate the account key and finish the private group chores. Ask people to compare sharing codes again when the stolen device could have changed the accepted keys. [Rotate the Key](#rotate-the-key)
+**After a device was stolen.** End its session. Read all groups and finish the individual retries. With end-to-end encryption, use `trust.replace` and rotate with a new passphrase, recovery key, and sharing key. The person stores the new passphrase and recovery key before the request is sent. Run the group chores and re-encrypt records under the renewed keys. Other managers need to accept the replacement sharing key. For a server-readable account, rotate the account key and finish the private group chores. Ask people to compare sharing codes again when the stolen device could have changed the accepted keys. [Rotate the Key](#rotate-the-key)
 
 **Close the account to the server.** Run a complete group round and pass the ring to `Keys::enable_end_to_end`. Keep the returned ring, trust, and sharing identity once the rotation succeeds. The closing device records the checked headers. Other devices unlock again and read their groups from the start against that trust. Run the group chores and record migration, and say whether it has finished. The change protects what is written from then on. [Switch the Setting](#switch-the-setting)
 
@@ -2054,11 +2083,11 @@ if (slot && !slot.stale) {
 
 ## 15. Two-Factor Authentication
 
-With `AUTH_MFA=true`, password and email sign-in take a second step: a six-digit code from an authenticator app (TOTP), a security key or passkey (with `AUTH_MFA_WEBAUTHN=true`, see [Security Keys and Passkeys](#security-keys-and-passkeys)), or a single-use recovery code. Sign-in through a provider (Microsoft, OpenID Connect, Google, Apple, Okta, Auth0) and forward auth are not affected; the provider or portal enforces its own factors. The design is in [ADR-008](./adr/008-two-factor-authentication.md) and [ADR-009](./adr/009-security-keys.md).
+With `AUTH_MFA=true`, password and email sign-in take a second step: a six-digit code from an authenticator app (TOTP), a security key or passkey (with `AUTH_MFA_WEBAUTHN=true`, see [Security Keys and Passkeys](#security-keys-and-passkeys-as-second-factors)), or a single-use recovery code. Sign-in through a provider (Microsoft, OpenID Connect, Google, Apple, Okta, Auth0) and forward auth are not affected; the provider or portal enforces its own factors. The design is in [ADR-008](./adr/008-two-factor-authentication.md) and [ADR-009](./adr/009-security-keys.md).
 
 ### Turn It On
 
-1. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`) on every instance, from the secret store. The key encrypts authenticator secrets and keys the recovery code hashes: losing it makes every authenticator unusable. To rotate it, see [Rotate the Key](#rotate-the-key).
+1. Set `AUTH_MFA=true` and `AUTH_MFA_KEY` (32 random bytes as base64url, `openssl rand -base64 32 | tr '+/' '-_'`) on every instance, from the secret store. The key encrypts authenticator secrets and keys the recovery code hashes: losing it makes every authenticator unusable. To rotate it, see [Rotate the Key](#rotate-the-mfa-key).
 2. Optional: `AUTH_MFA_ISSUER` (the name authenticator apps show, default `RSAuth`), `AUTH_MFA_REQUIRED_ROLES` (for example `administrator,manager`: these roles must enroll before they get a session or make a sensitive change), `AUTH_MFA_CHALLENGE_MINUTES` (5), `AUTH_MFA_TOTP_SKEW` (1, at most 2), `AUTH_MFA_MAX_FAILURES` (5, from 3 to 10), and `AUTH_MFA_LOCK_MINUTES` (15, at least 5; each consecutive lock doubles it, up to a day). Values outside those ranges fail at startup.
 3. The `auth` migrations run with `rsauth::migrate`, whether or not two-factor authentication is on. With the default `postgres` and `crypto` features nothing else is needed; with custom ports, set `Ports::mfa` and `Ports::mfa_crypto`, or `build()` fails with `BuildError::MfaUnavailable`.
 
@@ -2110,7 +2139,7 @@ A password change, an administrator's change to the account (a reset, disabling 
 
 Right after enrollment, generate recovery codes and ask the person to store them, and make sure the account has a confirmed email address: losing the authenticator and every recovery code locks the person out, unless `AUTH_MFA_ADMIN_RESET` lets an administrator clear their factors ([Know the Trade-Offs](#know-the-trade-offs)).
 
-### Security Keys and Passkeys
+### Security Keys and Passkeys as Second Factors
 
 With `AUTH_MFA_WEBAUTHN=true`, security keys and passkeys (WebAuthn) are a second factor beside the authenticator app, up to 10 per account. The browser binds every answer to the origin of the page, and the client binds it to the server it talks to ([The Server's Address](#the-servers-address)), so neither a look-alike page nor a dishonest server can use it.
 
@@ -2258,10 +2287,10 @@ Every failure answers `PASSKEY_REJECTED` (never `MFA_LOCKED`) and counts against
 - **Anyone with a session can hold the second step locked.** Wrong step-up codes count toward the account's lockout like wrong sign-in codes, so whoever holds any session of the account (or knows its password, and so gets challenges) can keep the owner's second step locked, each lock longer than the one before. The owner cannot step up while it lasts, so an administrator's password reset (which revokes every session and challenge of the account) is the way out; the last lock then runs out.
 - **Administrator reset is opt-in.** With `AUTH_MFA_ADMIN_RESET=true`, an administrator with step-up clears another account's second factors (`mfa().reset(&actor, id)`, `DELETE /admin/users/{id}/mfa` with `authRoutes.resetUserMfa(id)`, `204`): its authenticator, keys and passkeys, recovery codes, and open challenges go, every session of the account is revoked, and the server logs `rsauth.mfa.admin-reset` with both account ids. Vault slots stay. Off (the default), recovery codes are the only way back for a person who loses every factor. Confirm who is asking before a reset: afterwards the account is only as strong as its password.
 
-### Rotate the Key
+### Rotate the MFA Key
 
-1. Move the current value to `AUTH_MFA_KEY_PREVIOUS` and set a new `AUTH_MFA_KEY`, on every instance. New secrets and recovery codes use the new key; the previous one still opens secrets and verifies recovery codes.
-2. Each authenticator secret is sealed again under the new key the next time it accepts a code. Keep the previous key until every secret has been: this query counts the authenticators that still need it (replace the time with the moment of the rotation): `SELECT count(*) FROM auth.totp_factors WHERE confirmed_at IS NOT NULL AND last_step < floor(extract(epoch FROM TIMESTAMPTZ '2026-12-01 00:00:00Z') / 30)`. Unconfirmed secrets expire within a day.
+1. Note the id of the current key, which every stored secret names: `SELECT DISTINCT encode(substring(secret FROM 2 FOR 8), 'hex') FROM auth.totp_factors`. Then move the current value to `AUTH_MFA_KEY_PREVIOUS` and set a new `AUTH_MFA_KEY`, on every instance. New secrets and recovery codes use the new key; the previous one still opens secrets and verifies recovery codes.
+2. Each authenticator secret is sealed again under the new key the next time it accepts a code. Keep the previous key until every secret has been: this query counts the authenticators that still need it (replace the id with the one from step 1): `SELECT count(*) FROM auth.totp_factors WHERE confirmed_at IS NOT NULL AND substring(secret FROM 2 FOR 8) = decode('0011223344556677', 'hex')`. Unconfirmed secrets expire within a day.
 3. Recovery codes are not hashed again on use: codes generated before the rotation (`SELECT count(*) FROM auth.recovery_codes WHERE used_at IS NULL AND created_at < '2026-12-01 00:00:00Z'`) stop working once the previous key is gone. Ask those people to generate new ones first.
 4. Then remove `AUTH_MFA_KEY_PREVIOUS`. If it was removed too early, the affected people's codes answer `500` and the server logs `rsauth.mfa.secret-key-unknown` with their `user_id` (each stored secret names the key that sealed it); such a request does not count as a wrong code. Put the previous key back and they sign in again at once.
 
@@ -2297,7 +2326,7 @@ Also refuse known passwords, with a list that ships with the application, so tha
 
 ```ts
 import * as opaque from "@serenity-kit/opaque";
-import { authRoutes, opaqueLoginStartBodySchema } from "@rsauth/contracts";
+import { authRoutes, bindToServer, opaqueLoginStartBodySchema } from "@rsauth/contracts";
 
 await opaque.ready;
 const post = (route: string, body: unknown) =>
@@ -2326,7 +2355,7 @@ const response = await post(authRoutes.opaqueLoginFinish, {
 // 200: signInBodySchema; 202: a second step (mfaChallengeBodySchema, step 15).
 ```
 
-**Device tokens.** The finish answers `data.device` when the start sent no device token of this account (`200` and `202` alike). Keep it in the browser's storage for this username, also after signing out, and send it as `device` with every later `opaqueLoginStart` and `opaquePasswordStart`:
+**Device tokens.** An account keeps 20 of them (`MAX_DEVICES`); remembering another drops the one used longest ago. The finish answers `data.device` when the start sent no device token of this account (`200` and `202` alike). Keep it in the browser's storage for this username, also after signing out, and send it as `device` with every later `opaqueLoginStart` and `opaquePasswordStart`:
 
 ```ts
 const device = localStorage.getItem(`device:${username.toLowerCase()}`) ?? undefined;
