@@ -248,7 +248,7 @@ fn example(auth: &RsAuth, owner: UserId, row: i64, token: &[u8]) -> Result<(), A
 
 ### After Restoring a Database Backup
 
-Before restarting the application, run `rsauth::end_restored_access(&mut transaction)` on the restored PostgreSQL database with the `migrate` feature. Run application-specific restore cleanup in the same transaction and commit before letting clients connect. The operation ends sessions, personal access tokens, password enrollment links and unfinished authentication. It expires signup approval links and keeps pending signup details for review. It reports how many entries it invalidated, and a second run is safe.
+Before restarting the application, run `rsauth::end_restored_access(&mut transaction)` on the restored PostgreSQL database with the `migrate` feature. Run application-specific restore cleanup in the same transaction and commit before letting clients connect. The operation ends sessions, personal access tokens, password enrollment links and unfinished authentication. It expires signup approval links and keeps pending signup details for review. It gives the sharing state a new history, so every device notices the restore at its next read of the groups (`VaultError::Restored`) and reads them again from the start; a device with end-to-end encryption asks the person first ([After Restoring a Backup](#after-restoring-a-backup)). It reports how many entries it invalidated, and a second run is safe.
 
 A backup can contain accounts, password or MFA registrations, or permissions that have since changed. Review those separately before opening the service.
 
@@ -1902,11 +1902,7 @@ Offer **Accept** only after the ring opens the invited group. An invitation appe
 
 ##### After Restoring a Backup
 
-Before restarting the restored app, [end restored access](#after-restoring-a-database-backup), then change `history` in the single row of `auth.sharing_clock` to a new UUID. This makes clients recognize the restored database. [PostgreSQL page test](../crates/rsauth-postgres/tests/postgres/sharing/pages.rs)
-
-```sql
-UPDATE auth.sharing_clock SET history = gen_random_uuid() RETURNING history
-```
+Before restarting the restored app, [end restored access](#after-restoring-a-database-backup). It gives the sharing state a new history, so devices get `Restored` at their next read. A device that knows a later position than the server's, also one that starts without a list of groups, gets it too. [PostgreSQL restore test](../crates/rsauth-postgres/tests/postgres/sharing/restore.rs)
 
 For a server-readable account that receives `Restored`, discard the ring, begin again, and resend records still on the device that the server lacks. With end-to-end encryption, stop and ask the person before continuing: “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After confirmation, discard the ring and use `seen = 0` when opening the server's sealed trust in `Sharing::open`. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
 

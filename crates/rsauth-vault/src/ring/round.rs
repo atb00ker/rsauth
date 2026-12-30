@@ -112,6 +112,11 @@ impl Round {
             return Err(VaultError::Restored);
         }
         check_id(&page.history)?;
+        // The last page carries the server's position. A device that knows a later one, also
+        // one that starts without groups, is talking to a restored database.
+        if !page.more && self.seen.is_some_and(|seen| page.position < seen) {
+            return Err(VaultError::Restored);
+        }
         if page.more && page.position == from && page.after_group == self.after_group {
             return Err(VaultError::Seal);
         }

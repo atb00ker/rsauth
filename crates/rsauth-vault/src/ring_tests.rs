@@ -1426,3 +1426,30 @@ fn a_private_group_refuses_records_before_its_mark() {
         first.export()
     );
 }
+
+#[test]
+fn a_device_without_groups_notices_a_lower_position() {
+    let mut shared = Shared::new();
+    assert_eq!(shared.bob.access, Access::EndToEnd);
+    let mut ring = KeyRing::new();
+    read(&mut ring, &mut shared.bob, &shared.account, 4, Vec::new());
+    assert_eq!(shared.bob.trust.position(), 4);
+
+    // Another device of the same account starts without a list of groups.
+    let fresh = KeyRing::new();
+    let mut round = fresh.clone().begin(shared.bob.access, &shared.bob.trust);
+    assert_eq!(
+        round.add(&shared.account, page(&shared.account, 3, Vec::new())),
+        Err(VaultError::Restored)
+    );
+    // A page before the last one may end below the known position.
+    let mut round = fresh.clone().begin(shared.bob.access, &shared.bob.trust);
+    let mut first = page(&shared.account, 2, Vec::new());
+    first.more = true;
+    first.after_group = Some(GROUP.to_owned());
+    assert_eq!(round.add(&shared.account, first), Ok(true));
+    assert_eq!(
+        round.add(&shared.account, page(&shared.account, 5, Vec::new())),
+        Ok(false)
+    );
+}

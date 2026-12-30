@@ -4,6 +4,7 @@
 
 mod batch;
 mod pages;
+mod restore;
 
 use std::sync::Arc;
 
