@@ -10,7 +10,8 @@ use sqlx::PgPool;
 
 use crate::repositories::rows::{SessionRow, SignedInRow, session_columns, user_columns};
 use crate::repositories::shared::ToSql;
-use crate::repositories::shared::{internal, orphaned};
+use crate::repositories::shared::{delete_sessions, internal, orphaned};
+use crate::repositories::users::SqlxUserRepository;
 
 /// [`SessionRepository`] on Postgres, with runtime-checked queries (builds never need a
 /// database). `find` runs on every authenticated request: one indexed lookup by token hash,
@@ -97,16 +98,14 @@ impl SessionRepository for SqlxSessionRepository {
         Ok(done.rows_affected() > 0)
     }
 
+    /// One transaction that holds the account: a session stored meanwhile would be missed.
     async fn delete_all(&self, user: UserId, except: Option<SessionId>) -> AuthResult<u64> {
-        let done = sqlx::query(
-            "DELETE FROM auth.sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)",
-        )
-        .bind(user.as_uuid())
-        .bind(except.map(|id| id.as_uuid()))
-        .execute(&self.pool)
-        .await
-        .map_err(internal("rsauth.sessions.delete-all.failed"))?;
-        Ok(done.rows_affected())
+        const KEY: &str = "rsauth.sessions.delete-all.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        SqlxUserRepository::hold(&mut tx, user, KEY).await?;
+        let ended = delete_sessions(&mut tx, user, except, KEY).await?;
+        tx.commit().await.map_err(internal(KEY))?;
+        Ok(ended)
     }
 
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {

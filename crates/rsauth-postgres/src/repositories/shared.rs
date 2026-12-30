@@ -159,6 +159,32 @@ pub(crate) async fn admit(
     caller.admit(role, signed_in)
 }
 
+/// Deletes the sessions of `user` but `keep` on `conn`, with the device sign-ins that wait for one
+/// of its approvals: those of an ended session go with it, and those `keep` approved go here, or
+/// they would become another session. Returns how many sessions. Call it as [`end_sessions`].
+pub(crate) async fn delete_sessions(
+    conn: &mut PgConnection,
+    user: UserId,
+    keep: Option<SessionId>,
+    key: &'static str,
+) -> AuthResult<u64> {
+    let keep = keep.map(|id| id.as_uuid());
+    sqlx::query("DELETE FROM auth.device_requests WHERE approved_by = $1")
+        .bind(keep)
+        .execute(&mut *conn)
+        .await
+        .map_err(internal(key))?;
+    let ended = sqlx::query(
+        "DELETE FROM auth.sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)",
+    )
+    .bind(user.as_uuid())
+    .bind(keep)
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
+    Ok(ended.rows_affected())
+}
+
 /// Ends the sessions of `user` but `keep` on `conn`, its open second-step challenges and
 /// ceremonies, and with [`AccessTokenChoice::End`] its access tokens; returns how many sessions.
 /// Call it while the transaction holds the account
@@ -171,15 +197,7 @@ pub(crate) async fn end_sessions(
     tokens: AccessTokenChoice,
     key: &'static str,
 ) -> AuthResult<u64> {
-    let ended = sqlx::query(
-        "DELETE FROM auth.sessions WHERE user_id = $1 AND ($2::uuid IS NULL OR id <> $2)",
-    )
-    .bind(user.as_uuid())
-    .bind(keep.map(|id| id.as_uuid()))
-    .execute(&mut *conn)
-    .await
-    .map_err(internal(key))?
-    .rows_affected();
+    let ended = delete_sessions(conn, user, keep, key).await?;
     for statement in [
         "DELETE FROM auth.mfa_challenges WHERE user_id = $1",
         "DELETE FROM auth.webauthn_challenges WHERE user_id = $1",

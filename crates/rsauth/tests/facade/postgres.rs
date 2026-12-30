@@ -2122,6 +2122,47 @@ async fn browser_approval_creates_one_revocable_device_session(pool: PgPool) {
     assert!(sessions.verify(browser).await.is_ok());
 }
 
+/// Whatever ends the other sessions of an account also withdraws the device sign-in that the
+/// session which stays has approved.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn ending_the_other_sessions_withdraws_approved_devices(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(config())
+        .device_client("example", "/app/device")
+        .build()
+        .await
+        .expect("built");
+    let router = app(&auth);
+    let (status, body) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let browser = body["data"]["token"].as_str().expect("session").to_owned();
+    let form = "client_id=example";
+    let (_, grant) = device_form(&router, "code", form.to_owned()).await;
+    let decision = json!({"userCode": grant["user_code"], "approve": true});
+    let path = "/api/auth/device/decision";
+    let (status, _) = send(&router, "POST", path, Some(&browser), Some(decision)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let path = "/api/auth/sessions/revoke-others";
+    let (status, body) = send(&router, "POST", path, Some(&browser), None).await;
+    assert!(status.is_success(), "{status} {body}");
+
+    let grant_type = "urn:ietf:params:oauth:grant-type:device_code";
+    let device_code = grant["device_code"].as_str().expect("code");
+    let poll = format!("{form}&grant_type={grant_type}&device_code={device_code}");
+    let (status, body) = device_form(&router, "token", poll).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"], "expired_token");
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.sessions")
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+    assert_eq!(sessions, 1, "the browser's own");
+}
+
 /// Approving, refusing and the new session of a device are logged with the account and the
 /// sessions, and without a code or a token.
 #[sqlx::test(migrations = false)]

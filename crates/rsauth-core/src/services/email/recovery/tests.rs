@@ -305,6 +305,16 @@ async fn only_enabled_password_accounts_with_a_verified_address_are_mailed() {
         .await
         .expect("disabled");
     forgot(&recovery, "bob@example.com").await;
+    // Each has a request of nobody all the same.
+    for address in ["nobody", "mail", "root", "bob"] {
+        let email = Email::new(&format!("{address}@example.com")).expect("valid");
+        let stored = fakes.store.all_challenges().into_iter();
+        let stored: Vec<_> = stored
+            .filter(|stored| stored.purpose == Purpose::Recover && stored.email == email)
+            .collect();
+        assert_eq!(stored.len(), 1, "{address}");
+        assert_eq!(stored[0].user_id, None, "{address}");
+    }
     let recover: Vec<Mail> = fakes
         .mailer
         .sent()
@@ -506,6 +516,36 @@ async fn wrong_codes_count_against_the_client() {
         .await
         .expect_err("unknown");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
+}
+
+/// A wrong code does the same work, and an address has the same limit, with and without an account.
+#[tokio::test]
+async fn an_address_without_an_account_recovers_alike() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    account(&fakes, &auth, "root", JANE).await;
+    for address in [JANE, "nobody@example.com"] {
+        let request = forgot(&recovery, address).await;
+        let error = recovery
+            .reset_code(address, "AAAA-AAAA", &request, &client())
+            .await
+            .expect_err("wrong");
+        assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
+        for _ in 0..10 {
+            forgot(&recovery, address).await;
+        }
+    }
+    let count = |address: &str| {
+        let email = Email::new(address).expect("valid");
+        let stored = fakes.store.all_challenges().into_iter();
+        let attempts: Vec<_> = stored
+            .filter(|stored| stored.purpose == Purpose::Recover && stored.email == email)
+            .map(|stored| stored.attempts)
+            .collect();
+        (attempts.len(), attempts.iter().sum::<u32>())
+    };
+    assert_eq!(count(JANE), (5, 1));
+    assert_eq!(count("nobody@example.com"), count(JANE));
 }
 
 #[tokio::test]

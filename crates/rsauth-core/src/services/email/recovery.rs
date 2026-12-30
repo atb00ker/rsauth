@@ -145,13 +145,9 @@ impl RecoveryService {
         let email = Email::new(email)?;
         let service = &self.email;
         let slot = service.guard.admit(client)?;
-        // An unknown address redeems under an account that does not exist, so every address
-        // costs the same database work and answers alike.
-        let user = match self.users.find_by_email(&email).await? {
-            Some(user) => user.id,
-            None => UserId::generate(),
-        };
-        let key = ChallengeKey::Recover(user);
+        // Every address has a stored request, so each costs the same database work and answers
+        // alike.
+        let key = ChallengeKey::Recover(email);
         let Some(challenge) = service.redeem(key, code, Some(request)).await? else {
             slot.keep();
             tracing::warn!(ip = ?client.ip(), "rsauth.recovery.code-rejected");

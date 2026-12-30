@@ -31,7 +31,9 @@ pub trait SessionRepository: Send + Sync {
     /// else.
     async fn delete(&self, user: UserId, id: SessionId) -> AuthResult<bool>;
 
-    /// Deletes every session of the user except `except`; returns how many were deleted.
+    /// Deletes every session of the user except `except`, and the device sign-ins that `except`
+    /// approved and that have no session yet, in one transaction that holds the account; returns
+    /// how many sessions were deleted.
     async fn delete_all(&self, user: UserId, except: Option<SessionId>) -> AuthResult<u64>;
 
     /// Deletes sessions whose `expires_at` is at or before `before`; returns how many.

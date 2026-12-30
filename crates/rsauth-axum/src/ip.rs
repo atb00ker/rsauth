@@ -24,10 +24,13 @@ pub fn client_info(
     let peer = extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(address)| address.ip());
-    let forwarded = headers
+    // A line that is not all ASCII still ends with the hop the proxy added.
+    let forwarded: Vec<_> = headers
         .get_all(FORWARDED_FOR)
         .iter()
-        .filter_map(|value| value.to_str().ok());
+        .map(|value| String::from_utf8_lossy(value.as_bytes()))
+        .collect();
+    let forwarded = forwarded.iter().map(AsRef::as_ref);
     let user_agent = headers
         .get(axum::http::header::USER_AGENT)
         .map(|value| String::from_utf8_lossy(value.as_bytes()))
@@ -81,5 +84,15 @@ mod tests {
         assert_eq!(client.ip(), Some(ip("198.51.100.7")));
         let direct = client_info(&connected([203, 0, 113, 9]), &headers, &proxies);
         assert_eq!(direct.ip(), Some(ip("203.0.113.9")));
+    }
+
+    #[test]
+    fn client_info_reads_a_forwarded_line_that_is_not_ascii() {
+        let mut headers = HeaderMap::new();
+        let line = HeaderValue::from_bytes(b"\xe9, 198.51.100.7").expect("valid header");
+        headers.insert(FORWARDED_FOR, line);
+        let proxies: Vec<IpRange> = vec!["10.0.0.0/8".parse().expect("valid range")];
+        let client = client_info(&connected([10, 0, 0, 1]), &headers, &proxies);
+        assert_eq!(client.ip(), Some(ip("198.51.100.7")));
     }
 }

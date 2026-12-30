@@ -81,13 +81,14 @@ impl FromStr for Purpose {
 }
 
 /// Which open challenges a code is checked against: the sign-in challenges of an address, the
-/// address change of an account, or the password recoveries of an account.
+/// address change of an account, or the password recoveries of an address.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ChallengeKey {
     SignIn(Email),
     Change(UserId),
-    Recover(UserId),
+    /// By address, with or without an account, so that a code costs the same work for both.
+    Recover(Email),
 }
 
 impl ChallengeKey {
@@ -97,7 +98,7 @@ impl ChallengeKey {
         match self {
             Self::SignIn(email) => format!("sign_in:{}", email.as_str()),
             Self::Change(user) => format!("change:{user}"),
-            Self::Recover(user) => format!("recover:{user}"),
+            Self::Recover(email) => format!("recover:{}", email.as_str()),
         }
     }
 }
@@ -108,7 +109,8 @@ pub struct Challenge {
     pub id: ChallengeId,
     pub email: Email,
     pub purpose: Purpose,
-    /// The account an address change or a password recovery belongs to; `None` for sign-in.
+    /// The account an address change or a password recovery belongs to; `None` for sign-in, and
+    /// for a recovery of an address that recovers no account, which is stored and not mailed.
     pub user_id: Option<UserId>,
     /// HMAC-SHA256 of the code with [`ChallengeKey::salt`], keyed by the server secret.
     pub code_hash: TokenHash,
