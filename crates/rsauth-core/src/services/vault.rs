@@ -26,7 +26,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::config::AuthConfig;
 use crate::entities::{
     KeySlot, MAX_SLOTS, Principal, RetiredKey, SharingInput, SharingKey, StartedOver, Successor,
-    Vault, VaultStatus,
+    Vault, VaultStatus, Vouching,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -257,7 +257,7 @@ impl VaultService {
         if !self.proves(&vault.verifier, &proof) {
             return Err(AuthError::ProofInvalid);
         }
-        let sharing = sealed_under(&input.sharing, &vault, None, 0, now, now)?;
+        let sharing = sealed_under(&input.sharing, &vault, None, Vouching::Refused, now)?;
         let copy = self.copy(&vault, input.server_key.as_deref(), true)?;
         if !self
             .vaults
@@ -386,15 +386,19 @@ impl VaultService {
         let retired = RetiredKey::new(&current, Some(next_key), now);
         let stored = self.sharing.find(principal.user_id).await?;
         let stored = stored.ok_or(AuthError::SharingConflict)?;
+        let closed = current.server_can_open() && !built.server_can_open();
+        let vouching = if closed {
+            Vouching::Allowed
+        } else {
+            Vouching::Refused
+        };
         let sharing = sealed_under(
             &rotation.vault.sharing,
             &built,
             Some(&stored),
-            stored.revision,
-            stored.created_at,
+            vouching,
             now,
         )?;
-        let closed = current.server_can_open() && !built.server_can_open();
         if built.server_can_open() && !current.server_can_open() {
             return Err(AuthError::validation(
                 "vault.slots",
@@ -757,13 +761,12 @@ fn last(retired: &[RetiredKey]) -> i64 {
     retired.iter().map(|key| key.epoch).max().unwrap_or(0)
 }
 
-/// The stored form of `input`, which has to follow `revision` and be sealed under `vault`'s key.
+/// The stored form of `input`, which has to follow `earlier` and be sealed under `vault`'s key.
 fn sealed_under(
     input: &SharingInput,
     vault: &Vault,
     earlier: Option<&SharingKey>,
-    revision: i64,
-    created_at: Timestamp,
+    vouching: Vouching,
     now: Timestamp,
 ) -> AuthResult<SharingKey> {
     if Kid::parse(&input.kid, "sharing.kid")? != vault.kid {
@@ -772,10 +775,10 @@ fn sealed_under(
             "Must be the vault's new key.",
         ));
     }
-    if input.revision != revision {
+    if input.revision != earlier.map_or(0, |key| key.revision) {
         return Err(AuthError::SharingConflict);
     }
-    input.stored(vault.user_id, vault.kid.clone(), earlier, created_at, now)
+    input.stored(vault.user_id, vault.kid.clone(), earlier, vouching, now)
 }
 
 /// Refuses a key id the account used before: its retired entry would speak for the new key.

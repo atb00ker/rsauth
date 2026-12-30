@@ -589,6 +589,26 @@ fn only_the_list_with_the_other_key_is_held_back() {
 }
 
 #[test]
+fn a_list_with_an_unknown_key_makes_a_confirmed_change_unconfirmed() {
+    let (listing, _) = list_naming_another_key(false, report_listed);
+    let (carol, next) = (person(CAROL, 3), person(CAROL, 4));
+    let mut signed = next.public();
+    signed.vouch = Some(carol.identity.vouch_for(&signed).unwrap());
+    let mut bob = Shared::new().bob;
+    bob.accept(&carol);
+    bob.trust.take(CAROL, &signed).unwrap();
+    let mut state = listing.state();
+    leave_out(&mut state.members);
+    let mut ring = KeyRing::new();
+    assert!(read(&mut ring, &mut bob, &listing.account, 1, vec![state]).is_empty());
+    let notices: Vec<_> = bob.trust.notices().collect();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].1.change, KeyChange::NotConfirmed);
+    let code = next.public().code(CAROL).unwrap();
+    assert_eq!(notices[0].1.code().unwrap(), code);
+}
+
+#[test]
 fn a_list_that_still_names_a_replaced_key_gives_no_notice() {
     for stop in [true, false] {
         let mut shared = Shared::new();

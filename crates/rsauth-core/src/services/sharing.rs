@@ -22,7 +22,7 @@ use std::sync::Arc;
 use crate::config::AuthConfig;
 use crate::entities::{
     GROUPS_PAGE, GroupItem, GroupPage, MAX_MEMBERS, Membership, PersonKey, Principal, SharingInput,
-    SharingKey, Since,
+    SharingKey, Since, Vouching,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -113,7 +113,7 @@ impl SharingService {
             principal.user_id,
             kid,
             Some(&stored),
-            stored.created_at,
+            Vouching::Refused,
             now,
         )?;
         let known = stored.public_key == key.public_key;

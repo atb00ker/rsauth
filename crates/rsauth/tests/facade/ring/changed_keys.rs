@@ -4,7 +4,7 @@ use rsauth::vault::{Access, Identity, KeyChange, OsRandom, People, VaultError, t
 
 use crate::ring::device::{Device, Team};
 use crate::ring::rotation::rotate_with;
-use crate::ring::{OTHER, ROOT, kid, make_shared, renew};
+use crate::ring::{CHILD, OTHER, ROOT, add, create, kid, make_shared, renew, share};
 
 fn notices(device: &Device) -> Vec<(String, KeyChange, String)> {
     device
@@ -255,47 +255,31 @@ async fn turning_on_end_to_end_encryption_gives_the_confirmed_notice() {
 }
 
 #[tokio::test]
-async fn a_key_signed_by_another_key_is_not_confirmed() {
-    let Team {
-        auth, mut a, mut b, ..
-    } = Team::new(Access::EndToEnd).await;
-    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
-    b.accept(&auth, ROOT).await;
-    assert!(b.read(&auth).await.is_empty());
-
-    // A server that hands out a key of its own can sign it only with a key of its own.
-    let forger = Identity::generate(&mut OsRandom, &b.id()).unwrap();
-    let new_key = b.replace_sharing_key_signed(&auth, Some(&forger)).await;
-
-    assert!(a.read(&auth).await.is_empty());
-    chores(&auth, &mut a).await;
-    assert_eq!(
-        notices(&a),
-        [(
-            b.id(),
-            KeyChange::NotConfirmed,
-            new_key.code(&b.id()).unwrap()
-        )]
-    );
-}
-
-#[tokio::test]
 async fn a_signed_key_is_still_held_with_the_switch_on() {
+    let access = [
+        Access::EndToEnd,
+        Access::Server,
+        Access::EndToEnd,
+        Access::EndToEnd,
+    ];
     let Team {
         auth,
         mut a,
         mut b,
         mut c,
         ..
-    } = Team::new(Access::EndToEnd).await;
+    } = Team::with_source(access, &mut OsRandom).await;
     a.trust.stop_on_change(true);
     a.save(&auth).await;
     make_shared(&auth, &mut c, OTHER, vec![a.id(), b.id()]).await;
     a.accept(&auth, OTHER).await;
     b.accept(&auth, OTHER).await;
     assert!(a.read(&auth).await.is_empty());
-    let earlier = b.identity.clone();
-    let new_key = b.replace_sharing_key_signed(&auth, Some(&earlier)).await;
+    assert!(b.read(&auth).await.is_empty());
+    rotate_with(&auth, &mut b, true, &mut OsRandom)
+        .await
+        .unwrap();
+    let new_key = b.identity.public();
 
     // The list another account manages names the new key with the earlier key's signature.
     c.read(&auth).await;
@@ -308,4 +292,73 @@ async fn a_signed_key_is_still_held_with_the_switch_on() {
     );
     assert!(a.trust.held(&b.id()));
     assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_none());
+}
+
+#[tokio::test]
+async fn an_honest_second_change_stops_no_sharing_by_default() {
+    let Team {
+        auth, mut a, mut b, ..
+    } = Team::new(Access::EndToEnd).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    assert!(b.read(&auth).await.is_empty());
+    for _ in 0..2 {
+        let new_key = b.replace_sharing_key(&auth).await;
+        assert!(a.read(&auth).await.is_empty());
+        chores(&auth, &mut a).await;
+        assert!(b.read(&auth).await.is_empty());
+        assert_eq!(listed_signing(&a, ROOT, &b.id()), new_key.signing);
+        assert!(a.ring.writing(&a.keys, &a.trust, ROOT).is_some());
+        let code = new_key.code(&b.id()).unwrap();
+        assert_eq!(notices(&a), [(b.id(), KeyChange::NotConfirmed, code)]);
+    }
+}
+
+/// B is only in the child, whose list names A as a manager of the parent.
+#[tokio::test]
+async fn a_dismissed_notice_about_a_listed_key_stays_away_while_the_switch_is_off() {
+    let Team {
+        auth,
+        mut a,
+        mut b,
+        c,
+        d,
+    } = Team::new(Access::EndToEnd).await;
+    let operations = [
+        create(ROOT, None),
+        create(CHILD, Some(ROOT)),
+        share(ROOT, vec![c.id()], &[CHILD]),
+        add(CHILD, vec![b.id()]),
+    ];
+    a.act(&auth, &operations).await;
+    b.accept(&auth, CHILD).await;
+    assert!(b.read(&auth).await.is_empty());
+    let new_key = a.replace_sharing_key(&auth).await;
+    a.read(&auth).await;
+    chores(&auth, &mut a).await;
+    let expected = [(
+        a.id(),
+        KeyChange::NotConfirmed,
+        new_key.code(&a.id()).unwrap(),
+    )];
+    assert!(b.read(&auth).await.is_empty());
+    assert_eq!(notices(&b), expected);
+    b.trust.dismiss(&a.id());
+    b.save(&auth).await;
+    b.reload_trust(&auth).await;
+
+    a.act(&auth, &[add(CHILD, vec![d.id()])]).await;
+    assert!(b.read(&auth).await.is_empty());
+    assert!(notices(&b).is_empty());
+    assert!(b.ring.writing(&b.keys, &b.trust, CHILD).is_some());
+
+    // The switch holds the list all the same, and its next change says why.
+    b.trust.stop_on_change(true);
+    assert!(b.ring.writing(&b.keys, &b.trust, CHILD).is_none());
+    a.act(&auth, &[renew(CHILD)]).await;
+    assert!(b.read(&auth).await.is_empty());
+    assert_eq!(notices(&b), expected);
+    assert!(b.ring.writing(&b.keys, &b.trust, CHILD).is_none());
+    b.trust.dismiss(&a.id());
+    assert!(b.ring.writing(&b.keys, &b.trust, CHILD).is_none());
 }

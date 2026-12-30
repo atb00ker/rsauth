@@ -212,49 +212,21 @@ async fn a_sharing_key_needs_the_vault_proof_and_the_revision() {
 }
 
 #[tokio::test]
-async fn a_vouch_stays_with_its_key() {
+async fn a_new_vault_and_a_replaced_key_take_no_signature() {
     let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
     let caller = harness.root().await;
     let mut first = vault(1);
     first.sharing.public_key.vouch = Some(encode(&[9; 64]));
     let error = harness.auth.vault().create(&caller, first).await;
-    assert_eq!(
-        field(&error.expect_err("no earlier key")),
-        "publicKey.vouch"
-    );
+    assert_eq!(field(&error.expect_err("refused")), "publicKey.vouch");
 
     let setup = setup().await;
     let mut signed = key(1, 7);
     signed.public_key.vouch = Some(encode(&[9; 64]));
-    setup
-        .sharing
-        .save(&setup.ann, signed)
-        .await
-        .expect("signed");
-    let vouch = |key: SharingKey| key.vouch.map(|vouch| vouch.to_string());
+    let error = setup.sharing.save(&setup.ann, signed).await;
+    assert_eq!(field(&error.expect_err("refused")), "publicKey.vouch");
     let stored = setup.sharing.get(&setup.ann).await.expect("stored");
-    assert_eq!(vouch(stored), Some(encode(&[9; 64])));
-
-    // Saving the same key again keeps the signature; another key without one drops it.
-    setup
-        .sharing
-        .save(&setup.ann, key(2, 7))
-        .await
-        .expect("same key");
-    let stored = setup.sharing.get(&setup.ann).await.expect("kept");
-    assert_eq!(vouch(stored), Some(encode(&[9; 64])));
-    setup
-        .sharing
-        .save(&setup.ann, key(3, 8))
-        .await
-        .expect("other key");
-    let stored = setup.sharing.get(&setup.ann).await.expect("dropped");
-    assert_eq!(vouch(stored), None);
-
-    let mut short = key(4, 9);
-    short.public_key.vouch = Some(encode(&[9; 32]));
-    let error = setup.sharing.save(&setup.ann, short).await;
-    assert_eq!(field(&error.expect_err("short")), "publicKey.vouch");
+    assert_eq!(stored.revision, 1);
 }
 
 #[tokio::test]

@@ -766,6 +766,8 @@ export type Trust = {
       verified: boolean;
       open?: boolean;
       replaced?: string[];
+      unconfirmed?: boolean;
+      dismissed?: string;
     }
   >;
   readonly groups: Record<string, { epoch: number; digest: string }>;
@@ -785,7 +787,10 @@ export type Trust = {
  */
 export type KeyChange = "not_confirmed" | "end_to_end" | "server_can_open";
 
-/** A changed key to show until the person dismisses it. `held`: nothing more goes to them. */
+/**
+ * A changed key to show until the person dismisses it. `held`: nothing more goes to them. An
+ * account can have two: one about the key, and `server_can_open`.
+ */
 export type KeyNotice = { account: string; change: KeyChange; code: string; held: boolean };
 
 /** `new`: ask the person to accept the key. `changed`: warn that it is not the accepted one. */
@@ -906,14 +911,14 @@ export function takeKey(
   return wasm.takeKey(trust, account, key);
 }
 
-/** The changed keys to show. */
+/** The notices to show. */
 export function keyNotices(trust: Trust): KeyNotice[] {
   return wasm.keyNotices(trust);
 }
 
 /**
- * `trust` without the notice about `account`, once the person has seen it. A `held` one stays until
- * the codes are compared. Save the trust.
+ * `trust` without the notices about `account`, once the person has seen them. One about a `held`
+ * key stays until the codes are compared. Save the trust.
  */
 export function dismissNotice(trust: Trust, account: string): Trust {
   return wasm.dismissNotice(trust, account);
