@@ -782,3 +782,27 @@ async fn refuses_to_delete_an_account_other_rows_still_reference(pool: PgPool) {
         assert_eq!(&stored(&users, user.id).await, user, "nothing was deleted");
     }
 }
+
+/// A right password on a known device starts the account's streak of wrong passwords again and
+/// leaves other accounts alone.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn forgiving_starts_only_this_accounts_streak_again(pool: PgPool) {
+    let alice = create(&pool, "alice", Role::User).await;
+    let bob = create(&pool, "bob", Role::User).await;
+    sqlx::query("UPDATE auth.users SET failed_streak = 5")
+        .execute(&pool)
+        .await
+        .expect("failed");
+    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
+    users.forgive(alice.id).await.expect("forgiven");
+    let streak = async |user: UserId| -> i32 {
+        sqlx::query_scalar("SELECT failed_streak FROM auth.users WHERE id = $1")
+            .bind(user.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .expect("read")
+    };
+    assert_eq!(streak(alice.id).await, 0);
+    assert_eq!(streak(bob.id).await, 5);
+}

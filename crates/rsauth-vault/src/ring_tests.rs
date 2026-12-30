@@ -377,6 +377,47 @@ fn another_header_with_the_same_number_is_refused() {
     assert_eq!(problems[GROUP], VaultError::Seal);
 }
 
+/// A renewal whose header the right manager signed, read by a device that knows the header
+/// before it, after `update` changed the new header.
+fn a_changed_renewal(update: impl FnOnce(&mut GroupHeader)) -> VaultError {
+    let mut shared = Shared::new();
+    let initial = shared.state();
+    let mut ring = KeyRing::new();
+    read(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        1,
+        vec![initial],
+    );
+    let mut renewed = shared.renew();
+    assert_eq!(renewed.headers.len(), 2);
+    resign(&mut renewed, &shared.alice.identity, update);
+    let problems = retry(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        vec![(GROUP, Some(renewed))],
+    );
+    problems[GROUP].clone()
+}
+
+#[test]
+fn a_header_must_name_the_digest_of_the_one_before() {
+    assert_eq!(
+        a_changed_renewal(|header| header.previous = Some("another history".to_owned())),
+        VaultError::Seal
+    );
+}
+
+#[test]
+fn a_header_must_have_the_next_number() {
+    assert_eq!(
+        a_changed_renewal(|header| header.epoch += 1),
+        VaultError::Seal
+    );
+}
+
 #[test]
 fn the_newest_header_with_an_accepted_key_introduces_a_group() {
     let mut shared = Shared::new();
