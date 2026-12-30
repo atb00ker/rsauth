@@ -40,6 +40,9 @@ use crate::values::{
 
 #[derive(Debug, Default)]
 struct State {
+    /// The vault that takes the stored one's place after the next approval check.
+    #[cfg(test)]
+    next_vault: Option<Vault>,
     users: HashMap<UserId, User>,
     sessions: HashMap<SessionId, Session>,
     /// Lockout state of usernames without an account, by lowercase username.
@@ -475,6 +478,13 @@ impl MemoryStore {
     pub fn rekey_after_read(&self, caller: Caller, from: &str, proved: &[u8], record: NewRecord) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.planned_rekey = Some((caller, from.to_owned(), proved.to_vec(), record));
+    }
+
+    /// Stores `vault` after the next approval check of a transfer, as a change between that
+    /// check and the approval would.
+    #[cfg(test)]
+    pub(crate) fn replace_vault_after_approval_check(&self, vault: Vault) {
+        self.state().next_vault = Some(vault);
     }
 
     /// While on, every call fails with an internal error, as if the database were down.
@@ -2197,6 +2207,12 @@ impl VaultRepository for MemoryStore {
         let now = caller.admit(&held(&state, &required), &required)?;
         let reply = transfer.advance(caller.session, now, &operation)?;
         state.transfers.insert(id, transfer);
+        #[cfg(test)]
+        if matches!(operation, VaultTransferOp::CheckApproval(_))
+            && let Some(vault) = state.next_vault.take()
+        {
+            state.vaults.insert(vault.user_id, vault);
+        }
         Ok(reply)
     }
 

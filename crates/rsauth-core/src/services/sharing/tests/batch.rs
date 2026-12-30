@@ -345,3 +345,29 @@ async fn places_include_the_private_owner_and_accepted_parent() {
     assert_eq!(inherited.through, Some(id()));
     assert!(inherited.accepted && !inherited.manager);
 }
+
+#[tokio::test]
+async fn a_shared_group_is_not_inside_a_private_one() {
+    let setup = setup().await;
+    let ann = setup.ann.user_id;
+    setup
+        .sharing
+        .change_groups(&setup.ann, &input(vec![private(id(), true, None)]))
+        .await
+        .expect("created");
+    let inner = shared(
+        next(1),
+        true,
+        ann,
+        (1, 11),
+        Some((id(), 10)),
+        vec![member(ann, true, false)],
+        &[ann],
+    );
+    let error = setup
+        .sharing
+        .change_groups(&setup.ann, &input(vec![inner]))
+        .await
+        .expect_err("the parent is private");
+    assert!(matches!(error, AuthError::SharingConflict), "{error:?}");
+}

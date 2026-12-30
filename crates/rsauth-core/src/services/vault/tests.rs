@@ -2315,3 +2315,65 @@ async fn a_rekey_during_the_change_leaves_no_fresh_slot_with_the_old_wrap() {
     let stored = setup.vault.get(&setup.caller).await.expect("stored");
     assert!(password_slot(&stored).stale, "the rekey was saved");
 }
+
+const OFFER: &str = "0195a2b4-7c1d-4e3f-8a9b-0000000000f3";
+
+/// Offers [`OFFER`], and answers another session of the account, which approves.
+async fn offered(setup: &Setup) -> Principal {
+    setup
+        .vault
+        .begin_transfer(&setup.caller, &transfer_offer(setup, OFFER))
+        .await
+        .expect("offered");
+    let password = crate::services::fixture::PASSWORD;
+    let signed = setup
+        .harness
+        .login("root", password)
+        .await
+        .expect("signs in");
+    setup.harness.principal(&signed).await
+}
+
+#[tokio::test]
+async fn a_transfer_offer_is_for_this_account_and_server() {
+    let setup = created().await;
+    let mut account = transfer_offer(&setup, OFFER);
+    account.account = UserId::generate();
+    let mut server = transfer_offer(&setup, OFFER);
+    server.origin = "https://other.example".to_owned();
+    for offer in [account, server] {
+        let error = setup.vault.begin_transfer(&setup.caller, &offer).await;
+        assert_eq!(field(&error.expect_err("refused")), "offer");
+    }
+}
+
+#[tokio::test]
+async fn a_transfer_answer_has_the_sealed_form() {
+    let setup = created().await;
+    let other = offered(&setup).await;
+    for sealed in [encode(&[1; 8]), "!".repeat(1644)] {
+        let error = setup
+            .vault
+            .approve_transfer(&other, OFFER, &proof(1), &sealed)
+            .await;
+        assert_eq!(field(&error.expect_err("refused")), "sealed");
+    }
+}
+
+#[tokio::test]
+async fn a_vault_that_changed_during_an_approval_is_not_transferred() {
+    let setup = created().await;
+    let other = offered(&setup).await;
+    let store = &setup.harness.fakes.store;
+    let mut changed = VaultRepository::find(store.as_ref(), setup.caller.user_id)
+        .await
+        .expect("read")
+        .expect("a vault");
+    changed.kid = Kid::parse(&kid(9), "kid").expect("kid");
+    store.replace_vault_after_approval_check(changed);
+    let error = setup
+        .vault
+        .approve_transfer(&other, OFFER, &proof(1), &encode(&[1; 1233]))
+        .await;
+    assert!(matches!(error, Err(AuthError::VaultConflict)), "{error:?}");
+}

@@ -752,3 +752,19 @@ fn registers_and_verifies_ml_dsa_keys() {
         }
     }
 }
+
+#[test]
+fn refuses_an_origin_that_is_not_exactly_an_allowed_one() {
+    let verifier = WebAuthnVerifier::new();
+    let origins = origins();
+    let key = Key::es256();
+    let longer = Ceremony {
+        origin: "https://app.example.com.other.example",
+        ..Ceremony::default()
+    };
+    let response = register(&key, &Format::SelfPacked, longer);
+    assert_eq!(
+        verifier.register(&expected(&origins), &response).err(),
+        Some(Rejection::Origin)
+    );
+}

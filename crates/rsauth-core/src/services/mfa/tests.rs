@@ -1840,3 +1840,20 @@ async fn wrong_factors_count_until_a_right_one_at_any_pace() {
     // Four between two locks; from the eighth lock on, each lasts a day.
     assert!(guesses <= 80, "{guesses} guesses in ten days");
 }
+
+#[tokio::test]
+async fn an_unconfirmed_authenticator_expires_after_a_day() {
+    let (harness, mfa) = enabled().await;
+    let first = harness.register("root").await.expect("registers");
+    let root = harness.principal(&first).await;
+    let setup = mfa.begin(&root).await.expect("begins");
+    let secret = decode(&setup.secret);
+    harness.fakes.clock.advance(SignedDuration::from_hours(25));
+    let root = harness
+        .principal(&harness.login("root", PASSWORD).await.expect("signs in"))
+        .await;
+    let late = mfa
+        .confirm(&root, &code(&harness, &secret, 0), &client(), None)
+        .await;
+    assert!(late.is_err(), "an expired setup was confirmed");
+}
