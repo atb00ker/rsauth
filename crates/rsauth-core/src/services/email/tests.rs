@@ -953,8 +953,11 @@ async fn an_account_without_a_password_keeps_the_address_it_signs_in_with() {
         .expect("signed in");
     let principal = auth.verify(signed.token.expose()).await.expect("session");
     let refused = email.remove(&principal).await;
-    assert!(
-        matches!(refused, Err(AuthError::Forbidden { .. })),
-        "{refused:?}"
+    let Err(error @ AuthError::LastSignIn { .. }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(
+        error.to_string(),
+        "This is the only way left to sign in to your account. Change the address instead."
     );
 }

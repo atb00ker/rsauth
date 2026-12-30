@@ -19,7 +19,9 @@ use super::*;
 use crate::config::{
     AuthConfig, AuthConfigBuilder, EmailConfig, MfaBuilder, MfaConfig, WebAuthnConfig,
 };
-use crate::entities::{Caller, NewCredential, PasskeyChallenge, Rejection, UserPatch, Verified};
+use crate::entities::{
+    AcceptedWays, Caller, NewCredential, PasskeyChallenge, Rejection, UserPatch, Verified,
+};
 use crate::ports::{Clock, EmailRepository, PasskeyRepository, PasskeyVerifier, UserRepository};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
 use crate::services::{AuthService, SignIn};
@@ -1048,6 +1050,7 @@ impl PasskeyRepository for SealedKeys {
         _: PasskeyId,
         _: bool,
         _: AccessTokenChoice,
+        _: &AcceptedWays,
     ) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }

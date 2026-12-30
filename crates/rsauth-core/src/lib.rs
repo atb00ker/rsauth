@@ -53,12 +53,12 @@ pub use crate::entities::{
     RequestOptions, Verified, check_credential, check_prf,
 };
 pub use crate::entities::{
-    Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity, IdentityKey,
-    KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose, NewRecord, NewUser,
-    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Provider, Purpose,
-    Refusal, RegisterPolicy, Reservation, RetiredKey, ServerCopy, Session, SignupRequest,
-    StartedOver, Subject, Successor, TotpFactor, User, UserPatch, Vault, VaultStatus, Verdict,
-    admit,
+    AcceptedWays, Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity,
+    IdentityKey, KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MfaChallenge, MfaPurpose,
+    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal,
+    Provider, Purpose, Refusal, RegisterPolicy, Reservation, RetiredKey, ServerCopy, Session,
+    SignInWays, SignupRequest, StartedOver, Subject, Successor, TotpFactor, User, UserPatch, Vault,
+    VaultStatus, Verdict, admit,
 };
 pub use crate::entities::{
     Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, Leaving, MAX_MEMBERS, Membership,

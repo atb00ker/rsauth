@@ -2,10 +2,10 @@
 //! the transaction of the change, also when a session is stored at the same moment.
 
 use rsauth_core::{
-    AccessToken, AccessTokenChoice, AccessTokenId, AccessTokenRepository, Added, AuthError,
-    AuthMethod, AuthResult, Caller, Enrolling, MfaChallenge, MfaPurpose, MfaRepository, MustRemain,
-    Passkey, PasskeyId, PasskeyRepository, Removal, Role, Scope, Session, SessionRepository,
-    TokenHash, TotpFactor, UserId,
+    AcceptedWays, AccessToken, AccessTokenChoice, AccessTokenId, AccessTokenRepository, Added,
+    AuthError, AuthMethod, AuthResult, Caller, Enrolling, MfaChallenge, MfaPurpose, MfaRepository,
+    MustRemain, Passkey, PasskeyId, PasskeyRepository, Removal, Role, Scope, Session,
+    SessionRepository, TokenHash, TotpFactor, UserId,
 };
 use rsauth_postgres::{
     SqlxAccessTokenRepository, SqlxMfaRepository, SqlxPasskeyRepository, SqlxSessionRepository,
@@ -95,7 +95,11 @@ impl Account {
                 };
                 return Ok(sessions);
             }
-            Change::RemoveKey => self.keys.remove(caller, self.key.id, false, tokens).await?,
+            Change::RemoveKey => {
+                self.keys
+                    .remove(caller, self.key.id, false, tokens, &AcceptedWays::default())
+                    .await?
+            }
             Change::RemoveAuthenticator => {
                 self.mfa.remove(caller, MustRemain::Nothing, tokens).await?
             }

@@ -8,9 +8,9 @@ use std::sync::Arc;
 use jiff::SignedDuration;
 use rsauth_core::testing::{FakeMailer, Fakes};
 use rsauth_core::{
-    AuthConfig, AuthError, AuthMethod, AuthService, Challenge, ChallengeId, ChallengeKey, Email,
-    EmailConfig, EmailRepository, OpaqueRepository, Ports, Purpose, Role, Signups, TokenHash,
-    UserId, UserPatch, UserRepository,
+    AcceptedWays, AuthConfig, AuthError, AuthMethod, AuthService, Challenge, ChallengeId,
+    ChallengeKey, Email, EmailConfig, EmailRepository, OpaqueRepository, Ports, Purpose, Role,
+    Signups, TokenHash, UserId, UserPatch, UserRepository,
 };
 use rsauth_postgres::{
     SqlxEmailRepository, SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository,
@@ -793,7 +793,9 @@ async fn removing_an_address_spends_what_was_mailed_to_it(pool: PgPool) {
     let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
     let alice = create(&pool, "alice", Role::User).await;
     let by_person = async || {
-        let removed = emails.remove(&owner(alice.id), at(1)).await;
+        let removed = emails
+            .remove(&owner(alice.id), at(1), &AcceptedWays::default())
+            .await;
         removed.map(|(user, was)| {
             assert_eq!(was, Some(email(JANE)));
             user

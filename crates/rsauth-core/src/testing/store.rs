@@ -16,15 +16,15 @@ use uuid::Uuid;
 
 use crate::entities::GroupChanges;
 use crate::entities::{
-    AccessToken, AccessTokenChoice, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge,
-    ChallengeKey, Changed, Ended, Enrolling, Factors, GroupAccess, GroupItem, GroupPage,
-    GroupPerson, IdentityKey, Leaving, Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS,
-    Membership, MfaChallenge, MustRemain, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
-    OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey, PasskeyChallenge, PastKey, PersonKey,
-    Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal, Reservation, RetiredKey,
-    STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignedHeader, SignupRequest, Since,
-    StartedOver, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus, Verdict,
-    check_setup_open,
+    AcceptedWays, AccessToken, AccessTokenChoice, Added, Attempt, Caller, Ceremony,
+    CeremonyPurpose, Challenge, ChallengeKey, Changed, Ended, Enrolling, Factors, GroupAccess,
+    GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving, Lockout, MANAGERS_PAGE, MAX_DEVICES,
+    MAX_SESSIONS, Membership, MfaChallenge, MustRemain, NewRecord, NewUser, OpaqueEnrollment,
+    OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey, PasskeyChallenge,
+    PastKey, PersonKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal, Reservation,
+    RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignInWays, SignedHeader,
+    SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
+    Verdict, check_setup_open,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -295,6 +295,27 @@ impl State {
         self.enrollments.remove(&id);
         self.signups.remove(&id);
         Ok(true)
+    }
+
+    /// The ways into the account.
+    fn ways(&self, id: UserId) -> SignInWays {
+        SignInWays {
+            password: self.records.contains_key(&id),
+            email: self
+                .users
+                .get(&id)
+                .is_some_and(|user| user.verified_email().is_some()),
+            passkey: self
+                .passkeys
+                .iter()
+                .any(|key| key.user_id == id && key.sign_in),
+            links: self
+                .identities
+                .iter()
+                .filter(|(_, user)| **user == id)
+                .map(|(key, _)| (key.provider, key.tenant.clone()))
+                .collect(),
+        }
     }
 
     /// Active administrators other than `id`.
@@ -1392,11 +1413,24 @@ impl EmailRepository for MemoryStore {
         Ok((stored.clone(), previous))
     }
 
-    async fn remove(&self, caller: &Caller, at: Timestamp) -> AuthResult<(User, Option<Email>)> {
+    async fn remove(
+        &self,
+        caller: &Caller,
+        at: Timestamp,
+        accepted: &AcceptedWays,
+    ) -> AuthResult<(User, Option<Email>)> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = state.user(caller.user_id)?;
         let removed = user.verified_email().cloned();
+        if removed.is_some() {
+            let ways = SignInWays {
+                email: false,
+                ..state.ways(caller.user_id)
+            };
+            ways.ensure_left(AuthMethod::Email, accepted)?;
+        }
+        let user = state.user(caller.user_id)?;
         let address = user.email.take();
         user.email_verified_at = None;
         user.updated_at = at;
@@ -2654,20 +2688,30 @@ impl PasskeyRepository for MemoryStore {
         id: PasskeyId,
         keep: bool,
         tokens: AccessTokenChoice,
+        accepted: &AcceptedWays,
     ) -> AuthResult<Removal> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = caller.user_id;
-        if !state
+        let Some(key) = state
             .passkeys
             .iter()
-            .any(|key| key.user_id == user && key.id == id)
-        {
+            .find(|key| key.user_id == user && key.id == id)
+        else {
             return Ok(Removal::Missing);
-        }
+        };
+        let sign_in = key.sign_in;
         let others = state.confirmed(user) || state.passkeys(user) > 1;
         if keep && !others {
             return Ok(Removal::Last);
+        }
+        if sign_in {
+            let mut held = state.passkeys.iter();
+            let ways = SignInWays {
+                passkey: held.any(|key| key.user_id == user && key.sign_in && key.id != id),
+                ..state.ways(user)
+            };
+            ways.ensure_left(AuthMethod::Passkey, accepted)?;
         }
         state
             .passkeys

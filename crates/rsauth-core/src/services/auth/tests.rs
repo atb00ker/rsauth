@@ -12,9 +12,9 @@ use jiff::Timestamp;
 
 use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signups};
 use crate::entities::{
-    Caller, Challenge, ChallengeKey, Ended, Identity, IdentityKey, NewRecord, NewUser,
-    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose, RegisterPolicy,
-    Session, User, UserPatch,
+    AcceptedWays, Caller, Challenge, ChallengeKey, Ended, Identity, IdentityKey, NewRecord,
+    NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, Principal, Purpose,
+    RegisterPolicy, Session, User, UserPatch,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -304,7 +304,12 @@ impl EmailRepository for Sealed {
         self.touched()
     }
 
-    async fn remove(&self, _caller: &Caller, _at: Timestamp) -> AuthResult<(User, Option<Email>)> {
+    async fn remove(
+        &self,
+        _caller: &Caller,
+        _at: Timestamp,
+        _accepted: &AcceptedWays,
+    ) -> AuthResult<(User, Option<Email>)> {
         self.touched()
     }
 

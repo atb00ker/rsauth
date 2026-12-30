@@ -2,8 +2,9 @@
 //! order is written down in the repositories' `shared` module.
 
 use rsauth_core::{
-    AuthResult, Challenge, ChallengeId, Email, EmailRepository, OpaqueRepository, Purpose, Role,
-    SessionRepository, TokenHash, UserId, UserPatch, UserRepository, VaultRepository,
+    AcceptedWays, AuthResult, Challenge, ChallengeId, Email, EmailRepository, OpaqueRepository,
+    Purpose, Role, SessionRepository, TokenHash, UserId, UserPatch, UserRepository,
+    VaultRepository,
 };
 use rsauth_postgres::{
     SqlxEmailRepository, SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository,
@@ -45,6 +46,7 @@ async fn sending_a_code_waits_for_a_removed_address(pool: PgPool) {
         remove_email: true,
         ..UserPatch::default()
     };
+    let accepted = AcceptedWays::default();
     for seed in 0..TRIES {
         let mine = address(&pool, jane).await;
         // An open code, which both writes below spend.
@@ -54,7 +56,7 @@ async fn sending_a_code_waits_for_a_removed_address(pool: PgPool) {
         let send = emails.issue(&next, at(0), 1000);
         // By the person and by an administrator in turn.
         if seed % 2 == 0 {
-            let (sent, removed) = tokio::join!(send, emails.remove(&caller, at(1)));
+            let (sent, removed) = tokio::join!(send, emails.remove(&caller, at(1), &accepted));
             done(sent);
             done(removed);
         } else {

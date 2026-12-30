@@ -376,9 +376,14 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
     *racing.on_factors.lock().unwrap() = Some(Box::new(move || {
         let (store, clock) = (store.clone(), clock.clone());
         Box::pin(async move {
-            EmailRepository::remove(store.as_ref(), &caller, clock.now())
-                .await
-                .expect("removed");
+            EmailRepository::remove(
+                store.as_ref(),
+                &caller,
+                clock.now(),
+                &AcceptedWays::default(),
+            )
+            .await
+            .expect("removed");
             clock.advance(SignedDuration::from_millis(1));
         })
     }));

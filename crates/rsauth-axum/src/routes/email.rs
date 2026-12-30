@@ -189,7 +189,8 @@ pub(crate) async fn confirm(
     responses(
         (status = 200, description = "The account without the address", body = DetailsResponse<UserResponse>),
         (status = 401, description = "Missing session (`UNAUTHORIZED`), no password confirmed (or, without one, sign-in) within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), or no recent step-up while the account has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
-        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`), or signed in by email and has no password (`FORBIDDEN`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
+        (status = 422, description = "No enabled method would sign in to the account any more; the message says what the person can do first (`LAST_SIGN_IN`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn remove(

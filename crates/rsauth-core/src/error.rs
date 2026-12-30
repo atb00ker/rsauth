@@ -169,6 +169,14 @@ pub enum AuthError {
     #[error("Your role requires two-factor authentication, so the last factor must stay.")]
     LastFactor,
 
+    /// The address or passkey to remove is the only way left to sign in to the account. Maps to
+    /// 422.
+    #[error("This is the only way left to sign in to your account. {hint}")]
+    LastSignIn {
+        /// What the person can do first, or instead.
+        hint: String,
+    },
+
     /// A second factor is added or removed while the server leaves the account's personal access
     /// tokens to the person (`AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false`), and the request
     /// does not say whether they end. Nothing changed. Maps to 422.
@@ -281,6 +289,7 @@ impl AuthError {
             Self::MfaLocked { .. } => "MFA_LOCKED",
             Self::StepUpRequired => "STEP_UP_REQUIRED",
             Self::LastFactor => "LAST_FACTOR",
+            Self::LastSignIn { .. } => "LAST_SIGN_IN",
             Self::AccessTokenChoiceRequired => "ACCESS_TOKEN_CHOICE_REQUIRED",
             Self::FactorExists => "FACTOR_EXISTS",
             Self::PasskeyRejected => "PASSKEY_REJECTED",
@@ -330,6 +339,7 @@ impl AuthError {
             Self::LastAdministrator
             | Self::LastSlot
             | Self::LastFactor
+            | Self::LastSignIn { .. }
             | Self::AccessTokenChoiceRequired
             | Self::LastManager => 422,
             Self::RateLimited { .. } | Self::AccountLocked { .. } | Self::MfaLocked { .. } => 429,
@@ -409,6 +419,12 @@ mod tests {
             ),
             (AuthError::StepUpRequired, "STEP_UP_REQUIRED"),
             (AuthError::LastFactor, "LAST_FACTOR"),
+            (
+                AuthError::LastSignIn {
+                    hint: String::new(),
+                },
+                "LAST_SIGN_IN",
+            ),
             (
                 AuthError::AccessTokenChoiceRequired,
                 "ACCESS_TOKEN_CHOICE_REQUIRED",
@@ -555,6 +571,12 @@ mod tests {
             ),
             (AuthError::StepUpRequired, 401),
             (AuthError::LastFactor, 422),
+            (
+                AuthError::LastSignIn {
+                    hint: String::new(),
+                },
+                422,
+            ),
             (AuthError::AccessTokenChoiceRequired, 422),
             (AuthError::FactorExists, 409),
             (

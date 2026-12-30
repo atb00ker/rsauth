@@ -309,8 +309,9 @@ impl MfaService {
     /// Removes one of the caller's keys (and the recovery codes, when no primary factor
     /// remains), and revokes the caller's other sessions and open challenges. Needs a step-up
     /// and a fresh `proof`, as [`MfaService::remove`]. `LastFactor` while the caller's role
-    /// requires MFA and this is the last primary factor; `NotFound` (`Security key`) for a key
-    /// the caller does not hold.
+    /// requires MFA and this is the last primary factor; `LastSignIn` for a sign-in passkey
+    /// without which no enabled method signs in to the account; `NotFound` (`Security key`) for
+    /// a key the caller does not hold.
     ///
     /// `tokens` says what happens to the account's personal access tokens, as
     /// [`MfaService::confirm`] describes.
@@ -339,7 +340,11 @@ impl MfaService {
             .await?
             .unlocked()?;
         let caller = principal.caller(Role::User);
-        let revoked = match keys.repo.remove(&caller, id, keep, tokens).await? {
+        let revoked = match keys
+            .repo
+            .remove(&caller, id, keep, tokens, &self.accepted)
+            .await?
+        {
             Removal::Removed { sessions } => sessions,
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Security key")),

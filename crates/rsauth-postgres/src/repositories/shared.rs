@@ -12,7 +12,7 @@
 
 use jiff::Timestamp;
 use rsauth_core::{
-    AccessTokenChoice, AuthError, AuthResult, Caller, Ended, Role, SessionId, UserId,
+    AccessTokenChoice, AuthError, AuthResult, Caller, Ended, Role, SessionId, SignInWays, UserId,
 };
 use sqlx::PgConnection;
 
@@ -251,6 +251,42 @@ pub(crate) async fn end_password(
         .map_err(internal(key))?;
     }
     Ok(Ended { sessions, passkeys })
+}
+
+/// The ways into the account `user`, read on `conn`. Call it while the transaction holds the
+/// account ([`SqlxUserRepository::hold`](crate::SqlxUserRepository)), so two removals cannot
+/// each count on what the other takes away.
+pub(crate) async fn sign_in_ways(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<SignInWays> {
+    let (password, email, passkey): (bool, bool, bool) = sqlx::query_as(concat!(
+        "SELECT EXISTS (SELECT 1 FROM auth.opaque_credentials WHERE user_id = $1), ",
+        "EXISTS (SELECT 1 FROM auth.users WHERE id = $1 AND email_verified_at IS NOT NULL), ",
+        "EXISTS (SELECT 1 FROM auth.passkeys WHERE user_id = $1 AND sign_in)"
+    ))
+    .bind(user.as_uuid())
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    let links: Vec<(String, String)> =
+        sqlx::query_as("SELECT DISTINCT provider, tenant FROM auth.identities WHERE user_id = $1")
+            .bind(user.as_uuid())
+            .fetch_all(conn)
+            .await
+            .map_err(internal(key))?;
+    let links = links
+        .into_iter()
+        .map(|(provider, tenant)| Ok((provider.parse()?, tenant)))
+        .collect::<AuthResult<_>>()
+        .map_err(|error| AuthError::internal(key, error))?;
+    Ok(SignInWays {
+        password,
+        email,
+        passkey,
+        links,
+    })
 }
 
 /// Spends what was mailed for the account and to `address`, which the account no longer has: the

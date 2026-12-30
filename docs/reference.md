@@ -194,7 +194,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /admin/users/{id}/reject` | any | administrator | Reject (delete) a pending account |
 | `POST /auth/signup` | signup | pending | A pending account's request for approval (`email?`, `note?`); mails the administrators |
 | `POST /auth/signup/review`, `POST /auth/signup/decide` | signup | the token of an approval link, or a signed-in administrator | The decision page: show the request, then approve or reject |
-| `DELETE /auth/email` | email | user | Remove the own address, which then no longer signs in |
+| `DELETE /auth/email` | email | user | Remove the own address, which then no longer signs in; not the last way to sign in (`LAST_SIGN_IN`) |
 | `POST /auth/device/code`, `POST /auth/device/token`, `POST /auth/device/cancel` | `device_client` opt-in | public, rate limited | [Start, poll or cancel browser approval](./integration.md#browser-approval-for-a-device) |
 | `POST /auth/device/decision` | `device_client` opt-in | user, rate limited | Approve after recent sign-in and any required step-up, or refuse |
 | `POST /auth/logout` | a method with sessions | user, pending too | Revokes the current session |
@@ -224,7 +224,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/mfa/step-up/webauthn/begin`, `POST /auth/mfa/step-up/webauthn/finish` | `AUTH_MFA_WEBAUTHN` | user | Step up with a security key |
 | `POST /auth/mfa/webauthn/register/begin`, `POST /auth/mfa/webauthn/register/finish` | `AUTH_MFA_WEBAUTHN` | user or enrollment challenge, rate limited | Register a security key or passkey (`accessTokens` as above) |
 | `GET /auth/mfa/webauthn` | `AUTH_MFA_WEBAUTHN` | user | List the own security keys |
-| `PATCH /auth/mfa/webauthn/{id}`, `DELETE /auth/mfa/webauthn/{id}` | `AUTH_MFA_WEBAUTHN` | user, step-up; a fresh factor to remove | Rename or remove one (`accessTokens` as above to remove) |
+| `PATCH /auth/mfa/webauthn/{id}`, `DELETE /auth/mfa/webauthn/{id}` | `AUTH_MFA_WEBAUTHN` | user, step-up; a fresh factor to remove | Rename or remove one (`accessTokens` as above to remove); not the last way to sign in (`LAST_SIGN_IN`) |
 | `POST /auth/microsoft/setup` | microsoft | Microsoft user, pending too | First administrator with `setupToken` |
 | `POST /auth/oidc/session` | oidc | public | `idToken`, `nonce`; returns token, expiry, and user |
 | `POST /auth/oidc/setup` | oidc | OpenID Connect user, pending too | First administrator with `setupToken` |

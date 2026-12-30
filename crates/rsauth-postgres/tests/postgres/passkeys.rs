@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use rsauth_core::OpaqueRepository;
 use rsauth_core::{
-    AccessTokenChoice, Added, AuthError, AuthMethod, Ceremony, CeremonyPurpose, MfaChallenge,
-    MfaPurpose, MfaRepository, MustRemain, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository,
-    Removal, Role, TokenHash, TotpFactor, User, UserId, UserRepository,
+    AcceptedWays, AccessTokenChoice, Added, AuthError, AuthMethod, Ceremony, CeremonyPurpose,
+    MfaChallenge, MfaPurpose, MfaRepository, MustRemain, Passkey, PasskeyChallenge, PasskeyId,
+    PasskeyRepository, Removal, Role, TokenHash, TotpFactor, User, UserId, UserRepository,
 };
 use rsauth_postgres::{
     SqlxMfaRepository, SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxUserRepository,
@@ -123,9 +123,15 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     assert_eq!(keys.list(alice.id).await.expect("lists")[0].label, "Blue");
     // Only the owner removes a key.
     assert_eq!(
-        keys.remove(&owner(bob.id), first.id, false, AccessTokenChoice::Keep)
-            .await
-            .expect("not bob's"),
+        keys.remove(
+            &owner(bob.id),
+            first.id,
+            false,
+            AccessTokenChoice::Keep,
+            &AcceptedWays::default()
+        )
+        .await
+        .expect("not bob's"),
         Removal::Missing
     );
     assert_eq!(keys.list(alice.id).await.expect("lists").len(), 2);
@@ -180,23 +186,41 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
             .expect("redeemed")
     );
     assert_eq!(
-        keys.remove(&owner(alice.id), blue.id, true, AccessTokenChoice::Keep)
-            .await
-            .expect("removes"),
+        keys.remove(
+            &owner(alice.id),
+            blue.id,
+            true,
+            AccessTokenChoice::Keep,
+            &AcceptedWays::default()
+        )
+        .await
+        .expect("removes"),
         Removal::Removed { sessions: 0 }
     );
     assert_eq!(
-        keys.remove(&owner(alice.id), green.id, true, AccessTokenChoice::Keep)
-            .await
-            .expect("refused"),
+        keys.remove(
+            &owner(alice.id),
+            green.id,
+            true,
+            AccessTokenChoice::Keep,
+            &AcceptedWays::default()
+        )
+        .await
+        .expect("refused"),
         Removal::Last
     );
     assert_eq!(keys.list(alice.id).await.expect("lists").len(), 1);
     assert_eq!(mfa.factors(alice.id).await.expect("read").recovery_codes, 1);
     assert_eq!(
-        keys.remove(&owner(alice.id), blue.id, false, AccessTokenChoice::Keep)
-            .await
-            .expect("gone"),
+        keys.remove(
+            &owner(alice.id),
+            blue.id,
+            false,
+            AccessTokenChoice::Keep,
+            &AcceptedWays::default()
+        )
+        .await
+        .expect("gone"),
         Removal::Missing
     );
     // With an authenticator too, the key goes and the codes stay.
@@ -215,9 +239,15 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
             .is_some()
     );
     assert_eq!(
-        keys.remove(&owner(alice.id), green.id, true, AccessTokenChoice::Keep)
-            .await
-            .expect("removes"),
+        keys.remove(
+            &owner(alice.id),
+            green.id,
+            true,
+            AccessTokenChoice::Keep,
+            &AcceptedWays::default()
+        )
+        .await
+        .expect("removes"),
         Removal::Removed { sessions: 0 }
     );
     assert_eq!(mfa.factors(alice.id).await.expect("read").recovery_codes, 1);
@@ -251,9 +281,15 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
     assert_eq!(mfa.factors(alice.id).await.expect("read").recovery_codes, 1);
     let last = keys.list(alice.id).await.expect("lists").remove(0);
     assert_eq!(
-        keys.remove(&owner(alice.id), last.id, false, AccessTokenChoice::Keep)
-            .await
-            .expect("removes"),
+        keys.remove(
+            &owner(alice.id),
+            last.id,
+            false,
+            AccessTokenChoice::Keep,
+            &AcceptedWays::default()
+        )
+        .await
+        .expect("removes"),
         Removal::Removed { sessions: 0 }
     );
     let factors = mfa.factors(alice.id).await.expect("read");
@@ -575,9 +611,15 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
             .expect("reads")
             .is_some()
     );
-    keys.remove(&owner(alice.id), plant.id, false, AccessTokenChoice::Keep)
-        .await
-        .expect("removes");
+    keys.remove(
+        &owner(alice.id),
+        plant.id,
+        false,
+        AccessTokenChoice::Keep,
+        &AcceptedWays::default(),
+    )
+    .await
+    .expect("removes");
 
     keys.add(&key(alice.id, 1), 10, &by_challenge(None))
         .await
@@ -599,9 +641,15 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
         1
     );
 
-    keys.remove(&owner(alice.id), kept[0].id, false, AccessTokenChoice::Keep)
-        .await
-        .expect("removes");
+    keys.remove(
+        &owner(alice.id),
+        kept[0].id,
+        false,
+        AccessTokenChoice::Keep,
+        &AcceptedWays::default(),
+    )
+    .await
+    .expect("removes");
     keys.add(&key(alice.id, 1), 10, &by_challenge(None))
         .await
         .expect("adds");

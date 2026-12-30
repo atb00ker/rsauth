@@ -29,7 +29,7 @@ use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{
-    Challenge, ChallengeKey, Principal, Purpose, User, code, code_tag, read_code,
+    AcceptedWays, Challenge, ChallengeKey, Principal, Purpose, User, code, code_tag, read_code,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -93,6 +93,8 @@ pub struct EmailService {
     /// that recovery may replace.
     #[cfg(feature = "password")]
     records: Option<Arc<dyn OpaqueRepository>>,
+    /// The ways to sign in, one of which has to stay usable when an address goes.
+    accepted: AcceptedWays,
     config: EmailConfig,
     /// `AUTH_PUBLIC_URL`, which the mails name.
     address: String,
@@ -158,6 +160,7 @@ impl EmailService {
                 .enabled(AuthMethod::Password)
                 .then(|| ports.opaque_records.clone())
                 .flatten(),
+            accepted: config.accepted(),
             config: settings.clone(),
         })
     }
@@ -343,21 +346,20 @@ impl EmailService {
     /// Removes the caller's own email address: it no longer signs in or recovers the account,
     /// its open codes and links are spent, the caller's other sessions, access tokens, and open
     /// second-step challenges end, and it gets a notice. Needs what [`EmailService::change`]
-    /// needs. `Forbidden` for a caller who signed in by email and has no password, whom it
-    /// would lock out. Without an address it changes nothing.
+    /// needs. `LastSignIn` when nothing this server accepts would sign in to the account any more. Without
+    /// an address it changes nothing.
     pub async fn remove(&self, principal: &Principal) -> AuthResult<User> {
         let user = self.may_change(principal).await?;
-        if principal.method == AuthMethod::Email && !self.has_password(&user).await? {
-            return Err(AuthError::forbidden(
-                "This address is how you sign in. Change it instead.",
-            ));
-        }
         if user.email.is_none() {
             return Ok(user);
         }
         let (mut user, removed) = self
             .emails
-            .remove(&principal.caller(Role::User), self.clock.now())
+            .remove(
+                &principal.caller(Role::User),
+                self.clock.now(),
+                &self.accepted,
+            )
             .await?;
         tracing::info!(user_id = %user.id, "rsauth.email.removed");
         if let Some(removed) = removed {

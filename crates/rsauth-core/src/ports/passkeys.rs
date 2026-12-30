@@ -8,8 +8,9 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    AccessTokenChoice, Added, Assertion, Attestation, Caller, Ceremony, CeremonyPurpose, Enrolling,
-    Expectation, NewCredential, Passkey, PasskeyChallenge, Rejection, Removal, Verified,
+    AcceptedWays, AccessTokenChoice, Added, Assertion, Attestation, Caller, Ceremony,
+    CeremonyPurpose, Enrolling, Expectation, NewCredential, Passkey, PasskeyChallenge, Rejection,
+    Removal, Verified,
 };
 use crate::error::AuthResult;
 use crate::values::{PasskeyId, TokenHash, UserId};
@@ -37,13 +38,16 @@ pub trait PasskeyRepository: Send + Sync {
 
     /// Deletes a key of the caller, and the recovery codes when no primary factor remains, in
     /// one transaction. With `keep`, refuses ([`Removal::Last`]) to delete the account's last
-    /// primary factor.
+    /// primary factor. Refuses as well to take away the last of the `accepted` ways to
+    /// sign in ([`SignInWays::ensure_left`](crate::SignInWays::ensure_left)), checked
+    /// under a lock on the account.
     async fn remove(
         &self,
         caller: &Caller,
         id: PasskeyId,
         keep: bool,
         tokens: AccessTokenChoice,
+        accepted: &AcceptedWays,
     ) -> AuthResult<Removal>;
 
     /// Records an accepted use of `seen`: its new signature counter and backup state, and

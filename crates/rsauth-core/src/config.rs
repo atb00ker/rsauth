@@ -24,7 +24,7 @@ use std::fmt;
 
 use jiff::SignedDuration;
 
-use crate::entities::Provider;
+use crate::entities::{AcceptedWays, Provider};
 use crate::values::{AuthMethod, IpRange, Password};
 
 pub use crate::config::apple::APPLE_ISSUER;
@@ -211,6 +211,33 @@ impl AuthConfig {
     /// Whether `method` is enabled.
     pub fn enabled(&self, method: AuthMethod) -> bool {
         self.methods.contains(&method)
+    }
+
+    /// What signs in on this server: the enabled methods, and the tenant each provider is
+    /// configured with, which its identities are linked by.
+    pub fn accepted(&self) -> AcceptedWays {
+        let issuers = [
+            self.oidc(),
+            self.google(),
+            self.apple(),
+            self.okta(),
+            self.auth0(),
+        ];
+        let mut tenants: Vec<(Provider, String)> = issuers
+            .into_iter()
+            .flatten()
+            .map(|config| (config.provider(), config.issuer().to_owned()))
+            .collect();
+        if let Some(config) = self.microsoft() {
+            tenants.push((Provider::Microsoft, config.tenant_id().to_owned()));
+        }
+        if let Some(config) = self.forward() {
+            tenants.push((Provider::Forward, config.provider().to_owned()));
+        }
+        AcceptedWays {
+            methods: self.methods.clone(),
+            tenants,
+        }
     }
 
     /// How long an enrollment an administrator hands out under OPAQUE stays usable
@@ -1484,6 +1511,31 @@ mod tests {
         let microsoft = config.microsoft().expect("enabled");
         assert_eq!(microsoft.tenant_id(), TENANT);
         assert_eq!(microsoft.new_accounts(), NewAccounts::Pending);
+    }
+
+    #[test]
+    fn accepts_the_tenant_each_enabled_provider_is_configured_with() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_METHODS", "microsoft,google,forward"),
+            ("AUTH_MICROSOFT_TENANT_ID", TENANT),
+            ("AUTH_MICROSOFT_CLIENT_ID", CLIENT),
+            ("AUTH_GOOGLE_CLIENT_ID", "web.apps.googleusercontent.com"),
+            ("AUTH_FORWARD_PROVIDER", "proxy"),
+            ("AUTH_FORWARD_PROXIES", "10.0.0.1"),
+        ]))
+        .expect("valid");
+        let accepted = config.accepted();
+        assert_eq!(accepted.methods, config.methods());
+        let tenants = [
+            (Provider::Google, GOOGLE_ISSUER),
+            (Provider::Microsoft, TENANT),
+            (Provider::Forward, "proxy"),
+        ];
+        assert_eq!(
+            accepted.tenants,
+            tenants.map(|(provider, tenant)| (provider, tenant.to_owned()))
+        );
+        assert_eq!(builder().build().expect("valid").accepted().tenants, []);
     }
 
     #[test]
