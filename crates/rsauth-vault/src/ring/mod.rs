@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Random;
 use crate::error::VaultError;
-use crate::group::{Caller, GroupHeader, GroupState, PastKey, Person, group_key};
+use crate::group::{Caller, GroupHeader, GroupState, Member, PastKey, Person, group_key};
 use crate::group_slots::{OwnKey, OwnSlot};
 use crate::key::Kid;
 use crate::keys::Keys;
@@ -148,6 +148,36 @@ impl HeldGroup {
     }
 }
 
+/// What the accepted groups say about one person's key.
+#[derive(Default)]
+struct Listed<'a> {
+    keys: Vec<&'a Member>,
+    /// The signing key the server reports, `None` for somebody who left every group.
+    reported: Option<&'a str>,
+}
+
+impl Listed<'_> {
+    fn settle(&self, trust: &mut Trust) {
+        let Some(reported) = self.reported else {
+            return;
+        };
+        let mut current = self.keys.iter().filter(|key| key.signing == reported);
+        let Some(key) = current.next_back().or(self.keys.last()) else {
+            return;
+        };
+        let agreed = self
+            .keys
+            .iter()
+            .all(|other| other.signing == reported && other.fingerprint == key.fingerprint)
+            && trust.pin(&key.account).is_none_or(|pin| pin.matches(key));
+        if trust.stops_on_change() && !agreed {
+            trust.hold_listed(key);
+        } else if key.signing == reported {
+            trust.accept_listed(key);
+        }
+    }
+}
+
 impl Default for KeyRing {
     fn default() -> Self {
         Self::new()
@@ -200,7 +230,8 @@ impl KeyRing {
     /// Closes the ring to the server. Only groups the account accepted count: an open invitation
     /// trusts nobody and is read again under the account's sealed trust, where it can still be
     /// accepted. Of the keys a group lists, only the one the server reports as a member's current
-    /// key is taken.
+    /// key is taken. With "Stop Sharing When a Key Changes" on, none is taken for somebody with more
+    /// than one key: they are held back until the codes are compared.
     pub(crate) fn close(&self, account: &str, trust: &mut Trust) -> Result<Self, VaultError> {
         if self.waiting.values().any(|waiting| waiting.accepted) {
             return Err(VaultError::invalid(
@@ -208,6 +239,7 @@ impl KeyRing {
             ));
         }
         let mut closed = self.clone();
+        let mut people = BTreeMap::<&str, Listed<'_>>::new();
         for (id, group) in &self.groups {
             let Place::Shared {
                 header,
@@ -230,14 +262,20 @@ impl KeyRing {
                 continue;
             }
             trust.see(id, header.epoch, digest.clone());
-            for member in header.members.iter().filter(|member| {
-                member.account != account
-                    && members.iter().any(|person| {
-                        person.account == member.account && person.signing == member.signing
-                    })
-            }) {
-                trust.accept_listed(member);
+            for member in &header.members {
+                if member.account != account {
+                    let listed = people.entry(&member.account).or_default();
+                    listed.keys.push(member);
+                }
             }
+            for person in members {
+                if let Some(listed) = people.get_mut(person.account.as_str()) {
+                    listed.reported = Some(&person.signing);
+                }
+            }
+        }
+        for listed in people.values() {
+            listed.settle(trust);
         }
         trust.closed_at(self.position);
         closed.access = Access::EndToEnd;
@@ -373,9 +411,9 @@ impl KeyRing {
     }
 
     /// Keys for writing new records. A private group must originate under the current account key.
-    /// Nothing is written to a group with somebody whose changed key is held back
-    /// ([`Trust::held`]), or, with "Stop Sharing When a Key Changes" on, whose key the server
-    /// reports as another than the accepted one.
+    /// With "Stop Sharing When a Key Changes" on, nothing is written to a group with somebody who is
+    /// held back ([`Trust::held`]), or for whom the signed header or the server names another key
+    /// than the accepted one.
     pub fn writing(&self, account: &Keys, trust: &Trust, id: &str) -> Option<&Keys> {
         let group = self.group(id)?;
         if self.waiting.contains_key(id)
@@ -388,21 +426,24 @@ impl KeyRing {
     }
 
     fn holds(&self, trust: &Trust, group: &HeldGroup) -> bool {
-        if self.access == Access::Server {
+        if self.access == Access::Server || !trust.stops_on_change() {
             return false;
         }
         let parent = group.parent().and_then(|id| self.group(id));
-        group
-            .members()
-            .iter()
-            .chain(parent.into_iter().flat_map(HeldGroup::members))
-            .any(|person| {
-                trust.held(&person.account)
-                    || (trust.stops_on_change()
-                        && trust
-                            .pin(&person.account)
-                            .is_some_and(|pin| pin.signing != person.signing))
+        std::iter::once(group).chain(parent).any(|group| {
+            let listed = group.header().into_iter().flat_map(|head| &head.members);
+            let mut reported = group.members().iter();
+            listed.into_iter().any(|member| {
+                trust.held(&member.account)
+                    || trust
+                        .pin(&member.account)
+                        .is_some_and(|pin| !pin.matches(member))
+            }) || reported.any(|person| {
+                trust
+                    .pin(&person.account)
+                    .is_some_and(|pin| pin.signing != person.signing)
             })
+        })
     }
 
     fn check_access(&self, access: Access) -> Result<(), VaultError> {

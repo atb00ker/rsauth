@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use crate::group::{GroupHeader, GroupState, PastKey, SignedHeader};
+use crate::group::{GroupHeader, GroupState, PastKey, Person as GroupPerson, SignedHeader};
 use crate::sharing_tests::{
-    ALICE, BOB, GROUP, HISTORY, OTHER, Person, Server, people, person, share,
+    ALICE, BOB, CAROL, GROUP, HISTORY, OTHER, Person, Server, people, person, share,
 };
 use crate::tests::stream;
 use crate::{
-    Access, Caller, Changed, GroupPage, Identity, KeyRing, Keys, Operation, OwnKey, OwnSlot,
-    Planned, Round, VaultError,
+    Access, Caller, Changed, Familiarity, GroupPage, Identity, KeyChange, KeyRing, Keys, Operation,
+    OwnKey, OwnSlot, Planned, Round, VaultError,
 };
 
 const BACKUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000e2";
@@ -497,11 +497,118 @@ fn another_key_of_a_known_manager_opens_with_a_notice() {
     let notices: Vec<_> = shared.bob.trust.notices().collect();
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].0, ALICE);
-    assert_eq!(notices[0].1.change, crate::KeyChange::NotConfirmed);
+    assert_eq!(notices[0].1.change, KeyChange::NotConfirmed);
     assert_eq!(
         notices[0].1.code().unwrap(),
         shared.alice.public().code(ALICE).unwrap()
     );
+}
+
+/// A list of Alice's that names `listed` as Carol's key, read by Bob, who compared Carol's `accepted`
+/// key. `tell` changes what the server reports.
+fn list_naming_another_key(stop: bool, tell: fn(&mut Vec<GroupPerson>)) -> (Shared, KeyRing) {
+    let mut shared = Shared::new();
+    shared.bob.accept(&person(CAROL, 3));
+    shared.bob.trust.stop_on_change(stop);
+    let listed = person(CAROL, 77);
+    shared.alice.accept(&listed);
+    let request = shared
+        .alice
+        .plan(
+            &mut shared.writer,
+            &shared.account,
+            40,
+            &[Operation::Add {
+                group: GROUP.to_owned(),
+                people: vec![CAROL.to_owned()],
+            }],
+            &people([&listed]),
+        )
+        .unwrap();
+    shared.server.take_edit(&request.groups[0]);
+    let mut state = shared.state();
+    tell(&mut state.members);
+    let mut ring = KeyRing::new();
+    assert!(read(&mut ring, &mut shared.bob, &shared.account, 1, vec![state]).is_empty());
+    (shared, ring)
+}
+
+fn report_listed(_: &mut Vec<GroupPerson>) {}
+
+fn report_accepted(members: &mut Vec<GroupPerson>) {
+    leave_out(members);
+    members.push(GroupPerson {
+        account: CAROL.to_owned(),
+        accepted: true,
+        open: false,
+        signing: person(CAROL, 3).public().signing,
+        vouch: None,
+    });
+}
+
+fn leave_out(members: &mut Vec<GroupPerson>) {
+    members.retain(|one| one.account != CAROL);
+}
+
+#[test]
+fn a_listed_key_that_was_not_accepted_gives_a_notice() {
+    let listed = person(CAROL, 77).public().code(CAROL).unwrap();
+    for tell in [report_listed, report_accepted, leave_out] {
+        for stop in [true, false] {
+            let (shared, ring) = list_naming_another_key(stop, tell);
+            let notices: Vec<_> = shared.bob.trust.notices().collect();
+            assert_eq!(notices.len(), 1);
+            assert_eq!(notices[0].0, CAROL);
+            assert_eq!(notices[0].1.change, KeyChange::NotConfirmed);
+            assert_eq!(notices[0].1.code().unwrap(), listed);
+            let writing = ring.writing(&shared.account, &shared.bob.trust, GROUP);
+            assert_eq!(writing.is_none(), stop);
+        }
+    }
+}
+
+#[test]
+fn only_the_list_with_the_other_key_is_held_back() {
+    let (mut shared, ring) = list_naming_another_key(true, report_accepted);
+    let carol = person(CAROL, 3);
+    let trust = &mut shared.bob.trust;
+    trust.accept(CAROL, &carol.public(), true).unwrap();
+    assert_eq!(trust.notices().count(), 0);
+    assert!(!trust.held(CAROL));
+    assert!(ring.writing(&shared.account, trust, GROUP).is_none());
+    let mut own = shared.bob.ring();
+    let operations = share(OTHER, vec![CAROL.to_owned()]);
+    let shared_list = shared.bob.plan(
+        &mut own,
+        &shared.account,
+        41,
+        &operations,
+        &people([&carol]),
+    );
+    assert!(shared_list.is_ok());
+}
+
+#[test]
+fn a_list_that_still_names_a_replaced_key_gives_no_notice() {
+    for stop in [true, false] {
+        let mut shared = Shared::new();
+        let newer = person(CAROL, 4);
+        shared.bob.accept(&person(CAROL, 77));
+        shared.bob.accept(&newer);
+        let (listing, _) = list_naming_another_key(stop, leave_out);
+        shared.bob.trust.stop_on_change(stop);
+        let mut state = listing.state();
+        let carol = state.members.iter_mut().find(|one| one.account == CAROL);
+        carol.unwrap().signing = newer.public().signing;
+        let mut ring = KeyRing::new();
+        assert!(read(&mut ring, &mut shared.bob, &listing.account, 1, vec![state]).is_empty());
+        assert_eq!(shared.bob.trust.notices().count(), 0);
+        let known = shared.bob.trust.familiarity(CAROL, &newer.public());
+        assert_eq!(known.unwrap(), Familiarity::Verified);
+        // The replaced key still opens the list.
+        let writing = ring.writing(&listing.account, &shared.bob.trust, GROUP);
+        assert_eq!(writing.is_none(), stop);
+    }
 }
 
 #[test]

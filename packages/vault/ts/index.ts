@@ -760,7 +760,13 @@ export type PublicKey = { scheme: string; encryption: string; signing: string; v
 export type Trust = {
   readonly people: Record<
     string,
-    { fingerprint: string; signing: string; verified: boolean; open?: boolean }
+    {
+      fingerprint: string;
+      signing: string;
+      verified: boolean;
+      open?: boolean;
+      replaced?: string[];
+    }
   >;
   readonly groups: Record<string, { epoch: number; digest: string }>;
   readonly earlier: string[];
@@ -905,7 +911,10 @@ export function keyNotices(trust: Trust): KeyNotice[] {
   return wasm.keyNotices(trust);
 }
 
-/** `trust` without the notice about `account`, once the person has seen it. Save the trust. */
+/**
+ * `trust` without the notice about `account`, once the person has seen it. A `held` one stays until
+ * the codes are compared. Save the trust.
+ */
 export function dismissNotice(trust: Trust, account: string): Trust {
   return wasm.dismissNotice(trust, account);
 }
