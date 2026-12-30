@@ -293,7 +293,8 @@ impl AdminService {
     }
 
     /// Approves a pending account, so it can use the application. An account that is not
-    /// pending is returned unchanged.
+    /// pending is returned unchanged. With self-signup on, `SignupService::approve` does the
+    /// same and also tells the person.
     pub async fn approve(&self, actor: &Principal, id: UserId) -> AuthResult<User> {
         actor.require_sign_in()?;
         administrator(actor)?;

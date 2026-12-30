@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amended by [ADR-013](./013-smtp-mailer.md): the opt-in `smtp` feature adds a built-in SMTP mailer; mail stays out of the default features. Amended for issue #354: a request handle for each start, the captcha, and known devices.
+Accepted. Amended by [ADR-013](./013-smtp-mailer.md): the opt-in `smtp` feature adds a built-in SMTP mailer; mail stays out of the default features. Amended for issue #354: a request handle for each start, the captcha, and known devices. Amended by [ADR-002](./002-lockout-and-upgrades.md): the migrations were squashed into one baseline, so the separate migrations named here are gone.
 
 ## Context
 

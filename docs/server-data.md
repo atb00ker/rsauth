@@ -86,4 +86,4 @@ Application rows reveal which records belong to a collection even when the colle
 
 ## Logs
 
-RSAuth never logs passwords, tokens or hashes. It logs events with ids under `rsauth.*` keys. What a request log holds is up to the application.
+RSAuth never logs passwords, tokens or hashes, with one exception: while no active administrator exists and `AUTH_SETUP_TOKEN` is unset, the start logs the setup token it generates. It logs events with ids under `rsauth.*` keys. What a request log holds is up to the application.

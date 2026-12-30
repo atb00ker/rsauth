@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (part 1: authenticator app codes, recovery codes, the second sign-in step, lockout, and step-up). Part 2, security keys and passkeys as a second factor, is [ADR-009](./009-security-keys.md); passkey sign-in follows in part 3 on the shape recorded here. Amended by [ADR-015](./015-passkey-sign-in.md), which adds the administrator reset of second factors. Password sign-in is OPAQUE since [ADR-011](./011-opaque-password-authentication.md), so there is no `POST /auth/login` any more.
+Accepted (part 1: authenticator app codes, recovery codes, the second sign-in step, lockout, and step-up). Part 2, security keys and passkeys as a second factor, is [ADR-009](./009-security-keys.md); passkey sign-in follows in part 3 on the shape recorded here. Amended by [ADR-015](./015-passkey-sign-in.md), which adds the administrator reset of second factors. Password sign-in is OPAQUE since [ADR-011](./011-opaque-password-authentication.md), so there is no `POST /auth/login` any more. Amended by [ADR-029](./029-server-vault-slot.md): there is no vault disable, and the first vault needs no step-up. Amended by [ADR-002](./002-lockout-and-upgrades.md): until 1.0.0 no existing call or table is kept for compatibility.
 
 ## Context
 

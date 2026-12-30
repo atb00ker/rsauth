@@ -51,8 +51,8 @@ impl StepUp {
         }
     }
 
-    /// Passes while MFA is off, for callers MFA does not cover (Microsoft and OpenID Connect
-    /// sign-in), and for an `aal2` session that signed in or stepped up within
+    /// Passes while MFA is off, for callers MFA does not cover (the providers and forward
+    /// auth), and for an `aal2` session that signed in or stepped up within
     /// `AUTH_RECENT_SIGNIN_MINUTES`. Otherwise an account with a confirmed factor fails with
     /// `StepUpRequired`, an account without one whose role is in `AUTH_MFA_REQUIRED_ROLES` with
     /// `MfaEnrollmentRequired` (it enrolls first, which needs no step-up), and any other account

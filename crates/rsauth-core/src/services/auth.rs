@@ -1,7 +1,7 @@
 //! `AuthService`: what every sign-in method shares. It holds the services of the enabled methods
 //! ([`OpaqueService`] for passwords, [`MicrosoftService`], [`OidcService`] for OpenID Connect,
 //! Google, Apple, Okta, and Auth0, [`EmailService`],
-//! [`PasskeyService`]) and nothing of the others, plus
+//! [`PasskeyService`], [`ForwardService`]) and nothing of the others, plus
 //! the [`SessionService`] while a method that issues sessions is enabled. It sends each bearer
 //! token to the one place that issues tokens of its shape, and serves what does not depend on the
 //! method: setup status, the caller's account, approval of pending accounts, and account reads
@@ -520,7 +520,8 @@ impl AuthService {
 
     /// Approves a pending account, without a signed-in caller: for the application's own
     /// decision (at once, or after it collected more details from the person). An account that
-    /// is not pending is returned unchanged. `NotFound` when it does not exist.
+    /// is not pending is returned unchanged. `NotFound` when it does not exist. With self-signup
+    /// on, `SignupService::approve` does the same and also tells the person.
     pub async fn approve(&self, id: UserId) -> AuthResult<User> {
         let Some(user) = self.users.approve(None, id, self.clock.now()).await? else {
             return self

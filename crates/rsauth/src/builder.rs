@@ -332,7 +332,7 @@ impl RsAuth {
         self.auth.passkey()
     }
 
-    /// The sessions of password, OpenID Connect, and email sign-in (the caller's list, sign-out,
+    /// The sessions of every method that issues them (the caller's list, sign-out,
     /// revocation), while any of them is enabled.
     pub fn sessions(&self) -> Option<&Arc<SessionService>> {
         self.auth.session_service()

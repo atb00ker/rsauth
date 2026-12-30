@@ -8,8 +8,8 @@
 //!    under keys derived from `AUTH_ENCRYPTION_KEY` (required with Postgres storage; 32 random
 //!    bytes as base64url, for example `openssl rand -base64 32 | tr '+/' '-_'`).
 //! 4. Mounts the auth routes of the enabled sign-in methods (`AUTH_METHODS`), a guarded
-//!    `GET /api/widgets`, and `GET /api/welcome`, which also answers pending accounts (a first
-//!    Microsoft or OpenID Connect sign-in creates those), under `/api`, merged into one OpenAPI
+//!    `GET /api/widgets`, and `GET /api/welcome`, which also answers pending accounts (registration and a
+//!    first sign-in of several methods create those), under `/api`, merged into one OpenAPI
 //!    document served at `/api/openapi.json`. With `AUTH_METHODS=oidc` and the `AUTH_OIDC_*`
 //!    variables, the web app exchanges the ID token it got from the provider at
 //!    `POST /api/auth/oidc/session` and then uses the session token like any other.
@@ -207,7 +207,7 @@ async fn list_widgets(State(state): State<AppState>, user: AuthUser) -> Json<Wid
 }
 
 /// Who the caller is and whether their account still waits for approval. Pending accounts get
-/// in here (and only here, besides `GET /api/auth/me`), so the web app can tell them.
+/// in here (besides `GET /api/auth/me`, sign-out, the signup request and the setup routes), so the web app can tell them.
 #[utoipa::path(
     get,
     path = "/welcome",

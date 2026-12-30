@@ -5,9 +5,9 @@
 //! storage, `rsauth-microsoft` for Microsoft access tokens, `rsauth-oidc` for OpenID Connect ID
 //! tokens), and the `rsauth` facade wires them together. Mail goes out through the application's
 //! [`Mailer`]. Each sign-in method has its own service ([`OpaqueService`] for passwords,
-//! [`MicrosoftService`], [`OidcService`], [`EmailService`]), built only while the configuration
-//! enables it; [`SessionService`] serves the sessions of password, OpenID Connect, and email
-//! sign-in.
+//! [`MicrosoftService`], [`OidcService`] for OpenID Connect, Google, Apple, Okta, and Auth0,
+//! [`EmailService`], [`PasskeyService`], [`ForwardService`]), built only while the configuration
+//! enables it; [`SessionService`] serves the sessions of every method that issues them.
 //!
 //! This crate must not depend on HTTP, database, OpenAPI, TypeScript, or hashing crates, or on any
 //! other rsauth crate (`pnpm boundaries`). See `docs/design/rsauth.md` for the domain model.

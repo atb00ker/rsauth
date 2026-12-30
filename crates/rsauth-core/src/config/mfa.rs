@@ -140,8 +140,8 @@ impl MfaConfig {
 
     /// Whether two-factor authentication covers sign-in with `method`: password and email
     /// sign-in get a second step, and passkey sign-in is one already (`aal2`, ADR-015), so their
-    /// sessions manage factors and step up. Microsoft and OpenID Connect sign-in leave it to the
-    /// identity provider.
+    /// sessions manage factors and step up. Microsoft, OpenID Connect, Google, Apple, Okta,
+    /// Auth0, and forward auth sign-in leave it to the identity provider or the proxy.
     pub fn covers(&self, method: AuthMethod) -> bool {
         matches!(
             method,

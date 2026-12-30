@@ -1,8 +1,7 @@
 // What each workspace crate may depend on, checked by `pnpm boundaries` (scripts/boundaries.mjs).
 // Cargo already limits a crate to what its Cargo.toml lists; these lists stop the wrong entries
 // from being added there. A new dependency or crate fails until it is listed here, which only the
-// owner approves (shared domain-driven design guidance). The table in docs/design/rsauth.md
-// ("Repository Layout") says the same for the rsauth crates.
+// owner approves (shared domain-driven design guidance).
 //
 // Normal and build dependencies count; dev-dependencies are only compiled for tests.
 

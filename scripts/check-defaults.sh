@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The facade's default features pull in no HTTP, OpenAPI, or mail crate (functions first, ADR-003;
+# The facade's default features pull in no HTTP, OpenAPI, or mail crate (functions first, ADR-004;
 # the SMTP mailer is opt-in, ADR-013): an application that does not ask for the `axum` or `smtp`
 # feature compiles none of them. The client side in WebAssembly needs no JavaScript runtime, so it
 # also runs outside a web page. Needs the wasm32-unknown-unknown target. Part of `make check` and CI.
