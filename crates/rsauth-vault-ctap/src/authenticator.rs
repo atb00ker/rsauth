@@ -2,7 +2,7 @@
 //! commands, and the answers become the JSON a browser would report.
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ciborium::Value;
 use ring::digest::{SHA256, digest};
@@ -40,6 +40,10 @@ pub trait Prompt {
 
     /// The key waits for a touch.
     fn touch(&mut self);
+
+    /// The only key to unlock with says that it holds no key for this account. A hint: some
+    /// keys tell only after the PIN, so unlocking goes on.
+    fn unknown_key(&mut self) {}
 
     /// Whether the person gave up. Asked often while a key waits.
     fn cancelled(&mut self) -> bool {
@@ -111,7 +115,7 @@ impl<P: Prompt> SecurityKeys<P> {
         }
     }
 
-    fn devices(&mut self, timeout: u32) -> Result<Vec<Device>, VaultError> {
+    fn transports(&mut self) -> Result<Vec<Box<dyn Transport>>, VaultError> {
         let transports = (self.find)().map_err(|error| {
             if error.kind() == io::ErrorKind::PermissionDenied {
                 failed("you are not allowed to open the security key")
@@ -122,11 +126,7 @@ impl<P: Prompt> SecurityKeys<P> {
         if transports.is_empty() {
             return Err(failed("plug in your security key"));
         }
-        let timeout = Duration::from_millis(timeout.into());
-        transports
-            .into_iter()
-            .map(|transport| Device::open(transport, timeout))
-            .collect()
+        Ok(transports)
     }
 
     /// The protocol the key speaks that this crate prefers, and a secret agreed under it.
@@ -186,11 +186,14 @@ impl<P: Prompt> SecurityKeys<P> {
                 .and_then(Value::as_integer)
                 .and_then(|retries| u8::try_from(retries).ok())
                 .ok_or_else(malformed)?;
+            let asked = Instant::now();
             let pin = Zeroizing::new(
                 self.prompt
                     .pin(retries, wrong)
                     .ok_or_else(|| failed("cancelled"))?,
             );
+            // The time the person types does not count against the key.
+            device.deadline += asked.elapsed();
             let pin: Zeroizing<String> = Zeroizing::new(pin.nfc().collect());
             let hash = digest(&SHA256, pin.as_bytes());
             let mut parameters = client_pin(protocol, GET_PIN_TOKEN);
@@ -235,20 +238,62 @@ impl<P: Prompt> SecurityKeys<P> {
         }
     }
 
-    /// The key to assert with: the only one, or else the first that admits to a credential.
-    fn holder(&mut self, options: &RequestOptions) -> Result<Device, VaultError> {
-        let mut devices = self.devices(options.timeout)?;
-        if devices.len() == 1 {
-            return Ok(devices.remove(0));
-        }
-        for mut device in devices {
-            for credential in &options.allow_credentials {
-                if self.holds(&mut device, &options.rp_id, credential, None)? {
-                    return Ok(device);
+    /// The key to assert with. Keys that fail are left out: the only one left, or else the
+    /// first that admits to a credential.
+    fn holder(
+        &mut self,
+        options: &RequestOptions,
+        deadline: Instant,
+    ) -> Result<Device, VaultError> {
+        let mut failure = None;
+        let mut devices = Vec::new();
+        for transport in self.transports()? {
+            match Device::open(transport, deadline) {
+                Ok(device) => devices.push(device),
+                Err(error) => {
+                    failure.get_or_insert(error);
                 }
             }
         }
-        Err(Failure::Status(NO_CREDENTIALS).into())
+        match devices.len() {
+            0 => return Err(failure.unwrap_or_else(|| failed("plug in your security key"))),
+            1 => {
+                let mut device = devices.remove(0);
+                // A failure here shows again, with its reason, when the key is used.
+                if matches!(self.holds_any(&mut device, options), Ok(false)) {
+                    self.prompt.unknown_key();
+                }
+                return Ok(device);
+            }
+            _ => {}
+        }
+        // A key that failed here may be the right one, so its reason is the one to report.
+        let mut failure = None;
+        for mut device in devices {
+            match self.holds_any(&mut device, options) {
+                Ok(true) => return Ok(device),
+                Ok(false) => {}
+                Err(error) if self.prompt.cancelled() => return Err(error),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        Err(failure.unwrap_or_else(|| Failure::Status(NO_CREDENTIALS).into()))
+    }
+
+    /// Whether `device` admits to one of the credentials, asked before the PIN.
+    fn holds_any(
+        &mut self,
+        device: &mut Device,
+        options: &RequestOptions,
+    ) -> Result<bool, VaultError> {
+        for credential in &options.allow_credentials {
+            if self.holds(device, &options.rp_id, credential, None)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -258,11 +303,12 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
         if selection.authenticator_attachment.as_deref() == Some("platform") {
             return Err(failed("this application can only use security keys"));
         }
-        let mut devices = self.devices(options.timeout)?;
-        if devices.len() > 1 {
+        let deadline = deadline(options.timeout);
+        let mut transports = self.transports()?;
+        if transports.len() > 1 {
             return Err(failed("plug in only the security key you want to add"));
         }
-        let mut device = devices.remove(0);
+        let mut device = Device::open(transports.remove(0), deadline)?;
         let info = device.info(&mut self.prompt)?;
         if !info.hmac_secret {
             // Without a `prf` result the ceremonies report `NoPrf`.
@@ -336,7 +382,7 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
     }
 
     fn get(&mut self, options: &RequestOptions) -> Result<serde_json::Value, VaultError> {
-        let mut device = self.holder(options)?;
+        let mut device = self.holder(options, deadline(options.timeout))?;
         let info = device.info(&mut self.prompt)?;
         if !info.hmac_secret {
             return Err(VaultError::NoPrf);
@@ -405,6 +451,11 @@ impl<P: Prompt> Authenticator for SecurityKeys<P> {
             &json!({ "results": { "first": encode(output) } }),
         ))
     }
+}
+
+/// When the ceremony that starts now has to be over: one limit for all of its commands.
+fn deadline(timeout: u32) -> Instant {
+    Instant::now() + Duration::from_millis(timeout.into())
 }
 
 fn protocol(info: &Info) -> Protocol {

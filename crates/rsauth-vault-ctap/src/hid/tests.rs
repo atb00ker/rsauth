@@ -35,6 +35,10 @@ impl Transport for Scripted {
     }
 }
 
+fn after(limit: Duration) -> Instant {
+    Instant::now() + limit
+}
+
 fn reports(id: [u8; 4], command: u8, data: &[u8]) -> Vec<[u8; REPORT_BYTES]> {
     let mut first = [0; REPORT_BYTES];
     first[..4].copy_from_slice(&id);
@@ -95,7 +99,7 @@ fn a_long_message_goes_and_comes_in_parts_while_the_key_waits_for_a_touch() {
     ]);
     let mut person = Person::default();
     let answer = channel
-        .call(&long, Duration::from_secs(1), &mut person)
+        .call(&long, after(Duration::from_secs(1)), &mut person)
         .expect("answer");
     assert_eq!(*answer, long);
     assert_eq!(person.touches, 1);
@@ -111,7 +115,7 @@ fn giving_up_or_waiting_too_long_tells_the_key_to_stop() {
             ..Person::default()
         };
         let error = channel
-            .call(&[4], Duration::from_millis(5), &mut person)
+            .call(&[4], after(Duration::from_millis(5)), &mut person)
             .expect_err("no answer");
         assert_eq!(error, failed(message));
         assert_eq!(sent.borrow().last().expect("sent")[4], CANCEL | INITIAL);
@@ -122,7 +126,7 @@ fn giving_up_or_waiting_too_long_tells_the_key_to_stop() {
 fn a_busy_key_and_an_oversized_answer_are_refused() {
     let (mut channel, _) = open(vec![(ERROR, vec![CHANNEL_BUSY])]);
     let error = channel
-        .call(&[4], Duration::from_secs(1), &mut Person::default())
+        .call(&[4], after(Duration::from_secs(1)), &mut Person::default())
         .expect_err("busy");
     assert_eq!(
         error,
@@ -130,6 +134,10 @@ fn a_busy_key_and_an_oversized_answer_are_refused() {
     );
     let oversized = vec![0; MAX_MESSAGE + 1];
     channel
-        .call(&oversized, Duration::from_secs(1), &mut Person::default())
+        .call(
+            &oversized,
+            after(Duration::from_secs(1)),
+            &mut Person::default(),
+        )
         .expect_err("too long");
 }

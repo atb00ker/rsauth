@@ -95,7 +95,8 @@ WebKitGTK has no WebAuthn, so `rsauth-vault-ctap` (facade feature `vault-ctap`, 
 - **Ceremonies.** `create` makes a credential with `hmac-secret`, not discoverable for a security key. `get` sends `hmac-secret` the value of `hmac_salt`, so a slot opens here and in a browser alike.
 - **User verification is always on**, with the key's fingerprint reader or else its PIN, through PIN/UV auth protocol two, or one for older keys. A key returns another `hmac-secret` output without it.
 - **Prompts.** The application implements `Prompt`: ask for the PIN, say "touch your key", and give up. The calls block.
-- **Several keys.** Adding one asks for it to be the only one plugged in. Unlocking finds, without a touch, the key that holds a slot.
+- **Several keys.** Adding one asks for it to be the only one plugged in. Unlocking finds, without a touch, the key that holds a slot, and leaves out keys that fail. A single key is asked before the PIN, and a no is only a hint, because some keys tell only after it.
+- **One time limit** covers the whole ceremony. The time the person types the PIN does not count.
 - **Crates.** The library speaks CTAP2 itself on `ring` (P-256, HKDF, HMAC, SHA-256), RustCrypto's `aes` and `cbc`, and `ciborium`. Mozilla's `authenticator` needs NSS or OpenSSL (its pure Rust backend keeps an older dependency generation), and `ctap-hid-fido2` needs `hidapi` with libudev.
 - **Tests.** CI runs it against [soft-fido2](https://github.com/pando85/soft-fido2) in memory and as a USB device on uhid (`interop/soft-key`, a workspace of its own because soft-fido2 is AGPL-3.0). soft-fido2 pads protocol one against the specification, so that protocol is checked against a published AES vector only, until a real older key runs it.
 
