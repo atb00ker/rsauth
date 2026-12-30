@@ -23,7 +23,7 @@ pub(super) fn id() -> GroupId {
 
 fn batch(person: &SharingPerson, groups: Vec<rsauth::GroupChangeInput>) -> ChangesInput {
     let mut batch = input(groups);
-    batch.proof = person.keys.proof();
+    batch.proof = person.keys.proof().to_string();
     batch
 }
 

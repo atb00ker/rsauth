@@ -97,7 +97,8 @@ pub fn new_slot_id() -> String {
 /// A new recovery key, formatted for the user to write down.
 #[wasm_bindgen(js_name = newRecoveryKey)]
 pub fn new_recovery_key() -> String {
-    RecoveryKey::generate(&mut system).format()
+    // Moved out, not copied: JavaScript strings cannot be wiped.
+    std::mem::take(&mut *RecoveryKey::generate(&mut system).format())
 }
 
 /// A new PRF salt for a security key slot (32 bytes).

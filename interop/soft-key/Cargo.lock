@@ -318,6 +318,7 @@ dependencies = [
  "const-oid",
  "crypto-common",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -815,6 +816,7 @@ dependencies = [
  "ring",
  "rsauth-vault",
  "serde_json",
+ "sha2",
  "unicode-normalization",
  "zeroize",
 ]

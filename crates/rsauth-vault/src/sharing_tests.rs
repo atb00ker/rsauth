@@ -290,7 +290,7 @@ fn the_sharing_key_is_stored_sealed() {
     let body = identity
         .save(&mut stream(30), &keys, trust, 4)
         .expect("saved");
-    assert!(!format!("{body:?}").contains(&body.proof));
+    assert!(!format!("{body:?}").contains(body.proof.as_str()));
     let stored = Sharing {
         revision: 5,
         kid: body.kid.clone(),

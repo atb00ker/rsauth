@@ -399,7 +399,7 @@ pub(crate) fn group_id(id: &str) -> GroupId {
 fn sharing_input(save: SaveSharing) -> SharingInput {
     SharingInput::new(
         save.revision,
-        save.proof,
+        save.proof.as_str(),
         save.kid,
         (
             save.public_key.scheme,

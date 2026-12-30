@@ -547,7 +547,7 @@ pub mod vault {
                 input
             })
             .collect();
-        let mut input = crate::ChangesInput::new(changes.proof, groups, changes.delete);
+        let mut input = crate::ChangesInput::new(changes.proof.as_str(), groups, changes.delete);
         input.trust = changes.trust.map(|trust| (trust.revision, trust.sealed));
         input
     }
