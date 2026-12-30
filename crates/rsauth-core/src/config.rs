@@ -29,7 +29,7 @@ use std::str::FromStr;
 use jiff::SignedDuration;
 
 use crate::entities::Provider;
-use crate::values::{AuthMethod, IpRange};
+use crate::values::{AuthMethod, IpRange, Password};
 
 pub use crate::config::apple::APPLE_ISSUER;
 pub use crate::config::email::{EmailBuilder, EmailConfig, Signups};
@@ -59,6 +59,7 @@ const LOCKOUT_MINUTES: &str = "AUTH_LOCKOUT_MINUTES";
 const LOCKOUT_MAX_MINUTES: &str = "AUTH_LOCKOUT_MAX_MINUTES";
 const IP_FAILURE_LIMIT: &str = "AUTH_IP_FAILURE_LIMIT";
 const RATE_LIMIT_PER_MINUTE: &str = "AUTH_RATE_LIMIT_PER_MINUTE";
+const PASSWORD_MIN_LENGTH: &str = "AUTH_PASSWORD_MIN_LENGTH";
 const RECENT_SIGNIN_MINUTES: &str = "AUTH_RECENT_SIGNIN_MINUTES";
 const TLS_HYBRID_ONLY: &str = "AUTH_TLS_HYBRID_ONLY";
 const END_TO_END_BY_DEFAULT: &str = "AUTH_END_TO_END_BY_DEFAULT";
@@ -301,6 +302,7 @@ pub struct AuthConfig {
     /// `AUTH_OPAQUE_SETUP_PREVIOUS` was given but does not decode (reported by `build`).
     invalid_previous: bool,
     opaque_enrollment: SignedDuration,
+    password_min_length: u32,
     microsoft: Option<MicrosoftConfig>,
     oidc: Option<OidcConfig>,
     google: Option<OidcConfig>,
@@ -346,6 +348,7 @@ impl Default for AuthConfig {
             opaque_previous: None,
             invalid_previous: false,
             opaque_enrollment: SignedDuration::from_hours(opaque::DEFAULT_ENROLL_HOURS.into()),
+            password_min_length: Password::DEFAULT_MIN_CHARS,
             microsoft: None,
             oidc: None,
             google: None,
@@ -446,6 +449,15 @@ impl AuthConfig {
         } else {
             defaults.registration
         };
+        let password_min_length = if password {
+            reader.number(
+                PASSWORD_MIN_LENGTH,
+                Password::DEFAULT_MIN_CHARS,
+                Password::HIGHEST_MIN_CHARS,
+            )
+        } else {
+            Password::DEFAULT_MIN_CHARS
+        };
         let (lockout_threshold, lockout_minutes, lockout_max_minutes) = if password {
             (
                 reader.number(LOCKOUT_THRESHOLD, 5, u32::MAX),
@@ -508,6 +520,7 @@ impl AuthConfig {
         let mut builder = Self::builder()
             .methods(methods)
             .opaque_enrollment(SignedDuration::from_hours(enroll_hours.into()))
+            .password_min_length(password_min_length)
             .registration(registration)
             .access_tokens(access_tokens)
             .access_token_max(SignedDuration::from_hours(
@@ -623,6 +636,12 @@ impl AuthConfig {
     /// (`AUTH_OPAQUE_ENROLL_HOURS`, 1 to 720 hours, default 72).
     pub fn opaque_enrollment(&self) -> SignedDuration {
         self.opaque_enrollment
+    }
+
+    /// The fewest characters of a new password, which clients check
+    /// (`AUTH_PASSWORD_MIN_LENGTH`, 8 to 64, default 15).
+    pub fn password_min_length(&self) -> u32 {
+        self.password_min_length
     }
 
     /// The OPAQUE server setup (`AUTH_OPAQUE_SETUP`) while password sign-in is enabled: a root
@@ -863,6 +882,7 @@ impl fmt::Debug for AuthConfig {
             .field("opaque_setup", &self.opaque_setup)
             .field("opaque_previous", &self.opaque_previous)
             .field("opaque_enrollment", &self.opaque_enrollment)
+            .field("password_min_length", &self.password_min_length)
             .field("microsoft", &self.microsoft())
             .field("oidc", &self.oidc())
             .field("google", &self.google())
@@ -948,6 +968,13 @@ impl AuthConfigBuilder {
     /// 30 days (`AUTH_OPAQUE_ENROLL_HOURS`).
     pub fn opaque_enrollment(mut self, lifetime: SignedDuration) -> Self {
         self.config.opaque_enrollment = lifetime;
+        self
+    }
+
+    /// The fewest characters of a new password (`AUTH_PASSWORD_MIN_LENGTH`).
+    #[must_use]
+    pub fn password_min_length(mut self, characters: u32) -> Self {
+        self.config.password_min_length = characters;
         self
     }
 
@@ -1198,6 +1225,11 @@ impl AuthConfigBuilder {
                         config.enabled(AuthMethod::Password)
                             && config.opaque_setup.as_ref() != Some(previous)
                     }),
+            ),
+            (
+                PASSWORD_MIN_LENGTH,
+                (Password::LOWEST_MIN_CHARS..=Password::HIGHEST_MIN_CHARS)
+                    .contains(&config.password_min_length),
             ),
             (
                 opaque::ENROLL_HOURS,
@@ -1584,6 +1616,7 @@ mod tests {
         assert_eq!(config.session_max(), SignedDuration::from_hours(90 * 24));
         assert!(config.trusted_proxies().is_empty());
         assert_eq!(config.lockout_threshold(), 5);
+        assert_eq!(config.password_min_length(), 15);
         assert_eq!(config.lockout_duration(), SignedDuration::from_mins(15));
         assert_eq!(config.lockout_max(), SignedDuration::from_hours(1));
         assert_eq!(config.failure_window(), SignedDuration::from_mins(15));
@@ -1604,6 +1637,7 @@ mod tests {
             ("AUTH_SESSION_MAX_DAYS", "14"),
             ("AUTH_TRUSTED_PROXIES", "10.0.0.0/8, ::1,"),
             ("AUTH_LOCKOUT_THRESHOLD", "3"),
+            ("AUTH_PASSWORD_MIN_LENGTH", "20"),
             ("AUTH_LOCKOUT_MINUTES", "5"),
             ("AUTH_LOCKOUT_MAX_MINUTES", "60"),
             ("AUTH_IP_FAILURE_LIMIT", "10"),
@@ -1627,6 +1661,7 @@ mod tests {
             .collect();
         assert_eq!(proxies, ["10.0.0.0/8", "::1/128"]);
         assert_eq!(config.lockout_threshold(), 3);
+        assert_eq!(config.password_min_length(), 20);
         assert_eq!(config.lockout_duration(), SignedDuration::from_mins(5));
         assert_eq!(config.lockout_max(), SignedDuration::from_mins(60));
         assert_eq!(config.ip_failure_limit(), 10);

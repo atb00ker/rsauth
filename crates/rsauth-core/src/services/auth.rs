@@ -421,6 +421,7 @@ impl AuthService {
                 Signups::Off
             },
             methods: self.config.methods().to_vec(),
+            password_min_length: self.config.password_min_length(),
             oidc: self.config.oidc().map(OidcProvider::new),
             google: self.config.google().map(OidcProvider::new),
             apple: self.config.apple().map(OidcProvider::new),

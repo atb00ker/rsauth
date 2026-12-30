@@ -105,6 +105,8 @@ pub struct SetupStatusResponse {
     pub registration: Signups,
     /// The sign-in methods this server accepts, so a client offers only those.
     pub methods: Vec<SignInMethod>,
+    /// The fewest characters of a new password, which the client checks before it registers one.
+    pub password_min_length: u32,
     /// The OpenID Connect provider to sign in with, while `oidc` is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oidc: Option<OidcProviderResponse>,
@@ -389,6 +391,7 @@ mod tests {
             okta: None,
             auth0: None,
             password_recovery: false,
+            password_min_length: 15,
             administrator_password_enrollment: true,
             administrator_mfa_reset: false,
             end_to_end_by_default: false,
@@ -400,6 +403,7 @@ mod tests {
                 "registration": "off",
                 "methods": ["microsoft", "password"],
                 "passwordRecovery": false,
+                "passwordMinLength": 15,
                 "administratorPasswordEnrollment": true,
                 "administratorMfaReset": false,
                 "endToEndByDefault": false,
@@ -407,14 +411,14 @@ mod tests {
         );
         assert!(
             serde_json::from_str::<SetupStatusResponse>(
-                r#"{"needsSetup":true,"registration":"off","passwordRecovery":false}"#,
+                r#"{"needsSetup":true,"registration":"off","passwordRecovery":false,"passwordMinLength":15}"#,
             )
             .is_err(),
             "methods are required"
         );
         assert!(
             serde_json::from_str::<SetupStatusResponse>(
-                r#"{"needsSetup":false,"registration":"off","passwordRecovery":false,"methods":["saml","microsoft"]}"#,
+                r#"{"needsSetup":false,"registration":"off","passwordRecovery":false,"passwordMinLength":15,"methods":["saml","microsoft"]}"#,
             )
             .is_err(),
             "unknown methods are refused"
@@ -437,6 +441,7 @@ mod tests {
             okta: None,
             auth0: None,
             password_recovery: false,
+            password_min_length: 15,
             administrator_password_enrollment: false,
             administrator_mfa_reset: false,
             end_to_end_by_default: false,

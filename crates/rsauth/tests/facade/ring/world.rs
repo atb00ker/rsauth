@@ -150,7 +150,7 @@ impl World {
         let opaque = auth.opaque().unwrap();
         let mut principals = Vec::new();
         for name in ["root", "bob", "carol", "dana"] {
-            let (registration, request) = Registration::start(PASSWORD).unwrap();
+            let (registration, request) = Registration::start(PASSWORD, 15).unwrap();
             let step = opaque.register_start(name, &request).await.unwrap();
             let record = registration.finish(PASSWORD, &step.response).unwrap();
             let signed = opaque

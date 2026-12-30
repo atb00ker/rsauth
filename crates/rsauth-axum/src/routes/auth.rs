@@ -45,6 +45,7 @@ pub(crate) async fn setup(
         okta: status.okta.map(to_provider),
         auth0: status.auth0.map(to_provider),
         password_recovery: status.password_recovery,
+        password_min_length: status.password_min_length,
         administrator_password_enrollment: status.administrator_password_enrollment,
         administrator_mfa_reset: status.administrator_mfa_reset,
         end_to_end_by_default: status.end_to_end_by_default,

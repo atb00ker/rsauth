@@ -32,7 +32,7 @@ impl Device {
     async fn create(auth: &RsAuth, router: &Router, username: &str, setup: Option<&str>) -> Self {
         let password = "correct horse battery staple";
         let opaque = auth.opaque().unwrap();
-        let (client, request) = Registration::start(password).unwrap();
+        let (client, request) = Registration::start(password, 15).unwrap();
         let step = opaque.register_start(username, &request).await.unwrap();
         let record = client.finish(password, &step.response).unwrap();
         let signed = opaque

@@ -18,7 +18,7 @@ use crate::suite::{Stretch, Suite};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ClientError {
-    /// The new password breaks the password policy (12 to 256 bytes).
+    /// The new password breaks the password policy.
     #[error(transparent)]
     Password(AuthError),
     /// The server's message does not parse.
@@ -66,10 +66,18 @@ impl fmt::Debug for Registered {
 }
 
 impl Registration {
-    /// Starts a registration of `password`, which must meet the password policy; returns the
-    /// client state and the registration request.
-    pub fn start(password: &str) -> Result<(Self, Vec<u8>), ClientError> {
-        Password::check(password).map_err(ClientError::Password)?;
+    /// Starts a registration of the new password `password`, which must meet the password policy
+    /// with at least `min_chars` characters (`passwordMinLength` of `GET /auth/setup`, never
+    /// below [`Password::LOWEST_MIN_CHARS`]); returns the client state and the registration request.
+    pub fn start(password: &str, min_chars: u32) -> Result<(Self, Vec<u8>), ClientError> {
+        Password::check(password, min_chars).map_err(ClientError::Password)?;
+        Self::again(password)
+    }
+
+    /// Starts a registration of the password the account already has, to move its record to
+    /// another server setup (`rekey`, ADR-017). It applies no policy: a raised minimum must not
+    /// keep anyone on a setup that is going away.
+    pub fn again(password: &str) -> Result<(Self, Vec<u8>), ClientError> {
         let result = ClientRegistration::<Suite>::start(&mut OsRng, password.as_bytes())
             .map_err(|_| ClientError::Failed)?;
         let request = result.message.serialize().to_vec();
