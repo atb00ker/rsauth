@@ -233,3 +233,54 @@ fn take_signer(trust: &mut Trust, state: &GroupState, signer: &str) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::group::{GROUP_SCHEME, GroupHeader, Member, Person};
+    use crate::ring::opening::take_listed;
+    use crate::sharing_tests::{ALICE, BOB, GROUP, person};
+    use crate::trust::{Familiarity, Trust};
+
+    /// A header may still list a member's earlier key: only the one the server reports as current
+    /// replaces the accepted key.
+    #[test]
+    fn of_two_listed_keys_only_the_current_one_is_taken() {
+        let accepted = person(BOB, 1).public();
+        let earlier = person(BOB, 2).public();
+        let current = person(BOB, 3).public();
+        let mut trust = Trust::new();
+        trust.accept(BOB, &accepted, false).expect("accepted");
+        let reported = [Person {
+            account: BOB.into(),
+            accepted: true,
+            open: false,
+            signing: current.signing.clone(),
+            vouch: None,
+        }];
+
+        for (key, standing) in [
+            (&earlier, Familiarity::Changed),
+            (&current, Familiarity::Accepted),
+        ] {
+            let header = GroupHeader {
+                scheme: GROUP_SCHEME.into(),
+                group: GROUP.into(),
+                epoch: 1,
+                kid: String::new(),
+                check: String::new(),
+                previous: None,
+                parent: None,
+                signer: ALICE.into(),
+                members: vec![Member {
+                    account: BOB.into(),
+                    fingerprint: key.fingerprint(BOB).expect("fingerprint"),
+                    signing: key.signing.clone(),
+                    manager: false,
+                    inherited: false,
+                }],
+            };
+            take_listed(&mut trust, ALICE, &header, &reported);
+            assert_eq!(trust.familiarity(BOB, key).expect("familiarity"), standing);
+        }
+    }
+}

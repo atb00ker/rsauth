@@ -8,7 +8,7 @@ use crate::testing::bind;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, EmailConfig, MicrosoftConfig, OidcConfig, Signups};
 use crate::entities::{
@@ -21,7 +21,7 @@ use crate::ports::{
     Clock, EmailRepository, IdentityRepository, IdentityVerifier, KeyedHasher, Mail, Mailer,
     OpaqueRepository, OpaqueServer, Ports, ReplayRepository, SessionRepository, UserRepository,
 };
-use crate::services::fixture::{PASSWORD, SETUP, client, register};
+use crate::services::fixture::{Harness, PASSWORD, SETUP, client, register};
 use crate::services::{AdminService, AuthService, Invitee, SignedIn, UserChanges};
 use crate::testing::{FAKE_ISSUER, FAKE_TENANT, FakeVerifier, Fakes};
 use crate::values::{AuthMethod, DisplayName, Email, Role, SessionId, TokenHash, UserId, Username};
@@ -1078,4 +1078,67 @@ async fn password_vault_slots_need_password_sign_in() {
         .find(|slot| slot.kind == SlotKind::Password)
         .expect("kept");
     assert!(slot.stale);
+}
+
+/// Sessions of 30 days, and of `max` days at most.
+fn lifetimes(max: i64) -> crate::config::AuthConfigBuilder {
+    AuthConfig::builder()
+        .public_url(SERVER)
+        .session_ttl(SignedDuration::from_hours(30 * 24))
+        .session_max(SignedDuration::from_hours(max * 24))
+}
+
+#[tokio::test]
+async fn an_unused_session_ends_after_its_lifetime() {
+    let harness = Harness::with(lifetimes(90)).await;
+    let signed = harness.register("root").await.expect("registered");
+    harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(30 * 24));
+    assert!(!harness.verifies(&signed).await);
+}
+
+#[tokio::test]
+async fn a_used_session_ends_after_the_maximum() {
+    let harness = Harness::with(lifetimes(90)).await;
+    let signed = harness.register("root").await.expect("registered");
+    let principal = harness.principal(&signed).await;
+    for _ in 0..4 {
+        harness
+            .fakes
+            .clock
+            .advance(SignedDuration::from_hours(20 * 24));
+        assert!(harness.verifies(&signed).await);
+    }
+    let sessions = harness.auth.session_service().expect("sessions");
+    let listed = sessions.list(&principal).await.expect("listed");
+    let [session] = listed.as_slice() else {
+        panic!("one session");
+    };
+    let max = SignedDuration::from_hours(90 * 24);
+    assert_eq!(session.expires_at, session.created_at + max);
+    harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(10 * 24));
+    assert!(!harness.verifies(&signed).await);
+}
+
+#[tokio::test]
+async fn a_lowered_maximum_ends_older_sessions() {
+    let harness = Harness::with(lifetimes(90)).await;
+    let signed = harness.register("root").await.expect("registered");
+    harness
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(20 * 24));
+    assert!(harness.verifies(&signed).await);
+    let lowered = Harness::on(harness.fakes, lifetimes(30)).await;
+    assert!(lowered.verifies(&signed).await);
+    lowered
+        .fakes
+        .clock
+        .advance(SignedDuration::from_hours(10 * 24));
+    assert!(!lowered.verifies(&signed).await);
 }

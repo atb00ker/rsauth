@@ -7,7 +7,18 @@
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
 mod device_browser;
-#[cfg(feature = "password")]
+#[cfg(all(
+    feature = "apple",
+    feature = "auth0",
+    feature = "email",
+    feature = "forward",
+    feature = "google",
+    feature = "microsoft",
+    feature = "oidc",
+    feature = "okta",
+    feature = "passkey",
+    feature = "password"
+))]
 mod route_access;
 #[cfg(all(feature = "password", feature = "vault-os"))]
 mod sharing_renewal;
