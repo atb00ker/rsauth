@@ -22,13 +22,8 @@ use rsauth_core::{Assertion, Attestation, AuthError, AuthResult, MfaProof, Passk
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, IdPath, JsonBody, OptionalAuthUser};
 use crate::routes::convert::to_sign_in;
+use crate::routes::convert::{Details, details};
 use crate::state::AuthState;
-
-type Details<T> = Json<DetailsResponse<T>>;
-
-fn details<T>(data: T) -> Details<T> {
-    Json(DetailsResponse { data })
-}
 
 /// A fresh second factor read from [`MfaCodeRequest`]: a code or a security key's assertion.
 pub(crate) enum Fresh {

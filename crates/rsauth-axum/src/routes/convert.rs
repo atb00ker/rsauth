@@ -1,13 +1,21 @@
 //! Core entities to contract DTOs and back. Kept here because neither the core crate nor the
 //! contracts crate may know the other.
 
+use axum::Json;
 use rsauth_contracts::{
-    MfaFactor, MfaSummaryResponse, SessionResponse, SignInMethod, SignInResponse, UserResponse,
-    UserRole,
+    DetailsResponse, MfaFactor, MfaSummaryResponse, SessionResponse, SignInMethod, SignInResponse,
+    UserResponse, UserRole,
 };
 use rsauth_core::{
     AuthMethod, AuthResult, FactorKind, MfaSummary, Role, Session, SessionId, SignedIn, User,
 };
+
+/// The success envelope of one resource.
+pub(crate) type Details<T> = Json<DetailsResponse<T>>;
+
+pub(crate) fn details<T>(data: T) -> Details<T> {
+    Json(DetailsResponse { data })
+}
 
 /// The core role for a role sent by a client.
 pub(crate) fn to_role(role: UserRole) -> AuthResult<Role> {

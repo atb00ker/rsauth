@@ -6,15 +6,21 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use rsauth_core::request::MAX_TOKEN_BYTES;
 use rsauth_core::{
     AuthError, AuthResult, Identity, IdentityKey, IdentityVerifier, MicrosoftConfig, Provider,
 };
+use rsauth_https::jws::{self, Reason};
 use uuid::Uuid;
 
 use crate::fetch::{HttpsKeys, KeySource};
 use crate::keys::{Keys, Timing};
-use crate::token::{self, Claims, Reason};
+use crate::token::Claims;
 
+/// The only signature algorithm accepted: RSA PKCS#1 v1.5 with SHA-256, which Entra ID signs
+/// access tokens with. Pinning it rules out `none`, HMAC with the public key as secret, and every
+/// other algorithm confusion.
+const ALGORITHM: &str = "RS256";
 /// Clock skew tolerated on `exp` and `nbf`, in seconds.
 const LEEWAY_SECS: i64 = 60;
 /// Longest email address kept from a token.
@@ -161,14 +167,14 @@ impl MicrosoftVerifier {
 #[async_trait]
 impl IdentityVerifier for MicrosoftVerifier {
     async fn verify(&self, token: &str, now: Timestamp) -> AuthResult<Identity> {
-        let parts = token::split(token).map_err(reject)?;
+        let parts = jws::split(token, &[ALGORITHM], MAX_TOKEN_BYTES).map_err(reject)?;
         let Some(key) = self.keys.get(&parts.kid).await? else {
             return Err(reject("unknown signing key"));
         };
         if !key.verify(parts.signed.as_bytes(), &parts.signature) {
             return Err(reject("bad signature"));
         }
-        let claims = token::claims(parts.payload).map_err(reject)?;
+        let claims = jws::claims(parts.payload).map_err(reject)?;
         self.check(claims, now.as_second()).map_err(reject)
     }
 }

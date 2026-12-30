@@ -22,6 +22,7 @@ use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, IdentityRepository, IdentityVerifier, Ports, ReplayRepository, TokenIssuer,
 };
+use crate::request::MAX_TOKEN_BYTES;
 use crate::services::inputs::SignedIn;
 use crate::services::provision::provision;
 use crate::services::sessions::SessionService;
@@ -31,8 +32,6 @@ use crate::values::{AuthMethod, ClientInfo, base64};
 
 /// Longest nonce accepted from a client.
 const MAX_NONCE_CHARS: usize = 512;
-/// Longest ID token accepted from a client.
-const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 /// Sign-in with an ID token: exchanges one from an OpenID Connect provider, Google, Apple, Okta, or
 /// Auth0 for a session.

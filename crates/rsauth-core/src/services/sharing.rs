@@ -309,25 +309,44 @@ impl SharingService {
         Ok(principal.user_id)
     }
 
+    /// Ends a member action: `changed` says whether storage found the place in the group it acts
+    /// on. `NotFound` when it did not.
+    pub fn member_changed(
+        action: MemberAction,
+        user: UserId,
+        group: GroupId,
+        changed: bool,
+    ) -> AuthResult<()> {
+        if !changed {
+            return Err(AuthError::not_found("Group"));
+        }
+        match action {
+            MemberAction::Accept => {
+                tracing::info!(user_id = %user, group_id = %group, "rsauth.sharing.group-joined");
+            }
+            MemberAction::Rejoin => {
+                tracing::info!(user_id = %user, group_id = %group, "rsauth.sharing.rejoin-asked");
+            }
+            MemberAction::Leave => {
+                tracing::info!(user_id = %user, group_id = %group, "rsauth.sharing.group-left");
+            }
+        }
+        Ok(())
+    }
+
     /// Accepts the invitation to a group: from then on the caller is a member. `NotFound` when there is no invitation or membership.
     pub async fn accept(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
         let user = Self::authorize_member_action(principal)?;
-        if !self.sharing.accept(id, user).await? {
-            return Err(AuthError::not_found("Group"));
-        }
-        tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.group-joined");
-        Ok(())
+        let changed = self.sharing.accept(id, user).await?;
+        Self::member_changed(MemberAction::Accept, user, id, changed)
     }
 
     /// Allows a manager to invite the caller again to a group they left. `NotFound` when they did
     /// not leave it.
     pub async fn rejoin(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
         let user = Self::authorize_member_action(principal)?;
-        if !self.sharing.rejoin(id, user).await? {
-            return Err(AuthError::not_found("Group"));
-        }
-        tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.rejoin-asked");
-        Ok(())
+        let changed = self.sharing.rejoin(id, user).await?;
+        Self::member_changed(MemberAction::Rejoin, user, id, changed)
     }
 
     /// Takes the caller out of a group or declines its invitation. A group without a manager
@@ -336,12 +355,18 @@ impl SharingService {
     /// can only be invited again after calling [`SharingService::rejoin`].
     pub async fn leave(&self, principal: &Principal, id: GroupId) -> AuthResult<()> {
         let user = Self::authorize_member_action(principal)?;
-        if !self.sharing.leave(id, user).await? {
-            return Err(AuthError::not_found("Group"));
-        }
-        tracing::info!(user_id = %user, group_id = %id, "rsauth.sharing.group-left");
-        Ok(())
+        let changed = self.sharing.leave(id, user).await?;
+        Self::member_changed(MemberAction::Leave, user, id, changed)
     }
+}
+
+/// What an account does with its own place in a group.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum MemberAction {
+    Accept,
+    Rejoin,
+    Leave,
 }
 
 /// Sharing operations authorized by a borrowed server job vault.

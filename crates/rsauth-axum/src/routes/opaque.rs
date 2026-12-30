@@ -2,7 +2,6 @@
 //! move of a record to the current server setup after a rotation (ADR-017). Mounted only while
 //! password sign-in is enabled. No route takes a password: only OPAQUE messages and tokens.
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -19,14 +18,9 @@ use rsauth_contracts::{
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, JsonBody};
 use crate::routes::convert::to_sign_in;
+use crate::routes::convert::{Details, details};
 use crate::routes::outcome::{to_password, to_password_set};
 use crate::state::AuthState;
-
-type Details<T> = Json<DetailsResponse<T>>;
-
-fn details<T>(data: T) -> Details<T> {
-    Json(DetailsResponse { data })
-}
 
 /// Starts an OPAQUE sign-in: the server's credential response for the client's request. Every
 /// start counts as a failed attempt for the account and the client until its finish proves the

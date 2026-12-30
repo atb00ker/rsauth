@@ -1,3 +1,4 @@
+use rsauth_core::MemberAction;
 use sqlx::PgConnection;
 
 use crate::{
@@ -77,33 +78,24 @@ impl<'a> SharingTransaction<'a> {
     pub async fn accept(&mut self, principal: &Principal, group: GroupId) -> AuthResult<()> {
         self.require_pool()?;
         let user = SharingService::authorize_member_action(principal)?;
-        if !rsauth_postgres::accept(self.conn, group, user).await? {
-            return Err(AuthError::not_found("Group"));
-        }
-        tracing::info!(user_id = %user, group_id = %group, "rsauth.sharing.group-joined");
-        Ok(())
+        let changed = rsauth_postgres::accept(self.conn, group, user).await?;
+        SharingService::member_changed(MemberAction::Accept, user, group, changed)
     }
 
     /// Takes the principal out of the group or declines their invitation.
     pub async fn leave(&mut self, principal: &Principal, group: GroupId) -> AuthResult<()> {
         self.require_pool()?;
         let user = SharingService::authorize_member_action(principal)?;
-        if !rsauth_postgres::leave(self.conn, group, user).await? {
-            return Err(AuthError::not_found("Group"));
-        }
-        tracing::info!(user_id = %user, group_id = %group, "rsauth.sharing.group-left");
-        Ok(())
+        let changed = rsauth_postgres::leave(self.conn, group, user).await?;
+        SharingService::member_changed(MemberAction::Leave, user, group, changed)
     }
 
     /// Allows a manager to invite the principal again after they left.
     pub async fn rejoin(&mut self, principal: &Principal, group: GroupId) -> AuthResult<()> {
         self.require_pool()?;
         let user = SharingService::authorize_member_action(principal)?;
-        if !rsauth_postgres::rejoin(self.conn, group, user).await? {
-            return Err(AuthError::not_found("Group"));
-        }
-        tracing::info!(user_id = %user, group_id = %group, "rsauth.sharing.rejoin-asked");
-        Ok(())
+        let changed = rsauth_postgres::rejoin(self.conn, group, user).await?;
+        SharingService::member_changed(MemberAction::Rejoin, user, group, changed)
     }
 
     /// Permanently deletes the named groups and returns how many existed. Include every descendant.

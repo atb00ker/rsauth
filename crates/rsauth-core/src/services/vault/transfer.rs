@@ -10,6 +10,9 @@ use crate::services::vault::{VaultService, approved};
 use crate::values::base64;
 
 const LIFETIME: SignedDuration = SignedDuration::from_secs(300);
+/// Characters of the sealed answer of a vault transfer, as `rsauth-vault` seals it.
+const SEALED_TRANSFER_CHARS: usize = 1644;
+
 impl VaultService {
     /// Accepts an offer from an authenticated device for its current vault with end-to-end encryption.
     pub async fn begin_transfer(
@@ -56,7 +59,7 @@ impl VaultService {
         sealed: &str,
     ) -> AuthResult<()> {
         let request_id = transfer_id(request_id)?;
-        if sealed.len() != 1644 || base64::decode(sealed).is_none() {
+        if sealed.len() != SEALED_TRANSFER_CHARS || base64::decode(sealed).is_none() {
             return Err(AuthError::validation("sealed", "Invalid sealed transfer."));
         }
         let session = self.transfer_session(principal).await?;
@@ -142,4 +145,16 @@ impl VaultService {
 
 fn transfer_missing() -> AuthError {
     AuthError::not_found("vault transfer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_typescript_schema_has_the_same_sealed_length() {
+        let schema = include_str!("../../../../../packages/contracts/ts/index.ts");
+        let length = format!("sealed: base64url.length({SEALED_TRANSFER_CHARS})");
+        assert!(schema.contains(&length), "{length}");
+    }
 }

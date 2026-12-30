@@ -8,6 +8,7 @@ use aws_lc_rs::signature::{
 use rsauth_core::{EDDSA, ES256, ML_DSA_44, ML_DSA_65, ML_DSA_87, RS256};
 
 use crate::cbor::{self, Value};
+use crate::der::trim;
 
 /// COSE key labels and values.
 const KTY: i128 = 1;
@@ -108,7 +109,7 @@ impl PublicKey {
                     .then(|| Self::EdDsa(x.to_vec()))
             }
             (KTY_RSA, RS256) => {
-                let (n, e) = (strip(bytes(RSA_N)?), strip(bytes(RSA_E)?));
+                let (n, e) = (trim(bytes(RSA_N)?), trim(bytes(RSA_E)?));
                 (n.len() >= MIN_RSA_BYTES && !e.is_empty() && e.len() <= 4).then(|| Self::Rs256 {
                     n: n.to_vec(),
                     e: e.to_vec(),
@@ -151,15 +152,6 @@ impl PublicKey {
                 .is_ok(),
         }
     }
-}
-
-/// Big-endian integer bytes without leading zeros.
-fn strip(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(bytes.len());
-    &bytes[start..]
 }
 
 #[cfg(test)]

@@ -25,8 +25,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::values::IpRange;
 
-/// Longest bearer token read, in bytes: session tokens have 43, Microsoft access tokens a few KiB.
-const MAX_TOKEN_BYTES: usize = 16 * 1024;
+/// Longest token read, in bytes, as a bearer token or an identity provider's token: session
+/// tokens have 43, provider tokens a few KiB.
+pub const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
 /// Headers every response of the auth routes carries, as lowercase name and value pairs:
 /// answers hold session tokens, recovery codes, account data, and vault records, so no browser

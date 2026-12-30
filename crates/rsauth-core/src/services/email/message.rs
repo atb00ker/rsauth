@@ -7,6 +7,7 @@ use jiff::SignedDuration;
 use crate::config::EmailConfig;
 use crate::entities::{Purpose, display_code};
 use crate::ports::Mail;
+use crate::services::notices::{account, notice_mail};
 use crate::services::shared::escape;
 use crate::values::Email;
 
@@ -124,32 +125,13 @@ pub(crate) fn notice(config: &EmailConfig, to: Email, new: &Email) -> Mail {
         Some(product) => format!("Your email address for {product} was changed"),
         None => "Your email address was changed".to_owned(),
     };
-    let account = match config.product() {
-        Some(product) => format!("your {product} account"),
-        None => "your account".to_owned(),
-    };
+    let account = account(config);
     let body = format!(
         "The email address of {account} was changed from this address to {}. Sign-in codes and \
          links now go to the new address.",
         new.masked()
     );
-    let closing = "If you did not make this change, contact the administrator right away.";
-    let text = format!("{body}\n\n{closing}\n");
-    let html = format!(
-        "<!DOCTYPE html>\n<html>\n<body>\n<p>{}</p>\n<p>{}</p>\n</body>\n</html>\n",
-        escape(&body),
-        escape(closing)
-    );
-    Mail {
-        to,
-        subject,
-        text,
-        html,
-        code: String::new(),
-        link: None,
-        purpose: Purpose::Changed,
-        reject: None,
-    }
+    notice_mail(to, subject, &body, Purpose::Changed)
 }
 
 #[cfg(test)]

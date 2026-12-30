@@ -15,16 +15,11 @@ use rsauth_core::{DisplayName, Page, UserChanges, UserId};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
+use crate::routes::convert::{Details, details};
 use crate::routes::convert::{to_role, to_user};
 #[cfg(feature = "password")]
 use crate::routes::outcome::to_enrollment;
 use crate::state::AuthState;
-
-type Details<T> = Json<DetailsResponse<T>>;
-
-fn details<T>(data: T) -> Details<T> {
-    Json(DetailsResponse { data })
-}
 
 /// Accounts ordered by username, one page at a time.
 #[utoipa::path(

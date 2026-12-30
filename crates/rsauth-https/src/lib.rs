@@ -1,5 +1,6 @@
-//! The HTTPS fetch of the identity provider adapters (`rsauth-microsoft` and `rsauth-oidc`), the
-//! only outbound requests the library makes, and the cache of their signing keys ([`KeyCache`]).
+//! What the identity provider adapters (`rsauth-microsoft` and `rsauth-oidc`) share: the HTTPS
+//! fetch of their discovery documents and signing keys, the cache of those keys ([`KeyCache`]),
+//! and the checks of a signed token's header ([`jws`]).
 //! The fetch runs on hyper and rustls on the aws-lc-rs provider with hybrid post-quantum key
 //! exchange (`X25519MLKEM768` first), given to the client explicitly and never installed
 //! process-wide ([ADR-010](../../docs/adr/010-post-quantum-tls.md)).
@@ -35,6 +36,7 @@ pub use hyper::Uri;
 pub use crate::cache::{KeyCache, KeyLoader, Timing, Unavailable};
 
 mod cache;
+pub mod jws;
 
 /// The error of a fetch.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;

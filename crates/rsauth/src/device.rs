@@ -5,7 +5,7 @@ use rsauth_contracts::{
     DeviceCancelRequest, DeviceCodeResponse, DeviceErrorResponse, DeviceTokenRequest,
     DeviceTokenResponse, SignInResponse,
 };
-use rsauth_core::{AuthError, AuthResult, DeviceClient};
+use rsauth_core::{AuthError, AuthResult, DEVICE_CODE_SECS, DEVICE_POLL_SECS, DeviceClient};
 
 /// A single device authorization. Keep it private to the initiating instance. A terminal
 /// response, transfer to the wrong server or cancellation ends the exchange.
@@ -28,8 +28,8 @@ impl DeviceAuthorization {
         if codes.verification_uri != client.verification_uri
             || rsauth_crypto::code_for_server(origin, &codes.user_code)?.is_none()
             || codes.device_code.is_empty()
-            || codes.interval < 5
-            || !(1..=300).contains(&codes.expires_in)
+            || codes.interval < DEVICE_POLL_SECS
+            || !(1..=DEVICE_CODE_SECS).contains(&codes.expires_in)
         {
             return Err(AuthError::Unauthorized);
         }
