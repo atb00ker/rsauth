@@ -12,6 +12,7 @@ use crate::identity::PublicKey;
 use crate::keys::Keys;
 use crate::memory::Access;
 use crate::ring::plan::draft::Want;
+use crate::ring::plan::policy::closed_to;
 use crate::ring::{GroupEdit, HeldGroup, KeyRing, People, Place, ReplacedKey};
 use crate::trust::{Pin, Trust};
 
@@ -126,6 +127,9 @@ impl<'a> Emitter<'a> {
         if let Some((id_parent, group)) = parent
             && (want.fresh || head.is_none_or(|head| head.parent != named_parent))
         {
+            if let Some(account) = closed_to(self.caller, self.trust, group) {
+                return Err(VaultError::KeyChanged(account.to_owned()));
+            }
             edit.slot = Some(seal_parent_slot(
                 source,
                 (id_parent, &group.keys),

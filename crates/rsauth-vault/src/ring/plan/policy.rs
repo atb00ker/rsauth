@@ -83,7 +83,7 @@ impl KeyRing {
 
     /// A bounded batch of renewals, with shared parents taking care of their children. Leaves out a
     /// group that cannot get a new key now, because it goes to somebody whose changed key waits for
-    /// a comparison ([`Trust::stop_on_change`]).
+    /// a comparison ([`Trust::stop_on_change`]), also through the group it lies in.
     pub fn chores(&self, caller: Caller<'_>, trust: &Trust) -> Result<Vec<Operation>, VaultError> {
         self.check_access(caller.access)?;
         let mut children = BTreeMap::<_, Vec<_>>::new();
@@ -133,11 +133,14 @@ impl KeyRing {
             let count = 1 + follows.len();
             let people: usize = together().map(|group| group.members().len()).sum();
             let stopped = caller.access == Access::EndToEnd
-                && together().any(|group| {
+                && (together().any(|group| {
                     group.members().iter().any(|person| {
                         person.account != caller.identity.account() && stops(trust, group, person)
                     })
-                });
+                }) || group
+                    .parent()
+                    .and_then(|id| self.group(id))
+                    .is_some_and(|parent| closed_to(caller, trust, parent).is_some()));
             if stopped || count > MAX_CHANGES || people > MAX_GRANTS {
                 blocked_parents.insert(id);
                 continue;
@@ -174,6 +177,25 @@ impl KeyRing {
             .into_iter()
             .collect()
     }
+}
+
+/// Somebody who keeps the keys of other groups out of `parent`: whoever opens it opens every group
+/// inside, so a key goes there only when it could go to each person in it.
+pub(in crate::ring::plan) fn closed_to<'a>(
+    caller: Caller<'_>,
+    trust: &Trust,
+    parent: &'a HeldGroup,
+) -> Option<&'a str> {
+    if caller.access == Access::Server || !trust.stops_on_change() {
+        return None;
+    }
+    parent.names_another_key(trust).or_else(|| {
+        let people = parent.members().iter();
+        people
+            .filter(|person| person.account != caller.identity.account())
+            .find(|person| stops(trust, parent, person))
+            .map(|person| person.account.as_str())
+    })
 }
 
 /// Whether no new key may go to `person` until somebody compared the changed one.

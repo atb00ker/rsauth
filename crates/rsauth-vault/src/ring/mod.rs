@@ -142,6 +142,22 @@ impl HeldGroup {
         }
     }
 
+    /// Somebody who is held back ([`Trust::held`]), or for whom the signed header or the server names
+    /// another key than the accepted one. With "Stop Sharing When a Key Changes" on, nothing goes to
+    /// the group while there is one.
+    fn names_another_key(&self, trust: &Trust) -> Option<&str> {
+        let other = |account: &str, key| trust.pin(account).is_some_and(|pin| pin.key() != key);
+        let listed = self.header().into_iter().flat_map(|head| &head.members);
+        let listed = listed
+            .filter(|member| trust.held(&member.account) || other(&member.account, member.key()))
+            .map(|member| member.account.as_str());
+        let reported = self.members().iter();
+        let reported = reported
+            .filter(|person| other(&person.account, person.key()))
+            .map(|person| person.account.as_str());
+        listed.chain(reported).next()
+    }
+
     /// Current direct members who are listed in the signed header.
     pub fn members(&self) -> &[Person] {
         match &self.place {
@@ -448,20 +464,9 @@ impl KeyRing {
             return false;
         }
         let parent = group.parent().and_then(|id| self.group(id));
-        std::iter::once(group).chain(parent).any(|group| {
-            let listed = group.header().into_iter().flat_map(|head| &head.members);
-            let mut reported = group.members().iter();
-            listed.into_iter().any(|member| {
-                trust.held(&member.account)
-                    || trust
-                        .pin(&member.account)
-                        .is_some_and(|pin| pin.key() != member.key())
-            }) || reported.any(|person| {
-                trust
-                    .pin(&person.account)
-                    .is_some_and(|pin| pin.key() != person.key())
-            })
-        })
+        std::iter::once(group)
+            .chain(parent)
+            .any(|group| group.names_another_key(trust).is_some())
     }
 
     fn check_access(&self, access: Access) -> Result<(), VaultError> {
