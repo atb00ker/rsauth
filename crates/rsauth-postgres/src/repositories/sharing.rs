@@ -171,7 +171,9 @@ impl SharingRepository for SqlxSharingRepository {
                  FROM candidates
                  JOIN auth.sharing_groups AS g ON g.id = candidates.id
                  JOIN auth.sharing_headers AS h ON h.group_id = g.id AND h.epoch = g.epoch
-                 CROSS JOIN LATERAL jsonb_to_recordset(h.header::jsonb -> 'members')
+                 -- Reads objects only: one other element would fail the scan for every account.
+                 CROSS JOIN LATERAL jsonb_to_recordset(jsonb_path_query_array(
+                         h.header::jsonb, '$.members[*] ? (@.type() == \"object\")'))
                      AS listed (account uuid, signing text, inherited boolean)
                  LEFT JOIN auth.sharing_members AS seat
                      ON seat.group_id = g.id AND seat.user_id = listed.account

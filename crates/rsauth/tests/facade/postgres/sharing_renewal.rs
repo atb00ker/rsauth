@@ -294,6 +294,44 @@ async fn a_group_header_takes_only_base64url_values(pool: PgPool) {
     assert_eq!(renewal.failed, 0);
 }
 
+/// The scan for due groups reads the headers of every account at once.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn an_unreadable_stored_header_stops_no_other_renewal(pool: PgPool) {
+    let (auth, ann, mallory, bob) = bystanders(pool.clone()).await;
+    shared_by(&auth, &mallory, &mut People::new(), &ann.id(), |_| ())
+        .await
+        .unwrap();
+    let shapes = [
+        r#"{"members": [["not", "an", "object"], "text", 1, null]}"#,
+        r#"{"members": "text"}"#,
+        r#"[1, {"members": [[]]}]"#,
+        "null",
+    ];
+    for (index, header) in shapes.into_iter().enumerate() {
+        let id = group_id(&format!("0198c3d2-7890-7000-8000-0000000001{index:02}")).as_uuid();
+        for statement in [
+            "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, position, placed, id, kid)
+             SELECT created_at, updated_at, epoch, position, placed, $2, $3
+               FROM auth.sharing_groups WHERE id = $1",
+            "INSERT INTO auth.sharing_headers (created_at, epoch, position, group_id, header, signature)
+             SELECT created_at, epoch, position, $2, $3, signature
+               FROM auth.sharing_headers WHERE group_id = $1",
+        ] {
+            sqlx::query(statement)
+                .bind(group_id(PRIVATE).as_uuid())
+                .bind(id)
+                .bind(header)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+
+    let (renewal, _) = renews_bob(&auth, &bob).await;
+    assert_eq!(renewal.failed, 0);
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_group_that_its_own_manager_cannot_open_is_skipped(pool: PgPool) {
