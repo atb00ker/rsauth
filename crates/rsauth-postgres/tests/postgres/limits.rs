@@ -133,9 +133,12 @@ async fn managers_with_a_group_to_renew_come_in_pages(pool: PgPool) {
             .await
             .expect(statement);
     }
-    let (_, first) = sharing.due(0, None).await.expect("read");
+    let (_, first) = sharing.due(0, None, &[]).await.expect("read");
     assert_eq!(first.len(), MANAGERS_PAGE as usize);
-    let (_, next) = sharing.due(0, first.last().copied()).await.expect("read");
+    let (_, next) = sharing
+        .due(0, first.last().copied(), &[])
+        .await
+        .expect("read");
     assert_eq!(next.len(), 1);
     assert!(!first.contains(&next[0]));
 }

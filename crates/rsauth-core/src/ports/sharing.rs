@@ -34,8 +34,14 @@ pub trait SharingRepository: Send + Sync {
     /// Reads the current position and up to one manager per due group, with no duplicates.
     /// Include children of changed roots. Prefer active accepted managers with a server slot.
     /// If the accepted managers with server slots are all disabled, return one so the job
-    /// keeps its scan position for a later retry.
-    async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)>;
+    /// keeps its scan position for a later retry. Never choose an account in `except`: it failed,
+    /// and another manager of its groups takes its place.
+    async fn due(
+        &self,
+        since: i64,
+        after: Option<UserId>,
+        except: &[UserId],
+    ) -> AuthResult<(i64, Vec<UserId>)>;
 
     /// Accepted places among the named groups, by id.
     async fn memberships(&self, user: UserId, groups: &[GroupId]) -> AuthResult<Vec<Membership>>;

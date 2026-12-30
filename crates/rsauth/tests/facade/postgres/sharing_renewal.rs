@@ -368,3 +368,71 @@ async fn a_lost_server_copy_is_skipped(pool: PgPool) {
     assert_eq!((renewal.saved, renewal.failed), (0, 0), "{logs}");
     assert!(!logs.contains(&mallory.id()), "{logs}");
 }
+
+/// Ann and Mallory manage Ann's list and Bob left it. The job cannot use the server copy of the
+/// key of one of them, so it has to renew the list with the other one.
+async fn renews_past_a_lost_copy(pool: PgPool, lower: bool) {
+    let (auth, mut ann, router, admin) = setup_owner(pool.clone(), Access::Server).await;
+    let mallory = add_user(&auth, &router, &admin, "mallory").await;
+    let bob = add_user(&auth, &router, &admin, "bob").await;
+    ann.act(
+        &auth,
+        &[
+            Operation::Create {
+                group: ROOT.to_owned(),
+                parent: None,
+            },
+            Operation::Share {
+                group: ROOT.to_owned(),
+                people: vec![mallory.id(), bob.id()],
+                inside: Vec::new(),
+            },
+        ],
+    )
+    .await;
+    mallory.accept(&auth, ROOT).await;
+    bob.accept(&auth, ROOT).await;
+    ann.act(
+        &auth,
+        &[Operation::Managers {
+            group: ROOT.to_owned(),
+            people: vec![ann.id(), mallory.id()],
+        }],
+    )
+    .await;
+    let before = latest_header(&auth, &ann, ROOT).await;
+    leave(&auth, &bob).await;
+    let managers = [ann.principal.user_id, mallory.principal.user_id];
+    let lost = if lower {
+        managers.iter().min()
+    } else {
+        managers.iter().max()
+    };
+    sqlx::query("DELETE FROM auth.vault_server_keys WHERE user_id = $1")
+        .bind(lost.expect("two managers").as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let renewal = auth.renew_shared_groups().await.unwrap();
+    assert_eq!(renewal.saved, 1);
+    let working = if lost == Some(&ann.principal.user_id) {
+        &mallory
+    } else {
+        &ann
+    };
+    let after = latest_header(&auth, working, ROOT).await;
+    renewed(&before, &after, bob.principal.user_id);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn another_manager_renews_when_the_first_fails(pool: PgPool) {
+    renews_past_a_lost_copy(pool, true).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn the_first_manager_renews_when_the_second_fails(pool: PgPool) {
+    renews_past_a_lost_copy(pool, false).await;
+}
