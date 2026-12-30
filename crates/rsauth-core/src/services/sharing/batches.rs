@@ -62,7 +62,6 @@ impl JobSharing<'_> {
         tracing::info!(
             user_id = %self.job.user(),
             groups = input.groups.len(),
-            deleted = input.delete.len(),
             position = saved.position,
             reason = self.job.reason(),
             "rsauth.sharing.job-groups-changed"

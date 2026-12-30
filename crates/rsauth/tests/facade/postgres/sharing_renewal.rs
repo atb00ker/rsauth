@@ -8,7 +8,7 @@ use crate::fixture::capture_logs;
 use crate::postgres::{PASSWORD, SETUP, app, config, create, login, register};
 use crate::ring::device::{Device, group_id};
 use crate::ring::renewal::{
-    revisits_a_due_child_after_its_manager_accepts,
+    leaves_an_invitation_open, revisits_a_due_child_after_its_manager_accepts,
     revisits_a_due_child_after_its_manager_is_reenabled,
 };
 
@@ -215,6 +215,13 @@ async fn a_due_child_is_found_when_an_inherited_manager_accepts(pool: PgPool) {
 async fn a_due_child_is_found_when_an_inherited_manager_is_reenabled(pool: PgPool) {
     let (auth, mut ann, bob, carol) = setup_child(pool).await;
     revisits_a_due_child_after_its_manager_is_reenabled(&auth, &mut ann, &bob, &carol).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn an_invitation_stays_open_when_the_job_renews_its_group(pool: PgPool) {
+    let (auth, mut ann, bob, carol) = setup_child(pool).await;
+    leaves_an_invitation_open(&auth, &mut ann, &bob, &carol).await;
 }
 
 // One account and the renewal of everybody else.

@@ -343,7 +343,7 @@ The group change validator prepares writes from a parsed batch and one stored sn
 
 Deleting a parent can clear a child's stored parent id while preserving its last signed header. Its own members keep their place. Any later change to that child requires a new key.
 
-The write plan preserves existing memberships and grants where applicable and accepts the caller's own place. The gone list tracks visibility through own invitations and accepted parent memberships, including affected children.
+The write plan preserves existing memberships and grants where applicable and accepts the caller's own place. For a server job it keeps an open invitation of the account open, and a job's batch deletes nothing. The gone list tracks visibility through own invitations and accepted parent memberships, including affected children.
 
 ## OPAQUE Password Authentication
 

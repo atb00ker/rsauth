@@ -237,6 +237,12 @@ impl GroupChanges {
                 format!("Change or delete 1 to {MAX_CHANGES} groups."),
             ));
         }
+        if job.is_some() && !input.delete.is_empty() {
+            return Err(AuthError::validation(
+                "delete",
+                "A server job deletes no groups. Only the signed-in account does.",
+            ));
+        }
         let mut ids = BTreeSet::new();
         let mut name = |text| {
             let id = GroupId::parse(text, "groups")?;
@@ -371,9 +377,9 @@ pub struct GroupWrites {
     pub headers: Vec<(GroupId, i64, SignedHeader)>,
     /// Replaced keys by group.
     pub past: Vec<(GroupId, PastKey)>,
-    /// Complete set of retained membership rows for the changed groups. The actor is accepted
-    /// on both retained and new rows; other accounts keep their status or start invited by the
-    /// actor.
+    /// Complete set of retained membership rows for the changed groups. A signed-in actor is
+    /// accepted on both retained and new rows. Everybody else keeps their status, and so does the
+    /// account of a job, or starts invited by the actor.
     pub keep: Vec<MemberRow>,
     pub add: Vec<MemberRow>,
     pub gone: Vec<(UserId, GroupId)>,
@@ -401,6 +407,9 @@ pub struct MemberRow {
     /// The epoch of the last header. Retained rows keep their original joined epoch.
     pub epoch: i64,
     pub manager: bool,
+    /// Whether the account has accepted the place after this write. A row that it accepts now takes
+    /// the change's position; one that it has yet to accept keeps its inviter.
+    pub accepted: bool,
     /// Retained rows keep their grant when this is absent.
     pub grant: Option<SealedGrant>,
 }

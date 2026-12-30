@@ -1868,7 +1868,7 @@ let saved = tokio::time::timeout(
 # }
 ```
 
-The transaction rechecks the account, server slot, opened vault key and epoch, and management rights. On `VaultClosed`, leave the account out. On `VaultConflict` or `SharingConflict`, discard the plan, read again, and retry only while the original authorization still applies. Never manufacture a signed-in principal inside a job. Invitations, leaving, vault changes, and sharing-key replacement belong to the account's signed-in flow.
+The transaction rechecks the account, server slot, opened vault key and epoch, and management rights. On `VaultClosed`, leave the account out. On `VaultConflict` or `SharingConflict`, discard the plan, read again, and retry only while the original authorization still applies. Never manufacture a signed-in principal inside a job. Invitations, leaving, deleting groups, vault changes, and sharing-key replacement belong to the account's signed-in flow: a job's batch with `delete` is refused with `VALIDATION_ERROR` on `delete`, and one that changes a group the account was invited to leaves the invitation open. The application itself removes groups with `SharingService::remove`.
 
 Use `JobSharing::change_groups` when no application rows need to change in the same transaction. Each successful job write logs the account and fixed reason.
 

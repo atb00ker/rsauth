@@ -157,7 +157,7 @@ impl State {
             if let Some(grant) = row.grant {
                 member.grant = grant;
             }
-            if row.user == actor && !member.accepted {
+            if row.accepted && !member.accepted {
                 member.accepted = true;
                 member.invited_by = None;
                 member.position = position;
@@ -170,8 +170,8 @@ impl State {
             self.batch_group(row.group).members.insert(
                 row.user,
                 StoredMember {
-                    accepted: row.user == actor,
-                    invited_by: (row.user != actor).then_some(actor),
+                    accepted: row.accepted,
+                    invited_by: (!row.accepted).then_some(actor),
                     manager: row.manager,
                     joined: row.epoch,
                     position,
