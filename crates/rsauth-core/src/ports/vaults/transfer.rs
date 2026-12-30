@@ -99,9 +99,10 @@ impl VaultTransferSession<'_> {
     /// Checks the sessions a transfer needs, as the store locked them, and answers the time of
     /// the check. `required` is sorted and without duplicates ([`StoredTransfer::sessions`]);
     /// `held` holds the caller's sessions among them, ordered by id. Each must be a full sign-in
-    /// of the caller, not made by a device sign-in, after the account's access last ended, within
-    /// the longest session lifetime, unexpired, and with methods that are still enabled.
-    /// `Unauthorized` otherwise.
+    /// of the caller, not made by a device sign-in, within the longest session lifetime,
+    /// unexpired, and with methods that are still enabled. `Unauthorized` otherwise. When the
+    /// account's access last ended does not count: what ends it deletes the sessions in the same
+    /// transaction, and keeps only the one that made the change.
     pub fn admit(&self, held: &[HeldSession], required: &[SessionId]) -> AuthResult<Timestamp> {
         let now = self.clock.now();
         let issued_after = now
@@ -111,7 +112,6 @@ impl VaultTransferSession<'_> {
             && held.iter().zip(required).all(|(session, expected)| {
                 session.id == *expected
                     && !session.via_device
-                    && session.ended.is_none_or(|ended| session.created_at > ended)
                     && session.created_at > issued_after
                     && session.expires_at > now
                     && session.methods.as_ref().is_some_and(|methods| {
@@ -146,8 +146,6 @@ pub struct HeldSession {
     pub methods: Option<Vec<AuthMethod>>,
     /// Made by a device sign-in (RFC 8628), which never takes part in a transfer.
     pub via_device: bool,
-    /// When the account's access last ended (`User::access_ended_at`).
-    pub ended: Option<Timestamp>,
 }
 
 /// The caller's vault as the store locked it for a transfer.

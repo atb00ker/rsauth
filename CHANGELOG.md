@@ -145,6 +145,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - A device passes the retired keys to `standing` every time: the key it remembers may be older than the one it holds. The guide and the comments say so ([#376](https://github.com/atb00ker/rsauth/issues/376)). Upgrade note: `standing` of `@rsauth/vault` no longer defaults `retired` to none; pass all pages of `GET /auth/vault/retired`.
 - The start logs `rsauth.signup.nobody-to-notify` when self-signup is on, `AUTH_SIGNUP_NOTIFY` is empty and no active administrator has a verified address, so approval mails do not get lost without a sign ([#375](https://github.com/atb00ker/rsauth/issues/375)). Upgrade note: set `AUTH_SIGNUP_NOTIFY` when you see it.
 - Mails of the built-in mailer have a `Message-ID` at the domain of the sender, which strict receivers ask for. The sample mailer of the guide sets one too ([#377](https://github.com/atb00ker/rsauth/issues/377)). Upgrade note: a mailer of your own that sends over SMTP sets one.
+- The session that stays after a changed password or address takes part in a vault transfer; it was answered `401`, which clients take as signed out ([#371](https://github.com/atb00ker/rsauth/issues/371)). Upgrade note: custom ports: `HeldSession` has no field `ended`.
 
 ### Upgrade Notes
 
