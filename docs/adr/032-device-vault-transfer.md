@@ -27,6 +27,7 @@ The client format uses the existing public key and sealed box of [ADR-024](./024
 - The public request contains `requestId` (UUIDv4), `recipientPublic`, `account`, `origin`, `kid`, `epoch` and `expiresAt` (Unix seconds).
 - The commitment is the base64url SHA-256 digest of the [ADR-007](./007-e2ee-vault.md) frame with the transfer label and those fields in order. Use the recipient fingerprint for this account in place of the public object. Encode text as UTF-8 and both integers as signed 64-bit big-endian values.
 - The QR text joins the label, request ID, commitment and base64url secret with dots. Base64url has no padding.
+- An account has one open transfer. A new request replaces an expired or collected one, one for another key or epoch, and one of the same session, so a reloaded page shows a new code at once. A request id that is stored is not taken again. While another session has a transfer open, the answer is `VAULT_TRANSFER_PENDING` with `retryAfterSecs`, so one session cannot take a running transfer from another.
 - The response is a base64url sealed box using the transfer label and the commitment as its sole additional field. The plaintext holds the 32-byte confirmation secret, the 32-byte account key and the verified epoch in that order. The epoch has the same encoding as in the request.
 
 ### What each device remembers

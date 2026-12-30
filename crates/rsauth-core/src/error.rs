@@ -106,6 +106,10 @@ pub enum AuthError {
     #[error("The encryption keys changed on another device. Reload them and try again.")]
     VaultConflict,
 
+    /// Another session of the account has a vault transfer open. It ends by itself. Maps to 409.
+    #[error("Another device is being added. Try again in {}.", seconds(.retry_after_secs))]
+    TransferPending { retry_after_secs: u64 },
+
     /// The proof of key possession does not match the vault: the caller does not hold the data
     /// key. Maps to 403.
     #[error("Unlock end-to-end encryption on this device to change it.")]
@@ -277,6 +281,7 @@ impl AuthError {
             Self::VaultExists => "VAULT_EXISTS",
             Self::VaultMissing => "VAULT_MISSING",
             Self::VaultConflict => "VAULT_CONFLICT",
+            Self::TransferPending { .. } => "VAULT_TRANSFER_PENDING",
             Self::ProofInvalid => "PROOF_INVALID",
             Self::LastSlot => "LAST_SLOT",
             Self::SharingConflict => "SHARING_CONFLICT",
@@ -302,7 +307,8 @@ impl AuthError {
         match self {
             Self::RateLimited { retry_after_secs }
             | Self::AccountLocked { retry_after_secs }
-            | Self::MfaLocked { retry_after_secs } => Some(*retry_after_secs),
+            | Self::MfaLocked { retry_after_secs }
+            | Self::TransferPending { retry_after_secs } => Some(*retry_after_secs),
             _ => None,
         }
     }
@@ -331,6 +337,7 @@ impl AuthError {
             | Self::EmailTaken
             | Self::VaultExists
             | Self::VaultConflict
+            | Self::TransferPending { .. }
             | Self::SharingConflict
             | Self::VaultClosed
             | Self::ServerKeyLost
@@ -402,6 +409,12 @@ mod tests {
             (AuthError::VaultExists, "VAULT_EXISTS"),
             (AuthError::VaultMissing, "VAULT_MISSING"),
             (AuthError::VaultConflict, "VAULT_CONFLICT"),
+            (
+                AuthError::TransferPending {
+                    retry_after_secs: 1,
+                },
+                "VAULT_TRANSFER_PENDING",
+            ),
             (AuthError::ProofInvalid, "PROOF_INVALID"),
             (AuthError::LastSlot, "LAST_SLOT"),
             (AuthError::SharingConflict, "SHARING_CONFLICT"),
@@ -553,6 +566,12 @@ mod tests {
             (AuthError::VaultExists, 409),
             (AuthError::VaultMissing, 404),
             (AuthError::VaultConflict, 409),
+            (
+                AuthError::TransferPending {
+                    retry_after_secs: 1,
+                },
+                409,
+            ),
             (AuthError::ProofInvalid, 403),
             (AuthError::LastSlot, 422),
             (AuthError::SharingConflict, 409),

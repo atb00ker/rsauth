@@ -27,7 +27,7 @@ use rsauth_core::{PublicKeyInput, VaultTransferOfferInput};
         (status = 401, description = "Sign-in or session assurance required", body = ErrorResponse),
         (status = 403, description = "Transfer is off (`METHOD_DISABLED`) or the account is pending (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "Vault unavailable", body = ErrorResponse),
-        (status = 409, description = "Vault or transfer changed", body = ErrorResponse),
+        (status = 409, description = "Vault or transfer changed (`VAULT_CONFLICT`), or another session has a transfer open (`VAULT_TRANSFER_PENDING`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn begin(

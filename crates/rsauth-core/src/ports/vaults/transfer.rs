@@ -221,6 +221,32 @@ impl StoredTransfer {
         })
     }
 
+    /// Whether the offer `request_id` of the session `caller` may take this transfer's place: an
+    /// expired or finished one, one for another key, and one of the same session. An id that is
+    /// stored is taken (`VaultConflict`), and a transfer that another session still has open
+    /// answers `TransferPending`.
+    pub fn check_replace(
+        &self,
+        request_id: Uuid,
+        caller: SessionId,
+        vault: &TransferVault,
+        now: Timestamp,
+    ) -> AuthResult<()> {
+        if self.expires_at <= now {
+            return Ok(());
+        }
+        if self.request_id == request_id {
+            return Err(AuthError::VaultConflict);
+        }
+        if self.recipient == caller || self.check(vault).is_err() {
+            return Ok(());
+        }
+        let left = self.expires_at.duration_since(now);
+        Err(AuthError::TransferPending {
+            retry_after_secs: left.as_secs().unsigned_abs() + 1,
+        })
+    }
+
     /// What a store answers for a transfer it does not have.
     pub fn missing() -> AuthError {
         AuthError::not_found("vault transfer")

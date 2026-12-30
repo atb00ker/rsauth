@@ -42,8 +42,9 @@ pub trait VaultRepository: Send + Sync {
     /// Relays one operation of a vault transfer in one transaction: lock the caller's vault
     /// ([`TransferVault`]), the transfer ([`StoredTransfer`]) and the sessions it names
     /// ([`HeldSession`]), apply the rules of [`VaultTransferSession`] and [`StoredTransfer`], and
-    /// save the changed transfer. `Begin` stores a new transfer (`VaultConflict` when its id is
-    /// taken) after removing the account's expired ones.
+    /// save the changed transfer. An account has one transfer: `Begin` replaces the stored one
+    /// when [`StoredTransfer::check_replace`] allows it, and answers `VaultConflict` when its id
+    /// is taken by another account.
     async fn relay_transfer(
         &self,
         session: VaultTransferSession<'_>,

@@ -408,6 +408,7 @@ export const AUTH_ERROR_CODES = [
   "VAULT_EXISTS",
   "VAULT_MISSING",
   "VAULT_CONFLICT",
+  "VAULT_TRANSFER_PENDING",
   "PROOF_INVALID",
   "LAST_SLOT",
   "SHARING_MISSING",
@@ -489,7 +490,7 @@ export function hasRole(role: UserRole, minimum: UserRole): boolean {
 
 /**
  * Seconds to wait before retrying, from `details.retryAfterSecs` of a `429` body
- * (`RATE_LIMITED`, `ACCOUNT_LOCKED`, or `MFA_LOCKED`). Browsers cannot read `Retry-After` across
+ * (`RATE_LIMITED`, `ACCOUNT_LOCKED`, or `MFA_LOCKED`) or a `409 VAULT_TRANSFER_PENDING`. Browsers cannot read `Retry-After` across
  * origins unless the server exposes it, so the body repeats it.
  */
 export function retryAfterSecs(error: ErrorResponse): number | undefined {
