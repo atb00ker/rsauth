@@ -5,6 +5,7 @@ import { failure } from "#failure";
 import * as wasm from "#pkg/rsauth_vault_wasm.js";
 import type { Slot } from "#vault";
 
+/** Which authenticators a new vault credential may live on (ADR-012). */
 export type Attachment = "any" | "security_key" | "platform";
 
 /** Who a vault-only credential is for. */

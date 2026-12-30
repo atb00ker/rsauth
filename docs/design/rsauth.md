@@ -49,7 +49,7 @@ Each later feature adds tables and services; none changes the existing tables ex
 
 ## Repository Layout
 
-The [package map](../dev.md#package-map) lists every crate and package. [`boundaries.config.mjs`](../../boundaries.config.mjs), checked by `pnpm boundaries`, is the list of what each crate may depend on. Its rules follow from these.
+The [package map](../dev.md#package-map) lists every crate and package.
 
 Dependency rules: [`boundaries.config.mjs`](../../boundaries.config.mjs) lists everything each crate may depend on, and `pnpm boundaries` fails for anything else and for a crate without a list. Dev-dependencies are free.
 

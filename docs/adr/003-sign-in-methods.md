@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted Amended by [ADR-010](./010-post-quantum-tls.md), which checks token signatures with aws-lc-rs instead of ring, and [ADR-014](./014-self-signup.md), under which password registration can create pending accounts.
+Accepted. Amended by [ADR-010](./010-post-quantum-tls.md), which checks token signatures with aws-lc-rs instead of ring, and [ADR-014](./014-self-signup.md), under which password registration can create pending accounts.
 
 ## Context
 
