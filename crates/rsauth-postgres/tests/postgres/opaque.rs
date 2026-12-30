@@ -10,13 +10,14 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use rsauth_core::{
-    AuthError, Email, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRepository, OpaqueState,
-    RegisterPolicy, Role, TokenHash, UserId, UserRepository, Username,
+    AuthError, Caller, Email, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRepository,
+    OpaqueState, RegisterPolicy, Role, SessionRepository, TokenHash, UserId, UserRepository,
+    Username,
 };
-use rsauth_postgres::{SqlxOpaqueRepository, SqlxUserRepository};
+use rsauth_postgres::{SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
 
-use crate::support::{at, create, new_user, operator, owner, password, record};
+use crate::support::{at, create, new_user, operator, owner, password, record, session};
 
 const FIRST: RegisterPolicy = RegisterPolicy {
     registration: Signups::Off,
@@ -348,6 +349,45 @@ async fn a_rekey_moves_only_a_record_still_under_the_previous_key(pool: PgPool) 
         .expect("reads")
         .expect("exists");
     assert_eq!(kept.expect("a record").identifier, vec![5; 43]);
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_rekey_outdates_the_other_sessions(pool: PgPool) {
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "alice", Role::User).await;
+    let bob = create(&pool, "bob", Role::User).await;
+    password(&pool, alice.id, outdated(1, 5)).await;
+    let sessions = SqlxSessionRepository::new(pool.clone(), crate::support::names());
+    let stored = [
+        session(alice.id, 1),
+        session(alice.id, 2),
+        session(bob.id, 3),
+    ];
+    for session in &stored {
+        sessions.insert(session).await.expect("inserted");
+    }
+    let [first, second, foreign] = stored.map(|session| session.id);
+    let by = |session| Caller {
+        session_id: Some(session),
+        ..owner(alice.id)
+    };
+    assert!(!records.outdated(first).await.expect("reads"));
+    assert!(
+        records
+            .rekey(&by(second), PREVIOUS, &[1; 43], record(3, 9))
+            .await
+            .expect("moves")
+    );
+    for (session, outdated) in [(first, true), (second, false), (foreign, false)] {
+        assert_eq!(records.outdated(session).await.expect("reads"), outdated);
+    }
+    records
+        .save(&by(first), &[3; 43], record(5, 10), None)
+        .await
+        .expect("changed")
+        .expect("the proved record");
+    assert!(!records.outdated(first).await.expect("reads"));
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

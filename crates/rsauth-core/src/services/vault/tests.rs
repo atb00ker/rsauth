@@ -1235,7 +1235,7 @@ async fn a_record_of_another_setup_counts_as_missing() {
     };
     let caller = crate::entities::Caller {
         user_id: setup.caller.user_id,
-        session_id: None,
+        session_id: setup.caller.session_id,
         role: crate::values::Role::User,
     };
     OpaqueRepository::save(store.as_ref(), &caller, &record.identifier, moved, None)
@@ -1282,7 +1282,7 @@ async fn a_rekey_makes_the_slot_stale_until_it_is_rewrapped() {
     };
     let caller = crate::entities::Caller {
         user_id: setup.caller.user_id,
-        session_id: None,
+        session_id: setup.caller.session_id,
         role: crate::values::Role::User,
     };
     OpaqueRepository::save(store.as_ref(), &caller, &record.identifier, moved, None)
@@ -1332,8 +1332,47 @@ async fn a_rekey_makes_the_slot_stale_until_it_is_rewrapped() {
         .expect("moved");
     let stored = vault.get(&caller).await.expect("stored");
     assert!(password_slot(&stored).stale, "a new export key");
-    let rewrap = VaultChange::new(1, proof(1), seal(2)).replace(password(PASSWORD_SLOT, 6));
+
+    // A session from before the rekey only has the old export key: it makes no wrap.
+    let late = VaultChange::new(1, proof(1), seal(2)).replace(password(PASSWORD_SLOT, 7));
+    let error = vault.change(&setup.caller, late).await.expect_err("old");
+    assert_eq!(field(&error), "slots");
+    let mut turned = rotation(1, 1, 2);
+    turned.vault.slots.push(password(PASSWORD_SLOT, 7));
+    let error = vault.rotate(&setup.caller, turned).await.expect_err("old");
+    assert_eq!(field(&error), "slots");
+    // It still relabels the slot and changes the others.
+    let relabel = VaultChange::new(1, proof(1), seal(2))
+        .replace(
+            SlotInput::new(PASSWORD_SLOT, "password", "rsauth/v1", "Sign-in", wrap(5))
+                .password(encode(&[5; 32])),
+        )
+        .replace(recovery(RECOVERY_SLOT, 3));
+    let changed = vault
+        .change(&setup.caller, relabel)
+        .await
+        .expect("relabeled");
+    assert!(password_slot(&changed).stale, "the same wrap");
+
+    let rewrap = VaultChange::new(2, proof(1), seal(3)).replace(password(PASSWORD_SLOT, 6));
     let changed = vault.change(&caller, rewrap).await.expect("rewrapped");
+    assert!(!password_slot(&changed).stale);
+
+    // A password change gives the older session the new export key.
+    crate::services::fixture::change(
+        &harness.opaque,
+        &setup.caller,
+        PASSWORD,
+        "a brand new password",
+        &client(),
+    )
+    .await
+    .expect("changed");
+    let rewrap = VaultChange::new(3, proof(1), seal(4)).replace(password(PASSWORD_SLOT, 8));
+    let changed = vault
+        .change(&setup.caller, rewrap)
+        .await
+        .expect("rewrapped");
     assert!(!password_slot(&changed).stale);
 }
 
@@ -1611,6 +1650,27 @@ async fn the_server_opens_an_account_with_its_slot() {
         .open_for(user, "a test", |_| async { Err(AuthError::Unauthorized) })
         .await;
     assert!(matches!(failed, Err(AuthError::Unauthorized)));
+}
+
+#[tokio::test]
+async fn a_job_opens_only_active_accounts() {
+    use crate::ports::UserRepository;
+
+    let setup = open_to_server().await;
+    let store = &setup.harness.fakes.store;
+    setup
+        .harness
+        .create(&setup.caller, "second", crate::values::Role::Administrator)
+        .await;
+    let patch = crate::entities::UserPatch {
+        disabled: Some(true),
+        ..crate::entities::UserPatch::default()
+    };
+    let at = setup.harness.fakes.clock.now();
+    UserRepository::update(store.as_ref(), None, setup.caller.user_id, &patch, at)
+        .await
+        .expect("disabled");
+    assert!(matches!(job(&setup).await, Err(AuthError::Unauthorized)));
 }
 
 #[tokio::test]
@@ -2171,4 +2231,39 @@ async fn a_transfer_runs_on_the_memory_store() {
         matches!(spent, Err(AuthError::NotFound { .. })),
         "{spent:?}"
     );
+}
+
+#[tokio::test]
+async fn a_rekey_during_the_change_leaves_no_fresh_slot_with_the_old_wrap() {
+    use crate::ports::OpaqueRepository;
+    use crate::services::fixture::{PASSWORD, client, login};
+
+    let setup = with_password().await;
+    let signed = login(&setup.harness.opaque, "root", PASSWORD, &client()).await;
+    let other = setup.harness.principal(&signed.expect("signs in")).await;
+    let store = setup.harness.fakes.store.clone();
+    let (_, record) = OpaqueRepository::find(store.as_ref(), &setup.caller.username)
+        .await
+        .expect("read")
+        .expect("an account");
+    let record = record.expect("a record");
+    let next = crate::entities::NewRecord {
+        suite: record.suite.clone(),
+        server_key: record.server_key.clone(),
+        identifier: vec![9; 32],
+        record: record.record.clone(),
+        at: record.changed_at,
+    };
+    let caller = crate::entities::Caller {
+        user_id: other.user_id,
+        session_id: other.session_id,
+        role: crate::values::Role::User,
+    };
+    store.rekey_after_read(caller, &record.server_key, &record.identifier, next);
+
+    let late = VaultChange::new(1, proof(1), seal(2)).replace(password(PASSWORD_SLOT, 7));
+    let error = setup.vault.change(&setup.caller, late).await;
+    assert_eq!(field(&error.expect_err("old")), "slots");
+    let stored = setup.vault.get(&setup.caller).await.expect("stored");
+    assert!(password_slot(&stored).stale, "the rekey was saved");
 }

@@ -23,7 +23,7 @@ use crate::services::fixture::{Harness, PASSWORD, SETUP, WRONG, client, register
 use crate::services::{AuthService, OpaqueService, OpaqueSignIn, RecordCounts, SignIn};
 use crate::testing::{FakeOpaque, Fakes, MemoryStore};
 use crate::totp;
-use crate::values::{AuthMethod, Email, TokenHash, UserId, Username, base64};
+use crate::values::{AuthMethod, Email, SessionId, TokenHash, UserId, Username, base64};
 
 const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -614,6 +614,9 @@ impl OpaqueRepository for NoGrants {
     }
     async fn count(&self, suite: &str, server_key: &str) -> AuthResult<u64> {
         self.0.count(suite, server_key).await
+    }
+    async fn outdated(&self, session: SessionId) -> AuthResult<bool> {
+        self.0.outdated(session).await
     }
     async fn sign_up(
         &self,

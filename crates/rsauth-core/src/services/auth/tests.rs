@@ -114,6 +114,10 @@ impl OpaqueRepository for Sealed {
         self.touched()
     }
 
+    async fn outdated(&self, _session: SessionId) -> AuthResult<bool> {
+        self.touched()
+    }
+
     async fn sign_up(
         &self,
         _user: NewUser,

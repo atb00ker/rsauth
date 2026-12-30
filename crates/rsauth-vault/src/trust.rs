@@ -199,13 +199,21 @@ impl Trust {
         self.position
     }
 
-    /// Whether an update carries new trust information beyond the page position.
+    /// Whether an update carries new trust information beyond a later page position.
     pub fn worth_saving(&self, saved: &Self) -> bool {
         self.people != saved.people
             || self.groups != saved.groups
             || self.earlier != saved.earlier
             || self.stop_on_change != saved.stop_on_change
             || self.notices != saved.notices
+            || self.position < saved.position
+    }
+
+    /// Forgets the position, so that [`VaultError::Restored`] ends. Call it only after the person
+    /// confirmed that the server has an older copy of the data, then discard the ring, save the
+    /// trust and read again from the start. The accepted keys and the headers seen stay.
+    pub fn accept_restore(&mut self) {
+        self.position = 0;
     }
 
     pub(crate) fn reached(&mut self, position: i64) {

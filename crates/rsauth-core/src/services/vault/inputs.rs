@@ -258,6 +258,11 @@ impl SlotInput {
         Ok(slot)
     }
 
+    /// Whether this only relabels `slot`.
+    pub(super) fn keeps_wrap(&self, slot: &KeySlot) -> bool {
+        self.id == slot.id.to_string() && slot.wrap.as_ref().map(Wrap::as_str) == Some(&*self.wrap)
+    }
+
     pub(super) fn is_password(&self) -> bool {
         self.kind == SlotKind::Password.as_str()
     }

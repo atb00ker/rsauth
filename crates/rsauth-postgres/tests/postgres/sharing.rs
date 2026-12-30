@@ -161,16 +161,16 @@ fn past(kid_: u8, next: u8) -> PastKey {
 
 /// Two accounts with a vault and a sharing key.
 async fn people(pool: &PgPool) -> (UserId, UserId) {
+    (person(pool, "ann", 1).await, person(pool, "bob", 2).await)
+}
+
+async fn person(pool: &PgPool, name: &str, byte: u8) -> UserId {
     let sharing = SqlxSharingRepository::new(pool.clone());
-    let mut ids = Vec::new();
-    for (name, byte) in [("ann", 1), ("bob", 2)] {
-        let user = create(pool, name, Role::User).await;
-        let refused = sharing.save(&key(user.id, 1, byte)).await;
-        assert!(!refused.expect("no vault yet"));
-        create_sharing_vault(pool, user.id, byte).await;
-        ids.push(user.id);
-    }
-    (ids[0], ids[1])
+    let user = create(pool, name, Role::User).await;
+    let refused = sharing.save(&key(user.id, 1, byte)).await;
+    assert!(!refused.expect("no vault yet"));
+    create_sharing_vault(pool, user.id, byte).await;
+    user.id
 }
 
 async fn create_sharing_vault(pool: &PgPool, user: UserId, byte: u8) {
@@ -515,6 +515,32 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
             .len(),
         MAX_MANAGED_GROUPS
     );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn open_invitations_are_limited(pool: PgPool) {
+    use rsauth_core::entities::MAX_INVITATIONS;
+
+    let (ann, bob) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let mut invite = update(
+        1,
+        10,
+        vec![(ann, true, Some(grant(1))), (bob, false, Some(grant(2)))],
+    );
+    for index in 0..MAX_INVITATIONS {
+        invite.id = GroupId::from(Uuid::from_u128(1_000 + index as u128));
+        write(&sharing, &invite).await.expect("invited");
+    }
+    let last = invite.id;
+    invite.id = GroupId::from(Uuid::from_u128(1));
+    assert!(matches!(
+        write(&sharing, &invite).await,
+        Err(AuthError::Validation { .. })
+    ));
+    sharing.accept(last, bob).await.expect("accepted");
+    write(&sharing, &invite).await.expect("invited");
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

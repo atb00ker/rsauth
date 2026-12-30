@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entities::{
-    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS,
-    Next, SharedChange,
+    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_MANAGED_GROUPS,
+    MAX_PRIVATE_GROUPS, Next, SharedChange,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::services::sharing::changes::header::header_error;
@@ -312,6 +312,12 @@ impl Snapshot<'_> {
                 format!("You manage {MAX_MANAGED_GROUPS} groups already."),
             ));
         }
+        if self.over_invited() {
+            return Err(AuthError::validation(
+                "groups",
+                "Somebody has too many open invitations. Ask them to answer some first.",
+            ));
+        }
         for parent in parents {
             let after = self.inside(parent).len();
             if after > MAX_GROUPS_INSIDE
@@ -324,6 +330,23 @@ impl Snapshot<'_> {
             }
         }
         Ok(())
+    }
+
+    fn over_invited(&self) -> bool {
+        let mut changed = BTreeMap::<UserId, (usize, usize)>::new();
+        for (id, people) in &self.after_people {
+            let before = self.stored.groups.get(id).into_iter();
+            for (&user, &(_, accepted)) in before.flat_map(|row| &row.members) {
+                changed.entry(user).or_default().0 += usize::from(!accepted);
+            }
+            for (&user, &(_, accepted)) in people {
+                changed.entry(user).or_default().1 += usize::from(!accepted);
+            }
+        }
+        changed.iter().any(|(user, &(removed, added))| {
+            let open = self.stored.invited.get(user).copied().unwrap_or_default();
+            grows_over(open, removed, added, MAX_INVITATIONS)
+        })
     }
 }
 

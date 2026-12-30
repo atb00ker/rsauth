@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::entities::{MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS};
+use crate::entities::{MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS};
 use crate::services::sharing::changes::header::GROUP_SCHEME;
 use crate::testing::FakeTokens;
 use crate::values::base64::encode;
@@ -842,6 +842,37 @@ fn limits_count_only_what_grows() {
     refuse(check(&state, vec![additional.clone()]), "VALIDATION_ERROR");
     state.groups.remove(&group_id(100));
     check(&state, vec![additional]).unwrap();
+}
+
+#[test]
+fn invitations_are_limited_until_they_are_answered() {
+    let mut state = stored_pair();
+    let old = header(ROOT, 1, 1, None, vec![own(ANN, true), own(BOB, false)]);
+    let seats = [(ANN, true, true), (BOB, false, false)];
+    state.groups.insert(group_id(ROOT), row(&old, &seats));
+    let invite = shared(
+        &header(
+            OTHER,
+            1,
+            3,
+            None,
+            vec![own(ANN, true), own(BOB, false), own(CAL, false)],
+        ),
+        true,
+        &[ANN, BOB, CAL],
+    );
+    state.invited.insert(account_id(BOB), MAX_INVITATIONS - 1);
+    check(&state, vec![invite.clone()]).unwrap();
+    state.invited.insert(account_id(BOB), MAX_INVITATIONS);
+    refuse(check(&state, vec![invite]), "VALIDATION_ERROR");
+
+    // A group that already invited the person goes on.
+    let keep = shared(
+        &header(ROOT, 2, 1, None, vec![own(ANN, true), own(BOB, false)]),
+        false,
+        &[],
+    );
+    check(&state, vec![keep]).unwrap();
 }
 
 #[test]

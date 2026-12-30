@@ -5,7 +5,7 @@
 
 mod group_batches;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -84,6 +84,9 @@ struct State {
     /// Device tokens by hash: the account, the record's identifier, and the last use.
     devices: HashMap<TokenHash, (UserId, Vec<u8>, Timestamp)>,
     device_lookups: usize,
+    /// Sessions from before another session moved the account's OPAQUE record.
+    outdated: HashSet<SessionId>,
+    planned_rekey: Option<(Caller, String, Vec<u8>, NewRecord)>,
     /// Pending OPAQUE enrollments, by account.
     enrollments: HashMap<UserId, OpaqueEnrollment>,
     /// Requests of pending accounts for approval, by account.
@@ -140,6 +143,50 @@ impl State {
             group.members.remove(&user);
         }
         self.server_keys.remove(&user);
+    }
+
+    /// [`OpaqueRepository::rekey`] on the open state.
+    fn rekey(
+        &mut self,
+        caller: &Caller,
+        from: &str,
+        proved: &[u8],
+        record: NewRecord,
+    ) -> AuthResult<bool> {
+        self.admit(caller)?;
+        let user = caller.user_id;
+        let Some(existing) = self.records.get(&user).filter(|existing| {
+            existing.suite == record.suite
+                && existing.server_key == from
+                && existing.identifier == proved
+        }) else {
+            return Ok(false);
+        };
+        let created_at = existing.created_at;
+        for (owner, identifier, _) in self.devices.values_mut() {
+            if *owner == user && identifier == proved {
+                identifier.clone_from(&record.identifier);
+            }
+        }
+        self.records
+            .insert(user, to_record(user, record, created_at));
+        let (kept, others): (Vec<_>, Vec<_>) = self
+            .sessions
+            .values()
+            .filter(|session| session.user_id == user)
+            .map(|session| session.id)
+            .partition(|id| Some(*id) == caller.session_id);
+        self.outdated.extend(others);
+        self.outdated.retain(|id| !kept.contains(id));
+        Ok(true)
+    }
+
+    /// Runs the rekey that [`MemoryStore::rekey_after_read`] planned.
+    fn run_planned_rekey(&mut self) -> AuthResult<()> {
+        if let Some((caller, from, proved, record)) = self.planned_rekey.take() {
+            self.rekey(&caller, &from, &proved, record)?;
+        }
+        Ok(())
     }
 
     /// [`Caller::admit`] on the stored account and session, as the Postgres adapter checks it in
@@ -401,6 +448,13 @@ impl Default for MemoryStore {
 impl MemoryStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Another session's rekey, saved right after the next read of the record's identifier or of
+    /// whether a session is outdated.
+    pub fn rekey_after_read(&self, caller: Caller, from: &str, proved: &[u8], record: NewRecord) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.planned_rekey = Some((caller, from.to_owned(), proved.to_vec(), record));
     }
 
     /// While on, every call fails with an internal error, as if the database were down.
@@ -814,12 +868,14 @@ impl OpaqueRepository for MemoryStore {
         suite: &str,
         keys: &[String],
     ) -> AuthResult<Option<Vec<u8>>> {
-        Ok(self
-            .open()?
+        let mut state = self.open()?;
+        let identifier = state
             .records
             .get(&user)
             .filter(|record| record.suite == suite && keys.contains(&record.server_key))
-            .map(|record| record.identifier.clone()))
+            .map(|record| record.identifier.clone());
+        state.run_planned_rekey()?;
+        Ok(identifier)
     }
 
     async fn count(&self, suite: &str, server_key: &str) -> AuthResult<u64> {
@@ -839,26 +895,14 @@ impl OpaqueRepository for MemoryStore {
         proved: &[u8],
         record: NewRecord,
     ) -> AuthResult<bool> {
+        self.open()?.rekey(caller, from, proved, record)
+    }
+
+    async fn outdated(&self, session: SessionId) -> AuthResult<bool> {
         let mut state = self.open()?;
-        state.admit(caller)?;
-        let user = caller.user_id;
-        let Some(existing) = state.records.get(&user).filter(|existing| {
-            existing.suite == record.suite
-                && existing.server_key == from
-                && existing.identifier == proved
-        }) else {
-            return Ok(false);
-        };
-        let created_at = existing.created_at;
-        for (owner, identifier, _) in state.devices.values_mut() {
-            if *owner == user && identifier == proved {
-                identifier.clone_from(&record.identifier);
-            }
-        }
-        state
-            .records
-            .insert(user, to_record(user, record, created_at));
-        Ok(true)
+        let outdated = !state.sessions.contains_key(&session) || state.outdated.contains(&session);
+        state.run_planned_rekey()?;
+        Ok(outdated)
     }
 
     async fn sign_up(
@@ -905,6 +949,9 @@ impl OpaqueRepository for MemoryStore {
             .records
             .insert(user, to_record(user, record, created_at));
         state.enrollments.remove(&user);
+        if let Some(session) = caller.session_id {
+            state.outdated.remove(&session);
+        }
         Ok(Some(state.end_password(user, caller.session_id, at)))
     }
 
