@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::repositories::rows::{SignedInRow, session_columns, user_columns};
 use crate::repositories::sessions::{SqlxSessionRepository, insert};
-use crate::repositories::shared::{FromSql, ToSql, admit, internal};
+use crate::repositories::shared::{FromSql, ToSql, admit, delete_unlocked, internal};
 
 const FAILED: &str = "rsauth.devices.store.failed";
 
@@ -34,7 +34,7 @@ impl DeviceRepository for SqlxSessionRepository {
         timing: DeviceTiming,
         now: Timestamp,
     ) -> AuthResult<bool> {
-        sqlx::query("DELETE FROM auth.device_requests WHERE expires_at <= $1")
+        sqlx::query(delete_unlocked!("auth.device_requests", "expires_at <= $1"))
             .bind(now.sql())
             .execute(&self.pool)
             .await

@@ -4,7 +4,9 @@ use rsauth_core::{AuthError, AuthResult, GroupId, Kid, Leaving, Membership, User
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::repositories::groups::{delete_unreachable, lock_groups, require_transaction, tick};
+use crate::repositories::groups::{
+    delete_unreachable, lock_groups, require_transaction, tell_gone, tick,
+};
 use crate::repositories::shared::{retry_auth, retryable};
 
 /// Accepts an invitation in the caller's transaction.
@@ -192,7 +194,10 @@ async fn depart(
     .execute(&mut *conn)
     .await
     .map_err(retryable(key))?;
-    delete_unreachable(conn, locked, None, position)
+    let lost = delete_unreachable(conn, locked, None)
+        .await
+        .map_err(retryable(key))?;
+    tell_gone(conn, position, &lost)
         .await
         .map_err(retryable(key))
 }

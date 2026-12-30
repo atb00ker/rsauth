@@ -10,7 +10,7 @@ use sqlx::PgPool;
 
 use crate::repositories::rows::{SessionRow, SignedInRow, session_columns, user_columns};
 use crate::repositories::shared::ToSql;
-use crate::repositories::shared::{delete_sessions, internal, orphaned};
+use crate::repositories::shared::{delete_sessions, delete_unlocked, internal, orphaned};
 use crate::repositories::users::SqlxUserRepository;
 
 /// [`SessionRepository`] on Postgres, with runtime-checked queries (builds never need a
@@ -109,15 +109,11 @@ impl SessionRepository for SqlxSessionRepository {
     }
 
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
-        // A locked session is being ended or used right now: a later cleanup takes it.
-        let done = sqlx::query(
-            "DELETE FROM auth.sessions WHERE id IN (SELECT id FROM auth.sessions \
-             WHERE expires_at <= $1 FOR UPDATE SKIP LOCKED)",
-        )
-        .bind(before.sql())
-        .execute(&self.pool)
-        .await
-        .map_err(internal("rsauth.sessions.purge.failed"))?;
+        let done = sqlx::query(delete_unlocked!("auth.sessions", "expires_at <= $1"))
+            .bind(before.sql())
+            .execute(&self.pool)
+            .await
+            .map_err(internal("rsauth.sessions.purge.failed"))?;
         Ok(done.rows_affected())
     }
 

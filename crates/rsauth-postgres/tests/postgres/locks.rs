@@ -135,3 +135,30 @@ async fn cleaning_up_waits_for_no_ending_session(pool: PgPool) {
     .expect("cleaning up does not wait");
     assert_eq!(done(purged), 1);
 }
+
+/// A cleanup spans accounts, so it never waits for one of their rows: every statement of the
+/// adapter that deletes by age skips the rows that are locked.
+#[test]
+fn every_cleanup_skips_locked_rows() {
+    // These rows belong to no account, so no change of an account holds them.
+    const OF_NO_ACCOUNT: [&str; 2] = ["auth.replays", "auth.passkey_challenges"];
+    let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/src/repositories");
+    for file in std::fs::read_dir(directory).expect("repositories") {
+        let path = file.expect("entry").path();
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for line in source.lines() {
+            let by_age = line.contains("DELETE FROM auth.")
+                && ["expires_at <", "created_at <", "failed_at <"]
+                    .iter()
+                    .any(|age| line.contains(age));
+            let by_token = line.contains("token_hash =");
+            assert!(
+                !by_age || by_token || OF_NO_ACCOUNT.iter().any(|table| line.contains(table)),
+                "{}: use delete_unlocked! for {line}",
+                path.display()
+            );
+        }
+    }
+}

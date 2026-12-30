@@ -14,7 +14,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::rows::LockoutRow;
-use crate::repositories::shared::{FromSql, ToSql};
+use crate::repositories::shared::{FromSql, ToSql, delete_unlocked};
 use crate::repositories::shared::{
     admit, advisory_lock, count, end_access, end_sessions, internal, orphaned,
 };
@@ -623,21 +623,25 @@ impl MfaRepository for SqlxMfaRepository {
 
     async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64> {
         const KEY: &str = "rsauth.mfa.purge.failed";
-        let challenges = sqlx::query("DELETE FROM auth.mfa_challenges WHERE expires_at <= $1")
+        let challenges = sqlx::query(delete_unlocked!("auth.mfa_challenges", "expires_at <= $1"))
             .bind(expired.sql())
             .execute(&self.pool)
             .await
             .map_err(internal(KEY))?
             .rows_affected();
-        let ceremonies = sqlx::query("DELETE FROM auth.webauthn_challenges WHERE expires_at <= $1")
-            .bind(expired.sql())
-            .execute(&self.pool)
-            .await
-            .map_err(internal(KEY))?
-            .rows_affected();
-        let unconfirmed = sqlx::query(
-            "DELETE FROM auth.totp_factors WHERE confirmed_at IS NULL AND created_at <= $1",
-        )
+        let ceremonies = sqlx::query(delete_unlocked!(
+            "auth.webauthn_challenges",
+            "expires_at <= $1"
+        ))
+        .bind(expired.sql())
+        .execute(&self.pool)
+        .await
+        .map_err(internal(KEY))?
+        .rows_affected();
+        let unconfirmed = sqlx::query(delete_unlocked!(
+            "auth.totp_factors",
+            "confirmed_at IS NULL AND created_at <= $1"
+        ))
         .bind(stale.sql())
         .execute(&self.pool)
         .await

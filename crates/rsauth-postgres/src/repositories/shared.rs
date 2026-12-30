@@ -8,7 +8,8 @@
 //! 3. the account's row, also where only a foreign key would lock it later ([`refer`]);
 //! 4. what belongs to the account: its vault, codes, sessions, and the rows that go with them.
 //!
-//! A cleanup that spans accounts takes no account's row and skips rows that are locked.
+//! A cleanup that spans accounts takes no account's row. From a table with rows of an account it
+//! deletes with `delete_unlocked!`, which skips rows that are locked.
 
 use jiff::Timestamp;
 use rsauth_core::{
@@ -22,6 +23,24 @@ use sqlx::PgConnection;
 /// separate key space, so applications that lock on their own keys do not collide with it
 /// unless they pick this exact number.
 pub(crate) const LOCK_KEY: i64 = i64::from_be_bytes(*b"rsauth\0\0");
+
+/// The statement of a cleanup: deletes the rows of `$table` that match `$condition` and that no
+/// other transaction holds. A later cleanup takes those, so a cleanup never waits, and never
+/// deadlocks with a change of one account.
+macro_rules! delete_unlocked {
+    ($table:literal, $condition:expr) => {
+        concat!(
+            "DELETE FROM ",
+            $table,
+            " WHERE ctid = ANY(ARRAY(SELECT ctid FROM ",
+            $table,
+            " WHERE ",
+            $condition,
+            " FOR UPDATE SKIP LOCKED))"
+        )
+    };
+}
+pub(crate) use delete_unlocked;
 
 /// Maps a driver error to `AuthError::Internal` under the dotted log key `key`.
 pub(crate) fn internal(key: &'static str) -> impl FnOnce(sqlx::Error) -> AuthError {

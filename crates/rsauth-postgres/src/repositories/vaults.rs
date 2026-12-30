@@ -21,7 +21,8 @@ use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::repositories::groups::{
-    delete_unreachable, groups_of, key_changed, lock_account, lock_groups, stamp, tick, write,
+    delete_unreachable, groups_of, key_changed, lock_account, lock_groups, member_groups, stamp,
+    stamp_groups, tell_gone, tick, write,
 };
 use crate::repositories::shared::{FromSql, ToSql};
 use crate::repositories::shared::{internal, lock_active_account, orphaned, refer};
@@ -636,9 +637,8 @@ impl VaultRepository for SqlxVaultRepository {
         if current.is_none() {
             return Ok(false);
         }
-        let position = tick(&mut tx, KEY).await?;
-        stamp(&mut tx, position, user, KEY).await?;
-        delete_unreachable(&mut tx, &locked, Some(user), position)
+        let joined = member_groups(&mut tx, user, KEY).await?;
+        let lost = delete_unreachable(&mut tx, &locked, Some(user))
             .await
             .map_err(in_use(KEY))?;
         sqlx::query("DELETE FROM auth.sharing_gone WHERE user_id = $1")
@@ -652,6 +652,12 @@ impl VaultRepository for SqlxVaultRepository {
             .await
             .map_err(in_use(KEY))?;
         insert_retired(&mut tx, retired).await?;
+        // Last: every group change waits for the position, and the account's records take long.
+        let position = tick(&mut tx, KEY).await?;
+        stamp_groups(&mut tx, position, &joined, KEY).await?;
+        tell_gone(&mut tx, position, &lost)
+            .await
+            .map_err(in_use(KEY))?;
         tx.commit().await.map_err(in_use(KEY))?;
         Ok(true)
     }

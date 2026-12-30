@@ -153,6 +153,10 @@ impl SharingRepository for Storage {
         unused()
     }
 
+    async fn decline_all(&self, _: UserId) -> AuthResult<usize> {
+        unused()
+    }
+
     async fn leave(&self, _: GroupId, _: UserId) -> AuthResult<bool> {
         Leaving {
             standalone: false,

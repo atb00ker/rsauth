@@ -15,7 +15,7 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::rows::{UserRow, user_columns};
-use crate::repositories::shared::{FromSql, ToSql};
+use crate::repositories::shared::{FromSql, ToSql, delete_unlocked};
 use crate::repositories::shared::{admit, advisory_lock, end_password, internal, orphaned};
 use crate::repositories::users::SqlxUserRepository;
 
@@ -668,8 +668,8 @@ impl OpaqueRepository for SqlxOpaqueRepository {
     async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let mut purged = 0;
         for statement in [
-            "DELETE FROM auth.opaque_states WHERE expires_at < $1",
-            "DELETE FROM auth.opaque_enrollments WHERE expires_at < $1",
+            delete_unlocked!("auth.opaque_states", "expires_at < $1"),
+            delete_unlocked!("auth.opaque_enrollments", "expires_at < $1"),
         ] {
             let result = sqlx::query(statement)
                 .bind(before.sql())
