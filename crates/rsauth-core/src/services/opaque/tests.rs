@@ -253,6 +253,70 @@ async fn past_the_limit_only_a_known_device_can_try_the_password() {
         .expect("counted afresh");
 }
 
+/// Wrong sign-ins of a stranger until the account is past the limit, four a window, so that no
+/// lock is set.
+async fn pass_the_limit(harness: &Harness, opaque: &OpaqueService, username: &str) {
+    let stranger = client_at("203.0.113.7");
+    for guess in 0..=Lockout::LIMIT {
+        if guess % 4 == 0 {
+            harness.fakes.clock.advance(SignedDuration::from_mins(16));
+        }
+        login_from(opaque, username, WRONG, &stranger)
+            .await
+            .expect_err("wrong");
+    }
+    harness.fakes.clock.advance(SignedDuration::from_mins(16));
+}
+
+/// Both starts that answer with the account's record keep the limit, a sign-in (which a password
+/// confirmation uses too) and a password change.
+#[tokio::test]
+async fn past_the_limit_a_change_needs_a_known_device_too() {
+    const NEW: &str = "another long password";
+    let (harness, opaque) = harness().await;
+    let signed = register(&opaque, "root", PASSWORD).await;
+    let principal = harness.principal(&signed).await;
+    let token = device_login(&opaque, &client()).await.expect("signs in");
+    let known = client().with_device(token);
+    let elsewhere = client_at("198.51.100.9");
+    for guess in 0..Lockout::LIMIT {
+        if guess % 4 == 0 {
+            harness.fakes.clock.advance(SignedDuration::from_mins(16));
+        }
+        let error = change_from(&opaque, &principal, WRONG, NEW, &elsewhere).await;
+        assert!(matches!(error, Err(AuthError::Validation { .. })));
+    }
+    harness.fakes.clock.advance(SignedDuration::from_mins(16));
+    let error = change_from(&opaque, &principal, PASSWORD, NEW, &elsewhere)
+        .await
+        .expect_err("past the limit");
+    assert!(error.to_string().contains("in a row"), "{error}");
+    login_from(&opaque, "root", PASSWORD, &elsewhere)
+        .await
+        .expect_err("a sign-in counts the same");
+
+    change_from(&opaque, &principal, PASSWORD, NEW, &known)
+        .await
+        .expect("the known device");
+    login_from(&opaque, "root", NEW, &elsewhere)
+        .await
+        .expect("the new password starts the count again");
+}
+
+#[tokio::test]
+async fn an_enrolled_password_starts_the_count_again() {
+    let (harness, opaque) = harness().await;
+    let root = register(&opaque, "root", PASSWORD).await;
+    let actor = harness.principal(&root).await;
+    let invited = harness.admin.invite(&actor, invitee("bob")).await;
+    let invited = invited.expect("invited");
+    pass_the_limit(&harness, &opaque, "bob").await;
+    enroll(&opaque, invited.token.expose(), PASSWORD)
+        .await
+        .expect("enrolled");
+    login(&opaque, "bob", PASSWORD).await.expect("a new device");
+}
+
 #[tokio::test]
 async fn a_device_token_is_looked_up_for_every_username() {
     let (harness, opaque) = harness().await;

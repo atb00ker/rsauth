@@ -297,7 +297,7 @@ impl LoginGuard {
 }
 
 /// The subject as logs show it: the account id, or `unknown` for a username without one.
-fn name(subject: &Subject) -> String {
+pub(crate) fn name(subject: &Subject) -> String {
     match subject {
         Subject::User(id) | Subject::Device(id, _) => id.to_string(),
         Subject::Name(_) => "unknown".to_owned(),

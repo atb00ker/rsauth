@@ -35,8 +35,8 @@ impl Lockout {
     pub const MEMORY: SignedDuration = SignedDuration::from_hours(72);
 
     /// Wrong passwords in a row after which a new device can no longer try one (the limit of
-    /// NIST SP 800-63B). A sign-in on a known device, a password reset, and an unlock start the
-    /// count again.
+    /// NIST SP 800-63B). A sign-in on a known device, a new password, a password reset, and
+    /// an unlock start the count again.
     pub const LIMIT: u32 = 100;
 
     /// The state at `at`: without the lockouts that are older than [`Lockout::MEMORY`].

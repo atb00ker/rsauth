@@ -57,8 +57,8 @@ impl SqlxOpaqueRepository {
         Ok(())
     }
 
-    /// Inserts or replaces the record of `user` on `conn`, keeping `created_at` on a
-    /// replacement.
+    /// Stores the record of a new password of `user` on `conn`, keeping `created_at` on a
+    /// replacement. Wrong passwords before it say nothing about it, so their count starts again.
     async fn upsert(
         conn: &mut PgConnection,
         user: UserId,
@@ -79,7 +79,7 @@ impl SqlxOpaqueRepository {
         .bind(&record.server_key)
         .bind(record.identifier.as_slice())
         .bind(record.record.as_slice())
-        .execute(conn)
+        .execute(&mut *conn)
         .await
         .map_err(|error| {
             if orphaned(&error) {
@@ -88,6 +88,11 @@ impl SqlxOpaqueRepository {
                 AuthError::internal(key, error)
             }
         })?;
+        sqlx::query("UPDATE auth.users SET failed_streak = 0 WHERE id = $1 AND failed_streak <> 0")
+            .bind(user.as_uuid())
+            .execute(conn)
+            .await
+            .map_err(internal(key))?;
         Ok(())
     }
 

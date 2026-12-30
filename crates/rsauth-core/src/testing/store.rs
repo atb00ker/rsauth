@@ -145,6 +145,14 @@ impl State {
         self.server_keys.remove(&user);
     }
 
+    /// Stores the record of a new password, which starts the count of wrong ones again.
+    fn store_password(&mut self, record: OpaqueRecord) {
+        if let Some(user) = self.users.get_mut(&record.user_id) {
+            user.lockout.streak = 0;
+        }
+        self.records.insert(record.user_id, record);
+    }
+
     /// [`OpaqueRepository::rekey`] on the open state.
     fn rekey(
         &mut self,
@@ -920,9 +928,7 @@ impl OpaqueRepository for MemoryStore {
         let admission = policy.decide(state.administrators())?;
         let user = state.add(user, admission.role, admission.pending)?;
         let at = record.at;
-        state
-            .records
-            .insert(user.id, to_record(user.id, record, at));
+        state.store_password(to_record(user.id, record, at));
         Ok(user)
     }
 
@@ -950,9 +956,7 @@ impl OpaqueRepository for MemoryStore {
         {
             identifier.clone_from(&record.identifier);
         }
-        state
-            .records
-            .insert(user, to_record(user, record, created_at));
+        state.store_password(to_record(user, record, created_at));
         state.enrollments.remove(&user);
         if let Some(session) = caller.session_id {
             state.outdated.remove(&session);
@@ -1033,9 +1037,7 @@ impl OpaqueRepository for MemoryStore {
             .records
             .get(&user)
             .map_or(record.at, |existing| existing.created_at);
-        state
-            .records
-            .insert(user, to_record(user, record, created_at));
+        state.store_password(to_record(user, record, created_at));
         Ok(Some(state.end_password(user, None, at)))
     }
 
