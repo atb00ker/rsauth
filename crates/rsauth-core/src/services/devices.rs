@@ -11,6 +11,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, DeviceClient, DevicePoll, DeviceRepository, DeviceTiming, Ports, TokenIssuer,
+    UserRepository,
 };
 use crate::services::inputs::SignedIn;
 use crate::services::sessions::SessionService;
@@ -33,6 +34,7 @@ pub struct DeviceCode {
 pub struct DeviceService {
     client: DeviceClient,
     repo: Arc<dyn DeviceRepository>,
+    users: Arc<dyn UserRepository>,
     tokens: Arc<dyn TokenIssuer>,
     clock: Arc<dyn Clock>,
     step: StepUp,
@@ -60,6 +62,7 @@ impl DeviceService {
                     "Device authorization needs Ports::devices",
                 )
             })?,
+            users: ports.users.clone(),
             tokens: ports.tokens.clone(),
             clock: ports.clock.clone(),
             step: StepUp::new(ports, config),
@@ -123,6 +126,7 @@ impl DeviceService {
         }
         if approve {
             self.authorize(principal).await?;
+            self.admitted(principal).await?;
         }
         let invalid = || AuthError::validation("userCode", "No open request for this code.");
         let (user, tag) = read_tagged_code(typed).ok_or_else(invalid)?;
@@ -140,6 +144,22 @@ impl DeviceService {
                 .await?
         {
             return Err(invalid());
+        }
+        Ok(())
+    }
+
+    /// The exchange refuses a browser session that began before the account's access last
+    /// ended (a password change keeps the session that made it), so the approval refuses it
+    /// first and the person signs in again.
+    async fn admitted(&self, principal: &Principal) -> AuthResult<()> {
+        let signed_in = principal.signed_in_at.ok_or(AuthError::ReauthRequired)?;
+        let user = self
+            .users
+            .get(principal.user_id)
+            .await?
+            .ok_or(AuthError::Unauthorized)?;
+        if !user.admits(signed_in) {
+            return Err(AuthError::ReauthRequired);
         }
         Ok(())
     }
@@ -182,7 +202,17 @@ impl DeviceService {
         if principal.pending || !user.admits(browser.created_at) {
             return Ok(DevicePoll::Denied);
         }
-        self.authorize(&principal).await?;
+        // An approval that no longer holds ends the request as RFC 8628 says, so the device
+        // starts a new one instead of reading a browser error.
+        match self.authorize(&principal).await {
+            Ok(()) => {}
+            Err(
+                AuthError::ReauthRequired
+                | AuthError::StepUpRequired
+                | AuthError::MfaEnrollmentRequired,
+            ) => return Ok(DevicePoll::Expired),
+            Err(error) => return Err(error),
+        }
         let now = self.clock.now();
         let (token, token_hash) = self.tokens.issue();
         let session = Session {

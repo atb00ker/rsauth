@@ -541,3 +541,87 @@ async fn no_second_step_finishes_with_a_password_changed_meanwhile(pool: PgPool)
     }
     assert!(challenges > 0, "some sign-ins reached the second step");
 }
+
+/// A browser session that outlived a password change cannot approve a device that the exchange
+/// would then refuse, and an approval whose sign-in grew too old ends with `expired_token`.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn device_approval_answers_what_the_exchange_will_do(pool: PgPool) {
+    use rsauth_core::{DevicePoll, DeviceService};
+    let fakes = Fakes::new();
+    let (auth, _) = services(&pool, &fakes).await;
+    let signed = register(&auth, "alice").await;
+    let browser = auth.verify(signed.token.expose()).await.expect("verified");
+    let sessions = auth.session_service().expect("sessions");
+    let ports = ports(&pool, &fakes).devices(Arc::new(SqlxSessionRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    )));
+    let id = "example";
+    let devices = DeviceService::new(
+        &ports,
+        auth.config(),
+        sessions.clone(),
+        id.to_owned(),
+        "/device",
+    )
+    .expect("device client");
+    let client = client();
+
+    let new = "a new and long enough password";
+    let change = opaque(&auth)
+        .change_start(
+            &browser,
+            &FakeOpaque::request(),
+            &FakeOpaque::request(),
+            &client,
+        )
+        .await
+        .expect("change started");
+    opaque(&auth)
+        .change_finish(
+            &browser,
+            change.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
+            &FakeOpaque::upload(new),
+            &client,
+        )
+        .await
+        .expect("changed");
+    let browser = auth.verify(signed.token.expose()).await.expect("kept");
+    let grant = devices.issue(id).await.expect("issued");
+    let refused = devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await;
+    assert!(
+        matches!(refused, Err(AuthError::ReauthRequired)),
+        "{refused:?}"
+    );
+    fakes.clock.advance(SignedDuration::from_secs(1));
+    let again = login(&auth, "alice", new).await.expect("signed in again");
+    let browser = auth.verify(again.token.expose()).await.expect("verified");
+    devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await
+        .expect("approved");
+    fakes.clock.advance(SignedDuration::from_secs(10));
+    assert!(matches!(
+        devices.poll(id, grant.device_code.expose(), &client).await,
+        Ok(DevicePoll::Approved(_))
+    ));
+
+    fakes
+        .clock
+        .advance(auth.config().recent_sign_in() - SignedDuration::from_mins(1));
+    let grant = devices.issue(id).await.expect("issued");
+    devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await
+        .expect("approved while recent");
+    fakes.clock.advance(SignedDuration::from_mins(2));
+    assert!(matches!(
+        devices.poll(id, grant.device_code.expose(), &client).await,
+        Ok(DevicePoll::Expired)
+    ));
+}
