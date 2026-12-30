@@ -1328,8 +1328,8 @@ fn key_matches(key: &ChallengeKey, challenge: &Challenge) -> bool {
         ChallengeKey::Change(user) => {
             challenge.purpose == Purpose::Change && challenge.user_id == Some(*user)
         }
-        ChallengeKey::Recover(user) => {
-            challenge.purpose == Purpose::Recover && challenge.user_id == Some(*user)
+        ChallengeKey::Recover(email) => {
+            challenge.purpose == Purpose::Recover && challenge.email == *email
         }
     }
 }

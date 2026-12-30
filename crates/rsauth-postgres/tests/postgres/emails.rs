@@ -516,12 +516,15 @@ async fn recovery_challenges_belong_to_their_account(pool: PgPool) {
         .issue(&recover(2, 1), at(-59), 5)
         .await
         .expect("issued");
-    // A recovery challenge without its account is refused by the schema.
-    let orphan = Challenge {
-        user_id: None,
-        ..recover(3, 2)
-    };
-    assert!(emails.issue(&orphan, at(-58), 5).await.is_err());
+    // A change needs its account, and a sign-in has none.
+    for (purpose, user_id) in [(Purpose::Change, None), (Purpose::SignIn, Some(alice.id))] {
+        let refused = Challenge {
+            purpose,
+            user_id,
+            ..recover(3, 2)
+        };
+        assert!(emails.issue(&refused, at(-58), 5).await.is_err());
+    }
     let token = |seed: u8| TokenHash::new([seed.wrapping_add(100); TokenHash::LEN]);
     // Neither a sign-in nor a change redeems it.
     assert!(
@@ -571,7 +574,7 @@ async fn recovery_challenges_belong_to_their_account(pool: PgPool) {
         .expect("issued");
     let redeemed = emails
         .redeem(
-            &guess(ChallengeKey::Recover(alice.id), 4, code(4)),
+            &guess(ChallengeKey::Recover(email(JANE)), 4, code(4)),
             at(6),
             5,
         )
@@ -579,6 +582,38 @@ async fn recovery_challenges_belong_to_their_account(pool: PgPool) {
         .expect("read")
         .expect("redeemed by code");
     assert_eq!(redeemed.purpose, Purpose::Recover);
+}
+
+/// A recovery that belongs to nobody is stored, counts wrong codes and is redeemed like any other.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_recovery_without_an_account_counts_alike(pool: PgPool) {
+    let emails = SqlxEmailRepository::new(pool.clone(), crate::support::names());
+    let alice = create(&pool, "alice", Role::User).await;
+    for (address, user_id, seed) in [(JANE, Some(alice.id), 1), ("nobody@example.com", None, 2)] {
+        let stored = Challenge {
+            purpose: Purpose::Recover,
+            user_id,
+            ..challenge(address, seed, 0)
+        };
+        assert!(emails.issue(&stored, at(-60), 5).await.expect("issued"));
+        let key = || ChallengeKey::Recover(email(address));
+        let wrong = emails.redeem(&guess(key(), seed, code(9)), at(1), 5).await;
+        assert!(wrong.expect("read").is_none());
+        let attempts: i32 =
+            sqlx::query_scalar("SELECT attempts FROM auth.email_challenges WHERE email = $1")
+                .bind(address)
+                .fetch_one(&pool)
+                .await
+                .expect("stored");
+        assert_eq!(attempts, 1, "{address}");
+        let right = emails
+            .redeem(&guess(key(), seed, code(seed)), at(1), 5)
+            .await
+            .expect("read")
+            .expect("redeemed");
+        assert_eq!(right.user_id, user_id);
+    }
 }
 
 /// Whoever read an earlier recovery mail cannot recover the account again after its owner did.

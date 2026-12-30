@@ -189,8 +189,8 @@ impl EmailRepository for SqlxEmailRepository {
         let (purpose, user, email, name) = match &guess.key {
             ChallengeKey::SignIn(email) => ("sign_in", None, Some(email.as_str()), email.mailbox()),
             ChallengeKey::Change(user) => ("change", Some(*user), None, format!("account:{user}")),
-            ChallengeKey::Recover(user) => {
-                ("recover", Some(*user), None, format!("account:{user}"))
+            ChallengeKey::Recover(email) => {
+                ("recover", None, Some(email.as_str()), email.mailbox())
             }
             _ => return Ok(None),
         };
@@ -203,8 +203,7 @@ impl EmailRepository for SqlxEmailRepository {
             "SELECT ",
             challenge_columns!(),
             " FROM auth.email_challenges WHERE consumed_at IS NULL AND purpose = $1 ",
-            "AND CASE WHEN $2::uuid IS NULL THEN email = $3 AND user_id IS NULL ",
-            "ELSE user_id = $2 END ",
+            "AND CASE WHEN $2::uuid IS NULL THEN email = $3 ELSE user_id = $2 END ",
             "AND expires_at > $4"
         ))
         .bind(purpose)

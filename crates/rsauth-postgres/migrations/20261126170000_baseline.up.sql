@@ -157,7 +157,8 @@ CREATE TABLE auth.email_challenges (
   purpose      text        NOT NULL CHECK (purpose IN ('sign_in', 'change', 'recover')),
   email        text        NOT NULL,
   mailbox      text        NOT NULL,
-  CHECK ((purpose IN ('change', 'recover')) = (user_id IS NOT NULL))
+  -- A recovery belongs to an account, or to nobody: every address has a row, mailed or not.
+  CHECK (CASE purpose WHEN 'change' THEN user_id IS NOT NULL WHEN 'sign_in' THEN user_id IS NULL ELSE true END)
 );
 
 CREATE INDEX email_challenges_email_idx ON auth.email_challenges (email, created_at);

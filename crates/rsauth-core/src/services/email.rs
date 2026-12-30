@@ -640,7 +640,8 @@ impl Delivery {
     /// Stores the challenge and mails it. Mails nothing when `AUTH_EMAIL_PER_HOUR`
     /// challenges for the address counted together with this one in the last hour (those of the
     /// same known device, or those of every other client), for a sign-in of an address without an
-    /// account while new accounts are `off`, or of a disabled account; the challenge is stored
+    /// account while new accounts are `off`, or of a disabled account, and for a recovery that
+    /// recovers no account; the challenge is stored
     /// all the same (except over the limit), so every address behaves alike. Failures are
     /// logged (`rsauth.email.delivery-failed`) and returned.
     pub async fn send(self) -> AuthResult<()> {
@@ -652,29 +653,28 @@ impl Delivery {
     }
 
     /// What to store and whether to mail it: a change is always mailed; a sign-in only to an
-    /// enabled account, or to an address without one while new accounts are allowed. A
-    /// recovery is stored and mailed only for an enabled account with a password whose
-    /// verified address this is; `None` (nothing stored, nothing mailed) otherwise.
-    async fn plan(&self) -> AuthResult<Option<Plan>> {
+    /// enabled account, or to an address without one while new accounts are allowed; a
+    /// recovery only to an enabled account with a password whose verified address this is.
+    async fn plan(&self) -> AuthResult<Plan> {
         let service = &self.service;
         match self.kind {
-            Kind::Change(user) => Ok(Some(Plan {
+            Kind::Change(user) => Ok(Plan {
                 purpose: Purpose::Change,
                 key: ChallengeKey::Change(user),
                 user: Some(user),
                 mailed: true,
-            })),
+            }),
             Kind::SignIn => {
                 let mailed = match service.users.find_by_email(&self.email).await? {
                     Some(user) => !user.is_disabled(),
                     None => service.config.new_accounts() != Signups::Off,
                 };
-                Ok(Some(Plan {
+                Ok(Plan {
                     purpose: Purpose::SignIn,
                     key: ChallengeKey::SignIn(self.email.clone()),
                     user: None,
                     mailed,
-                }))
+                })
             }
             #[cfg(feature = "password")]
             Kind::Recover => self.recovery().await,
@@ -682,35 +682,32 @@ impl Delivery {
     }
 
     #[cfg(feature = "password")]
-    /// The plan of a recovery: only for an enabled account with a password whose verified
-    /// address this is.
-    async fn recovery(&self) -> AuthResult<Option<Plan>> {
+    /// The plan of a recovery: it belongs to an enabled account with a password whose verified
+    /// address this is, and otherwise to nobody.
+    async fn recovery(&self) -> AuthResult<Plan> {
         let service = &self.service;
-        let Some(user) = service.users.find_by_email(&self.email).await? else {
-            return Ok(None);
+        let user = match service.users.find_by_email(&self.email).await? {
+            Some(user) if !user.is_disabled() && service.has_password(&user).await? => {
+                Some(user.id)
+            }
+            _ => None,
         };
-        if user.is_disabled() || !service.has_password(&user).await? {
-            return Ok(None);
-        }
-        Ok(Some(Plan {
+        Ok(Plan {
             purpose: Purpose::Recover,
-            key: ChallengeKey::Recover(user.id),
-            user: Some(user.id),
-            mailed: true,
-        }))
+            key: ChallengeKey::Recover(self.email.clone()),
+            user,
+            mailed: user.is_some(),
+        })
     }
 
     async fn deliver(&self) -> AuthResult<()> {
-        let Some(plan) = self.plan().await? else {
-            tracing::debug!(email = %self.email, "rsauth.recovery.not-mailed");
-            return Ok(());
-        };
+        let plan = self.plan().await?;
         let Some((code, token)) = self.store(&plan).await? else {
             tracing::info!(email = %self.email, ip = ?self.ip, "rsauth.email.limited");
             return Ok(());
         };
         if !plan.mailed {
-            tracing::debug!(email = %self.email, "rsauth.email.not-mailed");
+            tracing::debug!(email = %self.email, purpose = %plan.purpose, "rsauth.email.not-mailed");
             return Ok(());
         }
         self.mail(&plan, &code, &token).await
@@ -772,7 +769,8 @@ impl Delivery {
 struct Plan {
     purpose: Purpose,
     key: ChallengeKey,
-    /// The account of a change or a recovery; `None` for sign-in.
+    /// The account of a change or a recovery; `None` for sign-in, and for a recovery that is not
+    /// mailed.
     user: Option<UserId>,
     mailed: bool,
 }
