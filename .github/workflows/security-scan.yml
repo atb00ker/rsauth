@@ -1,8 +1,10 @@
 name: Security scan
 
-# Started by hand, for example before a release.
+# Runs by itself on the release commit (`chore(release): vX.Y.Z` on main); started by hand otherwise.
 # What it runs and how to run it on a computer: https://github.com/host39/.github/tree/main/security
 on:
+  push:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
@@ -11,6 +13,9 @@ permissions:
 jobs:
   code:
     name: Code scans
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.event.head_commit.message, 'chore(release): v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
