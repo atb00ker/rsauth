@@ -440,7 +440,7 @@ axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).a
 
 ### Compress Large Answers
 
-The routes send their answers uncompressed, and a full page of `GET /auth/sharing/groups` can be about 1.9 MB. Compress such lists in the reverse proxy or in a layer of the application, by path. Never compress an answer that carries a token or a secret, such as a sign-in, since its size can then leak the content. In Caddy:
+The routes send their answers uncompressed, and a page of `GET /auth/sharing/groups` can be 256 KB. Compress such lists in the reverse proxy or in a layer of the application, by path. Never compress an answer that carries a token or a secret, such as a sign-in, since its size can then leak the content. In Caddy:
 
 ```caddyfile
 @lists path /api/auth/sharing/groups* /api/admin/users
@@ -1947,7 +1947,7 @@ In a handler, treat an absent membership as no access. Return the refusal code f
 
 ##### The Key Ring
 
-Keep one native `KeyRing` per signed-in account. Begin with the checked vault's access setting and current trust. Read every page of `GET /auth/sharing/groups` using `round.query()` and `round.add()`: the query carries `after` and `afterGroup` from the previous page. If the last page reports a new trust revision, reload the sealed trust with the current vault key. Call `ring.apply` once for the complete round. Retry each waiting group by reading `GET /auth/sharing/groups/{id}?from={from}`. Pass every answer to `ring.retry`, using `None` for HTTP 404. Save updated trust and keep its revision. The device fixture implements the full round. [Device read fixture](../crates/rsauth/tests/facade/ring/device.rs)
+Keep one native `KeyRing` per signed-in account. Begin with the checked vault's access setting and current trust. Read every page of `GET /auth/sharing/groups` using `round.query()` and `round.add()`: the query carries `after` and `afterGroup` from the previous page. If the last page reports a new trust revision, reload the sealed trust with the current vault key. Call `ring.apply` once for the complete round. Retry each waiting group by reading `GET /auth/sharing/groups/{id}?from={from}`. While an answer has `rest`, read again with its `from` and `past` (`?from=…&past=…`) and add the answer with `GroupState::extend`. A page sends a group that does not fit it without headers and past keys, so that group waits too. Pass every whole group to `ring.retry`, using `None` for HTTP 404. Save updated trust and keep its revision. The device fixture implements the full round. [Device read fixture](../crates/rsauth/tests/facade/ring/device.rs)
 
 On `OtherKey` from the group round, unlock with the current account key before starting again. On `Untrusted(account)`, show the manager's key and ask whether to accept it. On `KeyChanged(account)`, which comes only with "Stop Sharing When a Key Changes" on, show that the previously accepted key changed and offer to compare the codes. `Seal`, `Rollback`, and `Unproven` mean the device could not verify the state it received. Show the problem and keep writes disabled while the group is waiting. Display the members from the checked signed header. For an account with end-to-end encryption, also show members whose accounts the server can open. The server reports that access flag outside the signed header.
 

@@ -1716,7 +1716,7 @@ impl State {
                 group,
             }
         });
-        page.fill(entries, limit);
+        page.fill(entries, limit, false);
         Some(page)
     }
 
@@ -1777,6 +1777,7 @@ impl State {
                 .collect(),
             accepted: seat.is_none_or(|member| member.accepted),
             members,
+            rest: None,
         }
     }
 }
@@ -1931,6 +1932,7 @@ impl SharingRepository for MemoryStore {
         id: GroupId,
         user: UserId,
         from: Option<i64>,
+        past: Option<i64>,
     ) -> AuthResult<Option<GroupItem>> {
         let state = self.open()?;
         let Some((_, access)) = state.access(id, user) else {
@@ -1943,7 +1945,7 @@ impl SharingRepository for MemoryStore {
             id,
             user,
             first,
-            i64::MIN,
+            past.unwrap_or(i64::MIN),
             access.through,
         )))
     }

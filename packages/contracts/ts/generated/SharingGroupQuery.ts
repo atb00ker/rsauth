@@ -7,4 +7,8 @@ export type SharingGroupQuery = {
 /**
  * First header epoch to return. Omit for the headers that introduce the caller to the group.
  */
-from?: number, };
+from?: number, 
+/**
+ * Return the past keys after this position. Omit for all of them.
+ */
+past?: number, };

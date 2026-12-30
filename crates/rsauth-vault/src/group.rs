@@ -206,6 +206,31 @@ pub struct GroupState {
     pub accepted: bool,
     /// Current members, including outstanding invitations.
     pub members: Vec<Person>,
+    /// Set while the answer left out headers or past keys: read the group again with `from` and
+    /// `past` of it, and add the answer with [`GroupState::extend`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<GroupRest>,
+}
+
+impl GroupState {
+    /// Adds the answer to the read that [`GroupState::rest`] asked for. Its headers and past keys
+    /// follow these; everything else is its newer state.
+    pub fn extend(&mut self, next: Self) {
+        let mut headers = std::mem::take(&mut self.headers);
+        let mut past = std::mem::take(&mut self.past);
+        *self = next;
+        headers.append(&mut self.headers);
+        past.append(&mut self.past);
+        self.headers = headers;
+        self.past = past;
+    }
+}
+
+/// Where the next read of a group starts.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct GroupRest {
+    pub from: i64,
+    pub past: i64,
 }
 
 /// A direct member's current account and invitation state, as reported by the server.
@@ -308,4 +333,41 @@ pub(crate) fn open_grant(
     let key = holder.open(GRANT, &fields, &decode(grant, "grant")?)?;
     let key = Zeroizing::new(key.as_slice().try_into().map_err(|_| VaultError::Damaged)?);
     Ok(Keys::new(DataKey::new(*key), Kid::parse(&header.kid)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::group::{GroupState, PastKey, SignedHeader};
+
+    fn state(header: &str, grant: &str) -> GroupState {
+        GroupState {
+            id: String::new(),
+            own: None,
+            headers: vec![SignedHeader {
+                header: header.to_owned(),
+                signature: String::new(),
+            }],
+            grant: Some(grant.to_owned()),
+            slot: None,
+            past: vec![PastKey {
+                kid: header.to_owned(),
+                next_kid: String::new(),
+                wrap: String::new(),
+            }],
+            accepted: true,
+            members: Vec::new(),
+            rest: None,
+        }
+    }
+
+    #[test]
+    fn a_next_read_adds_its_headers_and_keeps_its_newer_state() {
+        let mut whole = state("first", "old");
+        whole.extend(state("second", "new"));
+        let headers: Vec<_> = whole.headers.iter().map(|one| &one.header).collect();
+        let past: Vec<_> = whole.past.iter().map(|one| &one.kid).collect();
+        assert_eq!(headers, ["first", "second"]);
+        assert_eq!(past, ["first", "second"]);
+        assert_eq!(whole.grant.as_deref(), Some("new"));
+    }
 }

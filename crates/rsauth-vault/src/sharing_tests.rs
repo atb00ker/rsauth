@@ -181,6 +181,7 @@ impl Server {
             grant: grant.map(|(_, sealed)| sealed.clone()),
             past: self.past.clone(),
             members: self.members.clone(),
+            rest: None,
         }
     }
 }

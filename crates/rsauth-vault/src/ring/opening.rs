@@ -96,6 +96,10 @@ impl KeyRing {
         trust: &Trust,
         state: &GroupState,
     ) -> Result<HeldGroup, Stop> {
+        // The answer left out headers or past keys.
+        if state.rest.is_some() {
+            return Err(VaultError::Unproven.into());
+        }
         let old = self.groups.get(&state.id);
         if let Some(own) = &state.own {
             if !state.headers.is_empty() || state.grant.is_some() || state.slot.is_some() {

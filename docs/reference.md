@@ -256,7 +256,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/sharing/changes` | vault | user, proof | Save group changes, private group deletions, and optional trust in one batch. Returns the history, committed position, and next trust revision when supplied |
 | `POST /auth/sharing/people` | vault | user | Public sharing keys for 1 to 100 canonical lowercase, non-nil account UUIDs, sorted and deduplicated. Omits accounts without an active key |
 | `GET /auth/sharing/groups` | vault | user | A page of changed groups, including invitations, and groups the caller lost. Query with `since`, `after`, `afterGroup`, and `seen`. |
-| `GET /auth/sharing/groups/{id}` | vault | group owner or member | One group in the same form as a page entry, with all past keys and headers from the optional `from` epoch. Accepted members of the parent can also read it. |
+| `GET /auth/sharing/groups/{id}` | vault | group owner or member | One group in the same form as a page entry, with the headers from the optional `from` epoch and the past keys after the optional `past` position, all of them without it. Accepted members of the parent can also read it. |
 | `POST /auth/sharing/groups/{id}/accept` | vault | invited | Accept the invitation |
 | `POST /auth/sharing/groups/{id}/leave` | vault | member or invited | Leave the group, or decline the invitation |
 | `POST /auth/sharing/groups/{id}/rejoin` | vault | user who left | Allow being invited again |
@@ -293,7 +293,8 @@ Every list the server reads for one request has a limit. A full list never refus
 | List | Limit | Past the limit |
 | --- | --- | --- |
 | Sessions of an account | 100 (`MAX_SESSIONS`) | Another sign-in ends the session unused for longest |
-| Groups and lost groups in one page of `GET /auth/sharing/groups` | 500 or 256 KB, whichever comes first (`GROUPS_PAGE`, `GROUPS_PAGE_BYTES`); a larger group is a page of its own | `more`; send `position` as `after` and `afterGroup` when present |
+| Groups and lost groups in one page of `GET /auth/sharing/groups` | 500 (`GROUPS_PAGE`), in an answer of at most 256 KB (`SHARING_ANSWER_BYTES`); a group that does not fit comes without headers and past keys, with `rest` | `more`; send `position` as `after` and `afterGroup` when present. Read a group with `rest` alone |
+| Headers and past keys in `GET /auth/sharing/groups/{id}` | An answer of at most 256 KB (`SHARING_ANSWER_BYTES`), headers first and at least one of either | `rest`; send its `from` and `past` |
 | Earlier keys in `GET /auth/vault/retired` and `VaultService::retired` | 100 (`RETIRED_KEYS_PAGE`) | Ask with `after`, the last epoch |
 | `VaultService::started_over` | 500 (`STARTED_OVER_PAGE`) | Ask with the last `at` as `since` and its `user_id` as `after` |
 | `SharingService::due` | 500 (`MANAGERS_PAGE`) | Ask with `after`, the last account |

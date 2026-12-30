@@ -44,9 +44,9 @@ pub use crate::config::{
     WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
-    ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenChoice, GROUPS_PAGE, GROUPS_PAGE_BYTES,
-    MANAGERS_PAGE, MAX_ACCESS_TOKENS, MAX_SESSIONS, MAX_TOKEN_NAME_CHARS, PageEntry,
-    RETIRED_KEYS_PAGE, STARTED_OVER_PAGE,
+    ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenChoice, GROUPS_PAGE, MANAGERS_PAGE,
+    MAX_ACCESS_TOKENS, MAX_SESSIONS, MAX_TOKEN_NAME_CHARS, PageEntry, RETIRED_KEYS_PAGE,
+    SHARING_ANSWER_BYTES, SHARING_GROUPS_BYTES, STARTED_OVER_PAGE,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
@@ -63,9 +63,9 @@ pub use crate::entities::{
     VaultStatus, Verdict, admit,
 };
 pub use crate::entities::{
-    Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, Leaving, MAX_MEMBERS, Membership,
-    OwnSlot, PastKey, PersonKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since,
-    check_setup_open,
+    Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, GroupRest, Leaving, MAX_MEMBERS,
+    Membership, OwnSlot, PastKey, PersonKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader,
+    Since, check_setup_open,
 };
 pub use crate::entities::{GroupChanges, OwnSlotInput, PublicKeyInput, SharingInput};
 pub use crate::entities::{code_tag, read_tagged_code};

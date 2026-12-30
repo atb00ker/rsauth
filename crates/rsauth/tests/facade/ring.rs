@@ -321,7 +321,7 @@ async fn a_private_group_is_deleted() {
     assert!(a.ring.group(ROOT).is_none());
     assert!(matches!(
         auth.sharing()
-            .group(&a.principal, group_id(ROOT), None)
+            .group(&a.principal, group_id(ROOT), None, None)
             .await,
         Err(AuthError::NotFound { .. })
     ));
@@ -613,7 +613,7 @@ async fn a_waiting_child_blocks_related_chores_but_leaves_unrelated_renewals() {
     a.replace_sharing_key(&auth).await;
     let stored = auth
         .sharing()
-        .group(&a.principal, group_id(CHILD), None)
+        .group(&a.principal, group_id(CHILD), None, None)
         .await
         .unwrap();
     let mut waiting = to_group(&stored);

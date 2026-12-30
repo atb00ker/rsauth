@@ -197,17 +197,19 @@ impl SharingService {
             .ok_or(AuthError::VaultMissing)
     }
 
-    /// A group visible to the caller, with all past keys and the headers from epoch `from` on.
+    /// A group visible to the caller, with the headers from epoch `from` on and the past keys
+    /// after position `past`. While [`GroupItem::rest`] is set, read again from there.
     /// The caller can read groups they own, were invited to, or can access through a parent.
     pub async fn group(
         &self,
         principal: &Principal,
         id: GroupId,
         from: Option<i64>,
+        past: Option<i64>,
     ) -> AuthResult<GroupItem> {
         principal.require_sign_in()?;
         approved(principal)?;
-        self.view_for(principal.user_id, id, from).await
+        self.view_for(principal.user_id, id, from, past).await
     }
 
     async fn view_for(
@@ -215,12 +217,15 @@ impl SharingService {
         user: UserId,
         id: GroupId,
         from: Option<i64>,
+        past: Option<i64>,
     ) -> AuthResult<GroupItem> {
-        if from.is_some_and(|epoch| epoch < 0) {
-            return Err(AuthError::validation("from", "Must be zero or greater."));
+        for (field, start) in [("from", from), ("past", past)] {
+            if start.is_some_and(|start| start < 0) {
+                return Err(AuthError::validation(field, "Must be zero or greater."));
+            }
         }
         self.sharing
-            .view(id, user, from)
+            .view(id, user, from, past)
             .await?
             .ok_or(AuthError::not_found("Group"))
     }
@@ -338,9 +343,17 @@ impl JobSharing<'_> {
         Ok(page)
     }
 
-    pub async fn group(&self, id: GroupId, from: Option<i64>) -> AuthResult<GroupItem> {
+    pub async fn group(
+        &self,
+        id: GroupId,
+        from: Option<i64>,
+        past: Option<i64>,
+    ) -> AuthResult<GroupItem> {
         self.check().await?;
-        let group = self.service.view_for(self.job.user(), id, from).await?;
+        let group = self
+            .service
+            .view_for(self.job.user(), id, from, past)
+            .await?;
         self.check().await?;
         Ok(group)
     }

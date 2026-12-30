@@ -84,8 +84,11 @@ pub struct PastKey {
 
 /// The groups, with the lost ones, in one page of changes.
 pub const GROUPS_PAGE: usize = 500;
-/// The size of the groups in one page of changes. A group larger than this is a page of its own.
-pub const GROUPS_PAGE_BYTES: usize = 256 * 1024;
+/// The most bytes of one answer that reads groups, a page of changes or a single group, as JSON.
+/// It holds any group without its headers and past keys, and at least one of those.
+pub const SHARING_ANSWER_BYTES: usize = 256 * 1024;
+/// What of an answer is left for groups: the rest names the page.
+pub const SHARING_GROUPS_BYTES: usize = SHARING_ANSWER_BYTES - 512;
 /// The accounts in one answer of `SharingService::due`.
 pub const MANAGERS_PAGE: u32 = 500;
 
@@ -185,20 +188,16 @@ pub struct PageEntry {
 
 impl GroupPage {
     /// Adds the next page of `entries`, ordered by position and group: at most [`GROUPS_PAGE`]
-    /// and [`GROUPS_PAGE_BYTES`], and at least one. Pass one entry more than a page holds when
-    /// there are more, so that the page says so. `position` is the clock's until then.
-    pub fn fill(&mut self, entries: impl IntoIterator<Item = PageEntry>, limit: usize) {
+    /// and [`SHARING_GROUPS_BYTES`], and at least one. `more` says that entries follow these;
+    /// the page also says so when it cannot take them all. `position` is the clock's until then.
+    pub fn fill(&mut self, entries: impl IntoIterator<Item = PageEntry>, limit: usize, more: bool) {
         let (mut taken, mut bytes) = (0, 0);
         let mut last = None;
-        for entry in entries {
+        let mut entries = entries.into_iter();
+        let full = entries.by_ref().any(|entry| {
             bytes += entry.group.as_ref().map_or(GONE_BYTES, GroupItem::size);
-            if taken >= limit || (taken > 0 && bytes > GROUPS_PAGE_BYTES) {
-                if let Some((position, id)) = last {
-                    self.more = true;
-                    self.position = position;
-                    self.after_group = Some(id);
-                }
-                return;
+            if taken >= limit || (taken > 0 && bytes > SHARING_GROUPS_BYTES) {
+                return true;
             }
             taken += 1;
             last = Some((entry.position, entry.id));
@@ -206,6 +205,14 @@ impl GroupPage {
                 Some(group) => self.groups.push(group),
                 None => self.gone.push(entry.id),
             }
+            false
+        });
+        if (full || more)
+            && let Some((position, id)) = last
+        {
+            self.more = true;
+            self.position = position;
+            self.after_group = Some(id);
         }
     }
 }
@@ -236,20 +243,27 @@ pub struct GroupItem {
     pub accepted: bool,
     /// The group's current own people, sorted by account.
     pub members: Vec<GroupPerson>,
+    /// Set while headers or past keys did not fit this answer: where reading the group goes on.
+    pub rest: Option<GroupRest>,
+}
+
+/// Where the next read of one group starts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroupRest {
+    /// The first header epoch still to send.
+    pub from: i64,
+    /// The position of the last past key sent, or before the first one still to send.
+    pub past: i64,
 }
 
 impl GroupItem {
-    /// About how many bytes the group takes in an answer: its sealed material and what names it.
+    /// At most how many bytes the group takes in a JSON answer.
     pub fn size(&self) -> usize {
         let own = self
             .own
             .as_ref()
             .map_or(0, |own| own.sealed.as_str().len() + 128);
-        let headers: usize = self
-            .headers
-            .iter()
-            .map(|signed| signed.header.len() + signed.signature.as_str().len() + 32)
-            .sum();
+        let headers: usize = self.headers.iter().map(SignedHeader::size).sum();
         let grant = self
             .grant
             .as_ref()
@@ -258,11 +272,7 @@ impl GroupItem {
             .slot
             .as_ref()
             .map_or(0, |slot| slot.as_str().len() + 16);
-        let past: usize = self
-            .past
-            .iter()
-            .map(|past| past.wrap.as_str().len() + 96)
-            .sum();
+        let past: usize = self.past.iter().map(PastKey::size).sum();
         let members: usize = self
             .members
             .iter()
@@ -275,7 +285,38 @@ impl GroupItem {
                     + 96
             })
             .sum();
-        128 + own + headers + grant + slot + past + members
+        192 + own + headers + grant + slot + past + members
+    }
+
+    /// Leaves headers and past keys to reads of this group alone, from `rest` on. A page does this
+    /// with a group that does not fit it: part of a header chain does not show the current key.
+    pub fn defer(&mut self, rest: GroupRest) {
+        self.headers.clear();
+        self.past.clear();
+        self.rest = Some(rest);
+    }
+}
+
+impl SignedHeader {
+    /// At most how many bytes the header takes in a JSON answer, which escapes its text.
+    pub fn size(&self) -> usize {
+        let escapes: usize = self
+            .header
+            .bytes()
+            .map(|byte| match byte {
+                b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 1,
+                0..0x20 => 5,
+                _ => 0,
+            })
+            .sum();
+        self.header.len() + escapes + self.signature.as_str().len() + 32
+    }
+}
+
+impl PastKey {
+    /// At most how many bytes the past key takes in a JSON answer.
+    pub fn size(&self) -> usize {
+        self.wrap.as_str().len() + 96
     }
 }
 
@@ -346,7 +387,7 @@ mod tests {
     use uuid::Uuid;
 
     use crate::entities::{
-        GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupAccess, GroupItem, GroupPage, PageEntry, Since,
+        GROUPS_PAGE, GroupAccess, GroupItem, GroupPage, PageEntry, SHARING_GROUPS_BYTES, Since,
     };
     use crate::values::{GroupId, Kid};
 
@@ -361,7 +402,7 @@ mod tests {
             groups: Vec::new(),
             gone: Vec::new(),
         };
-        page.fill(entries, GROUPS_PAGE);
+        page.fill(entries, GROUPS_PAGE, false);
         page
     }
 
@@ -395,7 +436,7 @@ mod tests {
                 id: entry.id,
                 own: None,
                 headers: vec![crate::entities::SignedHeader {
-                    header: "x".repeat(GROUPS_PAGE_BYTES),
+                    header: "x".repeat(SHARING_GROUPS_BYTES),
                     signature: crate::values::Signature::parse(&"A".repeat(86), "signature")
                         .expect("signature"),
                 }],
@@ -404,6 +445,7 @@ mod tests {
                 past: Vec::new(),
                 accepted: true,
                 members: Vec::new(),
+                rest: None,
             });
             entry
         };

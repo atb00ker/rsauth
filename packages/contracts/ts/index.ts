@@ -86,6 +86,7 @@ import type { SharingGrant } from "#generated/SharingGrant";
 import type { SharingGroup } from "#generated/SharingGroup";
 import type { SharingGroupChange } from "#generated/SharingGroupChange";
 import type { SharingGroupQuery } from "#generated/SharingGroupQuery";
+import type { SharingGroupRest } from "#generated/SharingGroupRest";
 import type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
 import type { SharingHeader } from "#generated/SharingHeader";
 import type { SharingMember } from "#generated/SharingMember";
@@ -211,6 +212,7 @@ export type { SharingGrant } from "#generated/SharingGrant";
 export type { SharingGroup } from "#generated/SharingGroup";
 export type { SharingGroupChange } from "#generated/SharingGroupChange";
 export type { SharingGroupQuery } from "#generated/SharingGroupQuery";
+export type { SharingGroupRest } from "#generated/SharingGroupRest";
 export type { SharingGroupsQuery } from "#generated/SharingGroupsQuery";
 export type { SharingHeader } from "#generated/SharingHeader";
 export type { SharingMember } from "#generated/SharingMember";
@@ -1726,7 +1728,13 @@ export const sharingGroupsQuerySchema = z.object({
 /** The query of `GET /auth/sharing/groups/{id}`. */
 export const sharingGroupQuerySchema = z.object({
   from: z.number().int().min(0).optional(),
+  past: z.number().int().min(0).optional(),
 }) satisfies z.ZodType<SharingGroupQuery>;
+
+export const sharingGroupRestSchema = z.object({
+  from: z.number().int().min(0),
+  past: z.number().int().min(0),
+}) satisfies z.ZodType<SharingGroupRest>;
 
 export const sharingPastKeySchema = z.object({
   kid: z.string(),
@@ -1795,6 +1803,7 @@ export const sharingGroupSchema = z.object({
   past: z.array(sharingPastKeySchema),
   members: z.array(sharingMemberSchema),
   accepted: z.boolean(),
+  rest: sharingGroupRestSchema.optional(),
 }) satisfies z.ZodType<SharingGroup>;
 
 export const sharingPageSchema = z.object({

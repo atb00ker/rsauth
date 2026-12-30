@@ -149,7 +149,13 @@ async fn half_a_request_saves_nothing(pool: PgPool) {
     .await;
     assert!(matches!(result, Err(AuthError::SharingConflict)));
     assert_eq!(counter(&pool).await, before);
-    assert!(sharing.view(id(), ann, None).await.expect("read").is_none());
+    assert!(
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .is_none()
+    );
     no_visible_gone(&pool).await;
 }
 
@@ -269,11 +275,23 @@ async fn a_deleted_private_group_can_come_back(pool: PgPool) {
         .change_groups(&parsed(ann, &delete))
         .await
         .expect("deleted");
-    assert!(sharing.view(id(), ann, None).await.expect("read").is_none());
+    assert!(
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .is_none()
+    );
     save(&sharing, ann, vec![group])
         .await
         .expect("created again");
-    assert!(sharing.view(id(), ann, None).await.expect("read").is_some());
+    assert!(
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .is_some()
+    );
     no_visible_gone(&pool).await;
 }
 
@@ -328,7 +346,7 @@ async fn the_caller_becomes_accepted(pool: PgPool) {
     .expect("seat");
     assert_eq!(seat, (true, saved.position, 1));
     let view = sharing
-        .view(next(1), bob, None)
+        .view(next(1), bob, None, None)
         .await
         .expect("read")
         .expect("child");
@@ -359,7 +377,13 @@ async fn a_stale_trust_saves_nothing(pool: PgPool) {
             .revision,
         1
     );
-    assert!(sharing.view(id(), ann, None).await.expect("read").is_none());
+    assert!(
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .is_none()
+    );
     no_visible_gone(&pool).await;
 }
 
@@ -473,7 +497,13 @@ async fn the_connection_entry_point_requires_a_transaction(pool: PgPool) {
     assert!(matches!(result, Err(AuthError::Internal { .. })));
     assert_eq!(counter(&pool).await, before);
     let sharing = SqlxSharingRepository::new(pool.clone());
-    assert!(sharing.view(id(), ann, None).await.expect("read").is_none());
+    assert!(
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .is_none()
+    );
     no_visible_gone(&pool).await;
 }
 
@@ -492,7 +522,7 @@ async fn the_connection_entry_point_leaves_commit_to_the_caller(pool: PgPool) {
     assert_eq!(counter(&pool).await, before);
     assert!(
         sharing
-            .view(id(), ann, None)
+            .view(id(), ann, None, None)
             .await
             .expect("read outside transaction")
             .is_none()
@@ -501,7 +531,7 @@ async fn the_connection_entry_point_leaves_commit_to_the_caller(pool: PgPool) {
     assert_eq!(counter(&pool).await, before);
     assert!(
         sharing
-            .view(id(), ann, None)
+            .view(id(), ann, None, None)
             .await
             .expect("read after rollback")
             .is_none()
@@ -564,7 +594,7 @@ async fn a_waiting_batch_checks_the_group_after_the_lock(pool: PgPool) {
     assert!(matches!(result, Err(AuthError::SharingConflict)));
     assert_eq!(counter(&pool).await, winning.position);
     let group = sharing
-        .view(id(), ann, None)
+        .view(id(), ann, None, None)
         .await
         .expect("view")
         .expect("group");

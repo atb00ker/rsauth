@@ -232,6 +232,19 @@ pub struct SharingGroupQuery {
     /// First header epoch to return. Omit for the headers that introduce the caller to the group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<i64>,
+    /// Return the past keys after this position. Omit for all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub past: Option<i64>,
+}
+
+/// Where the next read of a group starts: the `from` and `past` of its query.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::SharingGroupRest)]
+pub struct SharingGroupRest {
+    pub from: i64,
+    pub past: i64,
 }
 
 /// An earlier group key, wrapped under the one that replaced it.
@@ -291,6 +304,9 @@ pub struct SharingGroup {
     /// False while the caller is only invited.
     pub accepted: bool,
     pub members: Vec<SharingMember>,
+    /// Set while the answer left out headers or past keys: read the group again from here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest: Option<SharingGroupRest>,
 }
 
 /// A private group key sealed for the owner.

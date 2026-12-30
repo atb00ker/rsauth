@@ -29,7 +29,7 @@ async fn setup(pool: PgPool, owner: Access) -> (RsAuth, Device, Device) {
     (auth, ann, bob)
 }
 
-async fn setup_owner(pool: PgPool, owner: Access) -> (RsAuth, Device, Router, String) {
+pub(super) async fn setup_owner(pool: PgPool, owner: Access) -> (RsAuth, Device, Router, String) {
     rsauth::migrate(&pool).await.unwrap();
     let auth = RsAuth::builder()
         .pool(pool)
@@ -96,7 +96,7 @@ async fn share(auth: &RsAuth, ann: &mut Device, bob: &Device, nest: bool) {
 async fn latest_header(auth: &RsAuth, ann: &Device, group: &str) -> GroupHeader {
     let stored = auth
         .sharing()
-        .group(&ann.principal, group_id(group), None)
+        .group(&ann.principal, group_id(group), None, None)
         .await
         .unwrap();
     serde_json::from_str(&stored.headers.last().unwrap().header).unwrap()
@@ -132,7 +132,7 @@ async fn the_server_renews_a_group_that_somebody_left(pool: PgPool) {
     let child = latest_header(&auth, &ann, CHILD).await;
     let private = auth
         .sharing()
-        .group(&ann.principal, group_id(PRIVATE), None)
+        .group(&ann.principal, group_id(PRIVATE), None, None)
         .await
         .unwrap();
     let revision = auth.sharing().get(&ann.principal).await.unwrap().revision;
@@ -150,7 +150,7 @@ async fn the_server_renews_a_group_that_somebody_left(pool: PgPool) {
     );
     assert_eq!(
         auth.sharing()
-            .group(&ann.principal, group_id(PRIVATE), None)
+            .group(&ann.principal, group_id(PRIVATE), None, None)
             .await
             .unwrap(),
         private
