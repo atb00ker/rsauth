@@ -312,6 +312,9 @@ jobs:
       - name: Build the WebAssembly package
         run: pnpm --filter @rsauth/vault build
 
+      - name: Install the package from a checkout in a scratch app
+        run: bash scripts/check-vault-package.sh
+
       - name: Type check and test the package
         run: |
           pnpm --filter @rsauth/vault type-check
