@@ -2,6 +2,7 @@
 //! TLS with the hybrid post-quantum key exchange, refuses bad configuration without quoting the
 //! URL, and only logs in development mode.
 
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use lettre::transport::smtp::client::{Certificate, CertificateStore, Tls, TlsParameters};
@@ -14,9 +15,10 @@ use rustls::crypto::{CryptoProvider, SupportedKxGroup};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::version::TLS13;
 use rustls::{NamedGroup, ServerConfig};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
+use tracing_subscriber::fmt::MakeWriter;
 
 use super::*;
 
@@ -138,6 +140,7 @@ fn mailer(der: Vec<u8>, port: u16) -> SmtpMailer {
         .build();
     SmtpMailer {
         transport: Some(transport),
+        limit: Duration::from_secs(5),
         from: mailbox(FROM).expect("sender"),
         reply_to: mailbox("help@example.com"),
     }
@@ -201,4 +204,113 @@ async fn the_log_mode_sends_nothing() {
     assert!(mailer.transport.is_none());
     mailer.check().await.expect("nothing to check");
     mailer.send(&mail().await).await.expect("logged");
+}
+
+/// What the mailer logged.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+/// A mailer for a server on the loopback host, in the clear or over TLS by `scheme`.
+fn local(scheme: &str, port: u16, seconds: u64) -> SmtpMailer {
+    let config = SmtpConfig::builder(format!("{scheme}://127.0.0.1:{port}"), FROM)
+        .timeout(Duration::from_secs(seconds))
+        .allow_plain(true)
+        .build()
+        .expect("valid");
+    SmtpMailer::new(&config).expect("built")
+}
+
+#[tokio::test]
+async fn a_silent_server_fails_within_the_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    let (closed, mut gone) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let closed = closed.clone();
+            tokio::spawn(async move {
+                let mut sent = Vec::new();
+                let _ = stream.read_to_end(&mut sent).await;
+                let _ = closed.send(());
+            });
+        }
+    });
+    let mail = mail().await;
+    for scheme in ["smtp", "smtps"] {
+        let mailer = local(scheme, port, 1);
+        let limit = Duration::from_secs(5);
+        for outcome in [
+            tokio::time::timeout(limit, mailer.send(&mail)).await,
+            tokio::time::timeout(limit, mailer.check()).await,
+        ] {
+            let error = outcome.expect("within the limit").expect_err("failed");
+            assert!(matches!(error, AuthError::Internal { .. }), "{error:?}");
+            tokio::time::timeout(limit, gone.recv())
+                .await
+                .expect("the connection is closed");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_is_logged_by_its_status_without_the_address() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.expect("connection");
+        let mut stream = BufReader::new(socket);
+        stream.write_all(b"220 ready\r\n").await.expect("greeting");
+        let mut line = String::new();
+        while stream.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let answer = if line.starts_with("RCPT") {
+                "550 5.1.1 <jane@example.com>: Recipient address rejected\r\n"
+            } else {
+                "250 ok\r\n"
+            };
+            if stream.write_all(answer.as_bytes()).await.is_err() {
+                break;
+            }
+            line.clear();
+        }
+    });
+    let mail = mail().await;
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(log.clone())
+        .finish();
+    // Global, since a thread's own subscriber can miss a line that another test logged first.
+    tracing::subscriber::set_global_default(subscriber).expect("the only global subscriber");
+    let error = local("smtp", port, 5)
+        .send(&mail)
+        .await
+        .expect_err("refused");
+    let logged = String::from_utf8(log.0.lock().expect("lock").clone()).expect("utf-8");
+    let cause = std::error::Error::source(&error)
+        .expect("cause")
+        .to_string();
+    for text in [logged, cause, format!("{error:?}")] {
+        assert!(text.contains("550"), "{text}");
+        assert!(!text.contains(JANE), "{text}");
+    }
 }

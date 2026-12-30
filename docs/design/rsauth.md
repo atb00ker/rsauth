@@ -1065,7 +1065,7 @@ The built-in mailer (the opt-in facade feature `smtp`, [ADR-013](../adr/013-smtp
 | `AUTH_SMTP_URL` | none | The server and credentials: `smtps://user:password@host` (TLS from the first byte, port 465) or `smtp://user:password@host:587?tls=required` (STARTTLS, refused when the server does not offer it); percent-encode reserved characters of the user and password. A URL that sends in the clear fails unless `AUTH_SMTP_ALLOW_PLAIN` is set |
 | `AUTH_SMTP_FROM` | required | The sender, `Name <address>` or an address |
 | `AUTH_SMTP_REPLY_TO` | none | The reply address |
-| `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Connect and command timeout, 1 to 120 |
+| `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Longest a mail or the startup check may take, 1 to 120 |
 | `AUTH_SMTP_CHECK` | `false` | Connect once in `SmtpMailer::start`, so a wrong host or credentials stop the application at startup |
 | `AUTH_SMTP_ALLOW_PLAIN` | `false` | Accept a URL without TLS, for a local mail catcher |
 | `AUTH_SMTP_LOG` | `false` | **Development only**: log each mail's recipient, purpose, and subject instead of sending it, never its code or link; no `AUTH_SMTP_URL` then |

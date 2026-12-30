@@ -1301,7 +1301,7 @@ let auth = builder.build().await?;
 | `AUTH_SMTP_URL` | none | `smtps://user:password@mail.example.com` (TLS from the first byte, port 465) or `smtp://user:password@mail.example.com:587?tls=required` (STARTTLS, refused when the server does not offer it). Percent-encode reserved characters of the user and password (`#` as `%23`). A URL that sends in the clear is refused unless `AUTH_SMTP_ALLOW_PLAIN` is set |
 | `AUTH_SMTP_FROM` | required | The sender, `My App <no-reply@example.com>` or an address |
 | `AUTH_SMTP_REPLY_TO` | none | The reply address |
-| `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Connect and command timeout, 1 to 120 |
+| `AUTH_SMTP_TIMEOUT_SECONDS` | `10` | Longest a mail or the startup check may take, 1 to 120 |
 | `AUTH_SMTP_CHECK` | `false` | Connect once at startup, in `SmtpMailer::start` |
 | `AUTH_SMTP_ALLOW_PLAIN` | `false` | Accept a URL without TLS, for a mail catcher on the local host; credentials and codes then cross the network unencrypted |
 | `AUTH_SMTP_LOG` | `false` | Development only: log the recipient, purpose, and subject of each mail instead of sending it, never its code or link; no `AUTH_SMTP_URL` then; it warns at startup |

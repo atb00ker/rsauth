@@ -17,20 +17,21 @@ lettre = { workspace = true, features = [
   "aws-lc-rs",
   "builder",
   "hostname",
-  "pool",
   "smtp-transport",
   "tokio1-rustls",
   "webpki-roots",
 ] }
 rsauth-core = { workspace = true }
 rustls = { workspace = true, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+tokio = { workspace = true, features = ["time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
 rcgen = { workspace = true, features = ["aws_lc_rs"] }
 rsauth-core = { workspace = true, features = ["testing"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync"] }
 tokio-rustls = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true
