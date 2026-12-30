@@ -5,10 +5,12 @@ use serde::de::DeserializeOwned;
 
 use crate::entities::{MAX_MEMBERS, SignedHeader};
 use crate::error::{AuthError, AuthResult};
-use crate::values::{GroupId, Kid, Signature, SlotId, UserId};
+use crate::values::{GroupId, Kid, Signature, SlotId, UserId, base64};
 
 pub(in crate::services::sharing) const GROUP_SCHEME: &str = "rsauth/group/v1";
 const HEADER_BYTES: usize = 64 * 1024;
+/// The size of a header's check, the previous header's hash, a fingerprint and a signing key.
+const VALUE_BYTES: usize = 32;
 
 pub(super) struct ParsedHeader {
     pub(super) signed: SignedHeader,
@@ -66,10 +68,8 @@ struct SubmittedHeader {
     group: String,
     epoch: i64,
     kid: String,
-    #[serde(rename = "check")]
-    _check: String,
-    #[serde(rename = "previous")]
-    _previous: Option<String>,
+    check: String,
+    previous: Option<String>,
     parent: Option<Parent>,
     signer: String,
     members: Vec<Entry>,
@@ -121,6 +121,17 @@ fn read_header<T: DeserializeOwned>(text: &str) -> AuthResult<T> {
     serde_json::from_str(text).map_err(|_| header_error("Must be a group header as JSON."))
 }
 
+/// Accepts only the canonical base64url of 32 bytes, so a header holds no text of the caller's
+/// choosing that a later read of all headers could fail on.
+fn check_value(text: &str, field: &str) -> AuthResult<()> {
+    if base64::decode(text).is_some_and(|bytes| bytes.len() == VALUE_BYTES) {
+        return Ok(());
+    }
+    Err(header_error(format!(
+        "{field} must be base64url of {VALUE_BYTES} bytes."
+    )))
+}
+
 fn check_scheme(scheme: &str) -> AuthResult<()> {
     if scheme != GROUP_SCHEME {
         return Err(header_error("The header must be rsauth/group/v1."));
@@ -154,6 +165,8 @@ impl Head {
             if entry.inherited && (parent.is_none() || !entry.manager) {
                 return Err(header_error("Only managers of a parent can be inherited."));
             }
+            check_value(&entry.fingerprint, "fingerprint")?;
+            check_value(&entry.signing, "signing")?;
             let user = account(&entry.account, "header")?;
             let listed = Listed {
                 manager: entry.manager,
@@ -186,6 +199,10 @@ impl ParsedHeader {
             .any(|entries| entries[0].account > entries[1].account)
         {
             return Err(header_error("List members in account order."));
+        }
+        check_value(&header.check, "check")?;
+        if let Some(previous) = &header.previous {
+            check_value(previous, "previous")?;
         }
         let head = Head::from_wire(header.into())?;
         if head.id != id || head.signer != actor {

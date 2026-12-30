@@ -13,7 +13,7 @@ pub(crate) async fn revisits_a_due_child_after_its_manager_accepts(
     prepare_child(auth, owner, manager, reader).await;
     let before = header(auth, owner, CHILD).await;
     leave_child(auth, reader).await;
-    assert_eq!(auth.renew_shared_groups().await.unwrap(), 0);
+    assert_eq!(auth.renew_shared_groups().await.unwrap().saved, 0);
     assert_eq!(header(auth, owner, CHILD).await, before);
 
     manager.accept(auth, ROOT).await;
@@ -35,7 +35,7 @@ pub(crate) async fn revisits_a_due_child_after_its_manager_is_reenabled(
         .await
         .unwrap();
     leave_child(auth, reader).await;
-    assert_eq!(auth.renew_shared_groups().await.unwrap(), 0);
+    assert_eq!(auth.renew_shared_groups().await.unwrap().saved, 0);
     assert_eq!(header(auth, owner, CHILD).await, before);
 
     auth.admin()
@@ -80,13 +80,13 @@ async fn assert_renewed_child(
     before: &GroupHeader,
 ) {
     let parent = header(auth, owner, ROOT).await;
-    assert_eq!(auth.renew_shared_groups().await.unwrap(), 1);
+    assert_eq!(auth.renew_shared_groups().await.unwrap().saved, 1);
     let renewed = header(auth, owner, CHILD).await;
     assert_eq!(renewed.epoch, before.epoch + 1);
     assert_ne!(renewed.kid, before.kid);
     assert!(renewed.member(&reader.id()).is_none());
     assert_eq!(header(auth, owner, ROOT).await, parent);
-    assert_eq!(auth.renew_shared_groups().await.unwrap(), 0);
+    assert_eq!(auth.renew_shared_groups().await.unwrap().saved, 0);
 }
 
 async fn header(auth: &RsAuth, owner: &Device, group: &str) -> GroupHeader {

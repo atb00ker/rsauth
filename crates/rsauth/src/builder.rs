@@ -256,9 +256,10 @@ impl RsAuth {
     }
 
     /// Renews shared groups with outdated membership. Call periodically from a server job.
-    /// Returns the number of committed batches.
+    /// Returns the committed batches and the accounts and groups that failed; those are logged,
+    /// skipped and tried again on the next call.
     #[cfg(all(feature = "postgres", feature = "vault-os"))]
-    pub async fn renew_shared_groups(&self) -> crate::AuthResult<usize> {
+    pub async fn renew_shared_groups(&self) -> crate::AuthResult<crate::SharingRenewal> {
         crate::sharing_renewal::renew(self, &self.sharing_renewed).await
     }
 

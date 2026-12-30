@@ -9,15 +9,26 @@ use crate::{
     AuthError, AuthResult, GroupId, JobSharing, JobVault, MAX_MEMBERS, RsAuth, Since, UserId,
 };
 
-pub(crate) async fn renew(auth: &RsAuth, cursor: &AtomicI64) -> AuthResult<usize> {
+/// What one call of [`RsAuth::renew_shared_groups`] did.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct SharingRenewal {
+    /// Committed sharing batches.
+    pub saved: usize,
+    /// Accounts and groups that failed. Each is logged with its id, skipped and tried again on
+    /// the next call.
+    pub failed: usize,
+}
+
+pub(crate) async fn renew(auth: &RsAuth, cursor: &AtomicI64) -> AuthResult<SharingRenewal> {
     let (position, managers) = auth.sharing().due(cursor.load(Ordering::Relaxed)).await?;
-    let mut saved = 0;
+    let mut renewal = SharingRenewal::default();
     let mut retry = false;
     for user in managers {
         let result = auth
             .vault()
             .open_for_job(user, "renew shared groups", async |opened| {
-                renew_for(auth.sharing().for_job(opened), opened, &mut saved).await
+                renew_for(auth.sharing().for_job(opened), opened, &mut renewal).await
             })
             .await;
         match result {
@@ -33,16 +44,25 @@ pub(crate) async fn renew(auth: &RsAuth, cursor: &AtomicI64) -> AuthResult<usize
                 retry = true;
                 tracing::debug!(user_id = %user, code = error.code(), "rsauth.sharing.renewal-skipped");
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                // One account must not hold back the groups of everybody after it.
+                retry = true;
+                renewal.failed += 1;
+                tracing::warn!(user_id = %user, code = error.code(), error = %error, "rsauth.sharing.renewal.account-failed");
+            }
         }
     }
-    if !retry {
+    if !retry && renewal.failed == 0 {
         cursor.fetch_max(position, Ordering::Relaxed);
     }
-    Ok(saved)
+    Ok(renewal)
 }
 
-async fn renew_for(job: JobSharing<'_>, opened: &JobVault, saved: &mut usize) -> AuthResult<()> {
+async fn renew_for(
+    job: JobSharing<'_>,
+    opened: &JobVault,
+    renewal: &mut SharingRenewal,
+) -> AuthResult<()> {
     let keys = keys_of(opened.key()).map_err(vault_error)?;
     let account = opened.user().to_string();
     let stored = job.get().await?;
@@ -55,7 +75,7 @@ async fn renew_for(job: JobSharing<'_>, opened: &JobVault, saved: &mut usize) ->
         access: Access::Server,
     };
     let mut ring = KeyRing::new();
-    read_round(&job, &mut ring, caller, &mut trust).await?;
+    renewal.failed += read_round(&job, &mut ring, caller, &mut trust).await?;
     loop {
         let operations = ring.chores(caller, &trust).map_err(vault_error)?;
         if operations.is_empty() {
@@ -69,17 +89,19 @@ async fn renew_for(job: JobSharing<'_>, opened: &JobVault, saved: &mut usize) ->
         let answer = job
             .change_groups(&changes_of(plan.request().clone()))
             .await?;
-        *saved += 1;
+        renewal.saved += 1;
         ring.done(&mut trust, *plan, &changed_of(&answer));
     }
 }
 
+/// Reads the account's groups and returns how many failed to open. Those stay out of the renewal,
+/// so the other groups of the account still get their new keys.
 async fn read_round(
     job: &JobSharing<'_>,
     ring: &mut KeyRing,
     caller: Caller<'_>,
     trust: &mut Trust,
-) -> AuthResult<()> {
+) -> AuthResult<usize> {
     let mut round = ring.begin(caller.access, trust);
     let mut since = Since::default();
     loop {
@@ -104,10 +126,15 @@ async fn read_round(
         answers.push((id, item));
     }
     let problems = ring.retry(caller, trust, answers).map_err(vault_error)?;
-    if let Some((_, error)) = problems.into_iter().next() {
-        return Err(vault_error(error));
+    for (group, error) in &problems {
+        tracing::warn!(
+            user_id = caller.identity.account(),
+            group_id = %group,
+            error = %error,
+            "rsauth.sharing.renewal.group-failed"
+        );
     }
-    Ok(())
+    Ok(problems.len())
 }
 
 async fn plan_for(

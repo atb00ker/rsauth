@@ -52,7 +52,7 @@ Anybody can name anybody in a header, and membership keeps encryption on. So the
 
 ### What the server does
 
-The server stores public keys, headers, grants, and wrapped keys. Creating, changing, and deleting a group need the proof of the caller's data key, so a session alone does none of these. It checks everything that is not cryptography: who may change the group, that the epoch grows by one, that a removal replaces the key, that everybody has the grant they need, and that every new member is an active account with encryption on. It does not check signatures. Clients do, since a server that cheats would not.
+The server stores public keys, headers, grants, and wrapped keys. Creating, changing, and deleting a group need the proof of the caller's data key, so a session alone does none of these. It checks everything that is not cryptography: that the commitment, the previous hash, the fingerprints and the signing keys are base64url of 32 bytes, who may change the group, that the epoch grows by one, that a removal replaces the key, that everybody has the grant they need, and that every new member is an active account with encryption on. It does not check signatures. Clients do, since a server that cheats would not.
 
 An application links each shared collection to a group id. Its server asks who is in the group (`SharingService::membership`) and accepts only records under the group's current key (`admit`), as it does for an account's own records. Roles such as viewer and editor stay with the application.
 
