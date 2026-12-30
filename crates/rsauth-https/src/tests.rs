@@ -17,6 +17,7 @@ use tokio_rustls::TlsAcceptor;
 use tracing_subscriber::fmt::MakeWriter;
 
 use super::*;
+use crate::cache::causes;
 
 /// A one-request HTTPS server on the loopback host with a fresh self-signed certificate,
 /// TLS 1.3 only, that offers just the key exchange `groups` and answers `body`. Returns the
@@ -242,5 +243,31 @@ fn a_wrong_certificate_path_is_logged_with_the_use_of_the_bundled_list() {
         "rsauth.https.roots.bundled",
     ] {
         assert!(logged.contains(text), "{logged}");
+    }
+}
+
+#[test]
+fn a_failed_fetch_is_logged_with_its_causes() {
+    let cause = io::Error::other("invalid peer certificate");
+    let step = io::Error::other(Step(cause));
+    assert_eq!(
+        causes(&step),
+        "client error (Connect): invalid peer certificate"
+    );
+}
+
+/// An error like that of an HTTP client: it names its own step and keeps the cause.
+#[derive(Debug)]
+struct Step(io::Error);
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("client error (Connect)")
+    }
+}
+
+impl std::error::Error for Step {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
     }
 }

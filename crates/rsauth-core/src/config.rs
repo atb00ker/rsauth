@@ -968,7 +968,50 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::*;
-    use crate::config::variables::variables;
+    use crate::config::variables::{ORDER, variables};
+
+    /// A name that is missing in the list is reported as unknown while its method is off.
+    #[test]
+    fn every_variable_of_the_configuration_is_a_known_name() {
+        let sources = [
+            include_str!("config/variables.rs"),
+            include_str!("config/apple.rs"),
+            include_str!("config/auth0.rs"),
+            include_str!("config/email.rs"),
+            include_str!("config/encryption.rs"),
+            include_str!("config/forward.rs"),
+            include_str!("config/google.rs"),
+            include_str!("config/mfa.rs"),
+            include_str!("config/microsoft.rs"),
+            include_str!("config/oidc.rs"),
+            include_str!("config/okta.rs"),
+            include_str!("config/opaque.rs"),
+            include_str!("config/signup.rs"),
+            include_str!("config/webauthn.rs"),
+        ];
+        let constants = sources
+            .iter()
+            .flat_map(|source| source.lines())
+            .filter(|line| line.contains("const ") && line.contains(": &str = \"AUTH_"));
+        for line in constants {
+            let name = line.split('"').nth(1).expect("a name");
+            assert!(ORDER.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_documented_bounds_of_the_clock_skew_hold() {
+        for value in ["0", "600"] {
+            let config = AuthConfig::parse(&env(&[
+                ("AUTH_PUBLIC_URL", SERVER),
+                ("AUTH_METHODS", "oidc"),
+                ("AUTH_OIDC_ISSUER", "https://issuer.example"),
+                ("AUTH_OIDC_CLIENT_ID", "my-app"),
+                ("AUTH_OIDC_CLOCK_SKEW_SECS", value),
+            ]));
+            assert!(config.is_ok(), "{value}: {config:?}");
+        }
+    }
 
     /// A valid `AUTH_OPAQUE_KEY` (required while password sign-in is on), which `env` adds
     /// unless `pairs` set the variable themselves.

@@ -227,7 +227,8 @@ impl OidcConfig {
         }
         let name = reader.text(NAME);
         let algorithms = reader.list::<String>(ALGORITHMS);
-        let skew = reader.number(CLOCK_SKEW_SECS, DEFAULT_SKEW_SECS, MAX_SKEW_SECS);
+        // 0 is allowed: no tolerance for a clock that differs.
+        let skew = reader.count(CLOCK_SKEW_SECS, DEFAULT_SKEW_SECS, MAX_SKEW_SECS);
         let keys_url = reader.text(KEYS_URL);
         let new_accounts = reader.choice(NEW_ACCOUNTS, NewAccounts::default());
         let aliases = reader.list::<String>(ISSUER_ALIASES);

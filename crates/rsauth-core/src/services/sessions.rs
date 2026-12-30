@@ -109,8 +109,8 @@ impl SessionService {
 
     /// Checks a session token: hashes it, loads the session with its user, and rejects expired
     /// sessions, sessions of a sign-in method that is not enabled, and disabled or deleted users.
-    /// A session used more than the touch interval (an hour) after its last write slides
-    /// forward: `ttl` from now, never past `max` from creation. The principal carries the method
+    /// A session used more than the touch interval (an hour), or half of `ttl` when that is
+    /// shorter, after its last write slides forward: `ttl` from now, never past `max` from creation. The principal carries the method
     /// the session was established with and its creation time (`signed_in_at`), and is marked
     /// pending when the account waits for approval.
     pub async fn verify(&self, bearer: &str) -> AuthResult<Principal> {
@@ -123,7 +123,11 @@ impl SessionService {
         };
         let principal = self.principal(&session, &user)?;
         let now = self.clock.now();
-        if now.duration_since(session.last_used_at) >= self.config.touch_interval() {
+        let due = self
+            .config
+            .touch_interval()
+            .min(self.config.session_ttl() / 2);
+        if now.duration_since(session.last_used_at) >= due {
             let expires_at = self.expiry(session.created_at, now);
             // A failed touch only delays the slide; the request itself is valid.
             if let Err(error) = self.sessions.touch(session.id, now, expires_at).await {
