@@ -413,11 +413,10 @@ fn base32_decode(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// A sign-in with the old password that finishes beside a password change never leaves a
-/// second-step challenge that still works, however the two interleave.
+/// A second-step challenge works only while the password its sign-in proved is the current one.
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn no_second_step_finishes_with_a_password_changed_meanwhile(pool: PgPool) {
+async fn a_challenge_works_only_with_the_current_password(pool: PgPool) {
     use rsauth_core::{MfaConfig, SystemClock};
     let fakes = Fakes::new();
     let config = AuthConfig::builder()

@@ -277,13 +277,13 @@ async fn renews_bob(auth: &RsAuth, bob: &Device) -> (SharingRenewal, String) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn a_header_value_that_postgres_cannot_read_is_refused(pool: PgPool) {
+async fn a_group_header_takes_only_base64url_values(pool: PgPool) {
     let (auth, ann, mallory, bob) = bystanders(pool).await;
     let refused = shared_by(&auth, &mallory, &mut People::new(), &ann.id(), |input| {
         let text = &mut input.groups[0].headers[0].header;
         let start = text.find("\"check\":\"").unwrap() + 9;
         let end = start + text[start..].find('"').unwrap();
-        text.replace_range(start..end, "\\u0000");
+        text.replace_range(start..end, "not-base64url!");
     })
     .await;
     assert!(
