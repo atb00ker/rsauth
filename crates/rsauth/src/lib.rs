@@ -319,6 +319,8 @@ pub use rsauth_contracts as contracts;
 pub mod ports {
     /// Seals display names for storage (ADR-020), for custom storage that wants the same.
     pub use rsauth_core::Names;
+    /// The rule of [`UserRepository::claim`], for custom storage.
+    pub use rsauth_core::check_setup_open;
     pub use rsauth_core::{
         ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Enrolling, Expectation,
         ML_DSA_44, ML_DSA_65, ML_DSA_87, MustRemain, NewCredential, PasskeyChallenge,
@@ -346,6 +348,18 @@ pub mod ports {
     };
     pub use rsauth_core::{
         Factors, MfaChallenge, MfaCrypto, MfaPurpose, MfaRepository, TotpFactor,
+    };
+    /// What [`SharingRepository`] reads for [`GroupChanges::check`](crate::GroupChanges) and
+    /// writes after it, and the rules of the other sharing calls.
+    pub use rsauth_core::{
+        GroupRow, GroupWrites, Leaving, MemberAction, MemberRow, PageEntry, StoredGroup,
+        StoredGroups, StoredVault,
+    };
+    /// What the other methods of [`VaultRepository`] take and answer, and the rules of a vault
+    /// transfer.
+    pub use rsauth_core::{
+        HeldSession, RetiredSummary, StoredTransfer, TRANSFER_ATTEMPTS, TRANSFER_POLL,
+        TransferVault, VaultTransferOp, VaultTransferReply, VaultTransferSession,
     };
     /// The server's copies of data keys (ADR-029), for custom ports.
     pub use rsauth_core::{KeyBoxes, VaultKeys};

@@ -3,6 +3,7 @@
 
 #[cfg(feature = "axum")]
 mod builder;
+mod custom_storage;
 mod fixture;
 mod guide;
 #[cfg(feature = "password")]
