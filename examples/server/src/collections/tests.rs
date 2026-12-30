@@ -286,6 +286,24 @@ async fn records_follow_a_collection_without_resealing(pool: PgPool) {
     let (status, answer) = send(&router, "GET", &nested_records, &guest.token, None).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["data"], json!([]));
+
+    // One record more than a page holds.
+    sqlx::query(
+        "INSERT INTO example.collection_records (collection_id, id, kid, sealed) \
+         SELECT $1, lpad(n::text, 4, '0'), '', '' FROM generate_series(1, 501) n",
+    )
+    .bind(GroupId::parse(&nested, "collection").unwrap().as_uuid())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, answer) = send(&router, "GET", &nested_records, &guest.token, None).await;
+    assert_eq!(answer["data"].as_array().unwrap().len(), 500);
+    let next = format!("{nested_records}?after=0500");
+    let (_, answer) = send(&router, "GET", &next, &guest.token, None).await;
+    assert_eq!(
+        answer["data"],
+        json!([{ "id": "0501", "kid": "", "sealed": "" }])
+    );
     let wrong = Envelope {
         kid: guest.keys.kid().to_string(),
         ..envelope

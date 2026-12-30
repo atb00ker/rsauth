@@ -17,11 +17,12 @@ use uuid::Uuid;
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
     Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Lockout,
-    MAX_DEVICES, Membership, MfaChallenge, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
-    OpaqueRecord, OpaqueState, OwnSlot, Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose,
-    RegisterPolicy, Removal, Reservation, RetiredKey, ServerCopy, Session, SharingKey,
-    SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault,
-    VaultStatus, Verdict,
+    MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey,
+    PasskeyChallenge, PastKey, PublicKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal,
+    Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignedHeader,
+    SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
+    Verdict,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -1090,6 +1091,16 @@ impl SessionRepository for MemoryStore {
             ));
         }
         state.sessions.insert(session.id, session.clone());
+        let mut others: Vec<_> = state
+            .sessions
+            .values()
+            .filter(|other| other.user_id == session.user_id && other.id != session.id)
+            .map(|other| (other.last_used_at, other.created_at, other.id))
+            .collect();
+        others.sort_unstable_by(|a, b| b.cmp(a));
+        for (_, _, id) in others.into_iter().skip(MAX_SESSIONS as usize - 1) {
+            state.sessions.remove(&id);
+        }
         Ok(())
     }
 
@@ -1559,31 +1570,38 @@ impl State {
     fn sharing_page(&self, user: UserId, since: Since, limit: usize) -> Option<GroupPage> {
         let vault = self.vaults.get(&user)?;
         let key = self.sharing.get(&user)?;
-        let start = since.start();
-        let mut visible: Vec<_> = self
+
+        let cursor = since.cursor();
+        let mut entries: Vec<_> = self
             .groups
             .keys()
             .filter_map(|&id| {
                 let (latest, access) = self.access(id, user)?;
-                (latest > start).then_some((latest, id, access))
+                ((latest, id.as_uuid()) > cursor).then_some((latest, id, Some(access)))
             })
             .collect();
-        visible.sort_unstable_by_key(|&(latest, id, _)| (latest, id));
-        let next = visible
-            .get(limit.saturating_sub(1))
-            .and_then(|&(last, _, _)| {
-                let next = visible.partition_point(|&(latest, _, _)| latest <= last);
-                (next < visible.len()).then_some((next, last))
-            });
-        let (position, more) = if let Some((next, last)) = next {
-            visible.truncate(next);
-            (last, true)
-        } else {
-            (self.position, false)
+        let visible: BTreeSet<_> = entries.iter().map(|&(_, id, _)| id).collect();
+        entries.extend(self.gone.iter().filter_map(|(&(owner, id), &number)| {
+            let lost = owner == user
+                && number > since.since
+                && (number, id.as_uuid()) > cursor
+                && !visible.contains(&id);
+            lost.then_some((number, id, None))
+        }));
+        entries.sort_unstable_by_key(|&(position, id, _)| (position, id));
+        entries.truncate(limit.saturating_add(1));
+        let mut page = GroupPage {
+            position: self.position,
+            history: self.history,
+            kid: vault.kid.clone(),
+            revision: key.revision,
+            more: false,
+            after_group: None,
+            groups: Vec::new(),
+            gone: Vec::new(),
         };
-        let groups = visible
-            .into_iter()
-            .map(|(_, id, access)| {
+        let entries = entries.into_iter().map(|(position, id, access)| {
+            let group = access.map(|access| {
                 let known = since.seen.and_then(|seen| {
                     self.groups[&id]
                         .headers
@@ -1599,24 +1617,15 @@ impl State {
                     since.past_after(access.began),
                     access.through,
                 )
-            })
-            .collect();
-        let gone = self
-            .gone
-            .iter()
-            .filter_map(|(&(owner, id), &number)| {
-                (owner == user && number > start && number <= position).then_some(id)
-            })
-            .collect();
-        Some(GroupPage {
-            position,
-            history: self.history,
-            kid: vault.kid.clone(),
-            revision: key.revision,
-            more,
-            groups,
-            gone,
-        })
+            });
+            PageEntry {
+                position,
+                id,
+                group,
+            }
+        });
+        page.fill(entries, limit);
+        Some(page)
     }
 
     fn group_item(
@@ -1681,7 +1690,7 @@ impl State {
 
 #[async_trait]
 impl SharingRepository for MemoryStore {
-    async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+    async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)> {
         #[derive(Deserialize)]
         struct Listed<'a> {
             account: &'a str,
@@ -1745,18 +1754,26 @@ impl SharingRepository for MemoryStore {
                     .map(|(_, user)| user)
             })
             .collect();
-        Ok((state.position, managers.into_iter().collect()))
+        let managers = managers
+            .into_iter()
+            .filter(|manager| after.is_none_or(|after| *manager > after))
+            .take(MANAGERS_PAGE as usize);
+        Ok((state.position, managers.collect()))
     }
 
     async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed> {
         self.open()?.change_groups(changes)
     }
 
-    async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>> {
-        if limit <= 0 {
+    async fn page(
+        &self,
+        user: UserId,
+        since: Since,
+        limit: usize,
+    ) -> AuthResult<Option<GroupPage>> {
+        if limit == 0 {
             return Err(AuthError::validation("limit", "Must be greater than zero."));
         }
-        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         Ok(self.open()?.sharing_page(user, since, limit))
     }
 
@@ -2072,7 +2089,11 @@ impl VaultRepository for MemoryStore {
         }
     }
 
-    async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>> {
+    async fn started_over(
+        &self,
+        since: Timestamp,
+        after: Option<UserId>,
+    ) -> AuthResult<Vec<StartedOver>> {
         let state = self.open()?;
         let ends = state.retired.values().flatten();
         let ends = ends.filter(|end| end.next.is_none() && end.retired_at >= since);
@@ -2080,6 +2101,10 @@ impl VaultRepository for MemoryStore {
             .map(|end| StartedOver::new(end.user_id, end.retired_at))
             .collect();
         found.sort_by_key(|account| (account.at, account.user_id));
+        found.retain(|account| {
+            after.is_none_or(|after| (account.at, account.user_id) > (since, after))
+        });
+        found.truncate(STARTED_OVER_PAGE as usize);
         Ok(found)
     }
 
@@ -2105,6 +2130,14 @@ impl VaultRepository for MemoryStore {
             state.server_keys.insert(user, sealed.to_vec());
         }
         Ok(current)
+    }
+
+    async fn retired_after(&self, user: UserId, after: i64) -> AuthResult<Vec<RetiredKey>> {
+        let mut keys = self.retired(user).await?;
+        keys.retain(|key| key.epoch > after);
+        keys.sort_by_key(|key| key.epoch);
+        keys.truncate(RETIRED_KEYS_PAGE as usize);
+        Ok(keys)
     }
 
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {

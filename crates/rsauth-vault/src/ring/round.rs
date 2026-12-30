@@ -19,6 +19,9 @@ pub struct GroupPage {
     pub position: i64,
     pub revision: i64,
     pub more: bool,
+    /// Sent back as `afterGroup`: set while the page ends inside `position`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_group: Option<String>,
     pub groups: Vec<GroupState>,
     pub gone: Vec<String>,
 }
@@ -29,6 +32,7 @@ pub struct Round {
     since: i64,
     seen: Option<i64>,
     pub(super) after: Option<i64>,
+    after_group: Option<String>,
     pub(super) history: Option<String>,
     revision: i64,
     account: Option<Kid>,
@@ -61,6 +65,7 @@ impl Round {
             since,
             seen,
             after: None,
+            after_group: None,
             history,
             revision: 0,
             account: None,
@@ -75,6 +80,9 @@ impl Round {
         let mut query = format!("since={}", self.since);
         if let Some(after) = self.after {
             query.push_str(&format!("&after={after}"));
+        }
+        if let Some(group) = &self.after_group {
+            query.push_str(&format!("&afterGroup={group}"));
         }
         if let Some(seen) = self.seen {
             query.push_str(&format!("&seen={seen}"));
@@ -104,12 +112,13 @@ impl Round {
             return Err(VaultError::Restored);
         }
         check_id(&page.history)?;
-        if page.more && page.position == from {
+        if page.more && page.position == from && page.after_group == self.after_group {
             return Err(VaultError::Seal);
         }
         for id in page
-            .gone
+            .after_group
             .iter()
+            .chain(&page.gone)
             .chain(page.groups.iter().map(|group| &group.id))
         {
             check_id(id)?;
@@ -125,6 +134,7 @@ impl Round {
         self.account = Some(*account.kid());
         self.history = Some(page.history);
         self.after = Some(page.position);
+        self.after_group = page.after_group;
         self.revision = page.revision;
         self.complete = !page.more;
         Ok(page.more)

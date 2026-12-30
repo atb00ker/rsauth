@@ -200,7 +200,7 @@ pub struct SharingChanged {
 }
 
 /// Query of `GET /auth/sharing/groups`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, IntoParams, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, IntoParams, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in = Query)]
@@ -211,6 +211,9 @@ pub struct SharingGroupsQuery {
     /// The previous page's position, omitted on the first page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<i64>,
+    /// The previous page's `afterGroup`, when it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_group: Option<String>,
     /// The last position at which the caller knows the headers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<i64>,
@@ -253,6 +256,10 @@ pub struct SharingPage {
     /// The revision of the caller's stored trust.
     pub revision: i64,
     pub more: bool,
+    /// Set while the page ends inside `position`: send it back as `afterGroup`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub after_group: Option<String>,
     pub groups: Vec<SharingGroup>,
     /// Groups the caller could see before and has since lost access to.
     pub gone: Vec<String>,

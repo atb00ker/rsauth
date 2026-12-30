@@ -724,7 +724,7 @@ async fn pages_end_between_two_changes() {
     };
     let repository = &setup.sharing.sharing;
     let tied = repository
-        .page(ann.user_id, since, 1)
+        .page(ann.user_id, since, 2)
         .await
         .expect("read")
         .expect("vault");
@@ -739,7 +739,7 @@ async fn pages_end_between_two_changes() {
         .await
         .expect("created");
     let first = repository
-        .page(ann.user_id, since, 1)
+        .page(ann.user_id, since, 2)
         .await
         .expect("read")
         .expect("vault");
@@ -751,6 +751,7 @@ async fn pages_end_between_two_changes() {
             ann.user_id,
             Since {
                 after: Some(first.position),
+                after_group: first.after_group,
                 ..since
             },
             1,
@@ -786,13 +787,11 @@ async fn a_stale_sharing_key_save_does_not_change_the_page() {
 async fn a_page_requires_a_positive_limit() {
     let setup = setup().await;
     let store = &setup.harness.fakes.store;
-    for limit in [0, -1] {
-        let error = store
-            .page(setup.ann.user_id, Since::default(), limit)
-            .await
-            .expect_err("invalid limit");
-        assert_eq!(field(&error), "limit");
-    }
+    let error = store
+        .page(setup.ann.user_id, Since::default(), 0)
+        .await
+        .expect_err("invalid limit");
+    assert_eq!(field(&error), "limit");
 }
 
 #[tokio::test]
@@ -880,6 +879,7 @@ async fn a_known_group_gets_only_new_headers() {
         .await
         .expect("changed");
     let since = Since {
+        after_group: None,
         since: mark,
         seen: Some(mark),
         after: None,

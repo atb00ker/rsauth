@@ -28,13 +28,14 @@ pub trait SharingRepository: Send + Sync {
     /// Reads up to `limit` groups, including any ties at the last change number, in one snapshot.
     /// Returns a validation error for a nonpositive limit.
     /// `None` if the caller has no vault with a sharing key.
-    async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>>;
+    async fn page(&self, user: UserId, since: Since, limit: usize)
+    -> AuthResult<Option<GroupPage>>;
 
     /// Reads the current position and up to one manager per due group, with no duplicates.
     /// Include children of changed roots. Prefer active accepted managers with a server slot.
     /// If the accepted managers with server slots are all disabled, return one so the job
     /// keeps its scan position for a later retry.
-    async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)>;
+    async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)>;
 
     /// Accepted places among the named groups, by id.
     async fn memberships(&self, user: UserId, groups: &[GroupId]) -> AuthResult<Vec<Membership>>;

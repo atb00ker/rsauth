@@ -9,7 +9,7 @@ use std::fmt;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::sharing::SaveSharingRequest;
 
@@ -369,6 +369,18 @@ pub struct OpenVaultResponse {
 pub struct StartOverRequest {
     /// The key id of the vault that the person saw before they confirmed.
     pub kid: String,
+}
+
+/// Query of `GET /auth/vault/retired`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, IntoParams, PartialEq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct VaultRetiredQuery {
+    /// The last epoch of the previous answer, when that one was full (100 keys).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub after: Option<i64>,
 }
 
 /// An item of `GET /auth/vault/retired`: a data key the account's vaults no longer use (ADR-023).

@@ -8,7 +8,7 @@ use rsauth_contracts::{
     ChangeVaultRequest, CreateVaultRequest, DetailsResponse, ErrorResponse, ListResponse,
     OpenVaultRequest, OpenVaultResponse, RestoreServerKeyRequest, RotateVaultRequest,
     StartOverRequest, VaultKdf, VaultNextResponse, VaultResponse, VaultRetiredKeyResponse,
-    VaultServerResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
+    VaultRetiredQuery, VaultServerResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
 };
 use rsauth_core::{
     AuthError, KdfInput, KeySlot, NewVault, RetiredKey, Rotation, SlotInput, SlotKind, Vault,
@@ -16,7 +16,7 @@ use rsauth_core::{
 };
 
 use crate::error::HttpError;
-use crate::extract::{AuthUser, IdPath, JsonBody};
+use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
 use crate::routes::sharing::sharing_input;
 use crate::state::AuthState;
 
@@ -172,16 +172,18 @@ fn to_retired(retired: RetiredKey) -> VaultRetiredKeyResponse {
     operation_id = "rsauth_vault_retired",
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
+    params(VaultRetiredQuery),
     responses(
-        (status = 200, description = "The retired keys, also after the person started over", body = ListResponse<VaultRetiredKeyResponse>),
+        (status = 200, description = "Up to 100 retired keys by epoch, also after the person started over", body = ListResponse<VaultRetiredKeyResponse>),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn retired(
     State(state): State<AuthState>,
     user: AuthUser,
+    QueryParams(query): QueryParams<VaultRetiredQuery>,
 ) -> Result<Json<ListResponse<VaultRetiredKeyResponse>>, HttpError> {
-    let retired = state.vault().retired(&user).await?;
+    let retired = state.vault().retired(&user, query.after).await?;
     let items: Vec<_> = retired.into_iter().map(to_retired).collect();
     let total = items.len() as u64;
     Ok(Json(ListResponse { items, total }))

@@ -534,9 +534,9 @@ async fn accounts_that_started_over_are_listed(pool: PgPool) {
         people.push(StartedOver::new(user, at(seconds)));
     }
     people.reverse();
-    let all = vaults.started_over(at(0)).await.expect("read");
+    let all = vaults.started_over(at(0), None).await.expect("read");
     assert_eq!(all, people);
-    let late = vaults.started_over(at(11)).await.expect("read");
+    let late = vaults.started_over(at(11), None).await.expect("read");
     assert_eq!(late, people[1..]);
 }
 

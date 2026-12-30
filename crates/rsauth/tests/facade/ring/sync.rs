@@ -35,7 +35,7 @@ enum Fault {
 
 struct FakeServer {
     store: Arc<dyn SharingRepository>,
-    limit: i64,
+    limit: usize,
     fault: Fault,
     served: Vec<GroupPage>,
 }
@@ -60,7 +60,10 @@ impl FakeServer {
             Fault::Skip(index) if self.served.len() == *index => {
                 assert!(page.more, "the last page cannot be left out");
                 // The last `after` wins in `query`, as it does for the real cursor.
-                let next = format!("{cursor}&after={}", page.position);
+                let mut next = format!("{cursor}&after={}", page.position);
+                if let Some(group) = &page.after_group {
+                    next = format!("{next}&afterGroup={group}");
+                }
                 page = self.stored(device, &next).await;
             }
             _ => {}
@@ -195,7 +198,7 @@ impl Scene {
         }
     }
 
-    fn server(&self, limit: i64, fault: Fault) -> FakeServer {
+    fn server(&self, limit: usize, fault: Fault) -> FakeServer {
         FakeServer {
             store: self.store.clone(),
             limit,

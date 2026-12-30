@@ -7,6 +7,7 @@
 mod callers;
 mod emails;
 mod identities;
+mod limits;
 mod locks;
 mod mfa;
 mod migrate;

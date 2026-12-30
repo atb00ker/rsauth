@@ -1,4 +1,7 @@
-use rsauth_core::{GroupId, GroupPage, Role, SealedParentSlot, SharingRepository, Since, UserId};
+use rsauth_core::{
+    GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupId, GroupItem, GroupPage, Role, SealedParentSlot,
+    SharingRepository, Since, UserId,
+};
 use rsauth_postgres::SqlxSharingRepository;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -14,7 +17,7 @@ async fn read_page(
     sharing: &SqlxSharingRepository,
     user: UserId,
     since: Since,
-    limit: i64,
+    limit: usize,
 ) -> GroupPage {
     sharing
         .page(user, since, limit)
@@ -91,7 +94,26 @@ async fn pages_end_between_two_changes(pool: PgPool) {
         since: initial.position,
         ..Since::default()
     };
-    let terminal = read_page(&sharing, ann, since, 2).await;
+    // The three changed together: a full page ends between them and names its last group.
+    let cut = read_page(&sharing, ann, since, 2).await;
+    assert_eq!(
+        cut.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+        [next_id(0), next_id(1)]
+    );
+    assert!(cut.more);
+    assert_eq!(cut.after_group, Some(next_id(1)));
+    let rest = Since {
+        after: Some(cut.position),
+        after_group: cut.after_group,
+        ..since
+    };
+    let rest = read_page(&sharing, ann, rest, 2).await;
+    assert_eq!(
+        rest.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+        [next_id(2)]
+    );
+    assert!(!rest.more);
+    let terminal = read_page(&sharing, ann, since, 3).await;
     assert_eq!(
         terminal.groups.iter().map(|g| g.id).collect::<Vec<_>>(),
         [next_id(0), next_id(1), next_id(2)]
@@ -109,7 +131,7 @@ async fn pages_end_between_two_changes(pool: PgPool) {
     let mut unseen = update(1, 10, vec![(bob, true, Some(grant(2)))]);
     unseen.id = next_id(5);
     write(&sharing, &unseen).await.expect("another change");
-    let first = read_page(&sharing, ann, since, 2).await;
+    let first = read_page(&sharing, ann, since, 3).await;
     assert_eq!(first.groups, terminal.groups);
     assert!(first.more);
     assert_eq!(first.position, terminal.position);
@@ -119,9 +141,11 @@ async fn pages_end_between_two_changes(pool: PgPool) {
         ann,
         Since {
             after: Some(first.position),
+            after_group: first.after_group,
             ..since
         },
-        1,
+        // The lost group takes a place of its own.
+        2,
     )
     .await;
     assert_eq!(
@@ -200,6 +224,7 @@ async fn a_known_group_gets_only_new_headers(pool: PgPool) {
     let third = update(3, 10, vec![(ann, true, None)]);
     write(&sharing, &third).await.expect("changed");
     let since = Since {
+        after_group: None,
         since: mark,
         seen: Some(mark),
         after: None,
@@ -244,6 +269,7 @@ async fn a_page_refuses_a_missing_current_header(pool: PgPool) {
             .page(
                 ann,
                 Since {
+                    after_group: None,
                     since: mark,
                     seen,
                     after: None,
@@ -261,7 +287,7 @@ async fn a_page_refuses_a_missing_current_header(pool: PgPool) {
 async fn a_page_requires_a_positive_limit(pool: PgPool) {
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool);
-    for limit in [0, -1] {
+    for limit in [0] {
         let error = sharing
             .page(ann, Since::default(), limit)
             .await
@@ -372,7 +398,7 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
             since: invited.position,
             ..Since::default()
         },
-        2,
+        10,
     )
     .await;
     assert!(!accepted.more);
@@ -437,4 +463,80 @@ async fn a_page_without_a_vault_is_none(pool: PgPool) {
             .expect("read"),
         None
     );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_long_list_of_groups_comes_in_pages(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
+    // As many again as a page holds, all changed at once, and as many lost ones.
+    let id = first.id.as_uuid();
+    for statement in [
+        "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, position, placed, id, \
+         kid) SELECT created_at, updated_at, epoch, position, placed, gen_random_uuid(), kid \
+         FROM auth.sharing_groups, generate_series(1, 500) WHERE id = $1",
+        "INSERT INTO auth.sharing_headers (created_at, epoch, position, group_id, header, \
+         signature) SELECT h.created_at, h.epoch, h.position, g.id, h.header, h.signature \
+         FROM auth.sharing_headers AS h, auth.sharing_groups AS g \
+         WHERE h.group_id = $1 AND g.id <> $1",
+        "INSERT INTO auth.sharing_members (joined_at, joined_epoch, position, group_id, \
+         user_id, manager, accepted, sealed) SELECT m.joined_at, m.joined_epoch, m.position, \
+         g.id, m.user_id, m.manager, m.accepted, m.sealed \
+         FROM auth.sharing_members AS m, auth.sharing_groups AS g \
+         WHERE m.group_id = $1 AND g.id <> $1",
+    ] {
+        sqlx::query(statement)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect(statement);
+    }
+    // Groups of this size reach the size of a page before its number, and the pages together
+    // hold each group once.
+    let mut since = Since::default();
+    let mut seen = std::collections::BTreeSet::new();
+    let position = loop {
+        let page = read_page(&sharing, ann, since, GROUPS_PAGE).await;
+        let bytes: usize = page.groups.iter().map(GroupItem::size).sum();
+        assert!(bytes <= GROUPS_PAGE_BYTES, "{bytes}");
+        assert!(!page.more || bytes + 8_000 > GROUPS_PAGE_BYTES, "{bytes}");
+        for group in &page.groups {
+            assert!(seen.insert(group.id), "sent twice");
+        }
+        if !page.more {
+            break page.position;
+        }
+        since.after = Some(page.position);
+        since.after_group = page.after_group;
+    };
+    assert_eq!(seen.len(), 501);
+
+    // Lost groups take places too.
+    sqlx::query(
+        "INSERT INTO auth.sharing_gone (position, user_id, group_id) \
+         SELECT $2, $1, gen_random_uuid() FROM generate_series(1, 501)",
+    )
+    .bind(ann.as_uuid())
+    .bind(position)
+    .execute(&pool)
+    .await
+    .expect("lost");
+    sqlx::query("DELETE FROM auth.sharing_groups")
+        .execute(&pool)
+        .await
+        .expect("deleted");
+    let lost = read_page(&sharing, ann, Since::default(), GROUPS_PAGE).await;
+    assert_eq!(lost.gone.len(), GROUPS_PAGE);
+    assert!(lost.more);
+    let after = Since {
+        after: Some(lost.position),
+        after_group: lost.after_group,
+        ..Since::default()
+    };
+    let rest = read_page(&sharing, ann, after, GROUPS_PAGE).await;
+    assert_eq!(rest.gone.len(), 1);
+    assert!(!rest.more);
 }

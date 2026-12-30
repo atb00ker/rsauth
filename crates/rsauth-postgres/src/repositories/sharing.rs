@@ -6,8 +6,8 @@ mod pages;
 use async_trait::async_trait;
 use rsauth_core::{
     AuthError, AuthResult, Changed, EncryptionKey, GroupChanges, GroupId, GroupItem, GroupPage,
-    Kid, Membership, PastKey, PublicKey, RetiredWrap, SealedIdentity, SealedTrust, SharingKey,
-    SharingRepository, Signature, SignedHeader, SigningKey, Since, UserId,
+    Kid, MANAGERS_PAGE, Membership, PastKey, PublicKey, RetiredWrap, SealedIdentity, SealedTrust,
+    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Since, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -125,14 +125,19 @@ impl SharingRepository for SqlxSharingRepository {
         save_group_changes(&self.pool, changes).await
     }
 
-    async fn page(&self, user: UserId, since: Since, limit: i64) -> AuthResult<Option<GroupPage>> {
-        if limit <= 0 {
+    async fn page(
+        &self,
+        user: UserId,
+        since: Since,
+        limit: usize,
+    ) -> AuthResult<Option<GroupPage>> {
+        if limit == 0 {
             return Err(AuthError::validation("limit", "Must be greater than zero."));
         }
         pages::read(&self.pool, user, since, limit).await
     }
 
-    async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+    async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)> {
         const FAILED: &str = "rsauth.sharing.due.failed";
         // Sample before selecting managers so concurrent writes remain visible on the next scan.
         let position = sqlx::query_scalar("SELECT position FROM auth.sharing_clock")
@@ -168,9 +173,12 @@ impl SharingRepository for SqlxSharingRepository {
                      AND users.pending_since IS NULL
                  ORDER BY due.id, users.disabled_at IS NOT NULL, boss.user_id
              )
-             SELECT DISTINCT user_id FROM chosen ORDER BY user_id",
+             SELECT DISTINCT user_id FROM chosen WHERE $2::uuid IS NULL OR user_id > $2
+             ORDER BY user_id LIMIT $3",
         )
         .bind(since)
+        .bind(after.map(|user| user.as_uuid()))
+        .bind(i64::from(MANAGERS_PAGE))
         .fetch_all(&self.pool)
         .await
         .map_err(internal(FAILED))?;

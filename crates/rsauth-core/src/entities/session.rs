@@ -6,6 +6,10 @@ use jiff::Timestamp;
 
 use crate::values::{Assurance, AuthMethod, SessionId, TokenHash, UserId};
 
+/// The sessions an account holds. When another one starts, the one unused for longest ends, so
+/// a full list never refuses a sign-in.
+pub const MAX_SESSIONS: u32 = 100;
+
 /// A signed-in device. The bearer token itself is never stored, only its hash.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Session {

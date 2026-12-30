@@ -286,7 +286,7 @@ async fn a_job_reads_only_its_live_lineage_from_its_own_instance(pool: PgPool) {
     let foreign_key = Keys::generate(&mut OsRandom);
     let request = rotation_request(&auth, &router, &guest, &bob, &foreign_key).await;
     rotate(&router, &guest.token, request).await;
-    let foreign_history = auth.vault().retired(&bob).await.unwrap();
+    let foreign_history = auth.vault().retired(&bob, None).await.unwrap();
     assert_eq!(foreign_history.len(), 1);
     let previous_start = person.keys.clone();
     let before_reset = Keys::generate(&mut OsRandom);
@@ -352,7 +352,7 @@ async fn a_job_reads_only_its_live_lineage_from_its_own_instance(pool: PgPool) {
         Ok::<(), AuthError>(())
     }).await.unwrap();
 
-    let full = auth.vault().retired(&ann).await.unwrap();
+    let full = auth.vault().retired(&ann, None).await.unwrap();
     assert_eq!(
         full.iter()
             .map(|key| key.kid.to_string())

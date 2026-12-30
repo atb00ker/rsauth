@@ -589,6 +589,7 @@ fn read_group(
                 position,
                 revision: 1,
                 more: false,
+                after_group: None,
                 groups: vec![state],
                 gone: Vec::new(),
             },

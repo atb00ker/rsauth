@@ -1,4 +1,4 @@
-use axum::extract::{Extension, Path, Request};
+use axum::extract::{Extension, Path, Query, Request};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -13,6 +13,13 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 const MAX_BATCH_BODY: usize = 8 * 1024 * 1024;
+/// The records in one answer: after a full one, ask again with `after` its last id.
+const RECORDS_PAGE: i64 = 500;
+
+#[derive(Deserialize)]
+struct RecordsQuery {
+    after: Option<String>,
+}
 
 #[derive(Clone)]
 struct Collections {
@@ -192,22 +199,26 @@ async fn store_record(
     get,
     path = "/collections/{collection}/records",
     security(("bearerAuth" = [])),
-    params(("collection" = String, Path)),
-    responses((status = 200, description = "The collection's records", body = DetailsResponse<Vec<Record>>))
+    params(("collection" = String, Path), ("after" = Option<String>, Query)),
+    responses((status = 200, description = "Up to 500 records of the collection by id", body = DetailsResponse<Vec<Record>>))
 )]
 async fn records(
     Extension(app): Extension<Collections>,
     user: AuthUser,
     Path(collection): Path<String>,
+    Query(query): Query<RecordsQuery>,
 ) -> Result<Json<DetailsResponse<Vec<Record>>>, HttpError> {
     user.require_sign_in()?;
     let group = GroupId::parse(&collection, "collection")?;
     let mut tx = app.pool.begin().await.map_err(database_error)?;
     membership(&app, &mut tx, &user, group).await?;
     let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT id, kid, sealed FROM example.collection_records WHERE collection_id = $1 ORDER BY id",
+        "SELECT id, kid, sealed FROM example.collection_records \
+         WHERE collection_id = $1 AND ($2::text IS NULL OR id > $2) ORDER BY id LIMIT $3",
     )
     .bind(group.as_uuid())
+    .bind(query.after)
+    .bind(RECORDS_PAGE)
     .fetch_all(&mut *tx)
     .await
     .map_err(database_error)?;

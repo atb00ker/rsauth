@@ -662,11 +662,19 @@ impl VaultService {
 
     /// The keys the caller's vaults no longer use, oldest first (ADR-023): the proof that a
     /// holder of each key replaced it, the replaced keys wrapped under the ones after them, and
-    /// where the person started over.
-    pub async fn retired(&self, principal: &Principal) -> AuthResult<Vec<RetiredKey>> {
+    /// where the person started over. At most
+    /// [`RETIRED_KEYS_PAGE`](crate::RETIRED_KEYS_PAGE): after a full answer ask again with
+    /// `after` its last epoch.
+    pub async fn retired(
+        &self,
+        principal: &Principal,
+        after: Option<i64>,
+    ) -> AuthResult<Vec<RetiredKey>> {
         principal.require_sign_in()?;
         approved(principal)?;
-        self.vaults.retired(principal.user_id).await
+        self.vaults
+            .retired_after(principal.user_id, after.unwrap_or(0))
+            .await
     }
 
     /// Creates the caller's vault at `input.epoch` with their sharing key. A client does this at the
@@ -899,8 +907,14 @@ impl VaultService {
     /// keeps content outside of tables that reference the vault, such as files. Delete what an
     /// account stored before `at`, and remember the last `at` for the next call. Ask from a minute
     /// before it: two people who start over at once are not stored in the order of their times.
-    pub async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>> {
-        self.vaults.started_over(since).await
+    /// At most [`STARTED_OVER_PAGE`](crate::STARTED_OVER_PAGE): after a full answer ask again
+    /// with the last one's `at` as `since` and its `user_id` as `after`.
+    pub async fn started_over(
+        &self,
+        since: Timestamp,
+        after: Option<UserId>,
+    ) -> AuthResult<Vec<StartedOver>> {
+        self.vaults.started_over(since, after).await
     }
 
     /// What a device seals the data key to when it gives the server a copy: an X-Wing public key,
