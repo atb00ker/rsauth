@@ -126,6 +126,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - The [design](./docs/design/rsauth.md), the [integration guide](./docs/integration.md), whose vault and sharing examples are compiled as tests ([#330](https://github.com/atb00ker/rsauth/issues/330)), the [integration review](./docs/integration-review.md) with `scripts/check-integration.sh`, the [reference](./docs/reference.md) (features, a compiled first integration, HTTP routes, settings), the [development guide](./docs/dev.md), the [ADRs](./docs/adr/README.md), the [brand kit](./docs/brand/README.md) with [BRANDING.md](BRANDING.md) for logo permissions, and the example server (`examples/server`).
 - `make audit` and a Security workflow check dependencies and workflows ([`deny.toml`](./deny.toml)).
+- A Security scan workflow runs Gitleaks, Trivy, Checkov and Semgrep on the release commit (`chore(release): vX.Y.Z` on `main`) and when started by hand.
 
 ### Changed
 
