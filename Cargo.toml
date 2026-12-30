@@ -175,3 +175,19 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+# The same for sealing group keys: the tests renew the largest group tree.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.keccak]
+opt-level = 3
+
+[profile.dev.package.ml-kem]
+opt-level = 3
+
+[profile.dev.package.module-lattice]
+opt-level = 3
+
+[profile.dev.package.x-wing]
+opt-level = 3

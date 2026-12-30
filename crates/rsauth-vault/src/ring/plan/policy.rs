@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::VaultError;
-use crate::group::{Caller, Member};
+use crate::group::{Caller, Member, Person};
 use crate::memory::Access;
-use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_PLAN_GROUPS};
+use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_GRANTS, MAX_PLAN_GROUPS};
 use crate::ring::{HeldGroup, KeyRing, Operation, People, Place};
 use crate::trust::Trust;
 
@@ -72,7 +72,18 @@ impl KeyRing {
         }
     }
 
-    /// A bounded batch of renewals, with shared parents taking care of their children.
+    /// How many people a group and the groups inside it list in their headers.
+    pub(in crate::ring::plan) fn listed(&self, root: &str) -> usize {
+        self.groups()
+            .filter(|(id, group)| *id == root || group.parent() == Some(root))
+            .filter_map(|(_, group)| group.header())
+            .map(|header| header.members.len())
+            .sum()
+    }
+
+    /// A bounded batch of renewals, with shared parents taking care of their children. Leaves out a
+    /// group that cannot get a new key now, because it goes to somebody whose changed key waits for
+    /// a comparison ([`Trust::stop_on_change`]).
     pub fn chores(&self, caller: Caller<'_>, trust: &Trust) -> Result<Vec<Operation>, VaultError> {
         self.check_access(caller.access)?;
         let mut children = BTreeMap::<_, Vec<_>>::new();
@@ -116,15 +127,24 @@ impl KeyRing {
             } else {
                 &[]
             };
-            groups += 1 + follows.len();
-            grants += group.members().len()
-                + follows
-                    .iter()
-                    .map(|(_, child)| child.members().len())
-                    .sum::<usize>();
-            if !found.is_empty() && (groups > MAX_PLAN_GROUPS || grants > MAX_CHORE_GRANTS) {
+            let together = || std::iter::once(group).chain(follows.iter().map(|(_, child)| *child));
+            let count = 1 + follows.len();
+            let people: usize = together().map(|group| group.members().len()).sum();
+            let stopped = caller.access == Access::EndToEnd
+                && together().flat_map(HeldGroup::members).any(|person| {
+                    person.account != caller.identity.account() && stops(trust, person)
+                });
+            if stopped || count > MAX_PLAN_GROUPS || people > MAX_GRANTS {
+                blocked_parents.insert(id);
+                continue;
+            }
+            if !found.is_empty()
+                && (groups + count > MAX_PLAN_GROUPS || grants + people > MAX_CHORE_GRANTS)
+            {
                 break;
             }
+            groups += count;
+            grants += people;
             selected.insert(id);
             found.push(Operation::Renew {
                 group: id.to_owned(),
@@ -152,6 +172,15 @@ impl KeyRing {
             .into_iter()
             .collect()
     }
+}
+
+/// Whether no new key may go to `person` until somebody compared the changed one.
+fn stops(trust: &Trust, person: &Person) -> bool {
+    trust.held(&person.account)
+        || (trust.stops_on_change()
+            && trust
+                .pin(&person.account)
+                .is_some_and(|pin| pin.signing != person.signing))
 }
 
 fn key_is_due(

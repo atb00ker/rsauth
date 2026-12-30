@@ -2,7 +2,7 @@
 //! them while "Stop Sharing When a Key Changes" is on.
 use rsauth::vault::{Access, Identity, KeyChange, OsRandom, People, VaultError, to_sharing};
 
-use crate::ring::device::{Device, Team};
+use crate::ring::device::{Device, Team, group_id};
 use crate::ring::rotation::rotate_with;
 use crate::ring::{CHILD, OTHER, ROOT, add, create, kid, make_shared, renew, share};
 
@@ -140,6 +140,40 @@ async fn with_the_switch_on_nothing_more_goes_to_them() {
     chores(&auth, &mut a).await;
     assert_ne!(kid(&a, ROOT), before);
     assert!(a.ring.writing(&a.keys, &a.trust, ROOT).is_some());
+}
+
+#[tokio::test]
+async fn a_group_that_waits_for_a_comparison_stops_no_other_renewal() {
+    let Team {
+        auth,
+        mut a,
+        mut b,
+        c,
+        ..
+    } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
+    make_shared(&auth, &mut a, ROOT, vec![b.id(), c.id()]).await;
+    make_shared(&auth, &mut a, OTHER, vec![c.id()]).await;
+    let new_key = b.replace_sharing_key(&auth).await;
+    for group in [ROOT, OTHER] {
+        auth.sharing()
+            .leave(&c.principal, group_id(group))
+            .await
+            .unwrap();
+    }
+    assert!(a.read(&auth).await.is_empty());
+    let before = [kid(&a, ROOT), kid(&a, OTHER)];
+    let due = |a: &Device| a.ring.chores(a.caller(), &a.trust).unwrap();
+    assert_eq!(due(&a), [renew(OTHER)]);
+    chores(&auth, &mut a).await;
+    assert_eq!(kid(&a, ROOT), before[0]);
+    assert_ne!(kid(&a, OTHER), before[1]);
+    assert!(due(&a).is_empty());
+
+    a.trust.accept(&b.id(), &new_key, true).unwrap();
+    assert_eq!(due(&a), [renew(ROOT)]);
+    chores(&auth, &mut a).await;
+    assert_ne!(kid(&a, ROOT), before[0]);
 }
 
 #[tokio::test]

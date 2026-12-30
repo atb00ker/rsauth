@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Random;
 use crate::error::VaultError;
-use crate::group::Caller;
+use crate::group::{Caller, MAX_LISTED};
 use crate::memory::Access;
 use crate::ring::plan::draft::Draft;
 use crate::ring::{
@@ -53,6 +53,12 @@ impl KeyRing {
         }
         if changed.len().saturating_add(draft.delete.len()) > MAX_PLAN_GROUPS {
             return Err(too_much());
+        }
+
+        if draft.over_listed() {
+            return Err(VaultError::invalid(format!(
+                "a group and the groups inside it list at most {MAX_LISTED} people"
+            )));
         }
 
         let mut missing = BTreeSet::new();

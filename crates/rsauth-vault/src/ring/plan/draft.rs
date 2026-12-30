@@ -3,8 +3,8 @@ mod renewal;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::VaultError;
-use crate::group::Caller;
-use crate::ring::{KeyRing, Operation, People};
+use crate::group::{Caller, MAX_LISTED};
+use crate::ring::{HeldGroup, KeyRing, Operation, People};
 use crate::slot::check_id;
 use crate::trust::Trust;
 
@@ -80,6 +80,45 @@ impl<'a> Draft<'a> {
         }
         draft.finish(trust)?;
         Ok(draft)
+    }
+
+    /// Whether a changed group and the groups around it list more people than before and than one
+    /// request can give new keys.
+    pub(super) fn over_listed(&self) -> bool {
+        let roots: BTreeSet<_> = self
+            .wants
+            .iter()
+            .filter(|(_, want)| want.changed && want.shared)
+            .map(|(id, want)| want.parent.as_ref().unwrap_or(id))
+            .collect();
+        roots.into_iter().any(|root| {
+            let after = self.listed(root)
+                + self
+                    .children(root)
+                    .map(|child| self.listed(child))
+                    .sum::<usize>();
+            after > MAX_LISTED && after > self.ring.listed(root)
+        })
+    }
+
+    fn listed(&self, id: &str) -> usize {
+        let Some(want) = self.wants.get(id).filter(|want| want.changed) else {
+            return self
+                .ring
+                .group(id)
+                .and_then(HeldGroup::header)
+                .map_or(0, |header| header.members.len());
+        };
+        let managers = want
+            .parent
+            .as_ref()
+            .and_then(|parent| self.current(parent).ok())
+            .map_or_else(BTreeSet::new, |parent| parent.managers);
+        if want.shared {
+            want.own.union(&managers).count()
+        } else {
+            0
+        }
     }
 
     fn actor(&self) -> &str {
