@@ -1,4 +1,4 @@
-//! Prints a new OPAQUE server setup for `AUTH_OPAQUE_SETUP` (ADR-011):
+//! Prints a new OPAQUE server setup for `AUTH_OPAQUE_KEY` (ADR-011):
 //!
 //! ```sh
 //! cargo run -p rsauth --features opaque --example opaque-setup

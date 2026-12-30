@@ -1212,7 +1212,7 @@ async fn a_password_change_makes_the_slot_stale_until_it_is_rewrapped() {
     assert!(!password_slot(&stored).stale);
 }
 
-/// A record of another `AUTH_OPAQUE_SETUP` (or suite) is one no sign-in accepts: the slot reads
+/// A record of another `AUTH_OPAQUE_KEY` (or suite) is one no sign-in accepts: the slot reads
 /// stale and no new password slot binds to it.
 #[tokio::test]
 async fn a_record_of_another_setup_counts_as_missing() {

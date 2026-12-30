@@ -74,7 +74,7 @@ While the account is open to the server, keys of other people and their changes 
 - **Trust on first use.** A new device cannot tell a genuine first vault from one the server made up.
 - **From then on.** The switch protects what is written after it. The server had the old data key and sharing key: it keeps what it read, can forge records under the old key until they are encrypted again, and can extend a group with the old sharing key until the group is renewed. A device that did not see the switch keeps writing under the old key until it reads the new header.
 - **Groups.** A shared group is closed to the server only while every member's account is, and nobody can prove that: the server's list of members it can open is unsigned.
-- **Guessable slots.** A passphrase slot can be guessed with a copy of the database; a password slot with the database and `AUTH_OPAQUE_SETUP`.
+- **Guessable slots.** A passphrase slot can be guessed with a copy of the database; a password slot with the database and `AUTH_OPAQUE_KEY`.
 - **Losing the server's secret** loses the accounts that only the server slot opens, unless an unlocked device gives the server its copy again. Operators back up `AUTH_ENCRYPTION_KEY` apart from the database.
 - **An active attacker on the connection** who can replace the server's public key gets the key a device sends. TLS is what prevents that.
 - A refused switch back already gave the server the key; rotate again to take it back.

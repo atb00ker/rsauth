@@ -733,14 +733,14 @@ async fn setups_of_another_suite_are_refused_at_startup() {
             AuthConfig::builder()
                 .public_url(SERVER)
                 .opaque_setup(&other),
-            "AUTH_OPAQUE_SETUP",
+            "AUTH_OPAQUE_KEY",
         ),
         (
             AuthConfig::builder()
                 .public_url(SERVER)
                 .opaque_setup(Fakes::SETUP)
                 .opaque_previous(&other),
-            "AUTH_OPAQUE_SETUP_PREVIOUS",
+            "AUTH_OPAQUE_KEY_PREVIOUS",
         ),
     ] {
         let config = config.build().expect("valid as text");

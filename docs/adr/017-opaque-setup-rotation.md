@@ -6,7 +6,7 @@ Accepted (issue #12). Amends [ADR-011](./011-opaque-password-authentication.md),
 
 ## Context
 
-Every OPAQUE record depends on the server setup `AUTH_OPAQUE_SETUP` ([ADR-011](./011-opaque-password-authentication.md)): the OPRF seed derives each record's OPRF key, and the server's key pair takes part in every key exchange. Replacing the setup made every record answer like a missing one, so every person needed a recovery or an administrator's enrollment. An operator must still be able to replace it: after a suspected leak, when a key policy asks for it, or when a later suite needs a new setup.
+Every OPAQUE record depends on the server setup `AUTH_OPAQUE_KEY` ([ADR-011](./011-opaque-password-authentication.md)): the OPRF seed derives each record's OPRF key, and the server's key pair takes part in every key exchange. Replacing the setup made every record answer like a missing one, so every person needed a recovery or an administrator's enrollment. An operator must still be able to replace it: after a suspected leak, when a key policy asks for it, or when a later suite needs a new setup.
 
 The server cannot move a record to a new setup on its own: a record is sealed under a key the client derives from the password and the OPRF output, and the server never sees the password. Only a client that knows the password can register it again under the new setup. Each record already stores the public key of the setup that made it, so the server can tell which setup a record needs. Constraints:
 
@@ -20,7 +20,7 @@ The server cannot move a record to a new setup on its own: a record is sealed un
 
 ### Two Setups at a Time
 
-A new optional setting `AUTH_OPAQUE_SETUP_PREVIOUS` (`AuthConfigBuilder::opaque_previous`) holds the setup before a rotation. One previous setup is enough: a rotation ends before the next begins. New records (sign-up, change, enrollment, recovery) always use the current setup. A sign-in start looks up the account's record and answers it with the setup whose public key the record carries, the current or the previous one; a record of neither (or of another suite), an account without a record, and an unknown username get the fake record of the current setup, as before.
+A new optional setting `AUTH_OPAQUE_KEY_PREVIOUS` (`AuthConfigBuilder::opaque_previous`) holds the setup before a rotation. One previous setup is enough: a rotation ends before the next begins. New records (sign-up, change, enrollment, recovery) always use the current setup. A sign-in start looks up the account's record and answers it with the setup whose public key the record carries, the current or the previous one; a record of neither (or of another suite), an account without a record, and an unknown username get the fake record of the current setup, as before.
 
 Startup refuses a previous setup that is the current one again, that does not parse (as text, or for the OPAQUE adapter), or that is set while password sign-in is off (where it would silently answer nothing). It also refuses a previous setup whose server public key is the current one's, since records could then not tell which setup made them.
 
@@ -45,14 +45,14 @@ The binding to the sign-in, not only to a session, keeps the promise that a stol
 
 The rekey is a new registration, so it gives a new export key. While the account's record is under the previous setup, the vault counts it as the account's record ([ADR-016](./016-vault-password-slots.md): `OpaqueRepository::identifier` takes the server keys of both setups), and its password slot stays fresh, since a sign-in under the previous setup gives the same export key as before. After the rekey the record has a new credential identifier, so the slot reads `stale: true` until the client wraps it again. The client holds both export keys at that moment (the sign-in's and the rekey's), so right after `rekey_finish` it unlocks the vault with the old one and replaces the slot with a wrap under the new one in one vault `PATCH`, as after a password change. If that step is lost, the slot reads stale and the person unlocks with another slot.
 
-The rekey changes nothing about the strength of a password slot: against a compromised server (the database and `AUTH_OPAQUE_SETUP`, or the previous setup while it is kept), a password slot is only as strong as the sign-in password. Whoever holds both can run the OPAQUE exchange of a record alone and test password guesses offline, each at the cost of the client's Argon2id stretching, and every guess that opens the record also gives the export key that unwraps the slot. During a rotation this holds for both setups.
+The rekey changes nothing about the strength of a password slot: against a compromised server (the database and `AUTH_OPAQUE_KEY`, or the previous setup while it is kept), a password slot is only as strong as the sign-in password. Whoever holds both can run the OPAQUE exchange of a record alone and test password guesses offline, each at the cost of the client's Argon2id stretching, and every guess that opens the record also gives the export key that unwraps the slot. During a rotation this holds for both setups.
 
 ### Operator Steps
 
 1. Generate a new setup (`rsauth::opaque::generate_setup()` or the example `opaque-setup`).
-2. On every instance at once, move the current value of `AUTH_OPAQUE_SETUP` to `AUTH_OPAQUE_SETUP_PREVIOUS` and set the new one as `AUTH_OPAQUE_SETUP`. Clients that understand `rekey` move records as people sign in.
+2. On every instance at once, move the current value of `AUTH_OPAQUE_KEY` to `AUTH_OPAQUE_KEY_PREVIOUS` and set the new one as `AUTH_OPAQUE_KEY`. Clients that understand `rekey` move records as people sign in.
 3. Watch `AdminService::opaque_records` (`GET /admin/opaque/records`): `previous` counts the records still under the previous setup and falls as people sign in.
-4. Remove `AUTH_OPAQUE_SETUP_PREVIOUS` once `previous` reaches `0`, or when the remaining accounts may recover their passwords. Records still under it then get the fake answer (logged as `rsauth.opaque.setup-changed`) and need a recovery by email ([ADR-013](./013-smtp-mailer.md)) or an administrator's enrollment.
+4. Remove `AUTH_OPAQUE_KEY_PREVIOUS` once `previous` reaches `0`, or when the remaining accounts may recover their passwords. Records still under it then get the fake answer (logged as `rsauth.opaque.setup-changed`) and need a recovery by email ([ADR-013](./013-smtp-mailer.md)) or an administrator's enrollment.
 
 A rotation after a suspected leak of the setup is weaker than one on a schedule: while the old setup still answers, a holder of it and of a stolen record table can still mount the offline attack ADR-011 describes against records not yet moved. Shorten step 3 accordingly, or skip the previous setup and reset passwords.
 

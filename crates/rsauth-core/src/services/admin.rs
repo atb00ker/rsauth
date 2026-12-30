@@ -247,7 +247,7 @@ impl AdminService {
     }
 
     /// How many OPAQUE records the current setup and, during a rotation, the previous setup
-    /// (`AUTH_OPAQUE_SETUP_PREVIOUS`) still answer (ADR-017). Each sign-in under the previous
+    /// (`AUTH_OPAQUE_KEY_PREVIOUS`) still answer (ADR-017). Each sign-in under the previous
     /// setup moves its record once the client registers again, so `previous` falls as people
     /// sign in; at `0` the previous setup can go. Records counted in neither already get the
     /// answer of a missing record and need a recovery or an enrollment. The administrator's
@@ -261,7 +261,7 @@ impl AdminService {
         let Some(setups) = &self.setups else {
             return Err(AuthError::internal(
                 "rsauth.opaque.setup-missing",
-                "OPAQUE needs a readable AUTH_OPAQUE_SETUP",
+                "OPAQUE needs a readable AUTH_OPAQUE_KEY",
             ));
         };
         let current = records

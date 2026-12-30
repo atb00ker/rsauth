@@ -186,7 +186,7 @@ pub(crate) async fn update(
 
 #[cfg(feature = "password")]
 /// How many OPAQUE password records the current server setup and, during a rotation, the
-/// previous one (`AUTH_OPAQUE_SETUP_PREVIOUS`) answer (ADR-017). Remove the previous setup once
+/// previous one (`AUTH_OPAQUE_KEY_PREVIOUS`) answer (ADR-017). Remove the previous setup once
 /// `previous` reaches `0`, or when the rest may recover their passwords.
 #[utoipa::path(
     get,

@@ -69,7 +69,7 @@ pub struct Fakes {
 }
 
 impl Fakes {
-    /// A valid `AUTH_OPAQUE_SETUP` for tests with [`FakeOpaque`] (its suite, then 128 bytes as
+    /// A valid `AUTH_OPAQUE_KEY` for tests with [`FakeOpaque`] (its suite, then 128 bytes as
     /// base64url), which password sign-in requires. Never use it in production.
     pub const SETUP: &'static str = "fake-v1:BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU";
 

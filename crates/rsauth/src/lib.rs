@@ -397,7 +397,7 @@ pub mod webauthn {
 }
 
 /// OPAQUE (ADR-011): the server the builder sets while password sign-in is on,
-/// [`generate_setup`](opaque::generate_setup) for `AUTH_OPAQUE_SETUP`, and a Rust client of the
+/// [`generate_setup`](opaque::generate_setup) for `AUTH_OPAQUE_KEY`, and a Rust client of the
 /// same suite ([`Registration`](opaque::Registration), [`Login`](opaque::Login)) for native
 /// clients, tools, and tests. Browsers use `@serenity-kit/opaque` with its defaults: see
 /// `docs/integration.md`, "OPAQUE Password Authentication".

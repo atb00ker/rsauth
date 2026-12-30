@@ -60,7 +60,7 @@ pub(crate) async fn login_start(
 /// Finishes an OPAQUE sign-in with the client's credential finalization. While two-factor
 /// authentication is on, an account with a second factor (or whose role requires one) gets
 /// `202` with a challenge instead of a session. While the account's record was made under the
-/// previous server setup (`AUTH_OPAQUE_SETUP_PREVIOUS`), either body carries `rekey`: register
+/// previous server setup (`AUTH_OPAQUE_KEY_PREVIOUS`), either body carries `rekey`: register
 /// the same password again with `POST /auth/opaque/rekey/start` and `/finish`.
 #[utoipa::path(
     post,

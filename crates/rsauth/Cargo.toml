@@ -129,7 +129,7 @@ workspace = true
 [package.metadata.cargo-machete]
 ignored = ["utoipa"]
 
-# Prints a new value for `AUTH_OPAQUE_SETUP`.
+# Prints a new value for `AUTH_OPAQUE_KEY`.
 [[example]]
 name = "opaque-setup"
 required-features = ["opaque"]

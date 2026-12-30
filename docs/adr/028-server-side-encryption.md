@@ -23,7 +23,7 @@ The core offers a `Sealer` on the `MfaCrypto` port (XChaCha20-Poly1305 and HMAC-
 
 ### Replacing the Key
 
-`AUTH_ENCRYPTION_KEY_PREVIOUS` holds the key before a replacement, as `AUTH_OPAQUE_SETUP_PREVIOUS` does for the OPAQUE setup ([ADR-017](./017-opaque-setup-rotation.md)). New values use the current key; values under either open. Startup refuses a previous key that does not parse, equals the current one, or is set without a current one.
+`AUTH_ENCRYPTION_KEY_PREVIOUS` holds the key before a replacement, as `AUTH_OPAQUE_KEY_PREVIOUS` does for the OPAQUE setup ([ADR-017](./017-opaque-setup-rotation.md)). New values use the current key; values under either open. Startup refuses a previous key that does not parse, equals the current one, or is set without a current one.
 
 `rsauth::reseal(&pool, &sealer, &columns)` encrypts the display names and the application's columns again under the current key. It takes plain tables only (no partitions, inherited children, or views, where a row's place is not unique), searches the table a range of blocks at a time, and opens, seals, and writes at most 100 rows per transaction, holding their row locks (`FOR NO KEY UPDATE SKIP LOCKED`). A row that somebody else is changing is left for the next run, so a write is never replaced by an older value. It reports how many values it resealed, how many opened under no configured key (each logged, left alone), and how many still need the previous key, lookup hashes included. The previous key can go when every application that uses the key reports nothing remaining, after every instance runs with the new key.
 
@@ -39,7 +39,7 @@ Accounts keep working without the key, on purpose: a display name that does not 
 - A server copy of a data key that does not open makes the server slot stale. `server_can_open` and `contentNeedsKey` test the copy, and an unlocked device gives the server a new one.
 - What else was sealed with the key stays lost.
 
-This covers `AUTH_ENCRYPTION_KEY` alone. Without `AUTH_OPAQUE_SETUP` every password fails, so that value needs a backup of its own.
+This covers `AUTH_ENCRYPTION_KEY` alone. Without `AUTH_OPAQUE_KEY` every password fails, so that value needs a backup of its own.
 
 ## Consequences
 

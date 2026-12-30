@@ -1,15 +1,16 @@
-//! The OPAQUE server setup (ADR-011): the root secret of password sign-in (`AUTH_OPAQUE_SETUP`),
+//! The OPAQUE server setup (ADR-011): the root secret of password sign-in (`AUTH_OPAQUE_KEY`),
 //! read only while password sign-in is enabled, and the previous one during a rotation
-//! (`AUTH_OPAQUE_SETUP_PREVIOUS`, ADR-017).
+//! (`AUTH_OPAQUE_KEY_PREVIOUS`, ADR-017).
 
 use std::fmt;
 
 use crate::values::base64;
 
-pub(crate) const SETUP: &str = "AUTH_OPAQUE_SETUP";
+/// The secret of password sign-in: the OPAQUE server setup.
+pub(crate) const KEY: &str = "AUTH_OPAQUE_KEY";
 /// The setup before a rotation (ADR-017): it still answers the records made under it, until
 /// their owners sign in and move them to the current setup.
-pub(crate) const SETUP_PREVIOUS: &str = "AUTH_OPAQUE_SETUP_PREVIOUS";
+pub(crate) const KEY_PREVIOUS: &str = "AUTH_OPAQUE_KEY_PREVIOUS";
 pub(crate) const ENROLL_HOURS: &str = "AUTH_OPAQUE_ENROLL_HOURS";
 
 /// How long an enrollment an administrator hands out stays usable by default (three days).
@@ -25,7 +26,7 @@ const MAX_SETUP_BYTES: usize = 1024;
 /// Longest suite name in a setup value.
 const MAX_SUITE_CHARS: usize = 32;
 
-/// The OPAQUE server setup (`AUTH_OPAQUE_SETUP`): the name of the suite it is for, then the OPRF
+/// The OPAQUE server setup (`AUTH_OPAQUE_KEY`): the name of the suite it is for, then the OPRF
 /// seed and the server's key pair, serialized by the OPAQUE adapter (`opaque-v1:<base64url>`).
 /// The startup refuses a setup of another suite than the server runs (ADR-018), so a second
 /// suite gets setups of its own. A root secret: the same on every instance, kept out of the

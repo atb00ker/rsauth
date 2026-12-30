@@ -279,7 +279,7 @@ async fn the_default_configuration_needs_an_opaque_setup() {
         .ports(Fakes::new().ports())
         .build()
         .await
-        .expect_err("password sign-in without AUTH_OPAQUE_SETUP");
+        .expect_err("password sign-in without AUTH_OPAQUE_KEY");
     assert!(matches!(error, BuildError::Auth(_)), "{error:?}");
     let auth = RsAuth::builder()
         .ports(Fakes::new().ports())

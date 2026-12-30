@@ -91,7 +91,7 @@ name_only_debug!(AuthService);
 impl AuthService {
     /// Starts the services of the enabled sign-in methods ([`AuthConfig::methods`]) and only
     /// those: password sign-in (OPAQUE) needs [`Ports::opaque_records`], [`Ports::opaque`], and
-    /// `AUTH_OPAQUE_SETUP`, Microsoft sign-in needs
+    /// `AUTH_OPAQUE_KEY`, Microsoft sign-in needs
     /// [`Ports::microsoft`] and [`Ports::identities`], and OpenID Connect sign-in [`Ports::oidc`],
     /// [`Ports::identities`], and [`Ports::replays`], Google, Apple, Okta, and
     /// Auth0 sign-in the same with [`Ports::google`], [`Ports::apple`], [`Ports::okta`], and
