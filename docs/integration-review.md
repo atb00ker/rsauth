@@ -2,7 +2,7 @@
 
 RSAuth being safe does not make an application that uses it safe. This is the check of the part in between: what an application does with RSAuth's sessions, tokens, roles, and settings. Run it before the first release of an application, when it changes its sign-in, adds a kind of credential, a stream, or a background job, and when it moves to a newer RSAuth.
 
-It has two parts. The script finds what a search can prove. The list is read against the code by a person or an assistant. The [integration guide](./integration.md) explains how to build each part, and its [checklist](./integration.md#checklist) covers the first adoption.
+It has two parts. The script finds what a search can prove: it reads SQL one line at a time, so SQL over several lines or built at run time is left to the list. The list is read against the code by a person or an assistant. The [integration guide](./integration.md) explains how to build each part, and its [checklist](./integration.md#checklist) covers the first adoption.
 
 ## Run the Script
 

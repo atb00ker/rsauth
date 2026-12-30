@@ -9,8 +9,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A pull request's newer push replaces its run. Every commit on main has a group of its own, so
+  # it keeps a result: in a shared group a newer run cancels the one that waits.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -173,6 +175,9 @@ jobs:
 
       - name: Test the integration check
         run: bash scripts/test-check-integration.sh
+
+      - name: Check the example server with it
+        run: bash scripts/check-example.sh
 
       - name: Build each sign-in method alone
         run: bash scripts/check-methods.sh

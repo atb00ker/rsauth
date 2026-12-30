@@ -75,6 +75,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- `scripts/check-integration.sh` judges each match on a line, knows the email columns and quoted names, and also refuses private columns named before `auth.users`. The example server purges hourly and stops cleanly on SIGTERM, and CI checks it with the script and no longer cancels runs on `main` ([#349](https://github.com/atb00ker/rsauth/issues/349)).
 - `rsauth.notice.sent` is logged when the mail was sent, `rsauth.notice.failed` names the account, and `RsAuth::drain` waits for the mails on their way ([#346](https://github.com/atb00ker/rsauth/issues/346)). Upgrade note: call `drain` when the server stops; custom wiring replaces `Ports::notices` with `Ports::spawner`.
 - Every approval deletes the request for approval, with its address and note, also `AuthService::approve`, `AdminService::approve` and first-run setup ([#344](https://github.com/atb00ker/rsauth/issues/344)). Upgrade note: `UserPatch::approve` is gone, use `UserRepository::approve`; custom `claim` and `promote` ports delete the request.
 - The tests of the session cleanup and of the described statuses fail when the faults of [#304](https://github.com/atb00ker/rsauth/issues/304) and [#318](https://github.com/atb00ker/rsauth/issues/318) come back; the vault transfer routes name the codes of their `403` ([#331](https://github.com/atb00ker/rsauth/issues/331)).

@@ -96,8 +96,39 @@ default = [\"fakes\"]
 fakes = [\"rsauth/testing\"]"
 run 1 "$testing"
 
-clean sql
-printf 'SELECT token_hash FROM auth.sessions;\n' > "$app/sessions.sql"
+clean sql-contract
+cat > "$app/widgets.sql" <<'SQL'
+CREATE TABLE widgets (owner_id uuid REFERENCES auth.users (id) ON DELETE CASCADE);
+CREATE TABLE pushes (session_id uuid REFERENCES auth.sessions (id) ON DELETE CASCADE);
+SELECT id FROM auth.accounts_named($1) WHERE is_active;
+SELECT w.name FROM widgets w JOIN auth.users u ON u.id = w.owner_id;
+SELECT id FROM "auth"."users" WHERE id = $1;
+CREATE TABLE contacts (owner uuid REFERENCES auth.users (id), email text);
+SELECT w.role, w.email FROM widget_members w JOIN auth.users u ON u.id = w.user_id;
+SQL
+run 0 'nothing found that a search can prove'
+
+number=0
+while IFS= read -r query; do
+  number=$((number + 1))
+  clean "sql-$number"
+  printf '%s\n' "$query" > "$app/query.sql"
+  run 1 'FAIL    SQL on RSAuth'
+done <<'SQL'
+SELECT token_hash FROM auth.sessions;
+SELECT username, email, role FROM auth.users WHERE id = $1;
+SELECT email FROM auth.users WHERE lower(email) = $1;
+SELECT s.ip FROM auth.users u JOIN auth.sessions s ON s.user_id = u.id;
+SELECT u.id FROM auth.users u WHERE u.role = 'administrator';
+SELECT token_hash FROM "auth"."sessions";
+UPDATE auth.users SET updated_at = now();
+SELECT access_ended_at FROM auth.users WHERE id = $1;
+SELECT w.email, u.created_at FROM widgets w JOIN auth.users AS u ON u.id = w.owner_id;
+CREATE TABLE contacts (owner uuid REFERENCES auth.users (email));
+SQL
+
+clean sql-in-source
+printf 'fn query() -> &str {\n    "SELECT token_hash FROM \\"auth\\".\\"sessions\\""\n}\n' > "$app/src/query.rs"
 run 1 'FAIL    SQL on RSAuth'
 
 clean no-purge
