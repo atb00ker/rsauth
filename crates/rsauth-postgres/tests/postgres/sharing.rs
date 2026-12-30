@@ -1367,3 +1367,54 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
         None
     );
 }
+
+/// While one account's data is deleted, however long that takes, another account's group change
+/// gets the number it needs.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_long_deletion_holds_up_no_group_change(pool: PgPool) {
+    let (ann, bob, _) = account_change_groups(&pool).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN PERFORM pg_sleep(2); RETURN OLD; END $$;
+         CREATE TRIGGER slow BEFORE DELETE ON auth.vaults
+           FOR EACH ROW EXECUTE FUNCTION slow();",
+    )
+    .execute(&pool)
+    .await
+    .expect("slow records");
+    let vaults = SqlxVaultRepository::new(pool.clone());
+    let vault = vaults.find(bob).await.expect("read").expect("vault");
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    let start_over = tokio::spawn({
+        let vaults = vaults.clone();
+        let retired = RetiredKey::new(&vault, None, at(7));
+        async move { vaults.delete(&retired, vault.created_at).await }
+    });
+    stranger_takes_a_number(&pool, &start_over).await;
+    assert!(start_over.await.expect("joins").expect("started over"));
+    assert_eq!(
+        group_position(&pool, id()).await,
+        Some(position(&pool).await)
+    );
+    let delete =
+        tokio::spawn(async move { users.delete(None, ann, &AcceptedWays::default()).await });
+    stranger_takes_a_number(&pool, &delete).await;
+    assert!(delete.await.expect("joins").expect("deleted"));
+}
+
+/// Takes the next number, as every group change does, while `deletion` is under way.
+async fn stranger_takes_a_number<T>(pool: &PgPool, deletion: &tokio::task::JoinHandle<T>) {
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut tx = pool.begin().await.expect("connected");
+    sqlx::query("SET LOCAL lock_timeout = '500ms'")
+        .execute(&mut *tx)
+        .await
+        .expect("set");
+    sqlx::query("UPDATE auth.sharing_clock SET position = position + 1")
+        .execute(&mut *tx)
+        .await
+        .expect("nothing holds the clock");
+    tx.commit().await.expect("committed");
+    assert!(!deletion.is_finished(), "the deletion is still under way");
+}

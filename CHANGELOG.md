@@ -150,6 +150,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - `rsauth::ports` exports every name in the methods of `VaultRepository` and `SharingRepository` and the rules an implementation calls, so custom storage can be written with the facade alone ([#373](https://github.com/atb00ker/rsauth/issues/373)).
 - Settings work as documented ([#382](https://github.com/atb00ker/rsauth/issues/382)): `AUTH_PASSWORD_MIN_LENGTH` is a known name while password sign-in is off, `AUTH_OIDC_CLOCK_SKEW_SECS=0` is accepted, a session with a lifetime of two hours or less is renewed after half of it, and `rsauth.https.keys.fetch-failed` logs the whole chain of causes.
 - Small rules for names, labels and signup hold ([#383](https://github.com/atb00ker/rsauth/issues/383)): a display name needs a character that shows, the variation selectors U+E0100 to U+E01EF are kept after a Han character, renaming a security key refuses a blank label, no "You can sign in now" mail goes to a disabled account, a signup request that arrives during the approval is not stored, and `Debug` of `UserResponse` and `SignupInput` prints no address. Upgrade note: check the label in your form before renaming a key.
+- Deleting an account or starting over takes the number of the group change just before the commit, so other accounts change their groups while a large deletion runs. Cleanups skip rows that another change holds, so they neither wait nor deadlock with a deletion ([#384](https://github.com/atb00ker/rsauth/issues/384)).
 
 ### Upgrade Notes
 

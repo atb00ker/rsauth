@@ -12,7 +12,8 @@ use sqlx::{PgConnection, PgPool};
 use crate::repositories::rows::{ChallengeRow, UserRow, challenge_columns, user_columns};
 use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{
-    admit, count, end_access, internal, refer, sign_in_ways, spend_mailed, violates,
+    admit, count, delete_unlocked, end_access, internal, refer, sign_in_ways, spend_mailed,
+    violates,
 };
 use crate::repositories::users::SqlxUserRepository;
 
@@ -379,7 +380,7 @@ impl EmailRepository for SqlxEmailRepository {
     }
 
     async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
-        let result = sqlx::query("DELETE FROM auth.email_challenges WHERE expires_at < $1")
+        let result = sqlx::query(delete_unlocked!("auth.email_challenges", "expires_at < $1"))
             .bind(before.sql())
             .execute(&self.pool)
             .await

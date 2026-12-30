@@ -12,7 +12,8 @@ use rsauth_core::{
 use sqlx::{PgConnection, PgPool};
 
 use crate::repositories::groups::{
-    delete_unreachable, groups_of, lock_account, lock_groups, stamp, tick, write,
+    delete_unreachable, groups_of, lock_account, lock_groups, member_groups, stamp_groups,
+    tell_gone, tick, write,
 };
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
 use crate::repositories::shared::ToSql;
@@ -258,10 +259,10 @@ impl SqlxUserRepository {
                 AuthError::internal(KEY, error)
             }
         };
+        let joined = member_groups(&mut tx, account, KEY).await?;
+        let mut lost = Vec::new();
         if !locked.is_empty() {
-            let position = tick(&mut tx, KEY).await?;
-            stamp(&mut tx, position, account, KEY).await?;
-            delete_unreachable(&mut tx, &locked, Some(account), position)
+            lost = delete_unreachable(&mut tx, &locked, Some(account))
                 .await
                 .map_err(in_use)?;
         }
@@ -270,6 +271,12 @@ impl SqlxUserRepository {
             .execute(&mut *tx)
             .await
             .map_err(in_use)?;
+        // Last: every group change waits for the position, and the account's records take long.
+        if !locked.is_empty() {
+            let position = tick(&mut tx, KEY).await?;
+            stamp_groups(&mut tx, position, &joined, KEY).await?;
+            tell_gone(&mut tx, position, &lost).await.map_err(in_use)?;
+        }
         tx.commit().await.map_err(in_use)?;
         Ok(true)
     }

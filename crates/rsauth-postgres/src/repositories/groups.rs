@@ -117,6 +117,36 @@ pub(super) async fn groups_of(
     .map_err(internal(key))
 }
 
+/// The groups `user` is a member of or invited to, to [`stamp_groups`] after those rows are gone.
+pub(super) async fn member_groups(
+    conn: &mut PgConnection,
+    user: Uuid,
+    key: &'static str,
+) -> AuthResult<Vec<Uuid>> {
+    sqlx::query_scalar("SELECT group_id FROM auth.sharing_members WHERE user_id = $1")
+        .bind(user)
+        .fetch_all(conn)
+        .await
+        .map_err(internal(key))
+}
+
+/// Marks `groups` as changed at `position`, so that their members read them again. A deletion
+/// calls this last: the position is one row for every change of any group.
+pub(super) async fn stamp_groups(
+    conn: &mut PgConnection,
+    position: i64,
+    groups: &[Uuid],
+    key: &'static str,
+) -> AuthResult<()> {
+    sqlx::query("UPDATE auth.sharing_groups SET position = $1 WHERE id = ANY($2)")
+        .bind(position)
+        .bind(groups)
+        .execute(conn)
+        .await
+        .map_err(internal(key))?;
+    Ok(())
+}
+
 /// Notify the other members of an account change before the membership rows disappear.
 pub(super) async fn stamp(
     conn: &mut PgConnection,
@@ -138,16 +168,15 @@ pub(super) async fn stamp(
 
 /// Deletes those of the locked groups that nobody accepted, directly or through the parent, or is
 /// invited to manage: a manager who has not answered yet can still take a group over. Everybody else
-/// who was invited to such a group is told that it is gone. `going` is an account whose places are
+/// who was invited to such a group is returned as (account, group), to [`tell_gone`]. `going` is an account whose places are
 /// all about to disappear, so they do not count. After leaving or declining it is `None`, because the
 /// places that the account still has keep their groups.
 pub(super) async fn delete_unreachable(
     conn: &mut PgConnection,
     locked: &[Uuid],
     going: Option<Uuid>,
-    position: i64,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<Vec<(Uuid, Uuid)>, sqlx::Error> {
+    sqlx::query_as(
         "WITH lost AS (
            DELETE FROM auth.sharing_groups AS g WHERE g.id = ANY($1) AND g.epoch > 0 AND NOT EXISTS (
              SELECT 1 FROM auth.sharing_members AS m
@@ -155,15 +184,31 @@ pub(super) async fn delete_unreachable(
                AND (m.group_id = g.id OR m.group_id = g.parent_id)
            ) RETURNING g.id
          )
-         INSERT INTO auth.sharing_gone (position, user_id, group_id)
-         SELECT $3, m.user_id, m.group_id
+         SELECT m.user_id, m.group_id
            FROM auth.sharing_members AS m JOIN lost ON lost.id = m.group_id
-          WHERE m.user_id IS DISTINCT FROM $2
-         ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",
+          WHERE m.user_id IS DISTINCT FROM $2",
     )
     .bind(locked)
     .bind(going)
+    .fetch_all(conn)
+    .await
+}
+
+/// Records at `position` that each (account, group) of `lost` is gone.
+pub(super) async fn tell_gone(
+    conn: &mut PgConnection,
+    position: i64,
+    lost: &[(Uuid, Uuid)],
+) -> Result<(), sqlx::Error> {
+    let (users, groups): (Vec<Uuid>, Vec<Uuid>) = lost.iter().copied().unzip();
+    sqlx::query(
+        "INSERT INTO auth.sharing_gone (position, user_id, group_id)
+         SELECT $1, * FROM unnest($2::uuid[], $3::uuid[])
+         ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",
+    )
     .bind(position)
+    .bind(users)
+    .bind(groups)
     .execute(conn)
     .await?;
     Ok(())

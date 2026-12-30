@@ -11,7 +11,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::repositories::rows::{UserRow, user_columns};
-use crate::repositories::shared::{FromSql, ToSql};
+use crate::repositories::shared::{FromSql, ToSql, delete_unlocked};
 use crate::repositories::shared::{admit, internal, orphaned};
 
 /// Aliased so they can sit next to [`user_columns`] in one joined row.
@@ -188,7 +188,7 @@ impl AccessTokenRepository for SqlxAccessTokenRepository {
     }
 
     async fn purge_expired(&self, before: Timestamp) -> AuthResult<u64> {
-        let done = sqlx::query("DELETE FROM auth.access_tokens WHERE expires_at <= $1")
+        let done = sqlx::query(delete_unlocked!("auth.access_tokens", "expires_at <= $1"))
             .bind(before.sql())
             .execute(&self.pool)
             .await
