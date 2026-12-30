@@ -286,8 +286,8 @@ describe("a vault's life", () => {
   test("a password slot opens with its export key and goes stale with a new password", () => {
     const keys = generateKeys();
     const recovery = newRecoveryKey();
-    const oldExport = new Uint8Array(64).fill(0x11);
-    const newExport = new Uint8Array(64).fill(0x12);
+    const oldExport = Buffer.alloc(64, 0x11).toString("base64url");
+    const newExport = Buffer.alloc(64, 0x12).toString("base64url");
     const recoveryId = newSlotId();
     const passwordId = newSlotId();
     assert.throws(
