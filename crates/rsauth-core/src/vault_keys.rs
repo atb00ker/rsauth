@@ -122,6 +122,19 @@ impl VaultKeys {
         Ok(self.sealer.seal(&place(user), key.bytes()))
     }
 
+    /// Whether the server can open `copy` of `user`'s data key. A copy that does not open is
+    /// logged as `rsauth.vault.server-copy.unreadable` with the account id, so an operator sees a
+    /// wrong or lost `AUTH_ENCRYPTION_KEY`.
+    pub(crate) fn opens(&self, user: UserId, copy: &ServerCopy) -> bool {
+        match self.open(user, copy) {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(user_id = %user, code = error.code(), "rsauth.vault.server-copy.unreadable");
+                false
+            }
+        }
+    }
+
     /// The data key in `copy`, which belongs to `user`. `ServerKeyLost` when the copy is gone, was
     /// sealed under a secret that this server does not have, or is not the key of the vault.
     pub(crate) fn open(&self, user: UserId, copy: &ServerCopy) -> AuthResult<AccountKey> {

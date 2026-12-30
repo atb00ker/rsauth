@@ -67,7 +67,7 @@ pub(crate) async fn content_needs_key(
             return Ok(false);
         }
         let copy = vaults.server_copy(user).await?;
-        Ok::<_, AuthError>(!copy.is_some_and(|copy| keys.open(user, &copy).is_ok()))
+        Ok::<_, AuthError>(!copy.is_some_and(|copy| keys.opens(user, &copy)))
     };
     read.await.unwrap_or_else(|error| {
         tracing::warn!(user_id = %user, error = %error, "rsauth.access.vault-read.failed");
