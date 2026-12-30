@@ -424,9 +424,9 @@ describe("records and files", () => {
     const created = createVault(keys, generateIdentity(account), [], server, 1);
     assert.ok(created.serverKey);
     const open: Header = created;
-    assert.deepEqual(standing(null, null, null), { standing: "create" });
-    assert.deepEqual(standing(null, null, open), { standing: "ask_server" });
-    const ready = standing(keys, null, open);
+    assert.deepEqual(standing(null, null, null, []), { standing: "create" });
+    assert.deepEqual(standing(null, null, open, []), { standing: "ask_server" });
+    const ready = standing(keys, null, open, []);
     assert.equal(ready.standing, "ready");
     const memory: Memory = ready.standing === "ready" ? ready.memory : null;
     assert.equal(memory?.access, "server");
@@ -496,12 +496,12 @@ describe("records and files", () => {
       recoverySlot(owner, newSlotId(), "Recovery key", newRecoveryKey()),
     ];
     const header: Header = closedVault(keys, slots(keys));
-    assert.deepEqual(standing(null, null, header), { standing: "locked" });
+    assert.deepEqual(standing(null, null, header, []), { standing: "locked" });
     const unproven = (error: unknown) => isVaultError(error, "Unproven");
-    const ready = standing(keys, null, header);
+    const ready = standing(keys, null, header, []);
     const memory: Memory = ready.standing === "ready" ? ready.memory : null;
     assert.equal(memory?.access, "end_to_end");
-    assert.throws(() => standing(keys, memory, null), unproven);
+    assert.throws(() => standing(keys, memory, null, []), unproven);
 
     const next = generateKeys();
     const { rotation, header: later } = rotate({
@@ -541,7 +541,7 @@ test("the open device confirms a transfer into a new account session", () => {
     header,
     retired: [],
   };
-  const state = standing(keys, null, header);
+  const state = standing(keys, null, header, []);
   assert.equal(state.standing, "ready");
   const openDevice = { ...local, memory: state.memory };
   const transfer = new VaultTransfer(local);

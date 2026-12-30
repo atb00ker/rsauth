@@ -595,8 +595,9 @@ export function decrypt(keys: Keys, label: string, fields: string[], sealed: Sea
 /**
  * What the account's vault means to this device. Ask on every read of the vault, before sending a
  * record. `held` is the key it keeps (`null` while locked), `memory` what it remembers, `header`
- * the vault (`null` for `VAULT_MISSING`), and `retired` the `items` of `GET /auth/vault/retired`,
- * needed only when `held` is not the header's key.
+ * the vault (`null` for `VAULT_MISSING`), and `retired` the `items` of all pages of
+ * `GET /auth/vault/retired`. Pass them every time, also when `held` is the header's key: the key
+ * that `memory` holds may be older, and only they prove that it was replaced.
  *
  * While the server can open the account, nothing here asks the person anything. Once the device
  * saw the account closed to the server, a server that offers its own slot again, a missing vault,
@@ -607,7 +608,7 @@ export function standing(
   held: Keys | null,
   memory: Memory,
   header: Header | null,
-  retired: RetiredKey[] = []
+  retired: RetiredKey[]
 ): Standing {
   return wasm.standing(held ?? undefined, memory, header, retired) as Standing;
 }

@@ -128,7 +128,8 @@ pub enum Standing {
 /// for nothing else before the answer is [`Standing::Ready`].
 ///
 /// `held` is the key this device has, `memory` what it stored, `header` the vault (`None` for
-/// `VAULT_MISSING`), and `retired` the answer of `GET /auth/vault/retired`.
+/// `VAULT_MISSING`), and `retired` all pages of `GET /auth/vault/retired`, every time: the
+/// remembered key may be older than `held`, and only they prove that it was replaced.
 ///
 /// While the memory says that the server can open the account, or is empty, the device follows the
 /// server. Once it says that only the person's devices can, everything needs proof: an older header
