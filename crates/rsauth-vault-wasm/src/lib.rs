@@ -137,21 +137,36 @@ pub fn recovery_slot(
     write(&slot)
 }
 
-/// A security key slot: `output` is the credential's WebAuthn PRF output on `prf_salt`, bound to
-/// the relying party id `rp_id` of the credential (required: ADR-012).
+/// What a security key slot is made from, as the wrapper passes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SlotCredential {
+    credential_id: Vec<u8>,
+    prf_salt: Vec<u8>,
+    output: Zeroizing<Vec<u8>>,
+    rp_id: String,
+}
+
+/// A security key slot from a credential's WebAuthn PRF output, bound to its relying party id
+/// (required: ADR-012).
 #[wasm_bindgen(js_name = securityKeySlot)]
 pub fn security_key_slot(
     keys_text: &str,
     id: &str,
     label: &str,
-    credential_id: &[u8],
-    prf_salt: &[u8],
-    output: &[u8],
-    rp_id: &str,
+    credential: JsValue,
 ) -> Result<JsValue, JsValue> {
-    let target = Target::new(credential_id, prf_salt).map_err(thrown)?;
+    let credential: SlotCredential = read(credential)?;
+    let target = Target::new(&credential.credential_id, &credential.prf_salt).map_err(thrown)?;
     let slot = keys(keys_text)?
-        .security_key(&mut system, id, label, &target, output, rp_id)
+        .security_key(
+            &mut system,
+            id,
+            label,
+            &target,
+            &credential.output,
+            &credential.rp_id,
+        )
         .map_err(thrown)?;
     write(&slot)
 }

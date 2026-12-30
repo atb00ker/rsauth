@@ -974,8 +974,8 @@ pub(crate) mod agreement {
         Secret, Standing, State, VaultError, new_id, prf, standing, unlock,
     };
     use rsauth::{
-        AuthConfig, ClientInfo, EncryptionConfig, NewVault, Principal, RsAuth, SharingInput,
-        SlotInput, VaultChange,
+        AuthConfig, ClientInfo, EncryptionConfig, NewVault, OwnSlotInput, Principal,
+        PublicKeyInput, RekeyedSlot, RsAuth, SharingInput, SlotInput, VaultChange,
     };
     use rsauth_core::testing::{Fakes, SERVER};
 
@@ -1011,11 +1011,11 @@ pub(crate) mod agreement {
             save.revision,
             save.proof.as_str(),
             save.kid.clone(),
-            (
-                save.public_key.scheme.clone(),
-                save.public_key.encryption.clone(),
-                save.public_key.signing.clone(),
-            ),
+            PublicKeyInput {
+                scheme: save.public_key.scheme.clone(),
+                encryption: save.public_key.encryption.clone(),
+                signing: save.public_key.signing.clone(),
+            },
             save.sealed.clone(),
             save.trust.clone(),
         )
@@ -1064,13 +1064,13 @@ pub(crate) mod agreement {
             rotation
                 .own
                 .iter()
-                .map(|slot| {
-                    (
-                        slot.id.clone(),
-                        slot.kid.clone(),
-                        slot.sealed.clone(),
-                        slot.parent.clone(),
-                    )
+                .map(|slot| RekeyedSlot {
+                    group: slot.id.clone(),
+                    slot: OwnSlotInput {
+                        kid: slot.kid.clone(),
+                        sealed: slot.sealed.clone(),
+                        parent: slot.parent.clone(),
+                    },
                 })
                 .collect(),
         )

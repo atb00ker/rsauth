@@ -5,7 +5,9 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{Caller, Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor};
+use crate::entities::{
+    Caller, Factors, Lockout, MfaChallenge, MustRemain, Removal, Reservation, TotpFactor,
+};
 use crate::error::AuthResult;
 use crate::values::{AuthMethod, SessionId, TokenHash, UserId};
 
@@ -54,10 +56,8 @@ pub trait MfaRepository: Send + Sync {
     ) -> AuthResult<bool>;
 
     /// Deletes the authenticator, and the recovery codes when no security key remains, in one
-    /// transaction. With `keep`, refuses ([`Removal::Last`]) unless a usable factor remains: a
-    /// security key, and only while `keys` (security keys are on; a stored key that cannot be
-    /// used does not count).
-    async fn remove(&self, user: UserId, keep: bool, keys: bool) -> AuthResult<Removal>;
+    /// transaction. Refuses ([`Removal::Last`]) when what `required` names does not remain.
+    async fn remove(&self, user: UserId, required: MustRemain) -> AuthResult<Removal>;
 
     /// Replaces every recovery code of the account with `hashes`; `false` (and nothing changes)
     /// without a primary factor (a confirmed authenticator or a security key).

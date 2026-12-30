@@ -1,7 +1,7 @@
 use axum::Router;
 use rsauth::vault::{Access, GroupHeader, Operation};
 use rsauth::vault::{Identity, OsRandom, People, to_changes};
-use rsauth::{AuthError, ChangesInput, RsAuth, SharingRenewal, UserId};
+use rsauth::{AuthError, ChangesInput, GrantInput, RsAuth, SharingRenewal, UserId};
 use sqlx::PgPool;
 
 use crate::builder::capture_logs;
@@ -280,7 +280,7 @@ async fn renews_bob(auth: &RsAuth, bob: &Device) -> (SharingRenewal, String) {
 async fn a_header_value_that_postgres_cannot_read_is_refused(pool: PgPool) {
     let (auth, ann, mallory, bob) = bystanders(pool).await;
     let refused = shared_by(&auth, &mallory, &mut People::new(), &ann.id(), |input| {
-        let text = &mut input.groups[0].headers[0].0;
+        let text = &mut input.groups[0].headers[0].header;
         let start = text.find("\"check\":\"").unwrap() + 9;
         let end = start + text[start..].find('"').unwrap();
         text.replace_range(start..end, "\\u0000");
@@ -305,7 +305,7 @@ async fn a_group_that_its_own_manager_cannot_open_is_skipped(pool: PgPool) {
     people.insert(ann.id(), Some(other));
     let own = mallory.id();
     shared_by(&auth, &mallory, &mut people, &ann.id(), |input| {
-        for (account, sealed) in &mut input.groups[0].grants {
+        for GrantInput { account, sealed } in &mut input.groups[0].grants {
             if *account == own {
                 let middle = sealed.len() / 2;
                 let other = if &sealed[middle..=middle] == "A" {

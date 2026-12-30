@@ -9,7 +9,7 @@ use crate::ports::Digest;
 use crate::services::UserChanges;
 use crate::services::fixture::{Harness, PASSWORD};
 use crate::services::sharing::changes::header::GROUP_SCHEME;
-use crate::services::{NewVault, Rotation, SlotInput};
+use crate::services::{NewVault, PublicKeyInput, Rotation, SlotInput};
 use crate::testing::Fakes;
 use crate::values::Role;
 use crate::values::base64::encode;
@@ -56,11 +56,11 @@ fn key(revision: i64, byte: u8) -> SharingInput {
         revision,
         encode(&[1; 32]),
         kid(1),
-        (
-            SHARING_SCHEME.into(),
-            encode(&[byte; 1216]),
-            encode(&[byte; 32]),
-        ),
+        PublicKeyInput {
+            scheme: SHARING_SCHEME.into(),
+            encryption: encode(&[byte; 1216]),
+            signing: encode(&[byte; 32]),
+        },
         encode(&[byte; 73]),
         encode(&[byte; 80]),
     )
@@ -113,16 +113,25 @@ fn header(epoch: i64, key: u8, signer: &Principal, members: &[(&Principal, bool)
 fn input(header: String, grants: &[&Principal]) -> GroupChangeInput {
     let parsed: serde_json::Value = serde_json::from_str(&header).unwrap();
     let mut edit = GroupChangeInput::new(parsed["group"].as_str().unwrap_or(GROUP), false);
-    edit.headers.push((header, encode(&[9; 64])));
+    edit.headers.push(HeaderInput {
+        header,
+        signature: encode(&[9; 64]),
+    });
     edit.grants = grants
         .iter()
-        .map(|who| (who.user_id.to_string(), encode(&[7; 1193])))
+        .map(|who| GrantInput {
+            account: who.user_id.to_string(),
+            sealed: encode(&[7; 1193]),
+        })
         .collect();
     edit
 }
 
 fn wrapping(mut edit: GroupChangeInput, previous: u8) -> GroupChangeInput {
-    edit.past = Some((kid(previous), encode(&[3; 73])));
+    edit.past = Some(PastInput {
+        kid: kid(previous),
+        wrap: encode(&[3; 73]),
+    });
     edit
 }
 
@@ -162,7 +171,7 @@ impl Setup {
     }
 
     async fn change(&self, who: &Principal, edit: GroupChangeInput) -> AuthResult<GroupItem> {
-        let header: serde_json::Value = serde_json::from_str(&edit.headers[0].0).unwrap();
+        let header: serde_json::Value = serde_json::from_str(&edit.headers[0].header).unwrap();
         let epoch = header["epoch"].as_i64().unwrap();
         self.sharing
             .change_groups(who, &ChangesInput::new(proof(), vec![edit], Vec::new()))
@@ -194,7 +203,7 @@ async fn a_sharing_key_needs_the_vault_proof_and_the_revision() {
     assert_eq!(saved.expect("saved").revision, 2);
 
     let mut unknown = key(2, 1);
-    unknown.scheme = "rsauth/sharing/v9".into();
+    unknown.public_key.scheme = "rsauth/sharing/v9".into();
     let error = setup.sharing.save(&setup.ann, unknown).await;
     assert_eq!(field(&error.expect_err("scheme")), "publicKey.scheme");
 }

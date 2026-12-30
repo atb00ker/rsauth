@@ -207,21 +207,21 @@ async fn keys(
         .map_err(database_error)?;
     }
     if !writes.past.is_empty() {
-        let ids: Vec<_> = writes.past.iter().map(|(id, ..)| id.as_uuid()).collect();
+        let ids: Vec<_> = writes.past.iter().map(|(id, _)| id.as_uuid()).collect();
         let kids: Vec<_> = writes
             .past
             .iter()
-            .map(|(_, kid, ..)| kid.as_str())
+            .map(|(_, past)| past.kid.as_str())
             .collect();
         let next: Vec<_> = writes
             .past
             .iter()
-            .map(|(_, _, next, _)| next.as_str())
+            .map(|(_, past)| past.next_kid.as_str())
             .collect();
         let wraps: Vec<_> = writes
             .past
             .iter()
-            .map(|(_, _, _, wrap)| wrap.as_str())
+            .map(|(_, past)| past.wrap.as_str())
             .collect();
         sqlx::query(
             "INSERT INTO auth.sharing_past_keys (retired_at, position, group_id, kid, next_kid, wrap)

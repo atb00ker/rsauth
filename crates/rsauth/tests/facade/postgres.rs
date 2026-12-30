@@ -1284,7 +1284,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
         )],
         &[],
     );
-    let (header, signature) = &attempted.headers[0];
+    let rsauth::HeaderInput { header, signature } = &attempted.headers[0];
     let (status, answer) = send(
         &router, "POST", SHARING_CHANGES, Some(&bob.token),
         Some(json!({
@@ -1769,7 +1769,7 @@ async fn group_from_job(
             let group = GroupId::parse(id, "group")?;
             let view = sharing.group(group, None).await?;
             assert_eq!(view.headers.len(), 1);
-            assert_eq!(view.headers[0].header, input.groups[0].headers[0].0);
+            assert_eq!(view.headers[0].header, input.groups[0].headers[0].header);
             let before = *ring.group(id).unwrap().keys().kid();
 
             let Planned::Ready(plan) = ring
@@ -1790,7 +1790,7 @@ async fn group_from_job(
             let changed = sharing.change_groups(&input).await?;
             ring.done(&mut trust, *plan, &to_changed(&changed));
             let view = sharing.group(group, Some(2)).await?;
-            assert_eq!(view.headers[0].header, input.groups[0].headers[0].0);
+            assert_eq!(view.headers[0].header, input.groups[0].headers[0].header);
             let renewed = ring.group(id).unwrap().keys().clone();
             assert_ne!(*renewed.kid(), before);
             Ok::<_, AuthError>(renewed)

@@ -9,11 +9,11 @@ mod restore;
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, AuthResult, Changed, EncryptionKey, GroupChangeInput, GroupId, KeySlot, Kid, Label,
-    PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Scheme, Seal,
-    SealedGrant, SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature,
-    SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId, UserRepository, Vault,
-    VaultRepository, VaultScheme, VaultStatus, Verifier,
+    AuthError, AuthResult, Changed, EncryptionKey, GrantInput, GroupChangeInput, GroupId, KeySlot,
+    Kid, Label, PastInput, PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role,
+    SHARING_SCHEME, Scheme, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey,
+    SharingRepository, Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId,
+    UserRepository, Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -84,8 +84,8 @@ impl Edit {
     fn header(&self, actor: UserId) -> SignedHeader {
         let header = self.change(actor).headers.remove(0);
         SignedHeader {
-            header: header.0,
-            signature: Signature::parse(&header.1, "signature").unwrap(),
+            header: header.header,
+            signature: Signature::parse(&header.signature, "signature").unwrap(),
         }
     }
 
@@ -108,15 +108,16 @@ impl Edit {
             .members
             .iter()
             .filter_map(|(user, _, grant)| {
-                grant
-                    .as_ref()
-                    .map(|grant| (user.to_string(), grant.to_string()))
+                grant.as_ref().map(|grant| GrantInput {
+                    account: user.to_string(),
+                    sealed: grant.to_string(),
+                })
             })
             .collect();
-        edit.past = self
-            .past
-            .as_ref()
-            .map(|past| (past.kid.to_string(), past.wrap.to_string()));
+        edit.past = self.past.as_ref().map(|past| PastInput {
+            kid: past.kid.to_string(),
+            wrap: past.wrap.to_string(),
+        });
         edit
     }
 }

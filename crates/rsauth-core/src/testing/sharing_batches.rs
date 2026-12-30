@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use crate::values::base64::encode;
 use crate::values::{GroupId, UserId};
-use crate::{ChangesInput, GroupChangeInput};
+use crate::{ChangesInput, GrantInput, GroupChangeInput, HeaderInput, OwnSlotInput};
 
 pub fn input(groups: Vec<GroupChangeInput>) -> ChangesInput {
     ChangesInput::new(encode(&[1; 32]), groups, Vec::new())
@@ -12,11 +12,11 @@ pub fn input(groups: Vec<GroupChangeInput>) -> ChangesInput {
 
 pub fn private(group: GroupId, new: bool, parent: Option<GroupId>) -> GroupChangeInput {
     let mut entry = GroupChangeInput::new(group.to_string(), new);
-    entry.own = Some((
-        encode(&[10; 16]),
-        encode(&[8; 105]),
-        parent.map(|id| id.to_string()),
-    ));
+    entry.own = Some(OwnSlotInput {
+        kid: encode(&[10; 16]),
+        sealed: encode(&[8; 105]),
+        parent: parent.map(|id| id.to_string()),
+    });
     entry
 }
 
@@ -53,10 +53,16 @@ pub fn shared(
         "parent": parent.map(|(group, key)| json!({ "group": group.to_string(), "kid": encode(&[key; 16]) })),
         "members": members,
     });
-    entry.headers.push((header.to_string(), encode(&[3; 64])));
+    entry.headers.push(HeaderInput {
+        header: header.to_string(),
+        signature: encode(&[3; 64]),
+    });
     entry.grants = recipients
         .iter()
-        .map(|recipient| (recipient.to_string(), encode(&[4; 1193])))
+        .map(|recipient| GrantInput {
+            account: recipient.to_string(),
+            sealed: encode(&[4; 1193]),
+        })
         .collect();
     if parent.is_some() {
         entry.slot = Some(encode(&[5; 73]));

@@ -218,9 +218,12 @@ async fn a_record_under_a_replaced_key_waits_and_is_refused(pool: PgPool) {
         .own
         .as_mut()
         .expect("own slot")
-        .0
+        .kid
         .clone_from(&new_kid);
-    renewed.past = Some((old_kid.clone(), encode(&[6; 73])));
+    renewed.past = Some(rsauth::PastInput {
+        kid: old_kid.clone(),
+        wrap: encode(&[6; 73]),
+    });
     let mut writer = pool.begin().await.expect("writer");
     auth.sharing_on(&mut writer)
         .change_groups(&principal, &batch(&person, vec![renewed]))

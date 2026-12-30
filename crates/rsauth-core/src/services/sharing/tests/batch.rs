@@ -4,7 +4,9 @@ use crate::services::sharing::tests::{Setup, id, kid, proof, setup};
 use crate::testing::sharing_batches::{input, member, private, shared};
 use crate::values::base64::encode;
 use crate::values::{GroupId, UserId};
-use crate::{AuthError, Changed, ChangesInput, GroupChangeInput, GroupPage, Since};
+use crate::{
+    AuthError, Changed, ChangesInput, GroupChangeInput, GroupPage, PastInput, Since, TrustInput,
+};
 
 fn next(offset: u128) -> GroupId {
     GroupId::from(Uuid::from_u128(id().as_uuid().as_u128() + offset))
@@ -74,7 +76,10 @@ async fn start_parent(setup: &Setup) -> Changed {
 }
 
 fn rotated(mut change: GroupChangeInput) -> GroupChangeInput {
-    change.past = Some((kid(10), encode(&[3; 73])));
+    change.past = Some(PastInput {
+        kid: kid(10),
+        wrap: encode(&[3; 73]),
+    });
     change
 }
 
@@ -274,7 +279,10 @@ async fn a_stale_trust_saves_nothing() {
     let setup = setup().await;
     let before = page(&setup, setup.ann.user_id, 0).await;
     let mut request = input(vec![private(id(), true, None)]);
-    request.trust = Some((0, encode(&[1; 90])));
+    request.trust = Some(TrustInput {
+        revision: 0,
+        sealed: encode(&[1; 90]),
+    });
     let error = setup.sharing.change_groups(&setup.ann, &request).await;
     assert!(matches!(error, Err(AuthError::SharingConflict)));
     assert_eq!(page(&setup, setup.ann.user_id, 0).await, before);

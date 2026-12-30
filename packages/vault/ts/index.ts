@@ -7,8 +7,36 @@
 // Keys travel as `Keys` text (`kid.key`, base64url): keep it in the platform's secret store and
 // never log it. Failures throw an `Error` whose `name` is a `VaultErrorName`.
 
+import { failure } from "#failure";
 import type { InitInput } from "#pkg/rsauth_vault_wasm.js";
 import init, * as wasm from "#pkg/rsauth_vault_wasm.js";
+import { type CredentialSource, toJson } from "#webauthn";
+
+export type {
+  Attachment,
+  CreationOptionsJson,
+  CredentialDescriptorJson,
+  CredentialInput,
+  CredentialJson,
+  CredentialObject,
+  CredentialSource,
+  KeySetup,
+  PrfResult,
+  RequestOptionsJson,
+  Requirement,
+  SplitCredential,
+} from "#webauthn";
+export {
+  extendCreationOptions,
+  extendRequestOptions,
+  prfCreationOptions,
+  prfEvaluationOptions,
+  prfRequestOptions,
+  readAsserted,
+  readCreated,
+  splitCredential,
+  withoutPrf,
+} from "#webauthn";
 
 /** What `loadVault` accepts: nothing in the browser, or the module's bytes elsewhere. */
 export type VaultSource = InitInput | Promise<InitInput>;
@@ -193,108 +221,6 @@ export type Edit = {
 export type Sealed = Uint8Array;
 
 /** Which authenticators a new vault credential may live on (ADR-012). */
-export type Attachment = "any" | "security_key" | "platform";
-
-/** Who a vault-only credential is for. */
-export type KeySetup = {
-  /** The relying party id the credential is bound to: the site's domain in a browser. */
-  rpId: string;
-  /** What the platform shows as the site. */
-  rpName: string;
-  /** The account id from `GET /auth/me`; only a hash of it reaches the authenticator. */
-  account: string;
-  /** What the authenticator shows as the account, such as the username. */
-  name: string;
-  displayName?: string;
-  /** `any` (default), `security_key` (roaming, non-discoverable), or `platform`. */
-  attachment?: Attachment;
-};
-
-/** WebAuthn's requirement levels (`ResidentKeyRequirement`, `UserVerificationRequirement`). */
-export type Requirement = "discouraged" | "preferred" | "required";
-
-/** A credential descriptor of WebAuthn options. */
-export type CredentialDescriptorJson = { type: "public-key"; id: string; transports?: string[] };
-
-/** `PublicKeyCredentialCreationOptionsJSON` for `PublicKeyCredential.parseCreationOptionsFromJSON`. */
-export type CreationOptionsJson = {
-  rp: { id: string; name: string };
-  user: { id: string; name: string; displayName: string };
-  challenge: string;
-  pubKeyCredParams: { type: "public-key"; alg: number }[];
-  timeout: number;
-  excludeCredentials: CredentialDescriptorJson[];
-  authenticatorSelection: {
-    authenticatorAttachment?: "platform" | "cross-platform";
-    residentKey: Requirement;
-    requireResidentKey: boolean;
-    userVerification: Requirement;
-  };
-  hints?: ("security-key" | "client-device" | "hybrid")[];
-  attestation: "none";
-  extensions: { credProps: boolean; prf: { eval: { first: string } } };
-};
-
-/** `PublicKeyCredentialRequestOptionsJSON` for `PublicKeyCredential.parseRequestOptionsFromJSON`. */
-export type RequestOptionsJson = {
-  challenge: string;
-  timeout: number;
-  rpId: string;
-  allowCredentials: CredentialDescriptorJson[];
-  userVerification: Requirement;
-  extensions: { prf: { evalByCredential: Record<string, { first: string }> } };
-};
-
-/** Binary data as WebAuthn returns it. */
-type Binary = ArrayBuffer | ArrayBufferView;
-
-/** A credential as `credential.toJSON()` returns it, PRF results in base64url. */
-export type CredentialJson = {
-  id: string;
-  rawId: string;
-  type: string;
-  clientExtensionResults?: {
-    prf?: { enabled?: boolean; results?: { first: string; second?: string } };
-    credProps?: { rk?: boolean };
-  };
-  [field: string]: unknown;
-};
-
-/** The parts of a `PublicKeyCredential` this package reads. */
-export type CredentialObject = {
-  id: string;
-  rawId: ArrayBuffer;
-  type: string;
-  getClientExtensionResults(): {
-    prf?: { enabled?: boolean; results?: { first: Binary; second?: Binary } };
-    credProps?: { rk?: boolean };
-  };
-};
-
-/** A `PublicKeyCredential` or its JSON. */
-export type CredentialInput = CredentialJson | CredentialObject;
-
-/**
- * What `navigator.credentials.create` or `get` resolved to (`Credential | null`, no cast needed),
- * a `PublicKeyCredential`, or its JSON. `null` or a credential of another type throws `NoPrf`.
- */
-export type CredentialSource =
-  CredentialInput | { readonly id: string; readonly type: string } | null;
-
-/** What `splitCredential` gives: the body for the server and what the client keeps. */
-export type SplitCredential = {
-  /** `credential.toJSON()` without `clientExtensionResults.prf`: post this, and only this. */
-  body: Record<string, unknown>;
-  /**
-   * The credential id, type, and extension results (PRF output included) for `readCreated`,
-   * `readAsserted`, and `openWithSecurityKey`. A secret: keep it on the client.
-   */
-  prf: CredentialJson;
-};
-
-/** What a credential gave: its id and, when evaluated, the PRF output (a secret). */
-export type PrfResult = { credentialId: Uint8Array; output?: Uint8Array; discoverable?: boolean };
-
 let loading: Promise<unknown> | undefined;
 
 /** Loads the WebAssembly module (once). A failed load is not kept, so a later call tries again. */
@@ -379,23 +305,24 @@ export function recoverySlot(keys: Keys, id: string, label: string, recovery: st
   return wasm.recoverySlot(keys, id, label, recovery);
 }
 
-/**
- * A security key slot: `output` is the credential's WebAuthn PRF output on `prfSalt` (32 bytes),
- * bound to `rpId`, the relying party id of the credential (required; sealed with the slot).
- */
+/** What a security key slot is made from. */
+export type SlotCredential = {
+  credentialId: Uint8Array;
+  prfSalt: Uint8Array;
+  /** The credential's WebAuthn PRF output on `prfSalt` (32 bytes), a secret. */
+  output: Uint8Array;
+  /** The relying party id of the credential (required; sealed with the slot). */
+  rpId: string;
+};
+
+/** A security key slot, bound to the credential's relying party. */
 export function securityKeySlot(
   keys: Keys,
   id: string,
   label: string,
-  credentialId: Uint8Array,
-  prfSalt: Uint8Array,
-  output: Uint8Array,
-  rpId: string
+  credential: SlotCredential
 ): Slot {
-  if (typeof rpId !== "string") {
-    throw failure("Invalid", "rpId is required: the relying party id of the credential.");
-  }
-  return wasm.securityKeySlot(keys, id, label, credentialId, prfSalt, output, rpId);
+  return wasm.securityKeySlot(keys, id, label, credential);
 }
 
 /**
@@ -412,194 +339,6 @@ export function passwordSlot(keys: Keys, id: string, label: string, exportKey: E
 /** The vault's password slot, if it has one. */
 export function findPasswordSlot(header: Header): Slot | undefined {
   return header.slots.find((slot) => slot.kind === "password");
-}
-
-/** Bytes as base64url without padding. */
-function base64url(data: Binary): string {
-  const bytes =
-    data instanceof ArrayBuffer
-      ? new Uint8Array(data)
-      : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  let text = "";
-  for (const byte of bytes) {
-    text += String.fromCharCode(byte);
-  }
-  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function isObject(credential: object): credential is CredentialObject {
-  return typeof (credential as CredentialObject).getClientExtensionResults === "function";
-}
-
-/** A thrown error with a `VaultErrorName`, as the module throws them. */
-function failure(name: VaultErrorName, message: string): Error {
-  const error = new Error(message);
-  error.name = name;
-  return error;
-}
-
-/** The credential behind a `CredentialSource`; throws `NoPrf` for `null` or another type. */
-function toCredential(credential: CredentialSource): CredentialInput {
-  if (credential === null || credential === undefined) {
-    throw failure("NoPrf", "The browser returned no credential.");
-  }
-  if (isObject(credential) || typeof (credential as CredentialJson).rawId === "string") {
-    return credential as CredentialInput;
-  }
-  throw failure("NoPrf", "The credential is not a public key credential.");
-}
-
-/**
- * The parts of a credential this package reads, as JSON: id, type, and extension results, with
- * the PRF results of a `PublicKeyCredential` read through `getClientExtensionResults()`.
- */
-function toJson(source: CredentialSource): CredentialJson {
-  const credential = toCredential(source);
-  if (!isObject(credential)) {
-    const results = credential.clientExtensionResults;
-    return {
-      id: credential.id,
-      rawId: credential.rawId,
-      type: credential.type,
-      clientExtensionResults: {
-        ...(results?.prf === undefined ? {} : { prf: results.prf }),
-        ...(results?.credProps === undefined ? {} : { credProps: results.credProps }),
-      },
-    };
-  }
-  const results = credential.getClientExtensionResults();
-  const prf = results.prf;
-  return {
-    id: credential.id,
-    rawId: base64url(credential.rawId),
-    type: credential.type,
-    clientExtensionResults: {
-      ...(prf === undefined
-        ? {}
-        : {
-            prf: {
-              ...(prf.enabled === undefined ? {} : { enabled: prf.enabled }),
-              ...(prf.results === undefined
-                ? {}
-                : { results: { first: base64url(prf.results.first) } }),
-            },
-          }),
-      ...(results.credProps === undefined ? {} : { credProps: results.credProps }),
-    },
-  };
-}
-
-/** Byte arrays come back from the module as plain arrays of numbers. */
-function toResult(value: { credentialId: number[]; output?: number[]; discoverable?: boolean }) {
-  const result: PrfResult = { credentialId: Uint8Array.from(value.credentialId) };
-  if (value.output !== undefined) {
-    result.output = Uint8Array.from(value.output);
-  }
-  if (value.discoverable !== undefined) {
-    result.discoverable = value.discoverable;
-  }
-  return result;
-}
-
-/**
- * Creation options for a vault-only security key or passkey (ADR-012): user verification
- * required, `prf` evaluated on `prfSalt` (from `newPrfSalt`, kept for the slot), and the
- * credentials of `slots` at the same relying party excluded.
- */
-export function prfCreationOptions(
-  setup: KeySetup,
-  prfSalt: Uint8Array,
-  slots: Slot[] | null = null
-): CreationOptionsJson {
-  return wasm.prfCreationOptions(setup, prfSalt, slots);
-}
-
-/**
- * Request options that unlock with any security key slot of `slots` usable at `rpId`: each
- * credential is allowed and evaluated on its own slot's salt. Throws `MissingSlot` when none is.
- */
-export function prfRequestOptions(rpId: string, slots: Slot[]): RequestOptionsJson {
-  return wasm.prfRequestOptions(rpId, slots);
-}
-
-/**
- * Request options that evaluate PRF on `prfSalt` with a credential that has no slot yet: after a
- * creation that returned no PRF result, and for the fresh unlock before a new slot is saved.
- */
-export function prfEvaluationOptions(
-  rpId: string,
-  credentialId: Uint8Array,
-  prfSalt: Uint8Array
-): RequestOptionsJson {
-  return wasm.prfEvaluationOptions(rpId, credentialId, prfSalt);
-}
-
-/**
- * The server's second-factor creation options (`/auth/mfa/webauthn/register/begin`) with the PRF
- * input `prfSalt` and user verification required, so one registration also makes a vault slot's
- * credential. The whole `extensions.prf` is replaced, so no PRF input the server set survives.
- * Send the server the `body` of `splitCredential`.
- */
-export function extendCreationOptions<T extends object>(options: T, prfSalt: Uint8Array): T {
-  return wasm.extendCreationOptions(options, prfSalt);
-}
-
-/**
- * The server's second-factor or step-up request options with `prf.evalByCredential` for each
- * allowed credential that holds one of `slots` at the options' `rpId`, and user verification
- * required: one touch signs in and unlocks. `count` is how many credentials got a salt. Any
- * `extensions.prf` the server set is removed whatever the count, so only the vault's own salts
- * are ever evaluated; with 0 the options are otherwise as they were. Send the server the `body`
- * of `splitCredential`.
- */
-export function extendRequestOptions<T extends object>(
-  options: T,
-  slots: Slot[]
-): { options: T; count: number } {
-  return wasm.extendRequestOptions(options, slots);
-}
-
-/** A credential's JSON without its PRF result: the output is a secret the server never needs. */
-export function withoutPrf<T extends object>(credential: T): T {
-  return wasm.withoutPrf(credential);
-}
-
-/**
- * Splits what `navigator.credentials.create` or `get` returned into the `body` for the server
- * (`credential.toJSON()` without the PRF result, stripped by construction) and the `prf` parts the
- * client keeps for `readCreated`, `readAsserted`, and `openWithSecurityKey`. Use it for every
- * credential that goes to the server after `extendRequestOptions` or `extendCreationOptions`.
- */
-export function splitCredential(credential: CredentialSource): SplitCredential {
-  const input = toCredential(credential);
-  const prf = toJson(input);
-  let json: unknown = input;
-  if (isObject(input)) {
-    const serializable = input as CredentialObject & { toJSON?: () => unknown };
-    if (typeof serializable.toJSON !== "function") {
-      throw failure("Invalid", "The credential has no toJSON(): pass its JSON instead.");
-    }
-    json = serializable.toJSON();
-  }
-  return { body: wasm.withoutPrf(json), prf };
-}
-
-/**
- * The credential id and, when the platform evaluated it at creation, the PRF output of a new
- * credential. Throws `NoPrf` when the browser or authenticator has no PRF: refuse that key. Without
- * `output`, evaluate it with `prfEvaluationOptions` before making the slot.
- */
-export function readCreated(credential: CredentialSource): PrfResult {
-  return toResult(wasm.readCreated(toJson(credential)));
-}
-
-/** The credential id and PRF output of an assertion. Throws `NoPrf` without a PRF result. */
-export function readAsserted(credential: CredentialSource): PrfResult & { output: Uint8Array } {
-  const result = toResult(wasm.readAsserted(toJson(credential)));
-  if (result.output === undefined) {
-    throw failure("NoPrf", "The assertion has no PRF output.");
-  }
-  return { ...result, output: result.output };
 }
 
 /**
@@ -671,22 +410,36 @@ export function change(
 /** The account's sharing state that a new data key carries over: `openSharing` and its revision. */
 export type SharingState = { identity: Identity; trust: Trust; revision: number };
 
+/** The two data keys of a rotation, and the vault as it is and will be. */
+export type Rekey = {
+  /** The new data key. */
+  next: Keys;
+  /** The data key the vault has now. */
+  current: Keys;
+  header: Header;
+  /** Slots made with `next`. */
+  slots: Slot[];
+  /** As for `open`. */
+  seen: number | null;
+  state: SharingState;
+};
+
 /**
- * Replaces `current`'s vault with `next` and `slots` made with `next` (`seen` as for `open`), and
- * the header the server will store (one epoch above `header`). The sharing key moves to `next` in
- * the same request. Pass `server` (`GET /auth/vault/server`) while the account has a server slot,
- * and only then: the new key goes to the server too. Applications with groups use
- * `rsauth-vault` from their own WebAssembly module.
+ * Replaces `current`'s vault with `next` and `slots`, and the header the server will store (one
+ * epoch above `header`). The sharing key moves to `next` in the same request. Pass `server`
+ * (`GET /auth/vault/server`) while the account has a server slot, and only then: the new key goes
+ * to the server too. Applications with groups use `rsauth-vault` from their own WebAssembly
+ * module.
  */
-export function rotate(
-  next: Keys,
-  current: Keys,
-  header: Header,
-  slots: Slot[],
-  seen: number | null,
-  state: SharingState,
-  server: string | null
-): { rotation: Rotation; header: Header } {
+export function rotate({
+  next,
+  current,
+  header,
+  slots,
+  seen,
+  state,
+  server,
+}: Rekey & { server: string | null }): { rotation: Rotation; header: Header } {
   return wasm.rotate(next, current, header, slots, seen ?? undefined, state, server ?? undefined);
 }
 
@@ -698,14 +451,12 @@ export function rotate(
  * is written from now on. Applications with groups use `rsauth-vault` from their own WebAssembly
  * module.
  */
-export function enableEndToEnd(
-  next: Keys,
-  current: Keys,
-  header: Header,
-  slots: Slot[],
-  seen: number | null,
-  state: SharingState
-): { rotation: Rotation; header: Header; identity: Identity; trust: Trust } {
+export function enableEndToEnd({ next, current, header, slots, seen, state }: Rekey): {
+  rotation: Rotation;
+  header: Header;
+  identity: Identity;
+  trust: Trust;
+} {
   return wasm.enableEndToEnd(next, current, header, slots, seen ?? undefined, state);
 }
 

@@ -961,7 +961,7 @@ async fn the_application_approves_pending_accounts() {
 async fn password_vault_slots_need_password_sign_in() {
     use crate::entities::KeySlot;
     use crate::ports::{Digest, VaultRepository};
-    use crate::services::{NewVault, SharingInput, SlotInput};
+    use crate::services::{NewVault, PublicKeyInput, SharingInput, SlotInput};
     use crate::values::{Label, Salt, Scheme, SlotId, SlotKind, Wrap};
 
     let fakes = Fakes::new();
@@ -1015,11 +1015,11 @@ async fn password_vault_slots_need_password_sign_in() {
                 0,
                 encode(&[1; 32]),
                 encode(&[1; 16]),
-                (
-                    crate::entities::SHARING_SCHEME.into(),
-                    encode(&[1; 1216]),
-                    encode(&[1; 32]),
-                ),
+                PublicKeyInput {
+                    scheme: crate::entities::SHARING_SCHEME.into(),
+                    encryption: encode(&[1; 1216]),
+                    signing: encode(&[1; 32]),
+                },
                 encode(&[1; 73]),
                 encode(&[1; 80]),
             ),

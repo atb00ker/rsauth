@@ -249,15 +249,15 @@ describe("a vault's life", () => {
     check(keys, edited.header, 2);
 
     const next = generateKeys();
-    const rotated = rotate(
+    const rotated = rotate({
       next,
-      keys,
-      edited.header,
-      [recoverySlot(next, newSlotId(), "Recovery key", newRecoveryKey())],
-      2,
-      state(),
-      null
-    );
+      current: keys,
+      header: edited.header,
+      slots: [recoverySlot(next, newSlotId(), "Recovery key", newRecoveryKey())],
+      seen: 2,
+      state: state(),
+      server: null,
+    });
     assert.equal(rotated.rotation.sharing.kid, keyId(next));
     assert.equal(rotated.rotation.serverKey, undefined);
     assert.equal(rotated.rotation.kid, keyId(next));
@@ -435,7 +435,14 @@ describe("records and files", () => {
 
     // The switch: new keys, the server slot goes, and the device remembers it.
     const next = generateKeys();
-    const closing = enableEndToEnd(next, keys, open, slots(next), 1, state());
+    const closing = enableEndToEnd({
+      next,
+      current: keys,
+      header: open,
+      slots: slots(next),
+      seen: 1,
+      state: state(),
+    });
     assert.equal(closing.rotation.serverKey, undefined);
     assert.deepEqual(closing.rotation.own, []);
     assert.ok(closing.header.slots.every((slot) => slot.kind !== "server"));
@@ -497,7 +504,15 @@ describe("records and files", () => {
     assert.throws(() => standing(keys, memory, null), unproven);
 
     const next = generateKeys();
-    const { rotation, header: later } = rotate(next, keys, header, slots(next), 1, state(), null);
+    const { rotation, header: later } = rotate({
+      next,
+      current: keys,
+      header,
+      slots: slots(next),
+      seen: 1,
+      state: state(),
+      server: null,
+    });
     const replaced: RetiredKey = {
       kid: keyId(keys),
       epoch: rotation.epoch,

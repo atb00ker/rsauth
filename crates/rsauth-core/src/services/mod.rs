@@ -84,10 +84,11 @@ pub use crate::services::opaque::OpaqueService;
 pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
 pub use crate::services::sharing::{
-    ChangesInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, JobSharing, MemberRow,
-    SharingInput, SharingService, StoredGroup, StoredGroups, StoredVault,
+    ChangesInput, GrantInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, HeaderInput,
+    JobSharing, MemberRow, OwnSlotInput, PastInput, PublicKeyInput, SharingInput, SharingService,
+    StoredGroup, StoredGroups, StoredVault, TrustInput,
 };
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};
 pub use crate::services::vault::{
-    JobVault, KdfInput, NewVault, Rotation, SlotInput, VaultChange, VaultService,
+    JobVault, KdfInput, NewVault, RekeyedSlot, Rotation, SlotInput, VaultChange, VaultService,
 };

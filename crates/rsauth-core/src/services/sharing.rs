@@ -10,8 +10,8 @@ mod batches;
 mod changes;
 
 pub use crate::services::sharing::changes::{
-    ChangesInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, MemberRow, StoredGroup,
-    StoredGroups, StoredVault,
+    ChangesInput, GrantInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, HeaderInput,
+    MemberRow, OwnSlotInput, PastInput, StoredGroup, StoredGroups, StoredVault, TrustInput,
 };
 #[cfg(test)]
 mod tests;
@@ -34,6 +34,14 @@ use crate::services::stepup::StepUp;
 use crate::services::vault::{JobVault, VaultService, approved};
 use crate::values::{EncryptionKey, GroupId, Kid, SealedIdentity, SealedTrust, SigningKey, UserId};
 
+/// The public half of a sharing key as the client sends it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PublicKeyInput {
+    pub scheme: String,
+    pub encryption: String,
+    pub signing: String,
+}
+
 /// An account's sharing key as the client sends it.
 #[derive(Clone, Eq, PartialEq)]
 #[non_exhaustive]
@@ -43,31 +51,25 @@ pub struct SharingInput {
     /// The proof of the vault's data key, as for every change of the vault.
     pub proof: String,
     pub kid: String,
-    pub scheme: String,
-    pub encryption: String,
-    pub signing: String,
+    pub public_key: PublicKeyInput,
     pub sealed: String,
     pub trust: String,
 }
 
 impl SharingInput {
-    /// The public key is `(scheme, encryption, signing)`.
     pub fn new(
         revision: i64,
         proof: impl Into<String>,
         kid: impl Into<String>,
-        public_key: (String, String, String),
+        public_key: PublicKeyInput,
         sealed: impl Into<String>,
         trust: impl Into<String>,
     ) -> Self {
-        let (scheme, encryption, signing) = public_key;
         Self {
             revision,
             proof: proof.into(),
             kid: kid.into(),
-            scheme,
-            encryption,
-            signing,
+            public_key,
             sealed: sealed.into(),
             trust: trust.into(),
         }
@@ -94,7 +96,7 @@ impl SharingInput {
         created_at: Timestamp,
         now: Timestamp,
     ) -> AuthResult<SharingKey> {
-        if self.scheme != SHARING_SCHEME {
+        if self.public_key.scheme != SHARING_SCHEME {
             return Err(AuthError::validation(
                 "publicKey.scheme",
                 "Must be rsauth/sharing/v1.",
@@ -105,9 +107,12 @@ impl SharingInput {
             revision: next(self.revision)?,
             kid,
             public_key: PublicKey {
-                scheme: self.scheme.clone(),
-                encryption: EncryptionKey::parse(&self.encryption, "publicKey.encryption")?,
-                signing: SigningKey::parse(&self.signing, "publicKey.signing")?,
+                scheme: self.public_key.scheme.clone(),
+                encryption: EncryptionKey::parse(
+                    &self.public_key.encryption,
+                    "publicKey.encryption",
+                )?,
+                signing: SigningKey::parse(&self.public_key.signing, "publicKey.signing")?,
             },
             sealed: SealedIdentity::parse(&self.sealed, "sealed")?,
             trust: SealedTrust::parse(&self.trust, "trust")?,

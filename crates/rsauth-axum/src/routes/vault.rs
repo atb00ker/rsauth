@@ -11,8 +11,8 @@ use rsauth_contracts::{
     VaultRetiredQuery, VaultServerResponse, VaultSlotKind, VaultSlotRequest, VaultSlotResponse,
 };
 use rsauth_core::{
-    AuthError, KdfInput, KeySlot, NewVault, RetiredKey, Rotation, SlotInput, SlotKind, Vault,
-    VaultChange,
+    AuthError, KdfInput, KeySlot, NewVault, OwnSlotInput, RekeyedSlot, RetiredKey, Rotation,
+    SlotInput, SlotKind, Vault, VaultChange,
 };
 
 use crate::error::HttpError;
@@ -298,7 +298,14 @@ pub(crate) async fn rotate(
         body.retired_wrap,
         body.own
             .into_iter()
-            .map(|slot| (slot.id, slot.kid, slot.sealed, slot.parent))
+            .map(|slot| RekeyedSlot {
+                group: slot.id,
+                slot: OwnSlotInput {
+                    kid: slot.kid,
+                    sealed: slot.sealed,
+                    parent: slot.parent,
+                },
+            })
             .collect(),
     );
     let vault = state.vault().rotate(&user, rotation).await?;

@@ -347,11 +347,11 @@ async fn a_password_vault_slot_follows_the_password() {
         save.revision,
         save.proof.as_str(),
         save.kid.clone(),
-        (
-            save.public_key.scheme.clone(),
-            save.public_key.encryption.clone(),
-            save.public_key.signing.clone(),
-        ),
+        rsauth::PublicKeyInput {
+            scheme: save.public_key.scheme.clone(),
+            encryption: save.public_key.encryption.clone(),
+            signing: save.public_key.signing.clone(),
+        },
         save.sealed.clone(),
         save.trust.clone(),
     );

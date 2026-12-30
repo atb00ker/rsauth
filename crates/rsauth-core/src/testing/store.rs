@@ -17,12 +17,12 @@ use uuid::Uuid;
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
     Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving,
-    Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, NewRecord,
-    NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry,
-    Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy,
-    Removal, Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey,
-    SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault,
-    VaultStatus, Verdict, check_setup_open,
+    Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, MustRemain,
+    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot,
+    PageEntry, Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RETIRED_KEYS_PAGE,
+    RegisterPolicy, Removal, Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session,
+    SharingKey, SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User,
+    UserPatch, Vault, VaultStatus, Verdict, check_setup_open,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -2356,13 +2356,18 @@ impl crate::ports::MfaRepository for MemoryStore {
         }
     }
 
-    async fn remove(&self, user: UserId, keep: bool, keys: bool) -> AuthResult<Removal> {
+    async fn remove(&self, user: UserId, required: MustRemain) -> AuthResult<Removal> {
         let mut state = self.open()?;
         if !state.totp.contains_key(&user) {
             return Ok(Removal::Missing);
         }
         let others = state.passkeys(user) > 0;
-        if keep && !(keys && others) {
+        let refused = match required {
+            MustRemain::Nothing => false,
+            MustRemain::SecurityKey => !others,
+            MustRemain::OtherFactor => true,
+        };
+        if refused {
             return Ok(Removal::Last);
         }
         state.totp.remove(&user);

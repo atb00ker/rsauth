@@ -30,10 +30,13 @@ fn key(byte: u8) -> Kid {
     Kid::parse(&text(byte, 16), "kid").unwrap()
 }
 
-fn grants(users: &[u128]) -> Vec<(String, String)> {
+fn grants(users: &[u128]) -> Vec<GrantInput> {
     users
         .iter()
-        .map(|&id| (account_id(id).to_string(), text(9, 1136)))
+        .map(|&id| GrantInput {
+            account: account_id(id).to_string(),
+            sealed: text(9, 1136),
+        })
         .collect()
 }
 
@@ -61,8 +64,11 @@ fn header(id: u128, epoch: i64, kid: u8, parent: Option<(u128, u8)>, people: Vec
     })
 }
 
-fn signed(header: &Value) -> (String, String) {
-    (header.to_string(), text(5, 64))
+fn signed(header: &Value) -> HeaderInput {
+    HeaderInput {
+        header: header.to_string(),
+        signature: text(5, 64),
+    }
 }
 
 fn shared(header: &Value, new: bool, recipients: &[u128]) -> GroupChangeInput {
@@ -74,11 +80,11 @@ fn shared(header: &Value, new: bool, recipients: &[u128]) -> GroupChangeInput {
 
 fn private(id: u128, kid: u8, new: bool, parent: Option<u128>) -> GroupChangeInput {
     let mut change = GroupChangeInput::new(group_id(id).to_string(), new);
-    change.own = Some((
-        key(kid).as_str().to_owned(),
-        text(7, 105),
-        parent.map(|id| group_id(id).to_string()),
-    ));
+    change.own = Some(OwnSlotInput {
+        kid: key(kid).as_str().to_owned(),
+        sealed: text(7, 105),
+        parent: parent.map(|id| group_id(id).to_string()),
+    });
     change
 }
 
@@ -179,8 +185,11 @@ fn stored_pair() -> StoredGroups {
     state
 }
 
-fn past(kid: u8) -> Option<(String, String)> {
-    Some((key(kid).as_str().to_owned(), text(6, 32)))
+fn past(kid: u8) -> Option<PastInput> {
+    Some(PastInput {
+        kid: key(kid).as_str().to_owned(),
+        wrap: text(6, 32),
+    })
 }
 
 #[test]
@@ -223,7 +232,7 @@ fn a_group_is_private_or_shared() {
     input.groups[0].slot = Some(text(7, 73));
     validate(&input, "groups");
     input.groups[0].slot = None;
-    input.groups[0].own.as_mut().unwrap().2 = Some(group_id(ROOT).to_string());
+    input.groups[0].own.as_mut().unwrap().parent = Some(group_id(ROOT).to_string());
     validate(&input, "groups");
     input.groups[0].own = None;
     validate(&input, "groups");
@@ -481,8 +490,8 @@ fn a_new_private_key_names_the_one_before() {
     let mut change = private(ROOT, 2, false, None);
     change.past = past(1);
     let writes = check(&state, vec![change.clone()]).unwrap();
-    assert_eq!(writes.past[0].1, key(1));
-    assert_eq!(writes.past[0].2, key(2));
+    assert_eq!(writes.past[0].1.kid, key(1));
+    assert_eq!(writes.past[0].1.next_kid, key(2));
     change.past = past(3);
     refuse(check(&state, vec![change.clone()]), "SHARING_CONFLICT");
     change.past = None;
@@ -839,7 +848,10 @@ fn limits_count_only_what_grows() {
 fn a_stale_trust_is_a_conflict() {
     let mut state = stored();
     let mut input = request(vec![private(ROOT, 1, true, None)]);
-    input.trust = Some((7, text(1, 40)));
+    input.trust = Some(TrustInput {
+        revision: 7,
+        sealed: text(1, 40),
+    });
     let changes = parse(&input).unwrap();
     assert_eq!(changes.check(&state).unwrap().trust.unwrap().0, 8);
     state.revision = Some(8);
@@ -847,7 +859,7 @@ fn a_stale_trust_is_a_conflict() {
     state.revision = None;
     refuse(changes.check(&state), "SHARING_CONFLICT");
     state.revision = Some(i64::MAX);
-    input.trust.as_mut().unwrap().0 = i64::MAX;
+    input.trust.as_mut().unwrap().revision = i64::MAX;
     refuse(parse(&input).unwrap().check(&state), "SHARING_CONFLICT");
 }
 
@@ -1059,7 +1071,7 @@ fn submitted_headers_use_the_vaults_wire_shape() {
     valid["previous"] = json!(text(23, 32));
     let mut input = request(vec![shared(&valid, true, &[])]);
     parse(&input).unwrap();
-    input.groups[0].headers[0].0 = "{".to_owned();
+    input.groups[0].headers[0].header = "{".to_owned();
     validate(&input, "header");
 
     let mut duplicate = valid.clone();
@@ -1070,8 +1082,14 @@ fn submitted_headers_use_the_vaults_wire_shape() {
     input.groups[0].headers[0] = signed(&valid);
     let sealed = text(5, 1193);
     input.groups[0].grants = vec![
-        (account_id(ANN).to_string(), sealed.clone()),
-        (account_id(ANN).to_string(), sealed),
+        GrantInput {
+            account: account_id(ANN).to_string(),
+            sealed: sealed.clone(),
+        },
+        GrantInput {
+            account: account_id(ANN).to_string(),
+            sealed,
+        },
     ];
     validate(&input, "grants");
     input.groups[0].grants.clear();

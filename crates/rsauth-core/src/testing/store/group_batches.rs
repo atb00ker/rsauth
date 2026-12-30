@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 
-use crate::entities::{Changed, PastKey, Vault};
+use crate::entities::{Changed, Vault};
 use crate::error::{AuthError, AuthResult};
 use crate::testing::store::{State, StoredGroup, StoredMember};
 use crate::values::{GroupId, UserId};
@@ -134,15 +134,8 @@ impl State {
         for (id, epoch, header) in writes.headers {
             self.batch_group(id).headers.push((epoch, position, header));
         }
-        for (id, kid, next_kid, wrap) in writes.past {
-            self.batch_group(id).past.push((
-                position,
-                PastKey {
-                    kid,
-                    next_kid,
-                    wrap,
-                },
-            ));
+        for (id, past) in writes.past {
+            self.batch_group(id).past.push((position, past));
         }
         for row in writes.keep {
             let member = self

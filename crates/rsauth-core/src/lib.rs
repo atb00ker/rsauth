@@ -48,7 +48,7 @@ pub use crate::entities::{
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
-    ES256, Expectation, KeyDescriptor, MAX_PASSKEYS, ML_DSA_44, ML_DSA_65, ML_DSA_87,
+    ES256, Expectation, KeyDescriptor, MAX_PASSKEYS, ML_DSA_44, ML_DSA_65, ML_DSA_87, MustRemain,
     NewCredential, PUBLIC_KEY, Passkey, PasskeyChallenge, RS256, Rejection, Removal,
     RequestOptions, Verified, check_credential, check_prf,
 };
@@ -73,8 +73,8 @@ pub use crate::ports::{
     Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository,
     PasskeyVerifier, Ports, Replaced, ReplayRepository, SessionRepository, SharingRepository,
     SignupRepository, StoredTransfer, SystemClock, TRANSFER_ATTEMPTS, TRANSFER_POLL, TokenIssuer,
-    TransferVault, UserRepository, VaultRepository, VaultTransferOffer, VaultTransferOp,
-    VaultTransferReply, VaultTransferSession,
+    TransferVault, UserRepository, VaultRepository, VaultTransferOffer, VaultTransferOfferInput,
+    VaultTransferOp, VaultTransferReply, VaultTransferSession,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 pub use crate::sealer::{Place, SealedField, Sealer};
@@ -92,12 +92,13 @@ pub use crate::services::PasskeyService;
 pub use crate::services::RecoveryService;
 pub use crate::services::{
     AccessLeft, AccessTokenService, AdminService, AuthService, ChangesInput, CreatedAccessToken,
-    Decided, DeviceCode, DeviceService, Enrollment, GroupChangeInput, GroupChanges, GroupRow,
-    GroupWrites, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MemberRow, MfaProof,
-    MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange,
-    OpaqueSignIn, OpaqueStep, PasskeyStart, RateLimiter, RecordCounts, Review, Rotation,
-    SessionService, SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput,
-    SignupService, Slot, SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup, UserChanges,
+    Decided, DeviceCode, DeviceService, Enrollment, GrantInput, GroupChangeInput, GroupChanges,
+    GroupRow, GroupWrites, HeaderInput, Invitee, JobSharing, JobVault, KdfInput, LoginGuard,
+    MemberRow, MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice,
+    OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep, OwnSlotInput, PasskeyStart, PastInput,
+    PublicKeyInput, RateLimiter, RecordCounts, RekeyedSlot, Review, Rotation, SessionService,
+    SetupStatus, SharingInput, SharingService, SignIn, SignedIn, SignupInput, SignupService, Slot,
+    SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup, TrustInput, UserChanges,
     VaultChange, VaultService,
 };
 #[cfg(feature = "email")]

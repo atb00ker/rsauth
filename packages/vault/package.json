@@ -21,8 +21,10 @@
     "./package.json": "./package.json"
   },
   "imports": {
+    "#failure": "./ts/failure.ts",
     "#pkg/*": "./pkg/*",
-    "#vault": "./ts/index.ts"
+    "#vault": "./ts/index.ts",
+    "#webauthn": "./ts/webauthn.ts"
   },
   "scripts": {
     "build": "bash scripts/build.sh",
