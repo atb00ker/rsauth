@@ -311,7 +311,7 @@ Every account is encrypted in one format ([ADR-007](../adr/007-e2ee-vault.md), [
 
 A vault rotation locks the account's sharing key and its groups before comparing the submitted private group, key, and parent IDs with storage. The new vault, retired key, sharing key, and private slots commit together. Resealing keeps each private group's key and synchronization position.
 
-Sealed trust may be up to 4 MiB before base64url encoding. The guard buffers bodies up to 8 MiB on `POST /auth/sharing/changes`, `PUT /auth/sharing`, and `POST /auth/vault/rotate`. It authenticates before reading the body and checks the caller again before invoking the handler. Other routes retain the default body limit.
+Sealed trust may be up to 4 MiB before base64url encoding. The guard buffers bodies up to 12 MiB on `POST /auth/sharing/changes` and `PUT /auth/sharing`, and up to 15 MiB on `POST /auth/vault/rotate`, which carries the slots of 20,000 private groups and the trust together. It authenticates before reading the body and checks the caller again before invoking the handler. Other routes retain the default body limit.
 
 The group change validator prepares writes from a parsed batch and one stored snapshot. The server reads authorization fields in the signed text. Devices verify signatures and sealed values. Submitted headers must use the vault's JSON fields, member ordering and signer rules so devices can read every saved header. A stale snapshot yields `SHARING_CONFLICT` and the device reads the latest state before planning another change.
 

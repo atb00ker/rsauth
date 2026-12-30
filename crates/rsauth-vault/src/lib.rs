@@ -61,8 +61,8 @@ pub use crate::file::{
     FILE_CHUNK_BYTES, FILE_HEADER_BYTES, FileOpener, FileSealer, SEALED_CHUNK_BYTES, sealed_size,
 };
 pub use crate::group::{
-    Caller, GROUP_SCHEME, Grant, GroupHeader, GroupRest, GroupState, MAX_LISTED, MAX_MEMBERS,
-    Member, Parent, PastKey, Person, SignedHeader,
+    Caller, GROUP_SCHEME, Grant, GroupHeader, GroupRest, GroupState, MAX_CHANGES, MAX_LISTED,
+    MAX_MEMBERS, Member, Parent, PastKey, Person, SignedHeader,
 };
 pub use crate::group_slots::{OwnKey, OwnSlot, open_parent_slot, seal_parent_slot};
 pub use crate::identity::{
@@ -71,8 +71,8 @@ pub use crate::identity::{
 pub use crate::kdf::KdfParams;
 pub use crate::key::{DataKey, Kid};
 pub use crate::keys::{
-    Change, Changes, Closing, Current, Header, Keys, NewVault, RECORD_ALGORITHM, Rotation, State,
-    VAULT_SCHEME, unlock,
+    Change, Changes, Closing, Current, Header, Keys, MAX_SLOTS, NewVault, RECORD_ALGORITHM,
+    Rotation, State, VAULT_SCHEME, unlock,
 };
 pub use crate::memory::{Access, Memory, Standing, standing};
 pub use crate::record::{Envelope, RECORD_PADDING};

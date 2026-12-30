@@ -257,7 +257,8 @@ async fn a_vault_created_again_starts_above_the_old_epoch() {
     assert_eq!(reply.body["data"]["epoch"], 2);
     let reply = app.send(get("/auth/vault/retired").token(&token)).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    assert_eq!(reply.body["total"], 1);
+    assert_eq!(reply.body.get("total"), None);
+    assert_eq!(reply.body["items"].as_array().unwrap().len(), 1);
     let item = &reply.body["items"][0];
     assert_eq!(item["epoch"], 1);
     assert!(item.get("seal").is_none(), "{}", reply.body);
@@ -798,7 +799,8 @@ async fn rotation_takes_twenty_thousand_private_groups() {
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
     let kid = encode(&[3; 16]);
     let source = encode(&[4; 105]);
-    let resealed = encode(&[5; 105]);
+    // The longest slot and the longest trust that the server takes.
+    let resealed = encode(&[5; 256]);
     let ids: Vec<_> = (0..20_000)
         .map(|index| format!("0195a2b4-7c1d-7e3f-8a9b-{index:012x}"))
         .collect();
@@ -834,8 +836,23 @@ async fn rotation_takes_twenty_thousand_private_groups() {
         .collect();
     let mut request = rotation_body(&app);
     request["own"] = json!(own);
+    request["sharing"]["trust"] = json!(encode(&vec![4; 4 * 1024 * 1024]));
     let bytes = serde_json::to_vec(&request).unwrap().len();
-    assert!((2 * 1024 * 1024..8 * 1024 * 1024).contains(&bytes));
+    assert!(bytes > 12 * 1024 * 1024, "{bytes}");
+    // Only the rotation takes this much.
+    let refused = app
+        .send(
+            post("/auth/sharing/changes")
+                .token(&token)
+                .json(request.clone()),
+        )
+        .await;
+    refused.assert_error(StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE");
+    let endless = json!({ "proof": "A".repeat(16 * 1024 * 1024) });
+    let refused = app
+        .send(post("/auth/vault/rotate").token(&token).json(endless))
+        .await;
+    refused.assert_error(StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE");
     let rotated = app
         .send(post("/auth/vault/rotate").token(&token).json(request))
         .await;

@@ -12,7 +12,7 @@ use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-const MAX_BATCH_BODY: usize = 8 * 1024 * 1024;
+const MAX_BATCH_BODY: usize = 12 * 1024 * 1024;
 /// The records in one answer: after a full one, ask again with `after` its last id.
 const RECORDS_PAGE: i64 = 500;
 

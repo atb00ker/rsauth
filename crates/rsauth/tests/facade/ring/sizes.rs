@@ -8,7 +8,7 @@ use crate::ring::{
 };
 
 /// What the routes take for a batch of group changes.
-const BODY: usize = 8 * 1024 * 1024;
+const BODY: usize = 12 * 1024 * 1024;
 
 fn numbered_group(index: usize) -> String {
     format!("0198c3d2-7890-7000-8000-{:012x}", 0x1000 + index)

@@ -938,6 +938,54 @@ fn the_client_and_the_server_agree_on_kdf_bounds() {
     assert_eq!(rsauth_vault::kdf::MAX_LANES, MAX_LANES);
 }
 
+/// The client, the server and the Zod schemas state the same limits.
+#[cfg(feature = "vault")]
+#[test]
+fn the_client_server_and_schemas_agree_on_limits() {
+    use rsauth_core::{MAX_CHANGES, MAX_MEMBERS, MAX_NOTE_CHARS, MAX_PRIVATE_GROUPS, MAX_SLOTS};
+
+    assert_eq!(rsauth_vault::MAX_SLOTS, MAX_SLOTS);
+    assert_eq!(rsauth_vault::MAX_MEMBERS, MAX_MEMBERS);
+    assert_eq!(rsauth_vault::MAX_CHANGES, MAX_CHANGES);
+    // Without the digit separators, which TypeScript may write or leave out.
+    let schema = include_str!("../../../../packages/contracts/ts/index.ts").replace('_', "");
+    let limits = [
+        (
+            format!("slots: z.array(vaultSlotRequestSchema).min(1).max({MAX_SLOTS}),"),
+            2,
+        ),
+        (
+            format!("accounts: z.array(z.uuid()).min(1).max({MAX_MEMBERS}),"),
+            1,
+        ),
+        (
+            format!("grants: z.array(sharingGrantSchema).max({MAX_MEMBERS}).optional(),"),
+            1,
+        ),
+        (
+            format!("groups: z.array(sharingGroupChangeSchema).max({MAX_CHANGES}).optional(),"),
+            1,
+        ),
+        (
+            format!("delete: z.array(z.uuid()).max({MAX_CHANGES}).optional(),"),
+            1,
+        ),
+        (format!("count >= 1 && count <= {MAX_CHANGES};"), 1),
+        (
+            format!("own: z.array(vaultOwnSlotSchema).max({MAX_PRIVATE_GROUPS}).optional(),"),
+            1,
+        ),
+        (
+            format!("note: z.string().trim().max({MAX_NOTE_CHARS}).optional(),"),
+            1,
+        ),
+    ];
+    for (limit, times) in limits {
+        let limit = limit.replace('_', "");
+        assert_eq!(schema.matches(&limit).count(), times, "{limit}");
+    }
+}
+
 /// The client and the server write the same base64url and refuse the same non-canonical text
 /// (padding, standard alphabet, stray bits, whitespace).
 #[cfg(feature = "vault")]

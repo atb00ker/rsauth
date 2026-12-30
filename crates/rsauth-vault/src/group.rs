@@ -29,6 +29,8 @@ pub const MAX_MEMBERS: usize = 100;
 /// The most people a shared group and the groups inside it list in their headers together (the
 /// server's limit). A manager of the parent counts in every group.
 pub const MAX_LISTED: usize = 3_000;
+/// The most group changes and deletions in one request (the server's limit).
+pub const MAX_CHANGES: usize = 2_000;
 
 const SIGNATURE: &str = "rsauth/group/signature/v1";
 const DIGEST: &str = "rsauth/group/digest/v1";

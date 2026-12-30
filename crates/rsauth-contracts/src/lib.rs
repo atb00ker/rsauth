@@ -44,7 +44,7 @@ pub use crate::email::{
     EmailConfirmRequest, EmailSetupRequest, EmailStartRequest, EmailStartResponse,
     EmailVerifyRequest, PasswordResetRequest,
 };
-pub use crate::envelopes::{DetailsResponse, ListResponse};
+pub use crate::envelopes::{DetailsResponse, ItemsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::mfa::{
     FactorRemovalRequest, MfaChallengeResponse, MfaCodeRequest, MfaFactor, MfaStatus,

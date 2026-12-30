@@ -51,7 +51,7 @@ mod webauthn;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use rsauth_core::{AuthService, Background, Role};
+use rsauth_core::{AuthService, Background, MAX_PRIVATE_GROUPS, MAX_TRUST_BYTES, Role};
 use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 use utoipa::openapi::OpenApi;
@@ -66,7 +66,14 @@ use crate::ip::client_info;
 use crate::request_id::request_scope;
 use crate::state::AuthState;
 
-const LARGE_BODY: usize = 8 * 1024 * 1024;
+/// The most bytes of a body that carries a batch of group changes or sealed trust.
+const LARGE_BODY: usize = 12 * 1024 * 1024;
+/// The bytes of one private group's slot as JSON, with room for the rest of a rotation: the server
+/// takes a sealed key of 256 bytes, beside the ids of the group, its key and its parent.
+const OWN_SLOT_BODY: usize = 512;
+/// The most bytes of a rotation: the slots of all private groups and the largest trust, which is
+/// base64url in the body.
+const ROTATION_BODY: usize = MAX_PRIVATE_GROUPS * OWN_SLOT_BODY + MAX_TRUST_BYTES.div_ceil(3) * 4;
 
 /// Name of the OpenAPI security scheme (`Authorization: Bearer <token>`) the signed-in routes
 /// require. Applications can list it on their own guarded routes:
@@ -200,6 +207,12 @@ where
                 .route_layer(state.guard())
                 // The guard buffers the body, so the limit must wrap it.
                 .route_layer(DefaultBodyLimit::max(LARGE_BODY)),
+        )
+        .merge(
+            OpenApiRouter::default()
+                .routes(routes!(vault::rotate))
+                .route_layer(state.guard())
+                .route_layer(DefaultBodyLimit::max(ROTATION_BODY)),
         )
         .merge(admin.route_layer(state.guard().require(Role::Administrator)))
         .layer(middleware::from_fn(request_scope))
@@ -438,7 +451,6 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
 
 fn large_routes() -> OpenApiRouter<AuthState> {
     OpenApiRouter::default()
-        .routes(routes!(vault::rotate))
         .routes(routes!(sharing::get, sharing::save))
         .routes(routes!(sharing::changes))
 }

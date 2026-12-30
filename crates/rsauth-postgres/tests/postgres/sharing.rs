@@ -1203,7 +1203,10 @@ async fn a_rotation_stores_the_sharing_key_in_the_same_step(pool: PgPool) {
     };
     let saved = vaults.save(&next, vault.epoch, Some(replaced), None).await;
     assert!(!saved.expect("refused"));
-    assert_eq!(vaults.retired(ann).await.expect("read"), Vec::new());
+    assert_eq!(
+        vaults.retired_after(ann, 0).await.expect("read"),
+        Vec::new()
+    );
     let mut moved = key(ann, 2, 3);
     moved.kid = kid(2);
     let replaced = Replaced {

@@ -12,10 +12,10 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt,
-    RETIRED_KEYS_PAGE, Replaced, RetiredKey, RetiredWrap, RpId, STARTED_OVER_PAGE, Salt, Scheme,
-    Seal, ServerCopy, SharingKey, Signature, SlotId, SlotKind, StartedOver, StoredVault, Successor,
-    UserId, Vault, VaultRepository, VaultScheme, VaultStatus, VaultTransferOp, VaultTransferReply,
-    VaultTransferSession, Verifier, Wrap,
+    RETIRED_KEYS_PAGE, Replaced, RetiredKey, RetiredSummary, RetiredWrap, RpId, STARTED_OVER_PAGE,
+    Salt, Scheme, Seal, ServerCopy, SharingKey, Signature, SlotId, SlotKind, StartedOver,
+    StoredVault, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
+    VaultTransferOp, VaultTransferReply, VaultTransferSession, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -73,7 +73,7 @@ pub async fn check_vault_job(
         return Err(AuthError::VaultConflict);
     }
 
-    let rows = retired_rows(&mut **tx, user, Some(expected.epoch)).await?;
+    let rows = retired_rows(&mut **tx, user, expected.epoch).await?;
     let mut successor = expected.kid.to_string();
     let mut epoch = expected.epoch;
     let mut lineage = Vec::new();
@@ -737,12 +737,17 @@ impl VaultRepository for SqlxVaultRepository {
         rows.into_iter().map(RetiredKey::try_from).collect()
     }
 
-    async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {
-        retired_rows(&self.pool, user, None)
-            .await?
-            .into_iter()
-            .map(RetiredKey::try_from)
-            .collect()
+    async fn retired_summary(&self, user: UserId, kid: Option<&Kid>) -> AuthResult<RetiredSummary> {
+        let (last_epoch, used) = sqlx::query_as(
+            "SELECT COALESCE(MAX(epoch), 0), COALESCE(BOOL_OR(kid = $2), false) \
+             FROM auth.vault_retired_keys WHERE user_id = $1",
+        )
+        .bind(user.as_uuid())
+        .bind(kid.map(Kid::as_str))
+        .fetch_one(&self.pool)
+        .await
+        .map_err(internal("rsauth.vaults.retired.failed"))?;
+        Ok(RetiredSummary { last_epoch, used })
     }
 
     async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool> {
@@ -763,17 +768,15 @@ impl VaultRepository for SqlxVaultRepository {
 async fn retired_rows<'a>(
     executor: impl PgExecutor<'a>,
     user: UserId,
-    before: Option<i64>,
+    before: i64,
 ) -> AuthResult<Vec<RetiredRow>> {
     sqlx::query_as(
         "SELECT user_id, kid, epoch, seal, next_kid, wrap, retired_at
          FROM auth.vault_retired_keys
-         WHERE user_id = $1 AND ($2::bigint IS NULL OR (
-             epoch < $2 AND epoch > COALESCE((
-                 SELECT MAX(epoch) FROM auth.vault_retired_keys
-                 WHERE user_id = $1 AND next_kid IS NULL AND epoch < $2
-             ), 0)
-         ))
+         WHERE user_id = $1 AND epoch < $2 AND epoch > COALESCE((
+             SELECT MAX(epoch) FROM auth.vault_retired_keys
+             WHERE user_id = $1 AND next_kid IS NULL AND epoch < $2
+         ), 0)
          ORDER BY epoch, retired_at",
     )
     .bind(user.as_uuid())

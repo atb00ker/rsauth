@@ -39,6 +39,7 @@ import type { ErrorResponse } from "#generated/ErrorResponse";
 import type { FactorRemovalRequest } from "#generated/FactorRemovalRequest";
 import type { ForwardSetupRequest } from "#generated/ForwardSetupRequest";
 import type { InviteUserRequest } from "#generated/InviteUserRequest";
+import type { ItemsResponse } from "#generated/ItemsResponse";
 import type { ListUsersQuery } from "#generated/ListUsersQuery";
 import type { MfaChallengeResponse } from "#generated/MfaChallengeResponse";
 import type { MfaCodeRequest } from "#generated/MfaCodeRequest";
@@ -164,6 +165,7 @@ export type { ErrorResponse } from "#generated/ErrorResponse";
 export type { FactorRemovalRequest } from "#generated/FactorRemovalRequest";
 export type { ForwardSetupRequest } from "#generated/ForwardSetupRequest";
 export type { InviteUserRequest } from "#generated/InviteUserRequest";
+export type { ItemsResponse } from "#generated/ItemsResponse";
 export type { ListResponse } from "#generated/ListResponse";
 export type { ListUsersQuery } from "#generated/ListUsersQuery";
 export type { MfaChallengeResponse } from "#generated/MfaChallengeResponse";
@@ -1877,7 +1879,9 @@ export const vaultRetiredQuerySchema = z.object({
 }) satisfies z.ZodType<VaultRetiredQuery>;
 
 /** `GET /auth/vault/retired` */
-export const vaultRetiredListBodySchema = listResponseSchema(vaultRetiredKeyResponseSchema);
+export const vaultRetiredListBodySchema = z.object({
+  items: z.array(vaultRetiredKeyResponseSchema),
+}) satisfies z.ZodType<ItemsResponse<VaultRetiredKeyResponse>>;
 /** `GET /auth/vault/server` */
 export const vaultServerBodySchema = detailsResponseSchema(vaultServerResponseSchema);
 /** `POST /auth/vault/open` */

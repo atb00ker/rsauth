@@ -32,6 +32,15 @@ pub struct Replaced<'a> {
     pub own: &'a [(GroupId, OwnSlot)],
 }
 
+/// What [`VaultRepository::retired_summary`] found.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RetiredSummary {
+    /// The highest epoch among the retired keys, 0 without one.
+    pub last_epoch: i64,
+    /// Whether the key asked for is one of them.
+    pub used: bool,
+}
+
 /// Storage for vaults (`auth.vaults`), their slots (`auth.vault_slots`), the server's copies of
 /// their keys (`auth.vault_server_keys`), and the keys they no longer use
 /// (`auth.vault_retired_keys`). Writes are guarded
@@ -115,9 +124,9 @@ pub trait VaultRepository: Send + Sync {
     /// [`RETIRED_KEYS_PAGE`](crate::RETIRED_KEYS_PAGE).
     async fn retired_after(&self, user: UserId, after: i64) -> AuthResult<Vec<RetiredKey>>;
 
-    /// The keys the user's vaults no longer use, by epoch, oldest first. A new vault starts
-    /// above the last one's epoch.
-    async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>>;
+    /// What a new vault or key needs to know of the retired keys: the highest epoch among them,
+    /// and whether `kid` is one of them.
+    async fn retired_summary(&self, user: UserId, kid: Option<&Kid>) -> AuthResult<RetiredSummary>;
 
     /// Sets a slot's `last_used_at` (the epoch stays); `false` when the slot does not exist.
     async fn touch(&self, user: UserId, slot: SlotId, at: Timestamp) -> AuthResult<bool>;
