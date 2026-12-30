@@ -1,10 +1,13 @@
 //! A changed key of somebody the account shares with: a notice by default, and nothing more for
 //! them while "Stop Sharing When a Key Changes" is on.
-use rsauth::vault::{Access, Identity, KeyChange, OsRandom, People, VaultError, to_sharing};
+use rsauth::vault::{
+    Access, Familiarity, Identity, KeyChange, Operation, OsRandom, People, PublicKey, Trust,
+    VaultError, to_sharing,
+};
 
 use crate::ring::device::{Device, Team, group_id};
 use crate::ring::rotation::rotate_with;
-use crate::ring::{CHILD, OTHER, ROOT, add, create, kid, make_shared, renew, share};
+use crate::ring::{CHILD, OTHER, ROOT, add, create, kid, make_shared, remove, renew, share};
 
 fn notices(device: &Device) -> Vec<(String, KeyChange, String)> {
     device
@@ -395,4 +398,93 @@ async fn a_dismissed_notice_about_a_listed_key_stays_away_while_the_switch_is_of
     assert!(b.ring.writing(&b.keys, &b.trust, CHILD).is_none());
     b.trust.dismiss(&a.id());
     assert!(b.ring.writing(&b.keys, &b.trust, CHILD).is_none());
+}
+
+/// Carol, who manages [`ROOT`] with Root, added Dana, whose key Root never accepted and who then
+/// changed it. Bob is in [`ROOT`] and in [`OTHER`], which Root alone manages.
+async fn a_changed_stranger(stop: bool) -> (Team, PublicKey) {
+    let mut team = Team::new(Access::EndToEnd).await;
+    let Team { auth, a, b, c, d } = &mut team;
+    a.trust = Trust::new();
+    for friend in [&*b, c] {
+        let key = friend.identity.public();
+        a.trust.accept(&friend.id(), &key, true).unwrap();
+    }
+    a.trust.stop_on_change(stop);
+    a.save(auth).await;
+    make_shared(auth, a, ROOT, vec![b.id(), c.id()]).await;
+    make_shared(auth, a, OTHER, vec![b.id()]).await;
+    for (device, group) in [(&*b, ROOT), (c, ROOT), (b, OTHER)] {
+        device.accept(auth, group).await;
+    }
+    let managers = Operation::Managers {
+        group: ROOT.to_owned(),
+        people: vec![c.id()],
+    };
+    a.act(auth, &[managers]).await;
+    c.act(auth, &[add(ROOT, vec![d.id()])]).await;
+    d.accept(auth, ROOT).await;
+    assert!(a.read(auth).await.is_empty());
+    assert!(d.read(auth).await.is_empty());
+    let new_key = d.replace_sharing_key(auth).await;
+    assert!(a.read(auth).await.is_empty());
+    assert_eq!(a.ring.changed(a.caller(), &a.trust), [d.id()]);
+    (team, new_key)
+}
+
+#[tokio::test]
+async fn a_list_goes_on_with_the_changed_key_of_somebody_never_accepted() {
+    for removes in [false, true] {
+        let (team, new_key) = a_changed_stranger(false).await;
+        let Team {
+            auth, mut a, b, d, ..
+        } = team;
+        assert!(a.ring.due(a.caller(), &a.trust, ROOT).unwrap());
+        let operations = if removes {
+            vec![remove(ROOT, vec![b.id()])]
+        } else {
+            a.ring.chores(a.caller(), &a.trust).unwrap()
+        };
+        assert_eq!(operations.len(), 1);
+        a.act(&auth, &operations).await;
+        assert_eq!(listed_signing(&a, ROOT, &d.id()), new_key.signing);
+        let code = new_key.code(&d.id()).unwrap();
+        assert_eq!(notices(&a), [(d.id(), KeyChange::NotConfirmed, code)]);
+
+        // The key is not accepted by that, so nothing new is shared with them.
+        let known = a.trust.familiarity(&d.id(), &new_key).unwrap();
+        assert_eq!(known, Familiarity::New);
+        let plan = a
+            .prepare(&auth, &[add(OTHER, vec![d.id()])], &mut People::new())
+            .await;
+        assert!(matches!(plan, Err(VaultError::Untrusted(id)) if id == d.id()));
+        a.trust.dismiss(&d.id());
+        assert!(a.read(&auth).await.is_empty());
+        assert!(notices(&a).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn with_the_switch_on_the_changed_key_of_somebody_never_accepted_waits() {
+    let (team, new_key) = a_changed_stranger(true).await;
+    let Team {
+        auth, mut a, b, d, ..
+    } = team;
+    for group in [ROOT, OTHER] {
+        auth.sharing()
+            .leave(&b.principal, group_id(group))
+            .await
+            .unwrap();
+    }
+    assert!(a.read(&auth).await.is_empty());
+    let due = |a: &Device| a.ring.chores(a.caller(), &a.trust).unwrap();
+    assert_eq!(due(&a), [renew(OTHER)]);
+    chores(&auth, &mut a).await;
+    let plan = a.prepare(&auth, &[renew(ROOT)], &mut People::new()).await;
+    assert!(matches!(plan, Err(VaultError::KeyChanged(id)) if id == d.id()));
+
+    a.trust.accept(&d.id(), &new_key, true).unwrap();
+    assert_eq!(due(&a), [renew(ROOT)]);
+    chores(&auth, &mut a).await;
+    assert_eq!(listed_signing(&a, ROOT, &d.id()), new_key.signing);
 }

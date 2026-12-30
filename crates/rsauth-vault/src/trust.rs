@@ -355,6 +355,15 @@ impl Trust {
         self.notify(&member.account, notice);
     }
 
+    /// Gives a notice that a group this account manages goes to another key of `member`, whose key it
+    /// never accepted. That does not accept it: a key the person never answered for introduces no
+    /// group, and nothing new is shared with it.
+    pub(crate) fn gave_other_key(&mut self, member: &Member) {
+        if !self.people.contains_key(&member.account) {
+            self.hold_listed(member);
+        }
+    }
+
     /// Adds `notice`, in place of an open one of the same sort. A change that is not confirmed stays
     /// so until the person has seen it, whatever key follows.
     fn notify(&mut self, account: &str, mut notice: Notice) {
