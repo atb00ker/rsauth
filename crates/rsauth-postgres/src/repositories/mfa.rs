@@ -466,9 +466,8 @@ impl MfaRepository for SqlxMfaRepository {
         let threshold = i32::try_from(threshold).unwrap_or(i32::MAX);
         let granted: Option<LockoutRow> = sqlx::query_as(concat!(
             "INSERT INTO auth.mfa_failures AS f (last_failed_at, failed_count, user_id) ",
-            "VALUES ($2, 1, $1) ON CONFLICT (user_id) DO UPDATE SET failed_count = CASE ",
-            "WHEN f.last_failed_at IS NULL OR f.last_failed_at < $3 THEN 1 ",
-            "ELSE f.failed_count + 1 END, last_failed_at = $2 ",
+            "VALUES ($2, 1, $1) ON CONFLICT (user_id) DO UPDATE SET ",
+            "failed_count = f.failed_count + 1, last_failed_at = $2 ",
             "WHERE (f.locked_until IS NULL OR f.locked_until <= $2) ",
             "AND (f.last_failed_at IS NULL OR f.last_failed_at < $3 OR f.failed_count < $4) ",
             "RETURNING ",
@@ -615,17 +614,6 @@ impl MfaRepository for SqlxMfaRepository {
         .await
         .map_err(internal(KEY))?
         .rows_affected();
-        // A row that ever locked keeps its lockout count, which doubles the next lock, until a
-        // correct factor clears it (as `Lockout::is_stale`).
-        let failures = sqlx::query(concat!(
-            "DELETE FROM auth.mfa_failures WHERE lockout_count = 0 AND locked_until IS NULL ",
-            "AND (last_failed_at IS NULL OR last_failed_at < $1)"
-        ))
-        .bind(stale.sql())
-        .execute(&self.pool)
-        .await
-        .map_err(internal(KEY))?
-        .rows_affected();
-        Ok(challenges + ceremonies + unconfirmed + failures)
+        Ok(challenges + ceremonies + unconfirmed)
     }
 }

@@ -145,12 +145,12 @@ impl Stores {
 /// What the core reserves from `state`, as it is stored: SQL leaves the end of a forgotten lock,
 /// which no rule reads any more, and a refusal changes nothing.
 fn reserved(store: &Store, state: Lockout) -> Reservation {
-    let start = match store {
-        Store::Login(_) => state.forget(now()),
-        // Second factors remember their lockouts until a right one (ADR-008).
-        Store::Factors(_) => state,
+    let next = match store {
+        Store::Login(_) => state.forget(now()).reserve(now(), since(), THRESHOLD),
+        // Second factors remember their failures and lockouts until a right one (ADR-008).
+        Store::Factors(_) => state.reserve_factor(now(), since(), THRESHOLD),
     };
-    match start.reserve(now(), since(), THRESHOLD) {
+    match next {
         Reservation::Granted(next) => Reservation::Granted(Lockout {
             locked_until: state.locked_until,
             ..next

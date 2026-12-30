@@ -166,7 +166,7 @@ impl MfaConfig {
         self.skew
     }
 
-    /// Wrong second factors within the failure window before the second step locks
+    /// Wrong second factors since the last right one before the second step locks
     /// (`AUTH_MFA_MAX_FAILURES`). Default 5.
     pub fn max_failures(&self) -> u32 {
         self.max_failures

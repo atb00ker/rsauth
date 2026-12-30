@@ -2582,7 +2582,7 @@ impl crate::ports::MfaRepository for MemoryStore {
     ) -> AuthResult<Reservation> {
         let mut state = self.open()?;
         let lockout = state.mfa_failures.entry(user).or_default();
-        let reservation = lockout.reserve(at, since, threshold);
+        let reservation = lockout.reserve_factor(at, since, threshold);
         if let Reservation::Granted(next) = reservation {
             *lockout = next;
         }
@@ -2634,17 +2634,14 @@ impl crate::ports::MfaRepository for MemoryStore {
 
     async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64> {
         let mut state = self.open()?;
-        let before = state.mfa_challenges.len() + state.totp.len() + state.mfa_failures.len();
+        let before = state.mfa_challenges.len() + state.totp.len();
         state
             .mfa_challenges
             .retain(|_, challenge| challenge.expires_at > expired);
         state
             .totp
             .retain(|_, factor| factor.confirmed_at.is_some() || factor.created_at > stale);
-        state.mfa_failures.retain(|_, lockout| {
-            lockout.locked(expired).is_some() || lockout.lockouts > 0 || lockout.failures(stale) > 0
-        });
-        let after = state.mfa_challenges.len() + state.totp.len() + state.mfa_failures.len();
+        let after = state.mfa_challenges.len() + state.totp.len();
         let ceremonies = state.ceremonies.len();
         state
             .ceremonies

@@ -1801,3 +1801,41 @@ async fn deciding_on_an_account_needs_a_recent_step_up() {
     let user = harness.auth.user(id).await.expect("reads").expect("kept");
     assert!(user.is_pending());
 }
+
+#[tokio::test]
+async fn wrong_factors_count_until_a_right_one_at_any_pace() {
+    let (harness, mfa) = enabled().await;
+    let root = harness.root().await;
+    let secret = enroll(&harness, &mfa, &root).await;
+    let pause = SignedDuration::from_secs(15 * 60 + 1);
+    let guess = async |right: bool| {
+        let token = challenge(sign_in(&harness, "root").await);
+        let mut entered = code(&harness, &secret, 0);
+        if !right {
+            entered = other_code(&entered);
+        }
+        let outcome = mfa.verify(&token, &entered, &client()).await;
+        harness.fakes.clock.advance(pause);
+        outcome
+    };
+    // Mistakes followed by a right code never add up.
+    for _ in 0..3 {
+        for _ in 0..4 {
+            let wrong = guess(false).await;
+            assert!(matches!(wrong, Err(AuthError::InvalidCode)), "{wrong:?}");
+        }
+        guess(true).await.expect("signs in");
+    }
+    let start = harness.fakes.clock.now();
+    let mut guesses = 0;
+    while harness.fakes.clock.now() < start + SignedDuration::from_hours(240) {
+        match guess(false).await {
+            Err(AuthError::InvalidCode) => guesses += 1,
+            Err(AuthError::MfaLocked { .. }) => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        mfa.purge().await.expect("purged");
+    }
+    // Four between two locks; from the eighth lock on, each lasts a day.
+    assert!(guesses <= 80, "{guesses} guesses in ten days");
+}
