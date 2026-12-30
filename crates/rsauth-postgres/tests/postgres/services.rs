@@ -351,12 +351,12 @@ async fn device_authorization_obeys_cancellation_expiry_refusal_and_poll_interva
     fakes.clock.advance(SignedDuration::from_secs(10));
     assert!(matches!(poll().await, Ok(DevicePoll::Pending)));
     devices
-        .decide(&browser, grant.user_code.expose(), false)
+        .decide(&browser, grant.user_code.expose(), false, &client)
         .await
         .expect("refused");
     assert!(
         devices
-            .decide(&browser, grant.user_code.expose(), true)
+            .decide(&browser, grant.user_code.expose(), true, &client)
             .await
             .is_err()
     );
@@ -364,7 +364,7 @@ async fn device_authorization_obeys_cancellation_expiry_refusal_and_poll_interva
 
     let grant = devices.issue(id).await.expect("issued");
     devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await
         .expect("approved");
     devices
@@ -384,7 +384,7 @@ async fn device_authorization_obeys_cancellation_expiry_refusal_and_poll_interva
     fakes.clock.advance(SignedDuration::from_mins(5));
     assert!(
         devices
-            .decide(&browser, grant.user_code.expose(), true)
+            .decide(&browser, grant.user_code.expose(), true, &client)
             .await
             .is_err()
     );
@@ -595,7 +595,7 @@ async fn device_approval_answers_what_the_exchange_will_do(pool: PgPool) {
     let browser = auth.verify(signed.token.expose()).await.expect("kept");
     let grant = devices.issue(id).await.expect("issued");
     let refused = devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await;
     assert!(
         matches!(refused, Err(AuthError::ReauthRequired)),
@@ -605,7 +605,7 @@ async fn device_approval_answers_what_the_exchange_will_do(pool: PgPool) {
     let again = login(&auth, "alice", new).await.expect("signed in again");
     let browser = auth.verify(again.token.expose()).await.expect("verified");
     devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await
         .expect("approved");
     fakes.clock.advance(SignedDuration::from_secs(10));
@@ -619,7 +619,7 @@ async fn device_approval_answers_what_the_exchange_will_do(pool: PgPool) {
         .advance(auth.config().recent_sign_in() - SignedDuration::from_mins(1));
     let grant = devices.issue(id).await.expect("issued");
     devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await
         .expect("approved while recent");
     fakes.clock.advance(SignedDuration::from_mins(2));
@@ -665,7 +665,7 @@ async fn device_approval_and_exchange_check_the_browser_session(pool: PgPool) {
     let browser = auth.verify(signed.token.expose()).await.expect("verified");
     let grant = devices.issue(id).await.expect("issued");
     let old = devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await;
     assert!(matches!(old, Err(AuthError::ReauthRequired)), "{old:?}");
 
@@ -705,7 +705,7 @@ async fn device_approval_and_exchange_check_the_browser_session(pool: PgPool) {
         .await
         .expect("verified");
     let unenrolled = strict_devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await;
     assert!(
         matches!(unenrolled, Err(AuthError::MfaEnrollmentRequired)),
@@ -715,7 +715,7 @@ async fn device_approval_and_exchange_check_the_browser_session(pool: PgPool) {
     // Access that ends after the approval stops the exchange, in the service and in storage.
     let browser = auth.verify(fresh.token.expose()).await.expect("verified");
     devices
-        .decide(&browser, grant.user_code.expose(), true)
+        .decide(&browser, grant.user_code.expose(), true, &client)
         .await
         .expect("approved");
     fakes.clock.advance(SignedDuration::from_secs(10));

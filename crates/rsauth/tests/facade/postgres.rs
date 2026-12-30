@@ -2041,3 +2041,74 @@ async fn browser_approval_creates_one_revocable_device_session(pool: PgPool) {
     assert!(sessions.verify(&signed.token).await.is_err());
     assert!(sessions.verify(browser).await.is_ok());
 }
+
+/// Approving, refusing and the new session of a device are logged with the account and the
+/// sessions, and without a code or a token.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn device_decisions_and_sessions_are_logged(pool: PgPool) {
+    use rsauth::DeviceAuthorization;
+    use rsauth::contracts::{DeviceCodeResponse, DeviceTokenResponse};
+
+    rsauth::migrate(&pool).await.expect("migrated");
+    let auth = RsAuth::builder()
+        .pool(pool)
+        .config(config())
+        .device_client("example", "/app/device")
+        .build()
+        .await
+        .expect("built");
+    let router = app(&auth);
+    let (status, body) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let browser = body["data"]["token"].as_str().expect("session").to_owned();
+    let form = "client_id=example";
+    let path = "/api/auth/device/decision";
+    let ((codes, device_code, token), logs) = crate::builder::capture_logs(async {
+        let (_, body) = device_form(&router, "code", form.to_owned()).await;
+        let grant: DeviceCodeResponse = serde_json::from_value(body).expect("codes");
+        let mut client = DeviceAuthorization::new(SERVER, "example", "/app/device", grant.clone())
+            .expect("bound");
+        let (_, code) = client.display();
+        let decision = json!({"userCode": code, "approve": true});
+        let (status, _) = send(&router, "POST", path, Some(&browser), Some(decision)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let wait = client.wait(0).expect("interval");
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        let request = client.poll(SERVER, wait).expect("poll");
+        let body = format!(
+            "{form}&grant_type={}&device_code={}",
+            request.grant_type, request.device_code
+        );
+        let (status, body) = device_form(&router, "token", body).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let token: DeviceTokenResponse = serde_json::from_value(body).expect("token");
+
+        let (_, next) = device_form(&router, "code", form.to_owned()).await;
+        let refused: DeviceCodeResponse = serde_json::from_value(next).expect("codes");
+        let decision = json!({"userCode": refused.user_code, "approve": false});
+        let (status, _) = send(&router, "POST", path, Some(&browser), Some(decision)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        (
+            [grant.user_code, refused.user_code],
+            grant.device_code,
+            token.access_token,
+        )
+    })
+    .await;
+    for key in [
+        "rsauth.device.approved",
+        "rsauth.device.refused",
+        "approved_by=",
+    ] {
+        assert!(logs.contains(key), "{key} in {logs}");
+    }
+    let session = logs
+        .lines()
+        .find(|line| line.contains("rsauth.session.created") && line.contains("approved_by="))
+        .expect("the device's session");
+    assert!(session.contains("user_id=") && session.contains("session_id="));
+    for secret in codes.iter().chain([&device_code, &token, &browser]) {
+        assert!(!logs.contains(secret.as_str()), "a secret in the log");
+    }
+}

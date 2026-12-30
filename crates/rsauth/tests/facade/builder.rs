@@ -290,3 +290,63 @@ async fn the_default_configuration_needs_an_opaque_setup() {
     assert_eq!(auth.config().registration(), Signups::Off);
     assert_eq!(auth.config().rate_limit_per_minute(), 60);
 }
+
+/// An administrator's change of a role or a state logs the old and the new value, and no token.
+#[tokio::test]
+async fn role_and_state_changes_name_both_values() {
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let client = ClientInfo::new(None, "example-agent/1.0");
+    let signed = crate::fixture::register(&auth, "root", &client).await;
+    let root = auth
+        .service()
+        .verify(signed.token.expose())
+        .await
+        .expect("root");
+    let invitee = rsauth::Invitee::new("ann", "Ann", rsauth::Role::User).expect("valid");
+    let invited = auth.admin().invite(&root, invitee).await.expect("invited");
+    let id = invited.user.id;
+    let ((), logs) = capture_logs(async {
+        let changes = rsauth::UserChanges::new().role(rsauth::Role::Administrator);
+        auth.admin()
+            .update(&root, id, changes)
+            .await
+            .expect("promoted");
+        let changes = rsauth::UserChanges::new()
+            .display_name(rsauth::DisplayName::new("Ann B").expect("valid"));
+        auth.admin()
+            .update(&root, id, changes)
+            .await
+            .expect("renamed");
+        let changes = rsauth::UserChanges::new().disabled(true);
+        auth.admin()
+            .update(&root, id, changes)
+            .await
+            .expect("disabled");
+    })
+    .await;
+    let roles: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains("rsauth.admin.role-changed"))
+        .collect();
+    assert_eq!(roles.len(), 1, "{logs}");
+    assert!(roles[0].contains("from=user") && roles[0].contains("to=administrator"));
+    let states: Vec<_> = logs
+        .lines()
+        .filter(|line| line.contains("rsauth.admin.state-changed"))
+        .collect();
+    assert_eq!(states.len(), 1, "{logs}");
+    assert!(states[0].contains("from=active") && states[0].contains("to=disabled"));
+    assert!(!logs.contains(signed.token.expose()));
+    assert!(!logs.contains(invited.token.expose()));
+}
