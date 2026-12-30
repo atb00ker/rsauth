@@ -3,6 +3,8 @@ mod random;
 mod regressions;
 #[cfg(feature = "postgres")]
 pub(crate) mod renewal;
+#[cfg(feature = "postgres")]
+mod renewal_failures;
 mod rotation;
 mod sizes;
 mod sync;

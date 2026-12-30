@@ -1095,3 +1095,32 @@ fn submitted_headers_use_the_vaults_wire_shape() {
     input.groups[0].headers[0] = signed(&valid);
     validate(&input, "header");
 }
+
+#[test]
+fn header_values_are_base64url_of_their_size() {
+    let mut valid = child_header(1, 2, 1);
+    valid["previous"] = json!(text(23, 32));
+    let mut input = request(vec![shared(&valid, true, &[])]);
+    parse(&input).unwrap();
+    let wrong = [
+        json!("\u{0}"),
+        json!(""),
+        json!(text(23, 31)),
+        json!(text(23, 33)),
+        json!(format!("{}=", text(23, 32))),
+        json!(text(251, 32).replace('-', "+")),
+    ];
+    for pointer in [
+        "/check",
+        "/previous",
+        "/members/0/fingerprint",
+        "/members/0/signing",
+    ] {
+        for value in &wrong {
+            let mut altered = valid.clone();
+            *altered.pointer_mut(pointer).unwrap() = value.clone();
+            input.groups[0].headers[0] = signed(&altered);
+            validate(&input, "header");
+        }
+    }
+}

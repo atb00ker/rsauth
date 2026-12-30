@@ -1,6 +1,7 @@
 use axum::Router;
 use rsauth::vault::{Access, GroupHeader, Operation};
-use rsauth::{RsAuth, UserId};
+use rsauth::vault::{Identity, OsRandom, People, changes_of};
+use rsauth::{AuthError, ChangesInput, RsAuth, SharingRenewal, UserId};
 use sqlx::PgPool;
 
 use crate::builder::capture_logs;
@@ -137,7 +138,7 @@ async fn the_server_renews_a_group_that_somebody_left(pool: PgPool) {
     let revision = auth.sharing().get(&ann.principal).await.unwrap().revision;
     leave(&auth, &bob).await;
 
-    assert_eq!(auth.renew_shared_groups().await.unwrap(), 1);
+    assert_eq!(auth.renew_shared_groups().await.unwrap().saved, 1);
     let outer = latest_header(&auth, &ann, ROOT).await;
     let inner = latest_header(&auth, &ann, CHILD).await;
     renewed(&root, &outer, bob.principal.user_id);
@@ -167,7 +168,7 @@ async fn a_deleted_account_is_renewed_away(pool: PgPool) {
         .await
         .unwrap();
 
-    assert_eq!(auth.renew_shared_groups().await.unwrap(), 1);
+    assert_eq!(auth.renew_shared_groups().await.unwrap().saved, 1);
     let after = latest_header(&auth, &ann, ROOT).await;
     renewed(&before, &after, bob.principal.user_id);
 }
@@ -181,7 +182,7 @@ async fn a_closed_manager_is_left_alone(pool: PgPool) {
     leave(&auth, &bob).await;
 
     let (saved, logs) = capture_logs(auth.renew_shared_groups()).await;
-    assert_eq!(saved.unwrap(), 0);
+    assert_eq!(saved.unwrap().saved, 0);
     assert!(!logs.contains(OPENED), "{logs}");
     assert_eq!(latest_header(&auth, &ann, ROOT).await, before);
 }
@@ -194,11 +195,11 @@ async fn nothing_to_do_opens_no_account(pool: PgPool) {
     leave(&auth, &bob).await;
 
     let (first, logs) = capture_logs(auth.renew_shared_groups()).await;
-    assert_eq!(first.unwrap(), 1);
+    assert_eq!(first.unwrap().saved, 1);
     assert_eq!(logs.matches(OPENED).count(), 1, "{logs}");
 
     let (next, logs) = capture_logs(auth.renew_shared_groups()).await;
-    assert_eq!(next.unwrap(), 0);
+    assert_eq!(next.unwrap().saved, 0);
     assert!(!logs.contains(OPENED), "{logs}");
 }
 
@@ -214,4 +215,145 @@ async fn a_due_child_is_found_when_an_inherited_manager_accepts(pool: PgPool) {
 async fn a_due_child_is_found_when_an_inherited_manager_is_reenabled(pool: PgPool) {
     let (auth, mut ann, bob, carol) = setup_child(pool).await;
     revisits_a_due_child_after_its_manager_is_reenabled(&auth, &mut ann, &bob, &carol).await;
+}
+
+// One account and the renewal of everybody else.
+
+/// Ann (administrator), Mallory, Bob and Carol, in the order of their ids. Carol left Bob's group,
+/// so the job has to renew it.
+async fn bystanders(pool: PgPool) -> (RsAuth, Device, Device, Device) {
+    let (auth, ann, router, admin) = setup_owner(pool, Access::Server).await;
+    let mallory = add_user(&auth, &router, &admin, "mallory").await;
+    let mut bob = add_user(&auth, &router, &admin, "bob").await;
+    let carol = add_user(&auth, &router, &admin, "carol").await;
+    share(&auth, &mut bob, &carol, false).await;
+    leave(&auth, &carol).await;
+    (auth, ann, mallory, bob)
+}
+
+/// Mallory creates a group shared with `invited`, edited before it is sent.
+async fn shared_by(
+    auth: &RsAuth,
+    who: &Device,
+    people: &mut People,
+    invited: &str,
+    edit: impl FnOnce(&mut ChangesInput),
+) -> Result<(), AuthError> {
+    let operations = [
+        Operation::Create {
+            group: PRIVATE.to_owned(),
+            parent: None,
+        },
+        Operation::Share {
+            group: PRIVATE.to_owned(),
+            people: vec![invited.to_owned()],
+            inside: Vec::new(),
+        },
+    ];
+    let plan = who
+        .prepare(auth, &operations, people)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut input = changes_of(plan.request().clone());
+    edit(&mut input);
+    auth.sharing()
+        .change_groups(&who.principal, &input)
+        .await
+        .map(|_| ())
+}
+
+/// Runs the job, expects Bob's group to be renewed and returns what the job reported and logged.
+async fn renews_bob(auth: &RsAuth, bob: &Device) -> (SharingRenewal, String) {
+    let before = latest_header(auth, bob, ROOT).await;
+    let (result, logs) = capture_logs(auth.renew_shared_groups()).await;
+    let renewal = result.expect("the job goes on past a failure");
+    assert_eq!(renewal.saved, 1, "{logs}");
+    let after = latest_header(auth, bob, ROOT).await;
+    assert_eq!(after.epoch, before.epoch + 1);
+    assert_ne!(after.kid, before.kid);
+    (renewal, logs)
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_header_value_that_postgres_cannot_read_is_refused(pool: PgPool) {
+    let (auth, ann, mallory, bob) = bystanders(pool).await;
+    let refused = shared_by(&auth, &mallory, &mut People::new(), &ann.id(), |input| {
+        let text = &mut input.groups[0].headers[0].0;
+        let start = text.find("\"check\":\"").unwrap() + 9;
+        let end = start + text[start..].find('"').unwrap();
+        text.replace_range(start..end, "\\u0000");
+    })
+    .await;
+    assert!(
+        matches!(refused, Err(AuthError::Validation { ref field, .. }) if field == "header"),
+        "{refused:?}"
+    );
+    let (renewal, _) = renews_bob(&auth, &bob).await;
+    assert_eq!(renewal.failed, 0);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_group_that_its_own_manager_cannot_open_is_skipped(pool: PgPool) {
+    let (auth, ann, mallory, bob) = bystanders(pool).await;
+    let mut people = People::new();
+    let other = Identity::generate(&mut OsRandom, &ann.id())
+        .unwrap()
+        .public();
+    people.insert(ann.id(), Some(other));
+    let own = mallory.id();
+    shared_by(&auth, &mallory, &mut people, &ann.id(), |input| {
+        for (account, sealed) in &mut input.groups[0].grants {
+            if *account == own {
+                let middle = sealed.len() / 2;
+                let other = if &sealed[middle..=middle] == "A" {
+                    "B"
+                } else {
+                    "A"
+                };
+                sealed.replace_range(middle..=middle, other);
+            }
+        }
+    })
+    .await
+    .expect("the server cannot open grants, so it takes it");
+    let (renewal, logs) = renews_bob(&auth, &bob).await;
+    assert_eq!(renewal.failed, 1);
+    assert!(
+        logs.contains("rsauth.sharing.renewal.group-failed"),
+        "{logs}"
+    );
+    assert!(logs.contains(PRIVATE), "{logs}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_lost_server_copy_is_skipped(pool: PgPool) {
+    let (auth, ann, mallory, bob) = bystanders(pool.clone()).await;
+    // Mallory shared with Ann, Ann left, and the server lost its copy of Mallory's key.
+    shared_by(&auth, &mallory, &mut People::new(), &ann.id(), |_| ())
+        .await
+        .unwrap();
+    auth.sharing()
+        .leave(&ann.principal, group_id(PRIVATE))
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM auth.vault_server_keys WHERE user_id = $1")
+        .bind(mallory.principal.user_id.as_uuid())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (renewal, logs) = renews_bob(&auth, &bob).await;
+    assert_eq!(renewal.failed, 1);
+    assert!(
+        logs.contains("rsauth.sharing.renewal.account-failed"),
+        "{logs}"
+    );
+    assert!(logs.contains(&mallory.id()), "{logs}");
+    // The next call tries Mallory's account again.
+    let (result, logs) = capture_logs(auth.renew_shared_groups()).await;
+    let renewal = result.expect("the job goes on past a failure");
+    assert_eq!((renewal.saved, renewal.failed), (0, 1), "{logs}");
 }

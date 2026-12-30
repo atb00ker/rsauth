@@ -305,7 +305,7 @@ impl Device {
         problems
     }
 
-    pub(super) async fn prepare(
+    pub(crate) async fn prepare(
         &self,
         auth: &RsAuth,
         operations: &[Operation],
