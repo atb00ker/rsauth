@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use rsauth_core::{
-    AuthResult, GroupAccess, GroupId, GroupItem, GroupPage, GroupPerson, Kid, OwnSlot, SealedGrant,
-    SealedOwnSlot, SealedParentSlot, SigningKey, Since, UserId,
+    AuthResult, GroupAccess, GroupId, GroupItem, GroupPage, GroupPerson, Kid, OwnSlot, PageEntry,
+    SealedGrant, SealedOwnSlot, SealedParentSlot, SigningKey, Since, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -18,7 +18,7 @@ struct Visible {
     latest: i64,
     began: i64,
     through: bool,
-    more: bool,
+    lost: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -71,7 +71,7 @@ pub(crate) async fn read(
     pool: &PgPool,
     user: UserId,
     since: Since,
-    limit: i64,
+    limit: usize,
 ) -> AuthResult<Option<GroupPage>> {
     let mut tx = pool.begin().await.map_err(internal(READ_FAILED))?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -87,7 +87,7 @@ async fn snapshot(
     db: &mut PgConnection,
     user: Uuid,
     since: Since,
-    limit: i64,
+    limit: usize,
 ) -> AuthResult<Option<GroupPage>> {
     let clock: Option<(i64, Uuid, String, i64)> = sqlx::query_as(
         "SELECT clock.position, clock.history, vault.kid, own.revision
@@ -108,73 +108,79 @@ async fn snapshot(
         kid: Kid::parse(&kid, "kid").map_err(decode)?,
         revision,
         more: false,
+        after_group: None,
         groups: Vec::new(),
         gone: Vec::new(),
     };
-    let start = since.start();
-    if start >= position {
+    let (after, after_group) = since.cursor();
+    if after > position || (after == position && since.after_group.is_none()) {
         return Ok(Some(page));
     }
 
-    let mut visible = visible_groups(db, user, start, limit).await?;
-    visible.sort_unstable_by_key(|row| (row.latest, row.id));
-    if let Some(last) = visible.last()
-        && last.more
-    {
-        page.more = true;
-        page.position = last.latest;
+    // One entry more than the page holds tells whether another page follows.
+    let rows = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+    let entries: Vec<Visible> = sqlx::query_as(ENTRIES)
+        .bind(user)
+        .bind(since.since)
+        .bind(rows)
+        .bind(after)
+        .bind(after_group)
+        .fetch_all(&mut *db)
+        .await
+        .map_err(internal(READ_FAILED))?;
+    let mut keys = Vec::with_capacity(entries.len());
+    let mut visible = Vec::new();
+    for row in entries {
+        keys.push((row.latest, row.id, row.lost));
+        if !row.lost {
+            visible.push(row);
+        }
     }
-    if !visible.is_empty() {
-        page.groups = read_groups(db, user, since, visible).await?;
-    }
-    let gone: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT group_id FROM auth.sharing_gone
-           WHERE user_id = $1 AND position > $2 AND position <= $3 ORDER BY group_id",
-    )
-    .bind(user)
-    .bind(start)
-    .bind(page.position)
-    .fetch_all(db)
-    .await
-    .map_err(internal(READ_FAILED))?;
-    page.gone = gone.into_iter().map(GroupId::from).collect();
+    let mut groups: BTreeMap<Uuid, GroupItem> = if visible.is_empty() {
+        BTreeMap::new()
+    } else {
+        read_groups(db, user, since, visible)
+            .await?
+            .into_iter()
+            .map(|group| (group.id.as_uuid(), group))
+            .collect()
+    };
+    let entries = keys.into_iter().filter_map(|(position, id, lost)| {
+        let group = groups.remove(&id);
+        (lost || group.is_some()).then(|| PageEntry {
+            position,
+            id: GroupId::from(id),
+            group,
+        })
+    });
+    page.fill(entries, limit);
     Ok(Some(page))
 }
 
-async fn visible_groups(
-    db: &mut PgConnection,
-    user: Uuid,
-    start: i64,
-    limit: i64,
-) -> AuthResult<Vec<Visible>> {
-    sqlx::query_as(
-        "WITH visible AS (
-           SELECT id, position AS latest, position AS began, false AS through
-             FROM auth.sharing_groups WHERE owner_id = $1 AND position > $2
-           UNION ALL
-           SELECT id, max(latest), min(began), bool_or(through) FROM (
-             SELECT g.id, g.position AS latest, m.position AS began, false AS through
-               FROM auth.sharing_members AS m JOIN auth.sharing_groups AS g ON g.id = m.group_id
-               WHERE m.user_id = $1 AND g.owner_id IS NULL
-             UNION ALL
-             SELECT g.id, GREATEST(g.position, m.position), GREATEST(g.placed, m.position), true
-               FROM auth.sharing_members AS m JOIN auth.sharing_groups AS g ON g.parent_id = m.group_id
-               WHERE m.user_id = $1 AND m.accepted AND g.owner_id IS NULL
-           ) AS shared GROUP BY id HAVING max(latest) > $2
-         ), selected AS (
-           SELECT id, latest, began, through FROM visible ORDER BY latest FETCH FIRST $3 ROWS WITH TIES
-         ), remaining AS (
-           SELECT EXISTS (SELECT 1 FROM visible WHERE latest > (SELECT max(latest) FROM selected)) AS more
-         )
-         SELECT selected.*, remaining.more FROM selected CROSS JOIN remaining",
-    )
-    .bind(user)
-    .bind(start)
-    .bind(limit)
-    .fetch_all(db)
-    .await
-    .map_err(internal(READ_FAILED))
-}
+/// The groups the account `$1` sees and those it lost since `$2`, after `($4, $5)` in the order
+/// of position and group, at most `$3`.
+const ENTRIES: &str = "WITH visible AS (
+       SELECT id, position AS latest, position AS began, false AS through
+         FROM auth.sharing_groups WHERE owner_id = $1 AND position >= $4
+       UNION ALL
+       SELECT id, max(latest), min(began), bool_or(through) FROM (
+         SELECT g.id, g.position AS latest, m.position AS began, false AS through
+           FROM auth.sharing_members AS m JOIN auth.sharing_groups AS g ON g.id = m.group_id
+           WHERE m.user_id = $1 AND g.owner_id IS NULL
+         UNION ALL
+         SELECT g.id, GREATEST(g.position, m.position), GREATEST(g.placed, m.position), true
+           FROM auth.sharing_members AS m JOIN auth.sharing_groups AS g ON g.parent_id = m.group_id
+           WHERE m.user_id = $1 AND m.accepted AND g.owner_id IS NULL
+       ) AS shared GROUP BY id HAVING max(latest) >= $4
+     ), entries AS (
+       SELECT id, latest, began, through, false AS lost FROM visible
+       UNION ALL
+       SELECT group_id, position, 0, false, true FROM auth.sharing_gone AS gone
+         WHERE user_id = $1 AND position > $2 AND position >= $4
+           AND NOT EXISTS (SELECT 1 FROM visible WHERE visible.id = gone.group_id)
+     )
+     SELECT id, latest, began, through, lost FROM entries
+       WHERE (latest, id) > ($4, $5) ORDER BY latest, id LIMIT $3";
 
 async fn read_groups(
     db: &mut PgConnection,

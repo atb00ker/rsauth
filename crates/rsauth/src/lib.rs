@@ -184,11 +184,11 @@ pub use rsauth_core::{
     APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
     AuthResult, AuthService, Caller, ClientInfo, ConfigError, DeviceCode, DevicePoll,
     DeviceService, DisplayName, Email, EmailBuilder, EmailConfig, ForwardBuilder, ForwardConfig,
-    GOOGLE_ISSUER, GOOGLE_KEYS_URL, Ignored, IpRange, Lockout, Mail, Mailer, MicrosoftBuilder,
-    MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder, OidcConfig,
-    OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS, RateLimiter, Role, Session,
-    SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User, UserChanges,
-    UserId, Username, bearer, client_ip,
+    GOOGLE_ISSUER, GOOGLE_KEYS_URL, Ignored, IpRange, Lockout, MAX_SESSIONS, Mail, Mailer,
+    MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder,
+    OidcConfig, OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS, RateLimiter,
+    Role, Session, SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User,
+    UserChanges, UserId, Username, bearer, client_ip,
 };
 /// Security keys and passkeys as a second factor (ADR-009), while `AUTH_MFA_WEBAUTHN` is on:
 /// the relying party, the options for the browser, the browser's responses
@@ -235,18 +235,19 @@ pub use rsauth_core::{
 /// `auth.vault()`, its inputs, and what it returns. [`VaultService::open_for`] opens an account
 /// that the server can open for one job, with an [`AccountKey`].
 pub use rsauth_core::{
-    AccountKey, JobVault, KdfInput, KeySlot, NewVault, Refusal, RetiredKey, Rotation, SlotInput,
-    SlotKind, StartedOver, Successor, Vault, VaultChange, VaultScheme, VaultService, VaultStatus,
-    VaultTransferOffer, admit,
+    AccountKey, JobVault, KdfInput, KeySlot, NewVault, RETIRED_KEYS_PAGE, Refusal, RetiredKey,
+    Rotation, STARTED_OVER_PAGE, SlotInput, SlotKind, StartedOver, Successor, Vault, VaultChange,
+    VaultScheme, VaultService, VaultStatus, VaultTransferOffer, admit,
 };
 /// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()`, its
 /// inputs, and what it returns. An application's server asks
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
-    Changed, ChangesInput, GroupAccess, GroupChangeInput, GroupChanges, GroupId, GroupItem,
-    GroupPage, GroupPerson, JobSharing, MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey,
-    SHARING_SCHEME, SharingInput, SharingKey, SharingService, SignedHeader, Since,
+    Changed, ChangesInput, GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupAccess, GroupChangeInput,
+    GroupChanges, GroupId, GroupItem, GroupPage, GroupPerson, JobSharing, MANAGERS_PAGE,
+    MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey,
+    SharingService, SignedHeader, Since,
 };
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
@@ -455,6 +456,7 @@ pub mod vault {
             position: page.position,
             revision: page.revision,
             more: page.more,
+            after_group: page.after_group.map(|id| id.to_string()),
             groups: page.groups.iter().map(group_of).collect(),
             gone: page.gone.iter().map(ToString::to_string).collect(),
         }

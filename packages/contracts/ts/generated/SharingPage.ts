@@ -20,7 +20,11 @@ position: number,
 /**
  * The revision of the caller's stored trust.
  */
-revision: number, more: boolean, groups: Array<SharingGroup>, 
+revision: number, more: boolean, 
+/**
+ * Set while the page ends inside `position`: send it back as `afterGroup`.
+ */
+afterGroup?: string, groups: Array<SharingGroup>, 
 /**
  * Groups the caller could see before and has since lost access to.
  */

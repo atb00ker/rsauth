@@ -224,7 +224,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/vault` | vault | user | The caller's key vault (opaque header and slots) |
 | `POST /auth/vault` | vault | user; recent sign-in after starting over | Create the vault with its first slots and the sharing key, and the server's copy with a server slot |
 | `PATCH /auth/vault` | vault | user, proof | Add, replace, and remove slots in one step |
-| `GET /auth/vault/retired` | vault | user | The keys the account no longer uses, with the proof of their end |
+| `GET /auth/vault/retired` | vault | user | The keys the account no longer uses, with the proof of their end. Up to 100 by epoch; after a full answer, ask with `after`, its last epoch. |
 | `POST /auth/vault/rotate` | vault | user, proof | Replace the data key and all slots |
 | `GET /auth/vault/server` | vault | user | The server's public key, which devices seal its copy of the key to |
 | `PUT /auth/vault/server` | vault | user, proof | Give the server its copy again for a `stale` server slot |
@@ -235,7 +235,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `PUT /auth/sharing` | vault | user, proof | Store the next revision of the sharing key |
 | `POST /auth/sharing/changes` | vault | user, proof | Save group changes, private group deletions, and optional trust in one batch. Returns the history, committed position, and next trust revision when supplied |
 | `POST /auth/sharing/people` | vault | user | Public sharing keys for 1 to 100 canonical lowercase, non-nil account UUIDs, sorted and deduplicated. Omits accounts without an active key |
-| `GET /auth/sharing/groups` | vault | user | A page of changed groups, including invitations, and groups the caller lost. Query with `since`, `after`, and `seen`. |
+| `GET /auth/sharing/groups` | vault | user | A page of changed groups, including invitations, and groups the caller lost. Query with `since`, `after`, `afterGroup`, and `seen`. |
 | `GET /auth/sharing/groups/{id}` | vault | group owner or member | One group in the same form as a page entry, with all past keys and headers from the optional `from` epoch. Accepted members of the parent can also read it. |
 | `POST /auth/sharing/groups/{id}/accept` | vault | invited | Accept the invitation |
 | `POST /auth/sharing/groups/{id}/leave` | vault | member or invited | Leave the group, or decline the invitation |
@@ -253,6 +253,19 @@ A vault rotation includes `own`, an array of up to 20,000 private group slots. E
 Group batches contain 1 to 2,000 group changes and deletions combined. Sealed trust may be up to 4 MiB before base64url encoding. The router accepts bodies up to 8 MiB for `POST /auth/sharing/changes`, `PUT /auth/sharing`, and `POST /auth/vault/rotate`. Other routes retain their usual body limits. Oversized bodies return `413 PAYLOAD_TOO_LARGE`.
 
 With the `postgres` feature, `RsAuth::check_job_on(&mut tx, opened)` accepts the borrowed capability from `VaultService::open_for_job` and an application-owned transaction on the same instance's pool database. It locks the active account and current vault until the transaction ends, and returns `(VaultStatus, Vec<RetiredKey>)`. The envelopes belong to the checked account's live key lineage and are ordered newest first. The signed-in retired-key endpoint still returns the complete history. [Commit a Vault Job With Application Rows](./integration.md#commit-a-vault-job-with-application-rows)
+
+## Limits of Lists
+
+Every list the server reads for one request has a limit. A full list never refuses a sign-in.
+
+| List | Limit | Past the limit |
+| --- | --- | --- |
+| Sessions of an account | 100 (`MAX_SESSIONS`) | Another sign-in ends the session unused for longest |
+| Groups and lost groups in one page of `GET /auth/sharing/groups` | 500 or 256 KB, whichever comes first (`GROUPS_PAGE`, `GROUPS_PAGE_BYTES`); a larger group is a page of its own | `more`; send `position` as `after` and `afterGroup` when present |
+| Earlier keys in `GET /auth/vault/retired` and `VaultService::retired` | 100 (`RETIRED_KEYS_PAGE`) | Ask with `after`, the last epoch |
+| `VaultService::started_over` | 500 (`STARTED_OVER_PAGE`) | Ask with the last `at` as `since` and its `user_id` as `after` |
+| `SharingService::due` | 500 (`MANAGERS_PAGE`) | Ask with `after`, the last account |
+| Records in the example server | 500 | Ask with `after`, the last id |
 
 ## Configuration
 

@@ -13,6 +13,10 @@ since?: number,
  */
 after?: number, 
 /**
+ * The previous page's `afterGroup`, when it had one.
+ */
+afterGroup?: string, 
+/**
  * The last position at which the caller knows the headers.
  */
 seen?: number, };

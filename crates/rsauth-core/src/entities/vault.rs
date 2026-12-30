@@ -242,6 +242,11 @@ impl RetiredKey {
     }
 }
 
+/// The retired keys in one answer of `VaultService::retired`.
+pub const RETIRED_KEYS_PAGE: u32 = 100;
+/// The accounts in one answer of `VaultService::started_over`.
+pub const STARTED_OVER_PAGE: u32 = 500;
+
 /// An account that started over (`VaultService::started_over`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]

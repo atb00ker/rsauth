@@ -1475,7 +1475,8 @@ Ask `standing` on every read of the vault, before anything is sent. A device kee
 ```rust
 use rsauth::vault::{Memory, Standing, VaultError, standing};
 
-// `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, needed only
+// `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired (all pages:
+// after 100 items, ask again with `?after=` the last epoch), needed only
 // when `held` is not the key of the header. `memory`: what this device stored, `Memory::new()` the
 // first time.
 match standing(held.as_ref(), &memory, header.as_ref(), &retired) {
@@ -1631,11 +1632,11 @@ let (rotation, next) = fresh.rotate(&mut random, Current { keys: &keys, header: 
 
 Run `ring.chores(caller, &trust)` until there are no pending group changes. The device renews private group keys and, after closing the account, replaces its old sharing key in managed groups. Send up to 2,000 group changes at a time. Work can pause and resume on any device. Private group keys become available for writing when their renewal is saved.
 
-Then the application re-encrypts its records under the new keys. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device: a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
+Then the application re-encrypts its records under the new keys. The rotation left the old key wrapped under the new one in `GET /auth/vault/retired`, so this can stop and continue on any device (read all its pages): a record of another key id is `VaultError::OtherKey`, and `fresh.open_retired(&retired)?` gives the key that opens it (repeat it to go back over several rotations).
 
 ### Start Over
 
-Encryption cannot be turned off. A person who lost every way to unlock an account that only their devices open starts over: show them the key id of the vault, ask them to confirm that everything under it is gone for good, and send `POST /auth/vault/start-over` with `{ "kid": header.kid }`. It needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` from everybody (`401 REAUTH_REQUIRED`: sign the person in again, then retry), by the session or, with Microsoft sign-in, by the token's [`auth_time`](#register-the-application-in-entra-id), and, while two-factor authentication covers the account, a step-up. The server deletes the vault, the sharing key, the account's place in every group, and the groups nobody else is in. Records in tables that reference `auth.vaults (user_id)` with `ON DELETE CASCADE` go with it; for files and other content outside such tables, ask `VaultService::started_over(since)` from a job and delete what each account stored before its time. The next vault starts above the old epoch, and every device that holds the old key stops with `VaultError::StartedOver`: say why.
+Encryption cannot be turned off. A person who lost every way to unlock an account that only their devices open starts over: show them the key id of the vault, ask them to confirm that everything under it is gone for good, and send `POST /auth/vault/start-over` with `{ "kid": header.kid }`. It needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` from everybody (`401 REAUTH_REQUIRED`: sign the person in again, then retry), by the session or, with Microsoft sign-in, by the token's [`auth_time`](#register-the-application-in-entra-id), and, while two-factor authentication covers the account, a step-up. The server deletes the vault, the sharing key, the account's place in every group, and the groups nobody else is in. Records in tables that reference `auth.vaults (user_id)` with `ON DELETE CASCADE` go with it; for files and other content outside such tables, ask `VaultService::started_over(since, None)` from a job and delete what each account stored before its time. After 500 accounts, ask again with the last one's `at` and `user_id`. The next vault starts above the old epoch, and every device that holds the old key stops with `VaultError::StartedOver`: say why.
 
 ### Work on the Server
 
@@ -1850,7 +1851,7 @@ In a handler, treat an absent membership as no access. Return the refusal code f
 
 ##### The Key Ring
 
-Keep one native `KeyRing` per signed-in account. Begin with the checked vault's access setting and current trust. Read every page of `GET /auth/sharing/groups` using `round.query()` and `round.add()`. If the last page reports a new trust revision, reload the sealed trust with the current vault key. Call `ring.apply` once for the complete round. Retry each waiting group by reading `GET /auth/sharing/groups/{id}?from={from}`. Pass every answer to `ring.retry`, using `None` for HTTP 404. Save updated trust and keep its revision. The device fixture implements the full round. [Device read fixture](../crates/rsauth/tests/facade/ring/device.rs)
+Keep one native `KeyRing` per signed-in account. Begin with the checked vault's access setting and current trust. Read every page of `GET /auth/sharing/groups` using `round.query()` and `round.add()`: the query carries `after` and `afterGroup` from the previous page. If the last page reports a new trust revision, reload the sealed trust with the current vault key. Call `ring.apply` once for the complete round. Retry each waiting group by reading `GET /auth/sharing/groups/{id}?from={from}`. Pass every answer to `ring.retry`, using `None` for HTTP 404. Save updated trust and keep its revision. The device fixture implements the full round. [Device read fixture](../crates/rsauth/tests/facade/ring/device.rs)
 
 On `OtherKey` from the group round, unlock with the current account key before starting again. On `Untrusted(account)`, show the manager's key and ask whether to accept it. On `KeyChanged(account)`, which comes only with "Stop Sharing When a Key Changes" on, show that the previously accepted key changed and offer to compare the codes. `Seal`, `Rollback`, and `Unproven` mean the device could not verify the state it received. Show the problem and keep writes disabled while the group is waiting. Display the members from the checked signed header. For an account with end-to-end encryption, also show members whose accounts the server can open. The server reports that access flag outside the signed header.
 

@@ -214,6 +214,11 @@ pub(crate) async fn groups(
     let since = Since {
         since: query.since.unwrap_or_default(),
         after: query.after,
+        after_group: query
+            .after_group
+            .as_deref()
+            .map(|group| GroupId::parse(group, "afterGroup"))
+            .transpose()?,
         seen: query.seen,
     };
     let page = state.sharing().page(&user, since).await?;
@@ -224,6 +229,7 @@ pub(crate) async fn groups(
             position: page.position,
             revision: page.revision,
             more: page.more,
+            after_group: page.after_group.map(|id| id.to_string()),
             groups: page.groups.into_iter().map(to_group).collect(),
             gone: page.gone.into_iter().map(|id| id.to_string()).collect(),
         },

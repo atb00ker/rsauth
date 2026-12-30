@@ -245,7 +245,7 @@ impl Device {
         &mut self,
         auth: &RsAuth,
         source: &mut dyn Random,
-        paging: Option<(&dyn SharingRepository, i64)>,
+        paging: Option<(&dyn SharingRepository, usize)>,
     ) -> std::collections::BTreeMap<String, VaultError> {
         if paging.is_some() {
             auth.sharing().get(&self.principal).await.unwrap();
@@ -258,7 +258,7 @@ impl Device {
         &mut self,
         auth: &RsAuth,
         source: &mut dyn Random,
-        paging: Option<(&dyn SharingRepository, i64)>,
+        paging: Option<(&dyn SharingRepository, usize)>,
         mut round: Round,
     ) -> std::collections::BTreeMap<String, VaultError> {
         loop {
@@ -415,11 +415,15 @@ pub(super) fn query(text: &str) -> Since {
     let mut since = Since::default();
     for pair in text.split('&') {
         let (key, value) = pair.split_once('=').unwrap();
-        let value = value.parse().unwrap();
+        let number = || value.parse().unwrap();
         match key {
-            "since" => since.since = value,
-            "after" => since.after = Some(value),
-            "seen" => since.seen = Some(value),
+            "since" => since.since = number(),
+            "after" => {
+                since.after = Some(number());
+                since.after_group = None;
+            }
+            "afterGroup" => since.after_group = Some(GroupId::parse(value, "afterGroup").unwrap()),
+            "seen" => since.seen = Some(number()),
             _ => panic!("unknown page parameter"),
         }
     }

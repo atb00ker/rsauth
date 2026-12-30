@@ -889,7 +889,11 @@ async fn retired_keys_keep_their_proof() {
         .start_over(&setup.caller, &kid(2))
         .await
         .expect("started over");
-    let retired = setup.vault.retired(&setup.caller).await.expect("read");
+    let retired = setup
+        .vault
+        .retired(&setup.caller, None)
+        .await
+        .expect("read");
     let [first, second] = retired.as_slice() else {
         panic!("two keys, got {retired:?}");
     };
@@ -936,7 +940,11 @@ async fn retirement_values_are_checked() {
             .expect_err("bad value");
         assert_eq!(field(&error), name);
     }
-    let retired = setup.vault.retired(&setup.caller).await.expect("read");
+    let retired = setup
+        .vault
+        .retired(&setup.caller, None)
+        .await
+        .expect("read");
     assert_eq!(retired, Vec::new());
 }
 
@@ -1781,15 +1789,15 @@ async fn starting_over_names_the_vault_and_is_listed() {
     let now = setup.harness.fakes.clock.now();
     let error = setup.vault.start_over(&setup.caller, &kid(2)).await;
     assert!(matches!(error, Err(AuthError::VaultConflict)));
-    let listed = setup.vault.started_over(now).await.expect("read");
+    let listed = setup.vault.started_over(now, None).await.expect("read");
     assert_eq!(listed, []);
     let over = setup.vault.start_over(&setup.caller, &kid(1)).await;
     over.expect("started over");
     assert!(matches!(job(&setup).await, Err(AuthError::VaultMissing)));
-    let listed = setup.vault.started_over(now).await.expect("read");
+    let listed = setup.vault.started_over(now, None).await.expect("read");
     assert_eq!(listed, [StartedOver::new(user, now)]);
     let later = now + SignedDuration::from_secs(1);
-    let listed = setup.vault.started_over(later).await.expect("read");
+    let listed = setup.vault.started_over(later, None).await.expect("read");
     assert_eq!(listed, []);
     let error = setup.vault.start_over(&setup.caller, &kid(1)).await;
     assert!(matches!(error, Err(AuthError::VaultMissing)));

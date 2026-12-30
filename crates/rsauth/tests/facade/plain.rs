@@ -1351,7 +1351,7 @@ pub(crate) mod agreement {
             .await
             .expect_err("closed");
         assert!(matches!(error, rsauth::AuthError::VaultClosed), "{error:?}");
-        let gone = retired(&auth.vault().retired(&caller).await.expect("retired"));
+        let gone = retired(&auth.vault().retired(&caller, None).await.expect("retired"));
         let Standing::Ready(memory) =
             standing(Some(&next), &memory, Some(&closed), &gone).expect("standing")
         else {
@@ -1406,7 +1406,7 @@ pub(crate) mod agreement {
             .start_over(&caller, &open.kid)
             .await
             .expect("started over");
-        let gone = retired(&auth.vault().retired(&caller).await.expect("retired"));
+        let gone = retired(&auth.vault().retired(&caller, None).await.expect("retired"));
         let ended = standing(Some(&next), &memory, None, &gone).expect_err("ended");
         assert!(matches!(ended, VaultError::StartedOver), "{ended:?}");
         assert!(auth.sharing().get(&caller).await.is_err());

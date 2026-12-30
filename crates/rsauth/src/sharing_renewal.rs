@@ -6,7 +6,8 @@ use crate::vault::{
     changed_of, changes_of, group_of, keys_of, page_of, public_key_of, sharing_of,
 };
 use crate::{
-    AuthError, AuthResult, GroupId, JobSharing, JobVault, MAX_MEMBERS, RsAuth, Since, UserId,
+    AuthError, AuthResult, GroupId, JobSharing, JobVault, MANAGERS_PAGE, MAX_MEMBERS, RsAuth,
+    Since, UserId,
 };
 
 /// What one call of [`RsAuth::renew_shared_groups`] did.
@@ -21,7 +22,14 @@ pub struct SharingRenewal {
 }
 
 pub(crate) async fn renew(auth: &RsAuth, cursor: &AtomicI64) -> AuthResult<SharingRenewal> {
-    let (position, managers) = auth.sharing().due(cursor.load(Ordering::Relaxed)).await?;
+    let since = cursor.load(Ordering::Relaxed);
+    let (position, mut managers) = auth.sharing().due(since, None).await?;
+    let mut page = managers.len();
+    while page == MANAGERS_PAGE as usize {
+        let (_, next) = auth.sharing().due(since, managers.last().copied()).await?;
+        page = next.len();
+        managers.extend(next);
+    }
     let mut renewal = SharingRenewal::default();
     let mut retry = false;
     for user in managers {
@@ -107,6 +115,7 @@ async fn read_round(
     loop {
         let page = job.page(since).await?;
         since.after = Some(page.position);
+        since.after_group = page.after_group;
         let mut page = page_of(&page);
         page.groups.retain(|group| group.own.is_none());
         if !round.add(caller.keys, page).map_err(vault_error)? {

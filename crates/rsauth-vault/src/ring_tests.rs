@@ -81,6 +81,7 @@ fn page(account: &Keys, position: i64, groups: Vec<GroupState>) -> GroupPage {
         position,
         revision: 1,
         more: false,
+        after_group: None,
         groups,
         gone: Vec::new(),
     }

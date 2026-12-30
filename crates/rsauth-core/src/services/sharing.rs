@@ -23,8 +23,8 @@ use jiff::Timestamp;
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    GroupItem, GroupPage, MAX_MEMBERS, Membership, Principal, PublicKey, SHARING_SCHEME,
-    SharingKey, Since,
+    GROUPS_PAGE, GroupItem, GroupPage, MAX_MEMBERS, Membership, Principal, PublicKey,
+    SHARING_SCHEME, SharingKey, Since,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -33,8 +33,6 @@ use crate::services::sharing::changes::header::account;
 use crate::services::stepup::StepUp;
 use crate::services::vault::{JobVault, VaultService, approved};
 use crate::values::{EncryptionKey, GroupId, Kid, SealedIdentity, SealedTrust, SigningKey, UserId};
-
-const GROUPS_IN_A_PAGE: i64 = 500;
 
 /// An account's sharing key as the client sends it.
 #[derive(Clone, Eq, PartialEq)]
@@ -244,12 +242,15 @@ impl SharingService {
         self.page_for(principal.user_id, since).await
     }
 
-    /// Reads the scan position and manager candidates for a server job that renews outdated groups.
-    pub async fn due(&self, since: i64) -> AuthResult<(i64, Vec<UserId>)> {
+    /// Reads the scan position and manager candidates for a server job that renews outdated
+    /// groups: [`MANAGERS_PAGE`](crate::MANAGERS_PAGE) at most, ordered by account. After a full
+    /// answer ask again with the same `since` and `after` its last account, and keep the
+    /// position of the first answer.
+    pub async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)> {
         if since < 0 {
             return Err(AuthError::validation("since", "Must be zero or greater."));
         }
-        self.sharing.due(since).await
+        self.sharing.due(since, after).await
     }
 
     async fn page_for(&self, user: UserId, since: Since) -> AuthResult<GroupPage> {
@@ -263,7 +264,7 @@ impl SharingService {
             }
         }
         self.sharing
-            .page(user, since, GROUPS_IN_A_PAGE)
+            .page(user, since, GROUPS_PAGE)
             .await?
             .ok_or(AuthError::VaultMissing)
     }

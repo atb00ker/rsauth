@@ -100,7 +100,17 @@ pub trait VaultRepository: Send + Sync {
     async fn delete(&self, retired: &RetiredKey, created_at: Timestamp) -> AuthResult<bool>;
 
     /// The accounts that started over at `since` or later, oldest first.
-    async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>>;
+    /// The accounts that started over, ordered by `(at, user_id)` and at most
+    /// [`STARTED_OVER_PAGE`](crate::STARTED_OVER_PAGE): from `since` on, or after `(since, after)`.
+    async fn started_over(
+        &self,
+        since: Timestamp,
+        after: Option<UserId>,
+    ) -> AuthResult<Vec<StartedOver>>;
+
+    /// The retired keys after epoch `after`, oldest first, at most
+    /// [`RETIRED_KEYS_PAGE`](crate::RETIRED_KEYS_PAGE).
+    async fn retired_after(&self, user: UserId, after: i64) -> AuthResult<Vec<RetiredKey>>;
 
     /// The keys the user's vaults no longer use, by epoch, oldest first. A new vault starts
     /// above the last one's epoch.

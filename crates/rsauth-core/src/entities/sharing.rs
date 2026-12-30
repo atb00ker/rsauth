@@ -64,6 +64,13 @@ pub struct PastKey {
     pub wrap: RetiredWrap,
 }
 
+/// The groups, with the lost ones, in one page of changes.
+pub const GROUPS_PAGE: usize = 500;
+/// The size of the groups in one page of changes. A group larger than this is a page of its own.
+pub const GROUPS_PAGE_BYTES: usize = 256 * 1024;
+/// The accounts in one answer of `SharingService::due`.
+pub const MANAGERS_PAGE: u32 = 500;
+
 /// What a device has already read.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Since {
@@ -71,6 +78,8 @@ pub struct Since {
     pub since: i64,
     /// The position of the previous page.
     pub after: Option<i64>,
+    /// The last group of the previous page, when that page ended inside its position.
+    pub after_group: Option<GroupId>,
     /// The last position at which the device knows the headers.
     pub seen: Option<i64>,
 }
@@ -91,6 +100,16 @@ impl Since {
     /// The exclusive lower bound. A previous page cannot move it behind `since`.
     pub fn start(&self) -> i64 {
         self.after.unwrap_or(self.since).max(self.since)
+    }
+
+    /// The exclusive lower bound of `(position, group)`: what comes after it is still to send.
+    pub fn cursor(&self) -> (i64, Uuid) {
+        let after = self.after.filter(|after| *after >= self.since);
+        let group = after.and(self.after_group);
+        (
+            self.start(),
+            group.map_or(Uuid::max(), |group| group.as_uuid()),
+        )
     }
 
     /// A device with new access needs every past key, even on a later page of the round.
@@ -132,9 +151,49 @@ pub struct GroupPage {
     pub revision: i64,
     /// Whether this snapshot contains a later visible group change.
     pub more: bool,
+    /// The next page's `after_group`: set while this page ends inside `position`.
+    pub after_group: Option<GroupId>,
     pub groups: Vec<GroupItem>,
     pub gone: Vec<GroupId>,
 }
+
+/// One change a page may hold: a group, or `None` for one the caller lost.
+#[derive(Clone, Debug)]
+pub struct PageEntry {
+    pub position: i64,
+    pub id: GroupId,
+    pub group: Option<GroupItem>,
+}
+
+impl GroupPage {
+    /// Adds the next page of `entries`, ordered by position and group: at most [`GROUPS_PAGE`]
+    /// and [`GROUPS_PAGE_BYTES`], and at least one. Pass one entry more than a page holds when
+    /// there are more, so that the page says so. `position` is the clock's until then.
+    pub fn fill(&mut self, entries: impl IntoIterator<Item = PageEntry>, limit: usize) {
+        let (mut taken, mut bytes) = (0, 0);
+        let mut last = None;
+        for entry in entries {
+            bytes += entry.group.as_ref().map_or(GONE_BYTES, GroupItem::size);
+            if taken >= limit || (taken > 0 && bytes > GROUPS_PAGE_BYTES) {
+                if let Some((position, id)) = last {
+                    self.more = true;
+                    self.position = position;
+                    self.after_group = Some(id);
+                }
+                return;
+            }
+            taken += 1;
+            last = Some((entry.position, entry.id));
+            match entry.group {
+                Some(group) => self.groups.push(group),
+                None => self.gone.push(entry.id),
+            }
+        }
+    }
+}
+
+/// A lost group in an answer: its quoted id and a comma.
+const GONE_BYTES: usize = 39;
 
 /// The committed position and any new trust revision of a group batch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,6 +218,40 @@ pub struct GroupItem {
     pub accepted: bool,
     /// The group's current own people, sorted by account.
     pub members: Vec<GroupPerson>,
+}
+
+impl GroupItem {
+    /// About how many bytes the group takes in an answer: its sealed material and what names it.
+    pub fn size(&self) -> usize {
+        let own = self
+            .own
+            .as_ref()
+            .map_or(0, |own| own.sealed.as_str().len() + 128);
+        let headers: usize = self
+            .headers
+            .iter()
+            .map(|signed| signed.header.len() + signed.signature.as_str().len() + 32)
+            .sum();
+        let grant = self
+            .grant
+            .as_ref()
+            .map_or(0, |grant| grant.as_str().len() + 16);
+        let slot = self
+            .slot
+            .as_ref()
+            .map_or(0, |slot| slot.as_str().len() + 16);
+        let past: usize = self
+            .past
+            .iter()
+            .map(|past| past.wrap.as_str().len() + 96)
+            .sum();
+        let members: usize = self
+            .members
+            .iter()
+            .map(|person| person.signing.as_str().len() + 96)
+            .sum();
+        128 + own + headers + grant + slot + past + members
+    }
 }
 
 /// The sealed key for a private group.
@@ -201,7 +294,74 @@ impl Membership {
 
 #[cfg(test)]
 mod tests {
-    use crate::entities::{GroupAccess, Since};
+    use uuid::Uuid;
+
+    use crate::entities::{
+        GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupAccess, GroupItem, GroupPage, PageEntry, Since,
+    };
+    use crate::values::{GroupId, Kid};
+
+    fn filled(entries: Vec<PageEntry>) -> GroupPage {
+        let mut page = GroupPage {
+            history: Uuid::nil(),
+            kid: Kid::parse("AAAAAAAAAAAAAAAAAAAAAA", "kid").expect("kid"),
+            position: 9,
+            revision: 1,
+            more: false,
+            after_group: None,
+            groups: Vec::new(),
+            gone: Vec::new(),
+        };
+        page.fill(entries, GROUPS_PAGE);
+        page
+    }
+
+    fn lost(n: usize) -> PageEntry {
+        PageEntry {
+            position: 3,
+            id: GroupId::from(Uuid::from_u128(n as u128)),
+            group: None,
+        }
+    }
+
+    #[test]
+    fn a_full_page_names_where_the_next_one_starts() {
+        let page = filled((0..GROUPS_PAGE).map(lost).collect());
+        assert!(!page.more);
+        assert_eq!((page.position, page.after_group), (9, None));
+        let page = filled((0..=GROUPS_PAGE).map(lost).collect());
+        assert_eq!(page.gone.len(), GROUPS_PAGE);
+        assert!(page.more);
+        assert_eq!(
+            (page.position, page.after_group),
+            (3, Some(lost(GROUPS_PAGE - 1).id))
+        );
+    }
+
+    #[test]
+    fn a_group_larger_than_a_page_is_a_page_of_its_own() {
+        let large = |n| {
+            let mut entry = lost(n);
+            entry.group = Some(GroupItem {
+                id: entry.id,
+                own: None,
+                headers: vec![crate::entities::SignedHeader {
+                    header: "x".repeat(GROUPS_PAGE_BYTES),
+                    signature: crate::values::Signature::parse(&"A".repeat(86), "signature")
+                        .expect("signature"),
+                }],
+                grant: None,
+                slot: None,
+                past: Vec::new(),
+                accepted: true,
+                members: Vec::new(),
+            });
+            entry
+        };
+        let page = filled(vec![large(1), large(2)]);
+        assert_eq!(page.groups.len(), 1);
+        assert_eq!((page.more, page.after_group), (true, Some(lost(1).id)));
+    }
 
     #[test]
     fn a_page_selects_headers_at_the_known_epoch_or_the_start_of_access() {
@@ -237,6 +397,7 @@ mod tests {
         let cursor = Since {
             since: 10,
             after: Some(15),
+            after_group: None,
             seen: None,
         };
         assert_eq!(cursor.start(), 15);

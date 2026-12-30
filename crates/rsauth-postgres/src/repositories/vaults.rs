@@ -11,10 +11,11 @@ mod transfer;
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt, Replaced,
-    RetiredKey, RetiredWrap, RpId, Salt, Scheme, Seal, ServerCopy, SharingKey, SlotId, SlotKind,
-    StartedOver, StoredVault, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
-    VaultTransferOp, VaultTransferReply, VaultTransferSession, Verifier, Wrap,
+    AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt,
+    RETIRED_KEYS_PAGE, Replaced, RetiredKey, RetiredWrap, RpId, STARTED_OVER_PAGE, Salt, Scheme,
+    Seal, ServerCopy, SharingKey, SlotId, SlotKind, StartedOver, StoredVault, Successor, UserId,
+    Vault, VaultRepository, VaultScheme, VaultStatus, VaultTransferOp, VaultTransferReply,
+    VaultTransferSession, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -695,12 +696,20 @@ impl VaultRepository for SqlxVaultRepository {
         Ok(stored.rows_affected() > 0)
     }
 
-    async fn started_over(&self, since: Timestamp) -> AuthResult<Vec<StartedOver>> {
+    async fn started_over(
+        &self,
+        since: Timestamp,
+        after: Option<UserId>,
+    ) -> AuthResult<Vec<StartedOver>> {
         let rows: Vec<(Uuid, jiff_sqlx::Timestamp)> = sqlx::query_as(
             "SELECT user_id, retired_at FROM auth.vault_retired_keys \
-             WHERE next_kid IS NULL AND retired_at >= $1 ORDER BY retired_at, user_id",
+             WHERE next_kid IS NULL AND retired_at >= $1 \
+             AND ($2::uuid IS NULL OR (retired_at, user_id) > ($1, $2)) \
+             ORDER BY retired_at, user_id LIMIT $3",
         )
         .bind(since.sql())
+        .bind(after.map(|user| user.as_uuid()))
+        .bind(i64::from(STARTED_OVER_PAGE))
         .fetch_all(&self.pool)
         .await
         .map_err(internal("rsauth.vaults.started-over.failed"))?;
@@ -708,6 +717,21 @@ impl VaultRepository for SqlxVaultRepository {
             .into_iter()
             .map(|(user, at)| StartedOver::new(UserId::from(user), at.jiff()))
             .collect())
+    }
+
+    async fn retired_after(&self, user: UserId, after: i64) -> AuthResult<Vec<RetiredKey>> {
+        let rows: Vec<RetiredRow> = sqlx::query_as(
+            "SELECT user_id, kid, epoch, seal, next_kid, wrap, retired_at \
+             FROM auth.vault_retired_keys WHERE user_id = $1 AND epoch > $2 \
+             ORDER BY epoch LIMIT $3",
+        )
+        .bind(user.as_uuid())
+        .bind(after)
+        .bind(i64::from(RETIRED_KEYS_PAGE))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(internal("rsauth.vaults.retired.failed"))?;
+        rows.into_iter().map(RetiredKey::try_from).collect()
     }
 
     async fn retired(&self, user: UserId) -> AuthResult<Vec<RetiredKey>> {

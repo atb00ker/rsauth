@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Names, Session, SessionId, SessionRepository, TokenHash, User, UserId,
+    AuthError, AuthResult, MAX_SESSIONS, Names, Session, SessionId, SessionRepository, TokenHash,
+    User, UserId,
 };
 use sqlx::PgPool;
 
@@ -30,12 +31,15 @@ impl SqlxSessionRepository {
 impl SessionRepository for SqlxSessionRepository {
     /// Fails with `NotFound` when the user no longer exists.
     async fn insert(&self, session: &Session) -> AuthResult<()> {
-        let mut conn = self
+        let mut tx = self
             .pool
-            .acquire()
+            .begin()
             .await
             .map_err(internal("rsauth.sessions.insert.failed"))?;
-        insert(&mut conn, session, false).await
+        insert(&mut tx, session, false).await?;
+        tx.commit()
+            .await
+            .map_err(internal("rsauth.sessions.insert.failed"))
     }
 
     async fn find(&self, hash: &TokenHash) -> AuthResult<Option<(Session, User)>> {
@@ -142,7 +146,8 @@ impl SessionRepository for SqlxSessionRepository {
     }
 }
 
-/// Device authorization inserts inside the same transaction that consumes the grant.
+/// Stores `session` and ends the account's sessions beyond [`MAX_SESSIONS`], those unused for
+/// longest first. Device authorization inserts inside the transaction that consumes the grant.
 pub(crate) async fn insert(
     conn: &mut sqlx::PgConnection,
     session: &Session,
@@ -170,7 +175,7 @@ pub(crate) async fn insert(
     .bind(methods)
     .bind(session.stepped_up_at.sql())
     .bind(via_device)
-    .execute(conn)
+    .execute(&mut *conn)
     .await
     .map_err(|error| {
         if orphaned(&error) {
@@ -179,5 +184,17 @@ pub(crate) async fn insert(
             AuthError::internal("rsauth.sessions.insert.failed", error)
         }
     })?;
+    // A locked session is being ended or used right now: a later sign-in takes it.
+    sqlx::query(
+        "DELETE FROM auth.sessions WHERE id IN (SELECT id FROM auth.sessions WHERE id IN (\
+         SELECT id FROM auth.sessions WHERE user_id = $1 AND id <> $2 \
+         ORDER BY last_used_at DESC, created_at DESC, id DESC OFFSET $3) FOR UPDATE SKIP LOCKED)",
+    )
+    .bind(session.user_id.as_uuid())
+    .bind(session.id.as_uuid())
+    .bind(i64::from(MAX_SESSIONS - 1))
+    .execute(conn)
+    .await
+    .map_err(internal("rsauth.sessions.insert.failed"))?;
     Ok(())
 }

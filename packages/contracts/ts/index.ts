@@ -117,6 +117,7 @@ import type { VaultNextResponse } from "#generated/VaultNextResponse";
 import type { VaultOwnSlot } from "#generated/VaultOwnSlot";
 import type { VaultResponse } from "#generated/VaultResponse";
 import type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
+import type { VaultRetiredQuery } from "#generated/VaultRetiredQuery";
 import type { VaultServerResponse } from "#generated/VaultServerResponse";
 import type { VaultSlotKind } from "#generated/VaultSlotKind";
 import type { VaultSlotRequest } from "#generated/VaultSlotRequest";
@@ -239,6 +240,7 @@ export type { VaultNextResponse } from "#generated/VaultNextResponse";
 export type { VaultOwnSlot } from "#generated/VaultOwnSlot";
 export type { VaultResponse } from "#generated/VaultResponse";
 export type { VaultRetiredKeyResponse } from "#generated/VaultRetiredKeyResponse";
+export type { VaultRetiredQuery } from "#generated/VaultRetiredQuery";
 export type { VaultServerResponse } from "#generated/VaultServerResponse";
 export type { VaultSlotKind } from "#generated/VaultSlotKind";
 export type { VaultSlotRequest } from "#generated/VaultSlotRequest";
@@ -1656,6 +1658,7 @@ export const sharingPersonSchema = z.object({
 export const sharingGroupsQuerySchema = z.object({
   since: z.number().int().min(0).optional(),
   after: z.number().int().min(0).optional(),
+  afterGroup: z.uuid().optional(),
   seen: z.number().int().min(0).optional(),
 }) satisfies z.ZodType<SharingGroupsQuery>;
 
@@ -1738,6 +1741,7 @@ export const sharingPageSchema = z.object({
   position: z.number().int().min(0),
   revision: z.number().int().min(1),
   more: z.boolean(),
+  afterGroup: z.uuid().optional(),
   groups: z.array(sharingGroupSchema),
   gone: z.array(z.uuid()),
 }) satisfies z.ZodType<SharingPage>;
@@ -1792,6 +1796,14 @@ export const createdAccessTokenBodySchema = detailsResponseSchema(createdAccessT
 export const userListBodySchema = listResponseSchema(userResponseSchema);
 /** `GET`, `POST`, and `PATCH /auth/vault`, and `POST /auth/vault/rotate` */
 export const vaultBodySchema = detailsResponseSchema(vaultResponseSchema);
+/** The keys in one answer of `GET /auth/vault/retired`: after a full one, ask for the next. */
+export const vaultRetiredPageSize = 100;
+
+/** The query of `GET /auth/vault/retired`: `after` is the last epoch of a full answer. */
+export const vaultRetiredQuerySchema = z.object({
+  after: z.number().int().min(0).optional(),
+}) satisfies z.ZodType<VaultRetiredQuery>;
+
 /** `GET /auth/vault/retired` */
 export const vaultRetiredListBodySchema = listResponseSchema(vaultRetiredKeyResponseSchema);
 /** `GET /auth/vault/server` */
