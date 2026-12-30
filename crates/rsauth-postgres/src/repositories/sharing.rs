@@ -146,7 +146,12 @@ impl SharingRepository for SqlxSharingRepository {
         pages::read(&self.pool, user, since, limit).await
     }
 
-    async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)> {
+    async fn due(
+        &self,
+        since: i64,
+        after: Option<UserId>,
+        except: &[UserId],
+    ) -> AuthResult<(i64, Vec<UserId>)> {
         const FAILED: &str = "rsauth.sharing.due.failed";
         // Sample before selecting managers so concurrent writes remain visible on the next scan.
         let position = sqlx::query_scalar("SELECT position FROM auth.sharing_clock")
@@ -180,6 +185,7 @@ impl SharingRepository for SqlxSharingRepository {
                  JOIN auth.vault_slots AS slot ON slot.user_id = boss.user_id AND slot.kind = 'server'
                  JOIN auth.users AS users ON users.id = boss.user_id
                      AND users.pending_since IS NULL
+                 WHERE boss.user_id <> ALL($4)
                  ORDER BY due.id, users.disabled_at IS NOT NULL, boss.user_id
              )
              SELECT DISTINCT user_id FROM chosen WHERE $2::uuid IS NULL OR user_id > $2
@@ -188,6 +194,7 @@ impl SharingRepository for SqlxSharingRepository {
         .bind(since)
         .bind(after.map(|user| user.as_uuid()))
         .bind(i64::from(MANAGERS_PAGE))
+        .bind(except.iter().map(UserId::as_uuid).collect::<Vec<_>>())
         .fetch_all(&self.pool)
         .await
         .map_err(internal(FAILED))?;

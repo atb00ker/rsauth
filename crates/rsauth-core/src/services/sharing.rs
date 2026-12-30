@@ -167,12 +167,18 @@ impl SharingService {
     /// Reads the scan position and manager candidates for a server job that renews outdated
     /// groups: [`MANAGERS_PAGE`](crate::MANAGERS_PAGE) at most, ordered by account. After a full
     /// answer ask again with the same `since` and `after` its last account, and keep the
-    /// position of the first answer.
-    pub async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)> {
+    /// position of the first answer. Accounts in `except` are never chosen, so a job names those
+    /// that failed and gets another manager of their groups.
+    pub async fn due(
+        &self,
+        since: i64,
+        after: Option<UserId>,
+        except: &[UserId],
+    ) -> AuthResult<(i64, Vec<UserId>)> {
         if since < 0 {
             return Err(AuthError::validation("since", "Must be zero or greater."));
         }
-        self.sharing.due(since, after).await
+        self.sharing.due(since, after, except).await
     }
 
     async fn page_for(&self, user: UserId, since: Since) -> AuthResult<GroupPage> {

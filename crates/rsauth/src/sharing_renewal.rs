@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use crate::ports::SlotId;
@@ -63,21 +63,37 @@ impl RenewalState {
 
 pub(crate) async fn renew(auth: &RsAuth, state: &RenewalState) -> AuthResult<SharingRenewal> {
     let progress = state.load();
-    let (position, managers) = due(auth, &progress).await?;
+    // Accounts that failed, on earlier calls or on this one, are not chosen for a group.
+    let mut failing: BTreeSet<UserId> = progress.retry.keys().copied().collect();
+    let (position, mut managers) = due(auth, progress.cursor, &failing).await?;
+    managers.extend(failing.iter().copied());
+    let mut tried = BTreeSet::new();
     let mut renewal = SharingRenewal::default();
     let mut skipped = false;
     let mut retry = BTreeMap::new();
-    for user in managers {
-        let before = renewal.failed;
-        skipped |= renew_account(auth, user, &mut renewal).await;
-        if renewal.failed > before {
-            let attempts = progress.retry.get(&user).copied().unwrap_or(0) + 1;
-            if attempts < ATTEMPTS && retry.len() < RETRY_LIMIT {
-                retry.insert(user, attempts);
-            } else {
-                tracing::warn!(user_id = %user, "rsauth.sharing.renewal.given-up");
+    while !managers.is_empty() {
+        let mut replace = false;
+        for user in managers {
+            tried.insert(user);
+            let before = renewal.failed;
+            skipped |= renew_account(auth, user, &mut renewal).await;
+            if renewal.failed > before {
+                replace |= failing.insert(user);
+                let attempts = progress.retry.get(&user).copied().unwrap_or(0) + 1;
+                if attempts < ATTEMPTS && retry.len() < RETRY_LIMIT {
+                    retry.insert(user, attempts);
+                } else {
+                    tracing::warn!(user_id = %user, "rsauth.sharing.renewal.given-up");
+                }
             }
         }
+        managers = if replace {
+            let (_, mut others) = due(auth, progress.cursor, &failing).await?;
+            others.retain(|user| !tried.contains(user));
+            others
+        } else {
+            Vec::new()
+        };
     }
     // A skip holds the scan back for a few calls, a failure never does: failed accounts are tried
     // again from the retry list, so one of them cannot make every later call read more.
@@ -95,22 +111,22 @@ pub(crate) async fn renew(auth: &RsAuth, state: &RenewalState) -> AuthResult<Sha
     Ok(renewal)
 }
 
-/// The managers of groups that changed since the cursor, then the accounts to try again.
-async fn due(auth: &RsAuth, progress: &Progress) -> AuthResult<(i64, Vec<UserId>)> {
-    let (position, mut managers) = auth.sharing().due(progress.cursor, None).await?;
+/// The managers of the groups that changed since `cursor`, none of them in `except`.
+async fn due(
+    auth: &RsAuth,
+    cursor: i64,
+    except: &BTreeSet<UserId>,
+) -> AuthResult<(i64, Vec<UserId>)> {
+    let except: Vec<_> = except.iter().copied().collect();
+    let (position, mut managers) = auth.sharing().due(cursor, None, &except).await?;
     let mut page = managers.len();
     while page == MANAGERS_PAGE as usize {
         let (_, next) = auth
             .sharing()
-            .due(progress.cursor, managers.last().copied())
+            .due(cursor, managers.last().copied(), &except)
             .await?;
         page = next.len();
         managers.extend(next);
-    }
-    for user in progress.retry.keys() {
-        if !managers.contains(user) {
-            managers.push(*user);
-        }
     }
     Ok((position, managers))
 }

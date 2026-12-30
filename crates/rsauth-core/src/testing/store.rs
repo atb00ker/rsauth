@@ -1783,7 +1783,12 @@ impl State {
 
 #[async_trait]
 impl SharingRepository for MemoryStore {
-    async fn due(&self, since: i64, after: Option<UserId>) -> AuthResult<(i64, Vec<UserId>)> {
+    async fn due(
+        &self,
+        since: i64,
+        after: Option<UserId>,
+        except: &[UserId],
+    ) -> AuthResult<(i64, Vec<UserId>)> {
         #[derive(Deserialize)]
         struct Listed<'a> {
             account: &'a str,
@@ -1840,7 +1845,8 @@ impl SharingRepository for MemoryStore {
                     .filter_map(|(&user, member)| {
                         let account = state.users.get(&user)?;
                         let open = state.vaults.get(&user).is_some_and(Vault::server_can_open);
-                        (member.manager && member.accepted && !account.is_pending() && open)
+                        let eligible = member.manager && member.accepted && !account.is_pending();
+                        (eligible && open && !except.contains(&user))
                             .then_some((account.is_disabled(), user))
                     })
                     .min()
