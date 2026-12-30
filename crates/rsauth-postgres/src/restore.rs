@@ -19,6 +19,8 @@ pub struct RestoredAccess {
 /// the service. An application can include its own cleanup in the same transaction. Repeating
 /// a committed operation is safe. Pending signup details and durable account credentials remain.
 /// In-use OIDC replay markers stay until expiry so a token already used cannot be exchanged again.
+/// The sharing clock gets a new history, so every device reads its groups again
+/// (`VaultError::Restored`) instead of missing the changes after the backup.
 pub async fn end_restored_access(
     transaction: &mut Transaction<'_, Postgres>,
 ) -> AuthResult<RestoredAccess> {
@@ -39,6 +41,10 @@ pub async fn end_restored_access(
     ] {
         unfinished += invalidate(connection, statement).await?;
     }
+    sqlx::query("UPDATE auth.sharing_clock SET history = gen_random_uuid()")
+        .execute(&mut *connection)
+        .await
+        .map_err(|error| AuthError::internal("rsauth.restore.history.failed", error))?;
     Ok(RestoredAccess {
         sessions: invalidate(connection, "DELETE FROM auth.sessions").await?,
         access_tokens: invalidate(connection, "DELETE FROM auth.access_tokens").await?,

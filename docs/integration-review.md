@@ -110,7 +110,6 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] Offer **Accept** only for an invitation the key ring opened.
 - [ ] Show groups that fail to open and disable writes to them.
 - [ ] Only managers of both places approve a collection move.
-- [ ] After a database restore, change the sharing history before restarting the app.
 
 ### Web and Native Clients
 
