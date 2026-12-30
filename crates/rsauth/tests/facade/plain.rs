@@ -1764,3 +1764,32 @@ async fn a_start_that_could_mail_no_administrator_warns() {
     let admin = Email::new("admin@example.com").expect("valid");
     assert!(!build(vec![admin]).await.contains("nobody-to-notify"));
 }
+
+#[cfg(feature = "password")]
+#[tokio::test]
+async fn a_short_session_of_an_active_person_slides_forward() {
+    let fakes = Fakes::new();
+    let lifetime = jiff::SignedDuration::from_mins(40);
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .session_ttl(lifetime)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .ports(fakes.ports())
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let signed = register(&auth, "ann", &ClientInfo::default()).await;
+    // Twice three quarters of the lifetime, with a request in between.
+    for _ in 0..2 {
+        fakes.clock.advance(lifetime / 4 * 3);
+        auth.service()
+            .verify(signed.token.expose())
+            .await
+            .expect("still signed in");
+    }
+}

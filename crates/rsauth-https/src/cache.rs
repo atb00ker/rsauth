@@ -145,11 +145,24 @@ impl<K: Clone + Send + Sync + 'static> Inner<K> {
             }
             Err(error) => tracing::warn!(
                 provider = self.provider,
-                error = %error,
+                error = %causes(error.as_ref()),
                 "rsauth.https.keys.fetch-failed"
             ),
         }
     }
+}
+
+/// `error` with everything that caused it: an HTTP client names only its own step, and the cause,
+/// such as a wrong certificate, is what an operator needs.
+pub(crate) fn causes(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 /// The cached key set of one provider.
