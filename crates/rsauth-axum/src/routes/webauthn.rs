@@ -67,6 +67,7 @@ impl Fresh {
     request_body = WebAuthnBeginRequest,
     responses(
         (status = 200, description = "Options for `navigator.credentials.get`", body = DetailsResponse<WebAuthnRequestOptions>),
+        (status = 400, description = "A malformed body (`VALIDATION_ERROR` on `body`)", body = ErrorResponse),
         (status = 401, description = "An unknown, expired, or spent challenge (`INVALID_CODE`)", body = ErrorResponse),
         (status = 404, description = "The account has no security key (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
         (status = 429, description = "Too many requests or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,

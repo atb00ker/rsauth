@@ -372,8 +372,8 @@ pub(crate) async fn restore(
     responses(
         (status = 200, description = "The data key, sealed to the device", body = DetailsResponse<OpenVaultResponse>),
         (status = 400, description = "Not an X-Wing public key (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token, or a personal access token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "A pending account (`ACCOUNT_PENDING`), or a second factor is owed (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token, or a personal access token (`UNAUTHORIZED`), or a second factor is owed (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "A pending account (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
         (status = 409, description = "Only the person's devices can open the account (`VAULT_CLOSED`), or the server lost its copy (`SERVER_KEY_LOST`)", body = ErrorResponse),
     )
@@ -404,8 +404,8 @@ pub(crate) async fn open(
     responses(
         (status = 204, description = "Everything under the old key is gone; the next vault starts above its epoch"),
         (status = 400, description = "A malformed key id (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing token (`UNAUTHORIZED`), or the sign-in is too old (`REAUTH_REQUIRED`)", body = ErrorResponse),
-        (status = 403, description = "A step-up is due (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 401, description = "Missing token (`UNAUTHORIZED`), the sign-in is too old (`REAUTH_REQUIRED`), or a step-up is due (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
         (status = 404, description = "No vault (`VAULT_MISSING`)", body = ErrorResponse),
         (status = 409, description = "The vault has another key by now (`VAULT_CONFLICT`), or the application's records refuse it (`VAULT_IN_USE`)", body = ErrorResponse),
     )

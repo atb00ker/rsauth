@@ -51,8 +51,8 @@ pub(crate) async fn list(
     responses(
         (status = 201, description = "Token created; `token` is shown only now", body = DetailsResponse<CreatedAccessTokenResponse>),
         (status = 400, description = "A bad name, no scope, an expiry out of range, too many tokens, or a malformed body (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing session (`UNAUTHORIZED`), or the sign-in is too old (`REAUTH_REQUIRED`)", body = ErrorResponse),
-        (status = 403, description = "A step-up is needed (`STEP_UP_REQUIRED`), or the account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
+        (status = 401, description = "Missing session (`UNAUTHORIZED`), the sign-in is too old (`REAUTH_REQUIRED`), or a step-up is needed (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn create(
