@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amended by [ADR-004](./004-functions-first.md): `axum` is opt-in, and the core holds the status code of each `AuthError`.
+Accepted. Amended by [ADR-004](./004-functions-first.md): `axum` is opt-in, and the core holds the status code of each `AuthError`. The opt-in for a newer schema, under Decision, is gone: startup always refuses one ([ADR-002](./002-lockout-and-upgrades.md)).
 
 ## Context
 

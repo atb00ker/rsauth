@@ -1,4 +1,4 @@
-# ADR-032 Confirm a Vault Transfer on an Open Device
+# ADR-032: Confirm a Vault Transfer on an Open Device
 
 ## Status
 
@@ -35,9 +35,19 @@ The open device verifies the header against its held key and local memory. The r
 
 ## Consequences
 
-The drill for a lost device stays the same. A transfer gives the new device the account key, so ending a session alone cannot take that key back. Rotate the key after a loss. The server may delay or drop a request. If the person cannot scan a code privately or the request expires, start again or use a recovery method.
+### Positive
 
-The person must trust the devices and the application code rendering and scanning the QR. An operator able to replace that code can read local secrets. The protocol cannot protect a compromised device.
+- A new device opens an end-to-end encrypted account with one scan and one confirmation.
+
+### Negative
+
+- The person must trust the devices and the application code rendering and scanning the QR. An operator able to replace that code can read local secrets. The protocol cannot protect a compromised device.
+- A transfer gives the new device the account key, so ending a session alone cannot take that key back. Rotate the key after a loss.
+
+### Neutral
+
+- The drill for a lost device stays the same.
+- The server may delay or drop a request. If the person cannot scan a code privately or the request expires, start again or use a recovery method.
 
 ## Alternatives Considered
 
@@ -46,3 +56,7 @@ The person must trust the devices and the application code rendering and scannin
 | Use the server slot to open the new device | End-to-end encryption excludes the server from key custody. |
 | Confirm a public request ID alone | An ID establishes neither the intended recipient nor who approved the reply. |
 | Send the secret to the relay as a typed code | The relay would learn the value the receiving device uses to recognize a genuine approval. |
+
+## References
+
+- [#197](https://github.com/atb00ker/rsauth/issues/197)

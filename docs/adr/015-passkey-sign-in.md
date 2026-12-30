@@ -67,7 +67,7 @@ The method must keep the isolation rules of every sign-in method: while `AUTH_ME
 ### Administrator Reset of Second Factors
 
 - `AUTH_MFA_ADMIN_RESET` (default `false`) lets an administrator clear another account's second factors with `MfaService::reset` (`DELETE /admin/users/{id}/mfa`, mounted only while the setting is on). The caller must be an active administrator with a fresh step-up, like every administrator write; an administrator cannot reset their own account.
-- One transaction under the account's factor lock deletes its authenticator app, security keys and passkeys, recovery codes, open second-step challenges, ceremonies, and failure counts; then every session of the account is revoked. A failed revocation is logged as `rsauth.mfa.admin-reset.revoke-failed` and answered as the internal error it is, so the administrator retries. A passkey sign-in that verified before the reset and stores its session after it finds its key gone and withdraws the session. The reset logs `rsauth.mfa.admin-reset` at warning level with the actor, the account, and the counts, never a secret. Vault slots stay: the vault's data key cannot be recovered by the server (ADR-007).
+- One transaction under the account's factor lock deletes its authenticator app, security keys and passkeys, recovery codes, open second-step challenges, ceremonies, and failure counts; and ends every session of the account in the same transaction. A passkey sign-in that verified before the reset and stores its session after it finds its key gone and withdraws the session. The reset logs `rsauth.mfa.admin-reset` at warning level with the actor, the account, and the counts, never a secret. Vault slots stay: the vault's data key cannot be recovered by the server (ADR-007).
 
 ## Consequences
 

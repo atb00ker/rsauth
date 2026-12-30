@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (issue #12, "the password as an E2EE key"). Amends [ADR-007](./007-e2ee-vault.md) and [ADR-011](./011-opaque-password-authentication.md). Amended by [ADR-017](./017-opaque-setup-rotation.md): during a rotation of the OPAQUE setup, a record under the previous setup counts, and the rekey after a sign-in is one more step after which the client rewraps the slot.
+Accepted (issue #12, "the password as an E2EE key"). Amends [ADR-007](./007-e2ee-vault.md) and [ADR-011](./011-opaque-password-authentication.md). Amended by [ADR-017](./017-opaque-setup-rotation.md): during a rotation of the OPAQUE setup, a record under the previous setup counts, and the rekey after a sign-in is one more step after which the client rewraps the slot. Amended since: the [migration rule](../../.claude/rules/migrations.md) lets a disposable schema edit its baseline, and every account has a vault ([ADR-029](./029-server-vault-slot.md)), so the condition that the vault is on always holds.
 
 ## Context
 

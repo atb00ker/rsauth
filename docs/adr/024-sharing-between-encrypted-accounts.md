@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md). Amended by [ADR-029](./029-server-vault-slot.md): the first sharing key comes with the vault, keys are taken without a question while the server can open the account, and closing the account replaces the sharing key and renews the groups it manages. Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes.
+Accepted. Amends [ADR-023](./023-shared-record-encryption.md), which left sharing open, and the inventory of [ADR-018](./018-crypto-baseline.md). Amended by [ADR-029](./029-server-vault-slot.md): the first sharing key comes with the vault, keys are taken without a question while the server can open the account, and closing the account replaces the sharing key and renews the groups it manages. Amended by [ADR-031](./031-own-keys-and-slots.md), which gives private groups their own keys and introduces nested groups and atomic sharing changes. Since then an account manages at most 20,000 groups instead of 1,000, and encryption no longer ends ([ADR-029](./029-server-vault-slot.md)), so memberships do not end with it.
 
 The account sharing key, code comparison, signed group history, and direct grants still apply. [ADR-031](./031-own-keys-and-slots.md) replaces private account-key records that would need resealing on first share, introduces parent access, and replaces the single-group flows below with batch changes and key ring reads.
 

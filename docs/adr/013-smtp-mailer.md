@@ -50,7 +50,7 @@ Password sign-in had no way back for a person who forgot their password except a
 ### Neutral
 
 - `Mail` keeps the code, link, and purpose on their own, so an application can render its own templates with any mailer.
-- The development log mode writes mails to the log, so development needs no mail server.
+- The development log mode logs the recipient, purpose and subject of each mail, so development needs no mail server.
 
 ## Alternatives Considered
 
