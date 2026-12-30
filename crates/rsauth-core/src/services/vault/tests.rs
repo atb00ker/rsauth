@@ -1,3 +1,4 @@
+use crate::services::shared::content_needs_key;
 use crate::testing::SERVER;
 use std::sync::Arc;
 
@@ -1766,6 +1767,10 @@ async fn a_lost_server_key_is_restored_by_a_device() {
     assert!(matches!(error, Err(AuthError::ServerKeyLost)));
     let lost = setup.vault.get(&setup.caller).await.expect("read");
     assert!(lost.slots[0].stale);
+    let user = setup.caller.user_id;
+    assert!(!setup.vault.server_can_open(user).await.expect("read"));
+    let vaults = ports.vaults.as_ref();
+    assert!(content_needs_key(vaults, ports.vault_keys.as_ref(), user).await);
 
     let good = sent(&setup, 1);
     let error = setup.vault.restore(&setup.caller, &proof(2), &good).await;
@@ -1778,6 +1783,8 @@ async fn a_lost_server_key_is_restored_by_a_device() {
     let restored = setup.vault.restore(&setup.caller, &proof(1), &good).await;
     restored.expect("restored");
     assert_eq!(job(&setup).await.expect("opened"), [1; 32]);
+    assert!(setup.vault.server_can_open(user).await.expect("read"));
+    assert!(!content_needs_key(vaults, ports.vault_keys.as_ref(), user).await);
     let after = setup.vault.get(&setup.caller).await.expect("read");
     assert_eq!(after, before);
 }
