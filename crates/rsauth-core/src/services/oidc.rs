@@ -276,22 +276,10 @@ impl OidcService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
-        principal.require_sign_in()?;
-        if principal.method != self.method {
-            return Err(AuthError::forbidden(format!(
-                "Setup on this route needs a sign-in with {}.",
-                self.config.name()
-            )));
-        }
-        if !self.setup.accepts(setup_token) {
-            return Err(AuthError::SetupRequired);
-        }
-        let user = self
-            .identities
-            .claim(principal.user_id, self.clock.now())
-            .await?;
-        tracing::info!(user_id = %user.id, "rsauth.setup.claimed");
-        Ok(user)
+        let sign_in = format!("a sign-in with {}", self.config.name());
+        self.setup
+            .claim(principal, self.method, &sign_in, setup_token)
+            .await
     }
 }
 

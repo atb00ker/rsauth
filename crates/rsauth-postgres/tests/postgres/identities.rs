@@ -40,7 +40,7 @@ fn repositories(pool: &PgPool) -> (SqlxUserRepository, SqlxIdentityRepository) {
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn links_a_pending_account_once(pool: PgPool) {
-    let (users, identities) = repositories(&pool);
+    let (_, identities) = repositories(&pool);
     let (created, new) = identities
         .link(&key("oid-jane"), new_user("jane", Role::User), true)
         .await
@@ -67,7 +67,7 @@ async fn links_a_pending_account_once(pool: PgPool) {
         .expect("linked");
     assert!(!new);
     assert_eq!(again.id, created.id);
-    assert_eq!(users.count().await.expect("counted"), 1);
+    assert_eq!(crate::support::accounts(&pool).await, 1);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -96,8 +96,7 @@ async fn concurrent_first_sign_ins_link_one_account(pool: PgPool) {
     assert_eq!(created, 1);
     ids.dedup();
     assert_eq!(ids.len(), 1, "every request sees the same account");
-    let (users, _) = repositories(&pool);
-    assert_eq!(users.count().await.expect("counted"), 1);
+    assert_eq!(crate::support::accounts(&pool).await, 1);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -126,7 +125,7 @@ async fn concurrent_first_sign_ins_with_one_username_link_one_account(pool: PgPo
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_taken_username_links_nothing(pool: PgPool) {
-    let (users, identities) = repositories(&pool);
+    let (_, identities) = repositories(&pool);
     create(&pool, "jane", Role::User).await;
     let error = identities
         .link(&key("oid-jane"), new_user("JANE", Role::User), true)
@@ -140,7 +139,7 @@ async fn a_taken_username_links_nothing(pool: PgPool) {
             .expect("read")
             .is_none()
     );
-    assert_eq!(users.count().await.expect("counted"), 1);
+    assert_eq!(crate::support::accounts(&pool).await, 1);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -163,7 +162,7 @@ async fn setup_is_claimed_once_across_methods(pool: PgPool) {
         .expect("first administrator");
     assert_eq!(root.role, Role::Administrator);
     assert_eq!(users.administrators().await.expect("counted"), 1);
-    let error = identities.claim(jane.id, at(1)).await.expect_err("done");
+    let error = users.claim(jane.id, at(1)).await.expect_err("done");
     assert_eq!(error.code(), "FORBIDDEN");
     let stored = users.get(jane.id).await.expect("read").expect("exists");
     assert_eq!(stored.role, Role::User);
@@ -178,12 +177,12 @@ async fn claim_makes_an_approved_administrator(pool: PgPool) {
         .link(&key("oid-jane"), new_user("jane", Role::User), true)
         .await
         .expect("linked");
-    let admin = identities.claim(jane.id, at(1)).await.expect("claimed");
+    let admin = users.claim(jane.id, at(1)).await.expect("claimed");
     assert_eq!(admin.role, Role::Administrator);
     assert!(!admin.is_pending());
     assert_eq!(admin.updated_at, at(1));
     assert_eq!(users.administrators().await.expect("counted"), 1);
-    let error = identities
+    let error = users
         .claim(rsauth_core::UserId::generate(), at(2))
         .await
         .expect_err("done");
@@ -275,20 +274,18 @@ async fn microsoft_sign_in_runs_on_postgres(pool: PgPool) {
         "jwt.jane",
         FakeVerifier::identity("oid-jane", Some("jane@example.com"), Some("Jane Doe")),
     );
-    let ports = crate::support::with_vaults(
-        Ports::new(
-            Arc::new(SqlxUserRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            Arc::new(SqlxSessionRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            fakes.tokens.clone(),
-            fakes.clock.clone(),
-        ),
-        &pool,
+    let ports = Ports::new(
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        fakes.tokens.clone(),
+        fakes.clock.clone(),
+        crate::support::vault_ports(&pool),
     )
     .identities(Arc::new(SqlxIdentityRepository::new(
         pool.clone(),
@@ -356,20 +353,18 @@ async fn oidc_sign_in_links_by_issuer_and_subject_and_issues_sessions(pool: PgPo
         "id.other",
         FakeVerifier::openid("sub-other", Some("Jane.Doe"), None, &bind(SERVER, NONCE)),
     );
-    let ports = crate::support::with_vaults(
-        Ports::new(
-            Arc::new(SqlxUserRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            Arc::new(SqlxSessionRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            fakes.tokens.clone(),
-            fakes.clock.clone(),
-        ),
-        &pool,
+    let ports = Ports::new(
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        fakes.tokens.clone(),
+        fakes.clock.clone(),
+        crate::support::vault_ports(&pool),
     )
     .identities(Arc::new(SqlxIdentityRepository::new(
         pool.clone(),

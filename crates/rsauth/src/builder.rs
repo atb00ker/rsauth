@@ -75,14 +75,6 @@ pub enum BuildError {
         missing: &'static str,
     },
 
-    /// Custom ports have no vault or sharing storage, or (without the `crypto` feature) no digest
-    /// or no boxes for the server's copies of data keys. Every account has a vault (ADR-029).
-    #[error("The accounts' vaults need {missing}")]
-    VaultUnavailable {
-        /// What is not there.
-        missing: &'static str,
-    },
-
     /// Personal access tokens are on (`AUTH_ACCESS_TOKENS`) but custom ports have no storage
     /// for them.
     #[error(
@@ -118,8 +110,7 @@ pub enum BuildError {
 
     /// No server key that encrypts data at rest (`AUTH_ENCRYPTION_KEY`,
     /// [`AuthConfigBuilder::encryption`](rsauth_core::AuthConfigBuilder::encryption), ADR-028):
-    /// Postgres storage needs it, and so do the server's copies of data keys (ADR-029) unless the
-    /// ports bring [`Ports::vault_keys`].
+    /// Postgres storage needs it, for display names and the server's copies of data keys (ADR-029).
     #[error("AUTH_ENCRYPTION_KEY is missing, the key that encrypts data at rest")]
     MissingEncryptionKey,
 
@@ -632,8 +623,7 @@ impl RsAuthBuilder {
                 let encryption = config
                     .encryption()
                     .ok_or(BuildError::MissingEncryptionKey)?;
-                let names = rsauth_core::Names::new(Arc::new(rsauth_crypto::MfaCipher), encryption);
-                postgres_ports(pool, &config, &names)
+                postgres_ports(pool, &config, encryption)
             }
             Storage::Ports(ports) => *ports,
         };
@@ -742,26 +732,6 @@ fn defaults(ports: Ports, config: &AuthConfig) -> Ports {
         ports.keyed(Arc::new(rsauth_crypto::HmacHasher))
     } else {
         ports
-    };
-    // Proofs of key possession are hashed with SHA-256 unless the ports bring their own.
-    #[cfg(feature = "crypto")]
-    let ports = if ports.digest.is_none() {
-        ports.digest(Arc::new(rsauth_crypto::ShaDigest))
-    } else {
-        ports
-    };
-    // The server's copies of data keys are sealed under AUTH_ENCRYPTION_KEY, and travel in the
-    // format of the vault's client library, unless the ports bring their own.
-    #[cfg(feature = "crypto")]
-    let ports = match config.encryption() {
-        Some(encryption) if ports.vault_keys.is_none() => {
-            ports.vault_keys(rsauth_core::VaultKeys::new(
-                Arc::new(rsauth_crypto::MfaCipher),
-                Arc::new(rsauth_crypto::VaultBoxes),
-                encryption,
-            ))
-        }
-        _ => ports,
     };
     // Authenticator secrets and recovery codes use the default cipher unless the ports bring
     // their own.
@@ -893,29 +863,6 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
     if config.access_tokens() && ports.access_tokens.is_none() {
         return Err(BuildError::AccessTokensUnavailable);
     }
-    if ports.vaults.is_none() {
-        return Err(BuildError::VaultUnavailable {
-            missing: "vault storage (Ports::vaults)",
-        });
-    }
-    if ports.sharing.is_none() {
-        return Err(BuildError::VaultUnavailable {
-            missing: "sharing storage (Ports::sharing)",
-        });
-    }
-    if ports.digest.is_none() {
-        return Err(BuildError::VaultUnavailable {
-            missing: "a digest (Ports::digest)",
-        });
-    }
-    if ports.vault_keys.is_none() {
-        return Err(match config.encryption() {
-            None => BuildError::MissingEncryptionKey,
-            Some(_) => BuildError::VaultUnavailable {
-                missing: "the boxes of the server's copies of data keys (Ports::vault_keys)",
-            },
-        });
-    }
     if config.mfa().is_some() {
         if ports.mfa.is_none() {
             return Err(BuildError::MfaUnavailable {
@@ -1020,7 +967,12 @@ async fn check_schema(pool: &sqlx::PgPool) -> Result<(), BuildError> {
 /// storage while password sign-in is enabled, and signup requests while `AUTH_SIGNUP_LINK_URL` is
 /// set.
 #[cfg(feature = "postgres")]
-fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::Names) -> Ports {
+fn postgres_ports(
+    pool: sqlx::PgPool,
+    config: &AuthConfig,
+    encryption: &rsauth_core::EncryptionConfig,
+) -> Ports {
+    let names = rsauth_core::Names::new(Arc::new(rsauth_crypto::MfaCipher), encryption);
     let sessions = Arc::new(rsauth_postgres::SqlxSessionRepository::new(
         pool.clone(),
         names.clone(),
@@ -1033,6 +985,16 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
         sessions.clone(),
         Arc::new(rsauth_crypto::RandomTokens),
         Arc::new(rsauth_core::SystemClock),
+        rsauth_core::VaultPorts {
+            vaults: Arc::new(rsauth_postgres::SqlxVaultRepository::new(pool.clone())),
+            sharing: Arc::new(rsauth_postgres::SqlxSharingRepository::new(pool.clone())),
+            digest: Arc::new(rsauth_crypto::ShaDigest),
+            keys: rsauth_core::VaultKeys::new(
+                Arc::new(rsauth_crypto::MfaCipher),
+                Arc::new(rsauth_crypto::VaultBoxes),
+                encryption,
+            ),
+        },
     )
     .devices(sessions);
     #[cfg(feature = "email")]
@@ -1044,13 +1006,6 @@ fn postgres_ports(pool: sqlx::PgPool, config: &AuthConfig, names: &rsauth_core::
     } else {
         ports
     };
-    let ports = ports
-        .vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
-            pool.clone(),
-        )))
-        .sharing(Arc::new(rsauth_postgres::SqlxSharingRepository::new(
-            pool.clone(),
-        )));
     let ports = if config.access_tokens() {
         ports.access_tokens(Arc::new(rsauth_postgres::SqlxAccessTokenRepository::new(
             pool.clone(),

@@ -5,7 +5,6 @@
 use crate::config::{AuthConfig, GOOGLE_ISSUER, NewAccounts, OidcConfig, Signups};
 use crate::entities::Provider;
 use crate::error::AuthError;
-use crate::ports::UserRepository;
 use crate::services::AuthService;
 use crate::services::fixture::{SETUP, client};
 use crate::testing::SERVER;
@@ -171,5 +170,5 @@ async fn refuses_a_google_sign_in_made_for_another_server() {
             .expect_err("relayed");
         assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
     }
-    assert_eq!(fakes.store.count().await.expect("counted"), 0);
+    assert_eq!(fakes.store.all_users().len(), 0);
 }

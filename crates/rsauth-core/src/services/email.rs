@@ -471,21 +471,14 @@ impl EmailService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
-        principal.require_sign_in()?;
-        if principal.method != AuthMethod::Email {
-            return Err(AuthError::forbidden(
-                "Setup on this route needs an email sign-in.",
-            ));
-        }
-        if !self.setup.accepts(setup_token) {
-            return Err(AuthError::SetupRequired);
-        }
-        let user = self
-            .emails
-            .promote(principal.user_id, self.clock.now())
-            .await?;
-        tracing::info!(user_id = %user.id, "rsauth.setup.claimed");
-        Ok(user)
+        self.setup
+            .claim(
+                principal,
+                AuthMethod::Email,
+                "an email sign-in",
+                setup_token,
+            )
+            .await
     }
 
     /// Deletes challenges that expired more than an hour ago (the per-address limit no longer

@@ -6,7 +6,7 @@ use jiff::Timestamp;
 
 use crate::entities::{AcceptedWays, Caller, Challenge, Guess, NewUser, Purpose, User};
 use crate::error::AuthResult;
-use crate::values::{Email, TokenHash, UserId};
+use crate::values::{Email, TokenHash};
 
 /// Storage for email challenges (`auth.email_challenges`) and the verified address of accounts
 /// (`auth.users.email`).
@@ -75,11 +75,6 @@ pub trait EmailRepository: Send + Sync {
         at: Timestamp,
         accepted: &AcceptedWays,
     ) -> AuthResult<(User, Option<Email>)>;
-
-    /// First-run setup by email: under the registration lock, while no active administrator
-    /// exists, the account becomes an approved administrator and its request for approval is deleted;
-    /// `Forbidden` otherwise.
-    async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User>;
 
     /// Deletes challenges that expired before `before`; returns how many.
     async fn purge(&self, before: Timestamp) -> AuthResult<u64>;

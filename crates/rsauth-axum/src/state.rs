@@ -10,13 +10,7 @@ use rsauth_core::EmailService;
 use rsauth_core::ForwardService;
 #[cfg(feature = "microsoft")]
 use rsauth_core::MicrosoftService;
-#[cfg(any(
-    feature = "apple",
-    feature = "auth0",
-    feature = "google",
-    feature = "oidc",
-    feature = "okta"
-))]
+#[cfg(feature = "id-token")]
 use rsauth_core::OidcService;
 #[cfg(feature = "password")]
 use rsauth_core::OpaqueService;
@@ -132,59 +126,15 @@ impl AuthState {
             })
     }
 
-    #[cfg(feature = "oidc")]
-    /// OpenID Connect sign-in; `MethodDisabled` while it is off (its routes are not mounted
-    /// then).
-    pub fn oidc(&self) -> AuthResult<&OidcService> {
+    #[cfg(feature = "id-token")]
+    /// Sign-in with an ID token of `method`; `MethodDisabled` while it is off (its routes are not
+    /// mounted then).
+    pub fn id_token(&self, method: AuthMethod) -> AuthResult<&OidcService> {
         self.auth
-            .oidc()
+            .id_token(method)
             .map(AsRef::as_ref)
             .ok_or(AuthError::MethodDisabled {
-                method: AuthMethod::Oidc.as_str(),
-            })
-    }
-
-    #[cfg(feature = "google")]
-    /// Google sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
-    pub fn google(&self) -> AuthResult<&OidcService> {
-        self.auth
-            .google()
-            .map(AsRef::as_ref)
-            .ok_or(AuthError::MethodDisabled {
-                method: AuthMethod::Google.as_str(),
-            })
-    }
-
-    #[cfg(feature = "apple")]
-    /// Sign in with Apple; `MethodDisabled` while it is off (its routes are not mounted then).
-    pub fn apple(&self) -> AuthResult<&OidcService> {
-        self.auth
-            .apple()
-            .map(AsRef::as_ref)
-            .ok_or(AuthError::MethodDisabled {
-                method: AuthMethod::Apple.as_str(),
-            })
-    }
-
-    #[cfg(feature = "okta")]
-    /// Okta sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
-    pub fn okta(&self) -> AuthResult<&OidcService> {
-        self.auth
-            .okta()
-            .map(AsRef::as_ref)
-            .ok_or(AuthError::MethodDisabled {
-                method: AuthMethod::Okta.as_str(),
-            })
-    }
-
-    #[cfg(feature = "auth0")]
-    /// Auth0 sign-in; `MethodDisabled` while it is off (its routes are not mounted then).
-    pub fn auth0(&self) -> AuthResult<&OidcService> {
-        self.auth
-            .auth0()
-            .map(AsRef::as_ref)
-            .ok_or(AuthError::MethodDisabled {
-                method: AuthMethod::Auth0.as_str(),
+                method: method.as_str(),
             })
     }
 

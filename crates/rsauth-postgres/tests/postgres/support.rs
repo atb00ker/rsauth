@@ -9,7 +9,7 @@ use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
     AccessTokenChoice, Assurance, AuthMethod, Caller, DisplayName, Email, EmailRepository,
     EncryptionConfig, Enrolling, Names, NewRecord, NewUser, OpaqueEnrollment, OpaqueRepository,
-    Role, Session, SessionId, TokenHash, User, UserId, UserRepository, Username,
+    Role, Session, SessionId, TokenHash, User, UserId, UserRepository, Username, VaultPorts,
 };
 use rsauth_postgres::{SqlxEmailRepository, SqlxOpaqueRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
@@ -241,19 +241,20 @@ pub(crate) async fn blocked(gate: &mut PgConnection, count: i64) {
     );
 }
 
-/// `ports` with the vault storage every account needs, on `pool`, and the fakes' boxes.
-pub(crate) fn with_vaults(
-    ports: rsauth_core::ports::Ports,
-    pool: &PgPool,
-) -> rsauth_core::ports::Ports {
-    let tokens = Arc::new(FakeTokens::default());
-    ports
-        .vaults(Arc::new(rsauth_postgres::SqlxVaultRepository::new(
-            pool.clone(),
-        )))
-        .sharing(Arc::new(rsauth_postgres::SqlxSharingRepository::new(
-            pool.clone(),
-        )))
-        .digest(tokens)
-        .vault_keys(rsauth_core::testing::Fakes::vault_keys())
+/// The vault storage every account needs, on `pool`, and the fakes' boxes.
+pub(crate) fn vault_ports(pool: &PgPool) -> VaultPorts {
+    VaultPorts {
+        vaults: Arc::new(rsauth_postgres::SqlxVaultRepository::new(pool.clone())),
+        sharing: Arc::new(rsauth_postgres::SqlxSharingRepository::new(pool.clone())),
+        digest: Arc::new(FakeTokens::default()),
+        keys: rsauth_core::testing::Fakes::vault_keys(),
+    }
+}
+
+/// How many accounts there are.
+pub(crate) async fn accounts(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM auth.users")
+        .fetch_one(pool)
+        .await
+        .expect("counted")
 }

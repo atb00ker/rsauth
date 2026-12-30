@@ -7,7 +7,6 @@ use jiff::Timestamp;
 
 use crate::entities::{Identity, IdentityKey, NewUser, User};
 use crate::error::AuthResult;
-use crate::values::UserId;
 
 /// Checks a provider's token (for Microsoft, an Entra ID access token; for OpenID Connect, an ID
 /// token) and says whose it is. The adapters are `rsauth-microsoft` and `rsauth-oidc`.
@@ -36,11 +35,4 @@ pub trait IdentityRepository: Send + Sync {
         user: NewUser,
         pending: bool,
     ) -> AuthResult<(User, bool)>;
-
-    /// First-run setup with an identity provider: makes `user` an approved administrator and deletes
-    /// its request for approval, in one
-    /// transaction that takes the same lock as `OpaqueRepository::sign_up` and checks that no
-    /// active administrator ([`User::is_active_administrator`]) exists yet. Fails with
-    /// `AuthError::Forbidden` when one does, and `NotFound` when the user is missing.
-    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User>;
 }

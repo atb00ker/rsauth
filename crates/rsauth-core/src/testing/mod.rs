@@ -44,7 +44,7 @@ pub use crate::testing::verifier::{
 };
 
 use crate::config::EncryptionConfig;
-use crate::ports::Ports;
+use crate::ports::{Ports, VaultPorts};
 use crate::vault_keys::VaultKeys;
 
 /// One of each fake, sharing state the way the real adapters share a database.
@@ -106,6 +106,17 @@ impl Fakes {
         VaultKeys::new(tokens.clone(), tokens, config)
     }
 
+    /// The ports of the vault and of sharing: `store` keeps them, and `tokens` hashes the proofs
+    /// and seals the keys.
+    pub fn vault_ports(&self) -> VaultPorts {
+        VaultPorts {
+            vaults: self.store.clone(),
+            sharing: self.store.clone(),
+            digest: self.tokens.clone(),
+            keys: Self::vault_keys(),
+        }
+    }
+
     /// The fakes as service ports. `store` serves as every repository, `verifier` checks
     /// Microsoft tokens, `oidc` OpenID Connect ID tokens, `google` Google ID tokens,
     /// `apple` Apple identity tokens, `okta` Okta ID tokens, and `auth0` Auth0 ID tokens (`store`
@@ -122,6 +133,7 @@ impl Fakes {
             self.store.clone(),
             self.tokens.clone(),
             self.clock.clone(),
+            self.vault_ports(),
         )
         .identities(self.store.clone())
         .microsoft(self.verifier.clone())
@@ -134,10 +146,6 @@ impl Fakes {
         .mailer(self.mailer.clone())
         .keyed(self.tokens.clone())
         .replays(self.store.clone())
-        .vaults(self.store.clone())
-        .digest(self.tokens.clone())
-        .sharing(self.store.clone())
-        .vault_keys(Self::vault_keys())
         .mfa(self.store.clone())
         .mfa_crypto(self.tokens.clone())
         .passkeys(self.store.clone())

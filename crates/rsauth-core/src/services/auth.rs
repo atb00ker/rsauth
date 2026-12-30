@@ -61,16 +61,9 @@ pub struct AuthService {
     opaque: Option<Arc<OpaqueService>>,
     #[cfg(feature = "microsoft")]
     microsoft: Option<Arc<MicrosoftService>>,
-    #[cfg(feature = "oidc")]
-    oidc: Option<Arc<OidcService>>,
-    #[cfg(feature = "google")]
-    google: Option<Arc<OidcService>>,
-    #[cfg(feature = "apple")]
-    apple: Option<Arc<OidcService>>,
-    #[cfg(feature = "okta")]
-    okta: Option<Arc<OidcService>>,
-    #[cfg(feature = "auth0")]
-    auth0: Option<Arc<OidcService>>,
+    /// One service per enabled method that exchanges an ID token.
+    #[cfg(feature = "id-token")]
+    id_tokens: Vec<Arc<OidcService>>,
     #[cfg(feature = "email")]
     email: Option<Arc<EmailService>>,
     #[cfg(all(feature = "email", feature = "password"))]
@@ -97,9 +90,8 @@ impl AuthService {
     /// Auth0 sign-in the same with [`Ports::google`], [`Ports::apple`], [`Ports::okta`], and
     /// [`Ports::auth0`],
     /// and email sign-in [`Ports::emails`],
-    /// [`Ports::mailer`], and [`Ports::keyed`]. Every account has a vault, so [`Ports::vaults`],
-    /// [`Ports::digest`], [`Ports::sharing`], and [`Ports::vault_keys`] are always needed. Two-factor authentication (`AUTH_MFA`) needs [`Ports::mfa`] and
-    /// [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
+    /// [`Ports::mailer`], and [`Ports::keyed`]. Two-factor authentication (`AUTH_MFA`) needs
+    /// [`Ports::mfa`] and [`Ports::mfa_crypto`]. Passkey sign-in (`passkey`) needs two-factor authentication with
     /// security keys on (`AUTH_MFA_WEBAUTHN`, [`Ports::passkeys`], [`Ports::webauthn`]).
     /// Forward-auth sign-in (`forward`) needs [`Ports::identities`].
     /// Sessions are served while password, OpenID Connect, Google, Apple, Okta, Auth0, email,
@@ -135,65 +127,23 @@ impl AuthService {
             )?)),
             _ => None,
         };
-        #[cfg(feature = "oidc")]
-        let oidc = match (config.oidc(), &sessions) {
-            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
-                &ports,
-                AuthMethod::Oidc,
-                settings,
-                config.public_url(),
-                sessions.clone(),
-                setup.clone(),
-            )?)),
-            _ => None,
-        };
-        #[cfg(feature = "google")]
-        let google = match (config.google(), &sessions) {
-            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
-                &ports,
-                AuthMethod::Google,
-                settings,
-                config.public_url(),
-                sessions.clone(),
-                setup.clone(),
-            )?)),
-            _ => None,
-        };
-        #[cfg(feature = "apple")]
-        let apple = match (config.apple(), &sessions) {
-            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
-                &ports,
-                AuthMethod::Apple,
-                settings,
-                config.public_url(),
-                sessions.clone(),
-                setup.clone(),
-            )?)),
-            _ => None,
-        };
-        #[cfg(feature = "okta")]
-        let okta = match (config.okta(), &sessions) {
-            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
-                &ports,
-                AuthMethod::Okta,
-                settings,
-                config.public_url(),
-                sessions.clone(),
-                setup.clone(),
-            )?)),
-            _ => None,
-        };
-        #[cfg(feature = "auth0")]
-        let auth0 = match (config.auth0(), &sessions) {
-            (Some(settings), Some(sessions)) => Some(Arc::new(OidcService::new(
-                &ports,
-                AuthMethod::Auth0,
-                settings,
-                config.public_url(),
-                sessions.clone(),
-                setup.clone(),
-            )?)),
-            _ => None,
+        #[cfg(feature = "id-token")]
+        let id_tokens = match &sessions {
+            Some(sessions) => config
+                .id_tokens()
+                .map(|(method, settings)| {
+                    OidcService::new(
+                        &ports,
+                        method,
+                        settings,
+                        config.public_url(),
+                        sessions.clone(),
+                        setup.clone(),
+                    )
+                    .map(Arc::new)
+                })
+                .collect::<AuthResult<_>>()?,
+            None => Vec::new(),
         };
         #[cfg(feature = "email")]
         let email = match (config.email(), &sessions) {
@@ -229,7 +179,7 @@ impl AuthService {
             _ => None,
         };
         let vault = Arc::new(VaultService::new(&ports, &config)?);
-        let sharing = Arc::new(SharingService::new(&ports, &config, vault.clone())?);
+        let sharing = Arc::new(SharingService::new(&ports, &config, vault.clone()));
         let access_tokens = if config.access_tokens() {
             Some(Arc::new(AccessTokenService::new(&ports, &config)?))
         } else {
@@ -276,16 +226,8 @@ impl AuthService {
             opaque,
             #[cfg(feature = "microsoft")]
             microsoft,
-            #[cfg(feature = "oidc")]
-            oidc,
-            #[cfg(feature = "google")]
-            google,
-            #[cfg(feature = "apple")]
-            apple,
-            #[cfg(feature = "okta")]
-            okta,
-            #[cfg(feature = "auth0")]
-            auth0,
+            #[cfg(feature = "id-token")]
+            id_tokens,
             #[cfg(feature = "email")]
             email,
             #[cfg(all(feature = "email", feature = "password"))]
@@ -322,31 +264,40 @@ impl AuthService {
     #[cfg(feature = "oidc")]
     /// OpenID Connect sign-in, while `oidc` is enabled.
     pub fn oidc(&self) -> Option<&Arc<OidcService>> {
-        self.oidc.as_ref()
+        self.id_token(AuthMethod::Oidc)
     }
 
     #[cfg(feature = "google")]
     /// Google sign-in, while `google` is enabled.
     pub fn google(&self) -> Option<&Arc<OidcService>> {
-        self.google.as_ref()
+        self.id_token(AuthMethod::Google)
     }
 
     #[cfg(feature = "apple")]
     /// Sign in with Apple, while `apple` is enabled.
     pub fn apple(&self) -> Option<&Arc<OidcService>> {
-        self.apple.as_ref()
+        self.id_token(AuthMethod::Apple)
     }
 
     #[cfg(feature = "okta")]
     /// Okta sign-in, while `okta` is enabled.
     pub fn okta(&self) -> Option<&Arc<OidcService>> {
-        self.okta.as_ref()
+        self.id_token(AuthMethod::Okta)
     }
 
     #[cfg(feature = "auth0")]
     /// Auth0 sign-in, while `auth0` is enabled.
     pub fn auth0(&self) -> Option<&Arc<OidcService>> {
-        self.auth0.as_ref()
+        self.id_token(AuthMethod::Auth0)
+    }
+
+    #[cfg(feature = "id-token")]
+    /// Sign-in with an ID token of `method` (`oidc`, `google`, `apple`, `okta`, or `auth0`), while
+    /// that method is enabled.
+    pub fn id_token(&self, method: AuthMethod) -> Option<&Arc<OidcService>> {
+        self.id_tokens
+            .iter()
+            .find(|service| service.method() == method)
     }
 
     #[cfg(feature = "email")]
@@ -599,25 +550,9 @@ impl AuthService {
         }
         // The exchanged ID tokens of every method share one table: after the first purge the
         // others find nothing left.
-        #[cfg(feature = "oidc")]
-        if let Some(oidc) = &self.oidc {
-            purged += oidc.purge().await?;
-        }
-        #[cfg(feature = "google")]
-        if let Some(google) = &self.google {
-            purged += google.purge().await?;
-        }
-        #[cfg(feature = "apple")]
-        if let Some(apple) = &self.apple {
-            purged += apple.purge().await?;
-        }
-        #[cfg(feature = "okta")]
-        if let Some(okta) = &self.okta {
-            purged += okta.purge().await?;
-        }
-        #[cfg(feature = "auth0")]
-        if let Some(auth0) = &self.auth0 {
-            purged += auth0.purge().await?;
+        #[cfg(feature = "id-token")]
+        for service in &self.id_tokens {
+            purged += service.purge().await?;
         }
         if let Some(mfa) = &self.mfa {
             purged += mfa.purge().await?;

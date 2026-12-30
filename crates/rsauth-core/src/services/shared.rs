@@ -6,9 +6,8 @@ use jiff::Timestamp;
 
 use crate::entities::Principal;
 use crate::error::{AuthError, AuthResult};
-use crate::ports::{Clock, TokenIssuer, UserRepository, VaultRepository};
+use crate::ports::{Clock, TokenIssuer, UserRepository, VaultPorts};
 use crate::values::{TokenHash, UserId};
-use crate::vault_keys::VaultKeys;
 
 /// Refuses pending accounts, which may not set up anything yet.
 pub(crate) fn approved(principal: &Principal) -> AuthResult<()> {
@@ -64,20 +63,13 @@ pub(crate) fn not_pending() -> AuthError {
 /// Whether what `user` stored opens only with a key of their own ([`crate::AccessLeft`]): the
 /// account is closed to the server, or the server's copy of its key is lost. Asked after
 /// a password was changed or reset, which stands also when this cannot be read.
-pub(crate) async fn content_needs_key(
-    vaults: Option<&Arc<dyn VaultRepository>>,
-    keys: Option<&VaultKeys>,
-    user: UserId,
-) -> bool {
+pub(crate) async fn content_needs_key(vault: &VaultPorts, user: UserId) -> bool {
     let read = async {
-        let (Some(vaults), Some(keys)) = (vaults, keys) else {
-            return Ok(false);
-        };
-        if vaults.status(user).await?.is_none() {
+        if vault.vaults.status(user).await?.is_none() {
             return Ok(false);
         }
-        let copy = vaults.server_copy(user).await?;
-        Ok::<_, AuthError>(!copy.is_some_and(|copy| keys.opens(user, &copy)))
+        let copy = vault.vaults.server_copy(user).await?;
+        Ok::<_, AuthError>(!copy.is_some_and(|copy| vault.keys.opens(user, &copy)))
     };
     read.await.unwrap_or_else(|error| {
         tracing::warn!(user_id = %user, error = %error, "rsauth.access.vault-read.failed");

@@ -77,8 +77,9 @@ pub use crate::ports::{
     Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository,
     PasskeyVerifier, Ports, Replaced, ReplayRepository, RetiredSummary, SessionRepository,
     SharingRepository, SignupRepository, Spawner, StoredTransfer, SystemClock, TRANSFER_ATTEMPTS,
-    TRANSFER_POLL, TokenIssuer, TransferVault, UserRepository, VaultRepository, VaultTransferOffer,
-    VaultTransferOfferInput, VaultTransferOp, VaultTransferReply, VaultTransferSession, Work,
+    TRANSFER_POLL, TokenIssuer, TransferVault, UserRepository, VaultPorts, VaultRepository,
+    VaultTransferOffer, VaultTransferOfferInput, VaultTransferOp, VaultTransferReply,
+    VaultTransferSession, Work,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 pub use crate::sealer::{Place, SealedField, Sealer};

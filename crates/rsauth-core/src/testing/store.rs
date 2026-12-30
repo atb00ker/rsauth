@@ -652,8 +652,16 @@ impl UserRepository for MemoryStore {
         Ok(Some(approved))
     }
 
-    async fn count(&self) -> AuthResult<u64> {
-        Ok(self.open()?.users.len() as u64)
+    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
+        let mut state = self.open()?;
+        check_setup_open(state.administrators())?;
+        let stored = state.user(user)?;
+        stored.role = Role::Administrator;
+        stored.pending_since = None;
+        stored.updated_at = at;
+        let claimed = stored.clone();
+        state.signups.remove(&user);
+        Ok(claimed)
     }
 
     async fn administrators(&self) -> AuthResult<u64> {
@@ -1296,18 +1304,6 @@ impl IdentityRepository for MemoryStore {
         state.identities.insert(key.clone(), user.id);
         Ok((user, true))
     }
-
-    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
-        let mut state = self.open()?;
-        check_setup_open(state.administrators())?;
-        let stored = state.user(user)?;
-        stored.role = Role::Administrator;
-        stored.pending_since = None;
-        stored.updated_at = at;
-        let claimed = stored.clone();
-        state.signups.remove(&user);
-        Ok(claimed)
-    }
 }
 
 /// Whether `challenge` belongs to `key`.
@@ -1480,10 +1476,6 @@ impl EmailRepository for MemoryStore {
         }
         state.end_access(caller.user_id, caller.session_id, at);
         Ok((state.user(caller.user_id)?.clone(), removed))
-    }
-
-    async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
-        IdentityRepository::claim(self, user, at).await
     }
 
     async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
@@ -1909,16 +1901,6 @@ impl SharingRepository for MemoryStore {
             })
         });
         Ok(keys.collect())
-    }
-
-    async fn memberships(&self, user: UserId, groups: &[GroupId]) -> AuthResult<Vec<Membership>> {
-        let state = self.open()?;
-        let ids: BTreeSet<_> = groups.iter().copied().collect();
-        Ok(ids
-            .into_iter()
-            .filter_map(|id| state.place(id, user))
-            .filter(|place| place.accepted)
-            .collect())
     }
 
     async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>> {
@@ -3061,9 +3043,14 @@ mod tests {
     async fn fails_while_set_failing() {
         let store = MemoryStore::new();
         store.set_failing(true);
-        let error = UserRepository::count(&store).await.expect_err("failing");
+        let error = UserRepository::administrators(&store)
+            .await
+            .expect_err("failing");
         assert_eq!(error.code(), "INTERNAL_ERROR");
         store.set_failing(false);
-        assert_eq!(UserRepository::count(&store).await.expect("works"), 0);
+        assert_eq!(
+            UserRepository::administrators(&store).await.expect("works"),
+            0
+        );
     }
 }

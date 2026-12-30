@@ -379,17 +379,6 @@ impl EmailRepository for SqlxEmailRepository {
         Ok((row.decode(&self.names)?, before.verified_email().cloned()))
     }
 
-    async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
-        SqlxUserRepository::claim(
-            &self.pool,
-            &self.names,
-            user,
-            at,
-            "rsauth.users.claim.failed",
-        )
-        .await
-    }
-
     async fn purge(&self, before: Timestamp) -> AuthResult<u64> {
         let result = sqlx::query("DELETE FROM auth.email_challenges WHERE expires_at < $1")
             .bind(before.sql())

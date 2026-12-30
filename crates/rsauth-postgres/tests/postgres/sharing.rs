@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use rsauth_core::{
     AuthError, AuthResult, Changed, EncryptionKey, GrantInput, GroupChangeInput, GroupId, KeySlot,
-    Kid, Label, PastInput, PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role,
+    Kid, Label, Membership, PastInput, PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role,
     SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey, SharingRepository,
     Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId, UserRepository,
     Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
@@ -21,6 +21,14 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::support::{at, create, names};
+
+/// The accepted places of `user` in `groups`.
+async fn places(pool: &PgPool, user: UserId, groups: &[GroupId]) -> Vec<Membership> {
+    let mut tx = pool.begin().await.expect("connected");
+    rsauth_postgres::memberships(&mut tx, user, groups)
+        .await
+        .expect("read")
+}
 
 fn encode(bytes: &[u8]) -> String {
     rsauth_core::values::base64::encode(bytes)
@@ -260,13 +268,7 @@ async fn groups_round_trip(pool: PgPool) {
     write(&sharing, &third).await.expect("bob removed");
     let place = sharing.membership(id(), bob).await.expect("read");
     assert_eq!(place, None);
-    assert!(
-        sharing
-            .memberships(bob, &[id()])
-            .await
-            .expect("read")
-            .is_empty()
-    );
+    assert!(places(&pool, bob, &[id()]).await.is_empty());
     let view = sharing.view(id(), ann, Some(99), None).await.expect("read");
     let view = view.expect("member");
     assert!(view.headers.is_empty());
@@ -280,10 +282,7 @@ async fn groups_round_trip(pool: PgPool) {
         (place.kid.clone(), place.epoch, place.manager),
         (kid(11), 3, true)
     );
-    assert_eq!(
-        sharing.memberships(ann, &[id()]).await.expect("read"),
-        [place]
-    );
+    assert_eq!(places(&pool, ann, &[id()]).await, [place]);
 
     let mut reused = update(4, 10, vec![(ann, true, Some(grant(4)))]);
     reused.past = Some(past(11, 10));
@@ -516,14 +515,7 @@ async fn sharing_job_and_signed_in_create_share_the_managed_limit(pool: PgPool) 
             .await
             .expect("group ids");
     let ids: Vec<_> = ids.into_iter().map(GroupId::from).collect();
-    assert_eq!(
-        sharing
-            .memberships(ann, &ids)
-            .await
-            .expect("memberships")
-            .len(),
-        MAX_MANAGED_GROUPS
-    );
+    assert_eq!(places(&pool, ann, &ids).await.len(), MAX_MANAGED_GROUPS);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

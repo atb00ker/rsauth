@@ -210,10 +210,6 @@ impl IdentityRepository for Sealed {
     ) -> AuthResult<(User, bool)> {
         self.touched()
     }
-
-    async fn claim(&self, _user: UserId, _at: Timestamp) -> AuthResult<User> {
-        self.touched()
-    }
 }
 
 #[async_trait]
@@ -313,10 +309,6 @@ impl EmailRepository for Sealed {
         _at: Timestamp,
         _accepted: &AcceptedWays,
     ) -> AuthResult<(User, Option<Email>)> {
-        self.touched()
-    }
-
-    async fn promote(&self, _user: UserId, _at: Timestamp) -> AuthResult<User> {
         self.touched()
     }
 
@@ -582,6 +574,7 @@ async fn oidc_sign_in_needs_its_ports() {
         fakes.store.clone(),
         fakes.tokens.clone(),
         fakes.clock.clone(),
+        fakes.vault_ports(),
     )
     .identities(fakes.store.clone());
     let error = AuthService::new(ports, config(&[AuthMethod::Oidc]))
@@ -654,6 +647,7 @@ async fn email_sign_in_needs_its_ports() {
         fakes.store.clone(),
         fakes.tokens.clone(),
         fakes.clock.clone(),
+        fakes.vault_ports(),
     )
     .emails(fakes.store.clone());
     let error = AuthService::new(ports, config(&[AuthMethod::Email]))
@@ -783,6 +777,7 @@ async fn microsoft_sign_in_needs_its_ports() {
         fakes.store.clone(),
         fakes.tokens.clone(),
         fakes.clock.clone(),
+        fakes.vault_ports(),
     );
     let error = AuthService::new(ports, config(&[AuthMethod::Microsoft]))
         .await

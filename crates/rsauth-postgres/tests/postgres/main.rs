@@ -9,6 +9,7 @@ mod emails;
 mod factors;
 mod identities;
 mod limits;
+mod lockout;
 mod locks;
 mod mfa;
 mod migrate;

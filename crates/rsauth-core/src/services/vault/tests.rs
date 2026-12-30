@@ -7,7 +7,6 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::config::AuthConfig;
 use crate::entities::{OwnSlotInput, PublicKeyInput};
-use crate::services::AuthService;
 use crate::services::fixture::Harness;
 use crate::testing::{FakeTokens, Fakes};
 use crate::values::VaultScheme;
@@ -1597,21 +1596,6 @@ async fn rotation_binds_the_new_password_wrap() {
     assert!(!password_slot(&vault).stale);
 }
 
-#[tokio::test]
-async fn accounts_need_the_vault_ports() {
-    let fakes = Fakes::new();
-    let mut ports = fakes.ports();
-    ports.vaults = None;
-    let config = AuthConfig::builder()
-        .public_url(SERVER)
-        .opaque_setup(Fakes::SETUP)
-        .setup_token("setup-token-for-tests")
-        .build()
-        .expect("valid");
-    let error = AuthService::new(ports, config).await.expect_err("refused");
-    assert_eq!(error.code(), "INTERNAL_ERROR");
-}
-
 /// The key `byte` as the server holds it.
 fn account_key(byte: u8) -> AccountKey {
     AccountKey::new(Kid::parse(&kid(byte), "kid").expect("valid"), [byte; 32])
@@ -1869,11 +1853,8 @@ async fn a_lost_server_key_is_restored_by_a_device() {
     assert!(!before.slots[0].stale);
     let other = encode(&[8; 32]);
     let other = crate::config::EncryptionConfig::new(&other).expect("valid");
-    let ports = setup
-        .harness
-        .fakes
-        .ports()
-        .vault_keys(Fakes::vault_keys_under(&other));
+    let mut ports = setup.harness.fakes.ports();
+    ports.vault.keys = Fakes::vault_keys_under(&other);
     let config = AuthConfig::builder()
         .public_url(SERVER)
         .opaque_setup(Fakes::SETUP)
@@ -1888,8 +1869,7 @@ async fn a_lost_server_key_is_restored_by_a_device() {
     assert!(lost.slots[0].stale);
     let user = setup.caller.user_id;
     assert!(!setup.vault.server_can_open(user).await.expect("read"));
-    let vaults = ports.vaults.as_ref();
-    assert!(content_needs_key(vaults, ports.vault_keys.as_ref(), user).await);
+    assert!(content_needs_key(&ports.vault, user).await);
 
     let good = sent(&setup, 1);
     let error = setup.vault.restore(&setup.caller, &proof(2), &good).await;
@@ -1903,7 +1883,7 @@ async fn a_lost_server_key_is_restored_by_a_device() {
     restored.expect("restored");
     assert_eq!(job(&setup).await.expect("opened"), [1; 32]);
     assert!(setup.vault.server_can_open(user).await.expect("read"));
-    assert!(!content_needs_key(vaults, ports.vault_keys.as_ref(), user).await);
+    assert!(!content_needs_key(&ports.vault, user).await);
     let after = setup.vault.get(&setup.caller).await.expect("read");
     assert_eq!(after, before);
 }

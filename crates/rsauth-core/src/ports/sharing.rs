@@ -45,9 +45,6 @@ pub trait SharingRepository: Send + Sync {
         except: &[UserId],
     ) -> AuthResult<(i64, Vec<UserId>)>;
 
-    /// Accepted places among the named groups, by id.
-    async fn memberships(&self, user: UserId, groups: &[GroupId]) -> AuthResult<Vec<Membership>>;
-
     /// The account's place in one group, also while it is only invited.
     async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>>;
 

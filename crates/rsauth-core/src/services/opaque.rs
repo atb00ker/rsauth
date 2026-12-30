@@ -831,12 +831,7 @@ impl OpaqueService {
         AccessLeft {
             passkeys_ended: ended.passkeys,
             sign_in_email: account.and_then(|account| self.notices.sign_in_email(&account)),
-            content_needs_key: content_needs_key(
-                self.ports.vaults.as_ref(),
-                self.ports.vault_keys.as_ref(),
-                user,
-            )
-            .await,
+            content_needs_key: content_needs_key(&self.ports.vault, user).await,
         }
     }
 

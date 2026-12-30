@@ -89,7 +89,7 @@ async fn exchanges_an_id_token_for_a_session() {
         .await
         .expect("again");
     assert_eq!(again.user.id, signed.user.id);
-    assert_eq!(fakes.store.count().await.expect("counted"), 1);
+    assert_eq!(fakes.store.all_users().len(), 1);
     // The session list and sign-out work while password sign-in is off.
     let sessions = auth.session_service().expect("sessions");
     assert_eq!(sessions.list(&principal).await.expect("listed").len(), 2);
@@ -137,11 +137,7 @@ async fn refuses_a_nonce_that_does_not_match() {
             "{error:?}"
         );
     }
-    assert_eq!(
-        fakes.store.count().await.expect("counted"),
-        0,
-        "no account created"
-    );
+    assert_eq!(fakes.store.all_users().len(), 0, "no account created");
     assert!(fakes.store.all_sessions().is_empty(), "no session issued");
 }
 
@@ -306,7 +302,7 @@ async fn identities_of_another_provider_or_issuer_are_refused() {
             "{token}: {error:?}"
         );
     }
-    assert_eq!(fakes.store.count().await.expect("counted"), 0);
+    assert_eq!(fakes.store.all_users().len(), 0);
 }
 
 #[tokio::test]
@@ -400,5 +396,5 @@ async fn refuses_an_oidc_sign_in_made_for_another_server() {
             .expect_err("relayed");
         assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
     }
-    assert_eq!(fakes.store.count().await.expect("counted"), 0);
+    assert_eq!(fakes.store.all_users().len(), 0);
 }

@@ -139,7 +139,7 @@ async fn a_demoted_or_disabled_administrator_writes_nothing(pool: PgPool) {
         .await
         .expect_err("disabled");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
-    assert_eq!(users.count().await.expect("counted"), 2);
+    assert_eq!(crate::support::accounts(&pool).await, 2);
 }
 
 /// An administrator's change, a password reset, and a recovery end the access in the transaction

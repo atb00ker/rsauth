@@ -45,24 +45,14 @@ pub struct SharingService {
 name_only_debug!(SharingService);
 
 impl SharingService {
-    pub(crate) fn new(
-        ports: &Ports,
-        config: &AuthConfig,
-        vault: Arc<VaultService>,
-    ) -> AuthResult<Self> {
-        let (Some(sharing), Some(digest)) = (ports.sharing.clone(), ports.digest.clone()) else {
-            return Err(AuthError::internal(
-                "rsauth.sharing.ports-missing",
-                "sharing needs Ports::sharing and Ports::digest",
-            ));
-        };
-        Ok(Self {
-            sharing,
+    pub(crate) fn new(ports: &Ports, config: &AuthConfig, vault: Arc<VaultService>) -> Self {
+        Self {
+            sharing: ports.vault.sharing.clone(),
             vault,
             clock: ports.clock.clone(),
-            digest,
+            digest: ports.vault.digest.clone(),
             step: StepUp::new(ports, config),
-        })
+        }
     }
 
     /// The account's place in a group, `None` when it is not in it or has not accepted. For

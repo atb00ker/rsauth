@@ -71,7 +71,7 @@ async fn exchanges_the_asserted_user_for_a_session() {
         .await
         .expect("again");
     assert_eq!(again.user.id, signed.user.id);
-    assert_eq!(fakes.store.count().await.expect("counted"), 1);
+    assert_eq!(fakes.store.all_users().len(), 1);
     // Another user is another account.
     let bob = forward
         .sign_in(ip(PROXY), &[b"bob"], &[], &client())
@@ -117,7 +117,7 @@ async fn refuses_untrusted_peers_and_missing_or_ambiguous_users() {
         .await
         .expect_err("too long");
     assert!(matches!(error, AuthError::Unauthorized));
-    assert_eq!(fakes.store.count().await.expect("counted"), 0);
+    assert_eq!(fakes.store.all_users().len(), 0);
     assert!(fakes.store.all_sessions().is_empty());
 }
 
