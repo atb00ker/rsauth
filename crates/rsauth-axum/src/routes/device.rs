@@ -1,11 +1,10 @@
 //! OAuth device authorization grant (RFC 8628). Browser consent is a guarded JSON POST.
 //! The device uses form bodies, with no credentials in the URL or a redirect.
 
+use axum::Json;
 use axum::extract::State;
-use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::{Form, Json};
 use rsauth_contracts::{
     DeviceCancelRequest, DeviceCodeRequest, DeviceCodeResponse, DeviceDecisionRequest,
     DeviceErrorResponse, DeviceTokenRequest, DeviceTokenResponse, ErrorResponse,
@@ -13,11 +12,9 @@ use rsauth_contracts::{
 use rsauth_core::DevicePoll;
 
 use crate::error::HttpError;
-use crate::extract::{AuthUser, Client, JsonBody};
+use crate::extract::{AuthUser, Client, FormBody, JsonBody};
 use crate::routes::convert::to_user;
 use crate::state::AuthState;
-
-type Input<T> = Result<Form<T>, FormRejection>;
 
 fn error(error: &str) -> Response {
     (
@@ -44,9 +41,9 @@ fn answer<T: serde::Serialize>(data: T) -> Response {
 )]
 pub(crate) async fn issue(
     State(state): State<AuthState>,
-    body: Input<DeviceCodeRequest>,
+    FormBody(body): FormBody<DeviceCodeRequest>,
 ) -> Result<Response, HttpError> {
-    let Ok(Form(body)) = body else {
+    let Some(body) = body else {
         return Ok(error("invalid_request"));
     };
     let devices = state.devices()?;
@@ -99,9 +96,9 @@ pub(crate) async fn decision(
 pub(crate) async fn poll(
     State(state): State<AuthState>,
     Client(client): Client,
-    body: Input<DeviceTokenRequest>,
+    FormBody(body): FormBody<DeviceTokenRequest>,
 ) -> Result<Response, HttpError> {
-    let Ok(Form(body)) = body else {
+    let Some(body) = body else {
         return Ok(error("invalid_request"));
     };
     if body.grant_type != "urn:ietf:params:oauth:grant-type:device_code" {
@@ -147,9 +144,9 @@ pub(crate) async fn poll(
 )]
 pub(crate) async fn cancel(
     State(state): State<AuthState>,
-    body: Input<DeviceCancelRequest>,
+    FormBody(body): FormBody<DeviceCancelRequest>,
 ) -> Result<Response, HttpError> {
-    let Ok(Form(body)) = body else {
+    let Some(body) = body else {
         return Ok(error("invalid_request"));
     };
     let devices = state.devices()?;

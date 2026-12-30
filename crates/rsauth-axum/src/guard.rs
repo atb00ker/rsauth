@@ -8,23 +8,20 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{FromRequest, Request};
 use axum::http::header::AUTHORIZATION;
-use axum::http::{Extensions, HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use rsauth_core::{AuthError, AuthResult, AuthService, Role, Scope, bearer};
 use tower::{Layer, Service};
 
+use crate::arrival::in_time;
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Guarded, unread};
 use crate::ip::client_info;
 use crate::request_id::{request_id, within};
-
-/// How long a guarded route waits for the whole request body.
-const BODY_DEADLINE: Duration = Duration::from_secs(60);
 
 /// A `tower` layer that admits requests with a valid bearer token.
 ///
@@ -297,21 +294,14 @@ where
 #[derive(Clone, Copy)]
 struct Received;
 
-/// Reads the whole body of `request` within [`BODY_DEADLINE`] and the route's body limit, and
-/// puts it back for the handler.
+/// Reads the whole body of `request` in time and within the route's body limit, and puts it back
+/// for the handler.
 async fn receive(request: &mut Request) -> Result<(), HttpError> {
     let mut body = Request::new(std::mem::take(request.body_mut()));
     // Carries the route's `DefaultBodyLimit`.
     *body.extensions_mut() = request.extensions().clone();
-    let bytes = tokio::time::timeout(BODY_DEADLINE, Bytes::from_request(body, &()))
-        .await
-        .map_err(|_| {
-            HttpError::transport(
-                StatusCode::REQUEST_TIMEOUT,
-                "Request body was not received in time.",
-                "REQUEST_TIMEOUT",
-            )
-        })?
+    let bytes = in_time(Bytes::from_request(body, &()))
+        .await?
         .map_err(|rejection| unread(rejection.status(), rejection.body_text()))?;
     *request.body_mut() = Body::from(bytes);
     Ok(())

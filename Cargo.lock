@@ -1933,7 +1933,9 @@ dependencies = [
 name = "rsauth-axum"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
+ "http-body",
  "http-body-util",
  "jiff",
  "rsauth-contracts",

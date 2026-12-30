@@ -13,6 +13,7 @@ use rsauth_core::{AuthError, AuthResult, ClientInfo, Principal, Role};
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use crate::arrival::in_time;
 use crate::error::HttpError;
 use crate::ip::client_info;
 use crate::request_id::request_id;
@@ -116,7 +117,8 @@ fn missing_guard(parts: &Parts) -> HttpError {
 }
 
 /// JSON request body. Malformed JSON or missing fields answer `400` (`VALIDATION_ERROR`, field
-/// `body`), an oversized body `413`, and a missing JSON content type `415`.
+/// `body`), an oversized body `413`, a missing JSON content type `415`, and a body that has not
+/// arrived within 60 seconds `408`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct JsonBody<T>(pub T);
 
@@ -128,10 +130,28 @@ where
     type Rejection = HttpError;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        match axum::Json::<T>::from_request(request, state).await {
+        match in_time(axum::Json::<T>::from_request(request, state)).await? {
             Ok(axum::Json(value)) => Ok(Self(value)),
             Err(rejection) => Err(reject(&rejection)),
         }
+    }
+}
+
+/// Form request body of the device sign-in. One that is malformed or too large is `None`, which
+/// RFC 8628 gives an answer of its own; one that has not arrived within 60 seconds answers `408`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FormBody<T>(pub Option<T>);
+
+impl<S, T> FromRequest<S> for FormBody<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = HttpError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let form = in_time(axum::Form::<T>::from_request(request, state)).await?;
+        Ok(Self(form.ok().map(|axum::Form(value)| value)))
     }
 }
 

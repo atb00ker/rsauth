@@ -16,6 +16,7 @@
 //! This crate talks to `rsauth-core` services only; it must not depend on database or crypto
 //! crates (`pnpm boundaries`).
 
+mod arrival;
 pub mod error;
 pub mod extract;
 pub mod guard;

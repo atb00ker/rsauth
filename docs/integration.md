@@ -469,9 +469,9 @@ These routes need the second check in the application's own code, with the token
 
 A sensitive write of the application is safest when it checks in its own transaction, under a lock, what it relies on, such as a membership in its own tables.
 
-A client can also hang up right after its change is stored. The auth routes run each request on a task of its own, so the change's other parts (ended sessions, notices to the person) still happen. An application that calls the services from handlers of its own does the same for changes of an address, factor, or passkey: `tokio::spawn` the call and await it.
+A client can also hang up right after its change is stored. Once the body of a request has arrived, the auth routes finish it also when nobody waits for its answer any more, so the change's other parts (ended sessions, notices to the person) still happen. An application that calls the services from handlers of its own does the same for changes of an address, factor, or passkey: `tokio::spawn` the call and await it.
 
-Give the server deadlines as well, so that a request cannot stay open for as long as its client likes. The [example server](../examples/server/src/main.rs) answers `408` for a request that takes longer than 30 seconds.
+Give the server a deadline as well, so that a request cannot stay open for as long as its client likes. The [example server](../examples/server/src/main.rs) answers `408` for a request that takes longer than 30 seconds. The deadline covers every auth route: a request whose body has not arrived by then ends, with its memory and its connection, and changes nothing. A request whose body has arrived gets the same `408` but still runs to its end, so a client that sees `408` reads the state again before it repeats a change. Without a deadline of the application the auth routes and `JsonBody` wait 60 seconds for a body. The headers are the server's own matter: limit the wait for them in the reverse proxy.
 
 ### Stop Without Losing Mail
 

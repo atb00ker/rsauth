@@ -63,6 +63,7 @@ x-wing = { version = "0.1.1", default-features = false }
 # HMAC-SHA256 of email sign-in codes and link tokens (`rsauth-crypto`); already a dependency of
 # sqlx's Postgres driver.
 hmac = "0.13.0"
+http-body = "1.1.0"
 http-body-util = "0.1.3"
 # Timestamps and durations. The 0.2 line is the one ts-rs (`jiff-impl`) and utoipa (`jiff_0_2`)
 # support; `jiff-sqlx` maps it to Postgres `timestamptz`, which sqlx has no feature for.

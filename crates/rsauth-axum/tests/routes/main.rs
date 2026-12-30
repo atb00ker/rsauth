@@ -3,6 +3,7 @@
 
 mod admin;
 mod apple;
+mod arrival;
 mod auth;
 mod auth0;
 mod description;
