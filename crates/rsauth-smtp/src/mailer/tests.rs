@@ -316,3 +316,28 @@ async fn a_refusal_is_logged_by_its_status_without_the_address() {
         assert!(!text.contains(JANE), "{text}");
     }
 }
+
+#[tokio::test]
+async fn every_mail_has_a_message_id_of_its_own_at_the_senders_domain() {
+    let config = SmtpConfig::builder("smtp://127.0.0.1:25", FROM)
+        .allow_plain(true)
+        .build()
+        .expect("valid");
+    let mailer = SmtpMailer::new(&config).expect("built");
+    let mail = mail().await;
+    let id = || {
+        let message = mailer.message(&mail).expect("message").formatted();
+        let message = String::from_utf8(message).expect("utf-8");
+        let line = message
+            .lines()
+            .find_map(|line| line.strip_prefix("Message-ID: "))
+            .expect("a Message-ID")
+            .to_owned();
+        assert!(
+            line.starts_with('<') && line.ends_with("@example.com>"),
+            "{line}"
+        );
+        line
+    };
+    assert_ne!(id(), id());
+}
