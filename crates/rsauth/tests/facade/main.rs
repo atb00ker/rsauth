@@ -4,6 +4,7 @@
 #[cfg(feature = "axum")]
 mod builder;
 mod fixture;
+mod guide;
 #[cfg(feature = "password")]
 mod opaque;
 mod plain;

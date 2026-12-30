@@ -27,7 +27,7 @@ utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 ```
 
-Each member enables only the features it needs. The defaults are `postgres`, `password`, and `email`: the services, the request helpers, Postgres storage, and password and email sign-in, with no HTTP crate.
+Each member enables only the features it needs. The workspace line turns the default features off, so each member names what it uses, its sign-in methods too: without one, startup fails with `rsauth.config.invalid AUTH_METHODS` and `auth.opaque()` does not exist. The default features, `postgres`, `password`, and `email`, give the services, the request helpers, Postgres storage, and password and email sign-in, with no HTTP crate.
 
 Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`, `passkey`, and `forward`. A build has only the methods it names. The others have no service, routes, storage wiring, verifier, or dependencies in it, so their code is not in the binary at all, and `AUTH_METHODS` cannot enable them: startup fails with `rsauth.config.invalid AUTH_METHODS`. An application that signs in with OpenID Connect only, for example, builds with `default-features = false, features = ["axum", "oidc", "postgres"]`, and `AUTH_METHODS=oidc`.
 
@@ -58,11 +58,11 @@ Each sign-in method is a feature of its own: `password`, `email`, `microsoft`, `
 | `ts` | `ts_rs::TS` on `rsauth::contracts::*`, for applications whose own ts-rs types embed them (turns on `contracts`) | contracts crate |
 
 ```toml
-# apps/api/Cargo.toml: an axum application. On another framework, `features = ["postgres"]`.
-rsauth = { workspace = true, features = ["axum", "postgres"] }
+# apps/api/Cargo.toml: an axum application. On another framework, leave out `axum`.
+rsauth = { workspace = true, features = ["axum", "email", "password", "postgres"] }
 
 [dev-dependencies]
-rsauth = { workspace = true, features = ["axum", "postgres", "testing"] }
+rsauth = { workspace = true, features = ["axum", "email", "password", "postgres", "testing"] }
 
 # packages/database/Cargo.toml: the crate with the migrate step stays free of HTTP crates.
 rsauth = { workspace = true, features = ["migrate"] }
@@ -1354,7 +1354,7 @@ Never log `Mail` bodies, codes, or links in production: whoever reads them can s
 Applications that do not need their own mailer turn on the `smtp` feature ([ADR-013](./adr/013-smtp-mailer.md)) instead of writing one. `SmtpMailer` implements `Mailer` with lettre over TLS or STARTTLS (rustls on aws-lc-rs, hybrid post-quantum key exchange first), sends the text and HTML alternatives, and keeps the URL's credentials and the mailed codes out of the logs. Its key exchange follows the process's default rustls provider when the application installs one; see [TLS and Build Requirements](#tls-and-build-requirements).
 
 ```toml
-rsauth = { workspace = true, features = ["postgres", "smtp"] }
+rsauth = { workspace = true, features = ["email", "password", "postgres", "smtp"] }
 ```
 
 ```rust,ignore
@@ -2469,7 +2469,7 @@ Password sign-in is OPAQUE (RFC 9807, [ADR-011](./adr/011-opaque-password-authen
 
 ### Set It Up
 
-The facade's `password` feature (with `opaque`) is on by default. Password sign-in (the default `AUTH_METHODS`) needs one more variable:
+The facade's `password` feature (with `opaque`) is a default feature; the workspace line of [step 1](#1-add-the-rust-dependency) turns the defaults off, so name it there. Password sign-in (the default `AUTH_METHODS`) needs one more variable:
 
 ```sh
 AUTH_OPAQUE_KEY=opaque-v1:...  # cargo run -p rsauth --example opaque-setup

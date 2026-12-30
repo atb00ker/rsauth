@@ -139,6 +139,10 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - The tests of the session cleanup and of the described statuses fail when the faults of [#304](https://github.com/atb00ker/rsauth/issues/304) and [#318](https://github.com/atb00ker/rsauth/issues/318) come back; the vault transfer routes name the codes of their `403` ([#331](https://github.com/atb00ker/rsauth/issues/331)).
 - Tests fail without the session lifetimes, the rate limit of the setup and sign-up decision routes and the choice of the current sharing key, the public routes are a written list, and the 1,000 group renewal counts statements instead of seconds. CI's database step needs no internet; a weekly `Scheduled tests` workflow runs the device approval in a browser and the fetch of Microsoft's keys ([#339](https://github.com/atb00ker/rsauth/issues/339)).
 
+### Fixed
+
+- The lines of step 1 of the integration guide name a sign-in method, so an application that copies them starts with password and email sign-in ([#374](https://github.com/atb00ker/rsauth/issues/374)).
+
 ### Upgrade Notes
 
 #### How to Upgrade an Application
