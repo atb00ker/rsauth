@@ -43,7 +43,7 @@ fn client() -> ClientInfo {
 }
 
 async fn register(opaque: &OpaqueService, username: &str, password: &str) -> SignedIn {
-    let (registration, request) = Client::start(password).expect("starts");
+    let (registration, request) = Client::start(password, 15).expect("starts");
     let step = opaque
         .register_start(username, &request)
         .await
@@ -127,7 +127,7 @@ async fn registers_signs_in_and_changes_the_password_with_the_real_protocol() {
     // A change proves the current password and registers the new one in one exchange.
     let caller = principal(&auth, &signed).await;
     let (current, credential_request) = Login::start(PASSWORD).expect("starts");
-    let (next, registration_request) = Client::start(NEW_PASSWORD).expect("starts");
+    let (next, registration_request) = Client::start(NEW_PASSWORD, 15).expect("starts");
     let change = opaque
         .change_start(
             &caller,
@@ -297,7 +297,7 @@ async fn a_password_vault_slot_follows_the_password() {
     let service = auth.vault();
 
     // Registration gives the export key; the sign-in gives the same one.
-    let (registration, request) = Client::start(PASSWORD).expect("starts");
+    let (registration, request) = Client::start(PASSWORD, 15).expect("starts");
     let step = opaque
         .register_start("root", &request)
         .await
@@ -381,7 +381,7 @@ async fn a_password_vault_slot_follows_the_password() {
 
     // A password change proves the old password and registers the new one.
     let (current, credential_request) = Login::start(PASSWORD).expect("starts");
-    let (next, registration_request) = Client::start(NEW_PASSWORD).expect("starts");
+    let (next, registration_request) = Client::start(NEW_PASSWORD, 15).expect("starts");
     let change = opaque
         .change_start(
             &caller,
@@ -536,7 +536,7 @@ async fn a_rotated_setup_moves_records_with_the_real_protocol() {
     let rekey = proven.rekey.clone().expect("asked to register again");
     let signed = proven.session().expect("no second step");
     let caller = principal(&during, &signed).await;
-    let (registration, request) = Client::start(PASSWORD).expect("starts");
+    let (registration, request) = Client::start(PASSWORD, 15).expect("starts");
     let step = opaque
         .rekey_start(&caller, rekey.expose(), &request)
         .await

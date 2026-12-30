@@ -57,7 +57,7 @@ Pin the server, contracts, and clients to the same verified release tag or immut
 | Component | Compatible pin and interface |
 | --- | --- |
 | Server | `rsauth` facade at the chosen ref, with `axum` for the HTTP routes. Other frameworks use the same facade services and `AuthError` mapping. |
-| Browser | `@rsauth/contracts` from `packages/contracts` at that ref. Use `startPasswordRecovery`, `redeemPasswordRecovery`, and `enrollPassword`, a trusted API transport, `codeForServer` for typed codes, and the OPAQUE client version in the [browser integration guide](./integration.md#browsers). |
+| Browser | `@rsauth/contracts` from `packages/contracts` at that ref. Use `startPasswordRecovery`, `redeemPasswordRecovery`, and `enrollPassword`, a trusted API transport, `passwordMinLength` of `GET /auth/setup`, `codeForServer` for typed codes, and the OPAQUE client version in the [browser integration guide](./integration.md#browsers). |
 | Rust and native | `rsauth` at that ref with `contracts` for DTOs, `opaque` for client-side enrollment, and `crypto` for `code_for_server`. Use the `vault` client or `@rsauth/vault` from that ref for vault actions. |
 
 Exercise the mounted contract with an eligible address and an unknown one, both code and clean-browser link redemption, a superseded or used challenge, interrupted and successful enrollment, and a fresh sign-in. Also exercise disabled methods, existing session revocation, retention of required MFA, refusal to clear the last enrolled MFA factor, and both vault modes. [The integration review](./integration-review.md) covers the host's route and client boundary.

@@ -25,6 +25,10 @@ registration: Signups,
  */
 methods: Array<SignInMethod>, 
 /**
+ * The fewest characters of a new password, which the client checks before it registers one.
+ */
+passwordMinLength: number, 
+/**
  * The OpenID Connect provider to sign in with, while `oidc` is enabled.
  */
 oidc?: OidcProviderResponse, 

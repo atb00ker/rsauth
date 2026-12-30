@@ -149,6 +149,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_PUBLIC_URL` | required unless the only methods are `microsoft` and `forward`, without security keys and self-signup | The address clients reach this server at, as an origin such as `https://auth.example.com` (lowercase; `http://` only to the loopback host). A sign-in is made for it ([The Server's Address](#the-servers-address)) |
 | `AUTH_OPAQUE_SETUP` | required while `password` is enabled | The OPAQUE server setup, `opaque-v1:` and base64url (step 16); password sign-in is OPAQUE only |
 | `AUTH_OPAQUE_SETUP_PREVIOUS` | unset | The setup `AUTH_OPAQUE_SETUP` replaced, while records still move off it ([Rotate the Setup](#rotate-the-setup)); refused at startup when unreadable, of another suite, equal to the current setup, or set while password sign-in is off |
+| `AUTH_PASSWORD_MIN_LENGTH` | `15` | The fewest characters of a new password, 8 to 64. `GET /auth/setup` answers it as `passwordMinLength`, and clients check it (step 16; read only while password sign-in is on) |
 | `AUTH_OPAQUE_ENROLL_HOURS` | `72` | How long an enrollment link from an administrator stays valid, 1 to 720 hours (step 16; read only while `password` is enabled) |
 | `AUTH_REGISTRATION` | `off` | While `password` is enabled: password sign-ups after the first (administrator) account: `off`, `pending` (the account waits for an administrator's approval), or `open` |
 | `AUTH_SETUP_TOKEN` | random, logged once at startup | Token required for the first registration (16 or more characters, no whitespace) |
@@ -785,7 +786,7 @@ export function describe(error: unknown): { message: string; field?: string; wai
 ### Screens and Errors
 
 - **First run.** `GET /auth/setup` answers `needsSetup`. While it is true, show a registration form with a setup token field; the first account becomes the administrator. Afterwards, `registration` says whether to offer sign-up at all (`off`, `pending`, `open`); after a `pending` sign-up the session is pending, so show a "waiting for approval" screen instead of the application.
-- **Forms.** The request schemas (`inviteUserRequestSchema`, `updateUserRequestSchema`, and the others) repeat the server's rules and messages, so forms can validate before sending, and `newPasswordSchema` holds the password policy, which only the client can check under OPAQUE. The server stays the authority: a `400 VALIDATION_ERROR` names the failing request field in `field` (the same camelCase names, `current` for a wrong current password in a change, `body` for malformed JSON).
+- **Forms.** The request schemas (`inviteUserRequestSchema`, `updateUserRequestSchema`, and the others) repeat the server's rules and messages, so forms can validate before sending, and `newPasswordSchema(passwordMinLength)` holds the password policy, which only the client can check under OPAQUE. The server stays the authority: a `400 VALIDATION_ERROR` names the failing request field in `field` (the same camelCase names, `current` for a wrong current password in a change, `body` for malformed JSON).
 - **Messages.** Every error body has a human-readable `error` that can be shown as is, for example "Too many failed sign-in attempts. Try again in 15 minutes." Branch on `code` (`AUTH_ERROR_CODES`), never on the message, and handle unknown codes like a generic failure.
 - **Waiting.** On `429` (`RATE_LIMITED` or `ACCOUNT_LOCKED`), `retryAfterSecs(body)` says how long to keep the submit button disabled.
 - **Signed out.** A `401` with `UNAUTHORIZED` on any route means the session expired or was revoked: clear the token and show the sign-in screen. A wrong password answers `INVALID_CREDENTIALS` instead.
@@ -1420,7 +1421,13 @@ const code = await codeForServer(server, typed);
 if (code === null) throw new Error("This code does not match this server.");
 const offered = await redeemPasswordRecovery(recoveryPost, { email, code });
 await opaque.ready;
-const effects = await enrollPassword(recoveryPost, opaque.client, offered.enrollment, password);
+const effects = await enrollPassword(
+  recoveryPost,
+  opaque.client,
+  offered.enrollment,
+  password,
+  passwordMinLength, // of GET /auth/setup
+);
 // Use offered and effects for the result screen, then return to normal sign-in.
 ```
 
@@ -2284,7 +2291,9 @@ Without it, a server with password sign-in on does not start (`build()` fails wi
 
 ### Browsers
 
-Use [`@serenity-kit/opaque`](https://github.com/serenity-kit/opaque) 1.x with its **defaults**: no custom identifiers, and the default `keyStretching` (`"memory-constrained"`: Argon2id with `t = 3`, `m = 64 MiB`, `p = 4`). These match RSAuth's suite exactly (ristretto255, 3DH, SHA-512; base64url messages), and a test opens a record the package made. Other key stretching settings or identifiers make records the server cannot open. The server never sees the password, so check it in the client (12 to 256 bytes in UTF-8, `newPasswordSchema` in `@rsauth/contracts`) before registering.
+Use [`@serenity-kit/opaque`](https://github.com/serenity-kit/opaque) 1.x with its **defaults**: no custom identifiers, and the default `keyStretching` (`"memory-constrained"`: Argon2id with `t = 3`, `m = 64 MiB`, `p = 4`). These match RSAuth's suite exactly (ristretto255, 3DH, SHA-512; base64url messages), and a test opens a record the package made. Other key stretching settings or identifiers make records the server cannot open. The server never sees the password, so check a new one in the client before registering: `newPasswordSchema(passwordMinLength)` in `@rsauth/contracts`, with the `passwordMinLength` that `GET /auth/setup` answers. It asks for that many characters, never fewer than 8, and at most 256 UTF-8 bytes.
+
+Also refuse known passwords, with a list that ships with the application, so that no password or hash of one goes to another service. A changed client can still register a shorter or known password: under OPAQUE the server cannot check it.
 
 ```ts
 import * as opaque from "@serenity-kit/opaque";
@@ -2448,7 +2457,7 @@ if (signedIn.data.rekey) {
 }
 ```
 
-Rust clients read `SignInResponse::rekey` (or `MfaChallengeResponse::rekey`) and run `rsauth::opaque::Registration::start(password)` and `finish` the same way; the new record's `Registered::export_key` replaces the old export key. The export key changes with the setup, so a vault password slot must be rewrapped in the same step ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)); without it, the slot reads `stale: true`. A client that ignores `rekey` keeps working until the previous setup goes.
+Rust clients read `SignInResponse::rekey` (or `MfaChallengeResponse::rekey`) and run `rsauth::opaque::Registration::again(password)` and `finish` the same way. `again` applies no password policy, so a raised minimum never keeps a person on the old setup. In a browser, do not call `newPasswordSchema` before a rekey. The new record's `Registered::export_key` replaces the old export key. The export key changes with the setup, so a vault password slot must be rewrapped in the same step ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)); without it, the slot reads `stale: true`. A client that ignores `rekey` keeps working until the previous setup goes.
 
 A start fails with `400 VALIDATION_ERROR` on `rekey` for an unknown, expired, or spent token, one from another account or an older session, or a record already on the current setup; a finish fails the same way when the record changed meanwhile (a password change, an enrollment). A password change of a record under the previous setup works too and puts the new record under the current setup. Without axum, call `auth.opaque().rekey_start(&principal, &rekey, &request)` and `rekey_finish(&principal, &registration, &record)` behind your session check, and answer `OpaqueSignIn::rekey` (`token.expose()`) beside the sign-in.
 
@@ -2479,7 +2488,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
 - [ ] Encryption ([ADR-029](./adr/029-server-vault-slot.md)): clients make the vault and the sharing key at the first sign-in without a question, keep a `Memory` per server address and typed username, and ask `standing` before they send anything; nothing asks or warns while the server can open the account; with end-to-end encryption they urge two slots of different kinds; the application's server refuses plaintext and other key ids (`admit`), opens accounts only through `open_for` with a fixed reason, and deletes content kept outside cascading tables after a start over (`started_over`); `AUTH_ENCRYPTION_KEY` is backed up apart from the database; `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
-- [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
+- [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema` with `passwordMinLength`) and refuses known passwords; invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
 - [ ] With security keys (`AUTH_MFA_WEBAUTHN=true`): the facade's `webauthn` feature; `AUTH_WEBAUTHN_RP_ID` set to the domain you will keep and `AUTH_WEBAUTHN_ORIGINS` to the web app's exact origins; the web app offers `webauthn` when the challenge lists it and sends `credential.toJSON()` back.
 - [ ] Without axum: every protected request goes through `bearer` and `verify`; the public operations run `auth.limiter().check` first; a request with a body is verified again after the body has arrived; the client address comes from `client_ip` with the connection's own peer address; errors answer with `status()`, `public_message()`, `code()`, and the `WWW-Authenticate` and `Retry-After` headers; every answer carries `RESPONSE_HEADERS`.
 - [ ] With axum: `auth.router()` merged into the API router and its OpenAPI document; `auth.guard()` in front of every other protected route, with larger body limits outside it; routes behind `.stream()` check the token again after the body ([requests held open](#requests-held-open)); the server has a request deadline; served with `into_make_service_with_connect_info`.

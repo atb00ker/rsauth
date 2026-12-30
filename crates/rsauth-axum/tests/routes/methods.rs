@@ -124,6 +124,7 @@ async fn microsoft_only_mounts_no_password_route() {
             "registration": "off",
             "methods": ["microsoft"],
             "passwordRecovery": false,
+            "passwordMinLength": 15,
             "administratorPasswordEnrollment": false,
             "administratorMfaReset": false,
             "endToEndByDefault": false,

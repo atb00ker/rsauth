@@ -122,7 +122,7 @@ fn data(body: &Value, key: &str) -> Vec<u8> {
 
 /// Registers `username` with [`PASSWORD`] over OPAQUE (two round trips); the finish's answer.
 async fn register(router: &Router, username: &str, setup: Option<&str>) -> (StatusCode, Value) {
-    let (registration, request) = Registration::start(PASSWORD).expect("starts");
+    let (registration, request) = Registration::start(PASSWORD, 15).expect("starts");
     let (status, body) = send(
         router,
         "POST",
@@ -232,7 +232,7 @@ async fn token(router: &Router, username: &str, password: &str) -> String {
 
 /// Sets `password` with an administrator's enrollment (two round trips); the finish's answer.
 async fn enroll(router: &Router, enrollment: &Value, password: &str) -> (StatusCode, Value) {
-    let (client, request) = Registration::start(password).expect("starts");
+    let (client, request) = Registration::start(password, 15).expect("starts");
     let (status, body) = send(
         router,
         "POST",
@@ -530,7 +530,7 @@ async fn ends_all_three_restored_credentials(pool: PgPool) {
         .invite(&caller, invitee)
         .await
         .expect("invited");
-    let (_, request) = Registration::start(PASSWORD).expect("registration request");
+    let (_, request) = Registration::start(PASSWORD, 15).expect("registration request");
     let opaque = auth.opaque().expect("passwords");
     opaque
         .enroll_start(invite.token.expose(), &request)
@@ -951,7 +951,7 @@ async fn serves_opaque_on_postgres(pool: PgPool) {
     // Change the password: prove the current one and register the new one in one exchange.
     let new = "another long passphrase";
     let (current, credential_request) = Login::start(PASSWORD).expect("starts");
-    let (next, registration_request) = Registration::start(new).expect("starts");
+    let (next, registration_request) = Registration::start(new, 15).expect("starts");
     let (status, body) = send(
         &router,
         "POST",
@@ -1852,7 +1852,7 @@ async fn sharing_rejects_personal_tokens(
 /// Changes the caller's password from [`PASSWORD`] to `new` over OPAQUE; the finish's answer.
 async fn change(router: &Router, token: &str, new: &str) -> (StatusCode, Value) {
     let (login, current) = Login::start(PASSWORD).expect("starts");
-    let (registration, request) = Registration::start(new).expect("starts");
+    let (registration, request) = Registration::start(new, 15).expect("starts");
     let (status, body) = send(
         router,
         "POST",

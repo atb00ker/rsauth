@@ -147,6 +147,7 @@ describe("responses", () => {
       registration: "off",
       methods: ["microsoft", "password"],
       passwordRecovery: false,
+      passwordMinLength: 15,
       administratorPasswordEnrollment: true,
       administratorMfaReset: false,
       endToEndByDefault: false,
@@ -163,6 +164,7 @@ describe("responses", () => {
         registration: "off",
         methods: ["oidc"],
         passwordRecovery: false,
+        passwordMinLength: 15,
         oidc: { name: "Example SSO", issuer: "https://auth.example.com", clientId: "my-app" },
       },
     });
@@ -177,6 +179,7 @@ describe("responses", () => {
         registration: "off",
         methods: ["google"],
         passwordRecovery: false,
+        passwordMinLength: 15,
         google: {
           name: "Google",
           issuer: "https://accounts.google.com",
@@ -189,13 +192,24 @@ describe("responses", () => {
   });
 
   test("setup status must list the sign-in methods", () => {
-    const status = { needsSetup: true, registration: "off", passwordRecovery: false };
+    const status = {
+      needsSetup: true,
+      registration: "off",
+      passwordRecovery: false,
+      passwordMinLength: 15,
+    };
     assert.equal(setupStatusBodySchema.safeParse({ data: status }).success, false);
   });
 
   test("setup status names who may register, and a boolean fails", () => {
     const status = setupStatusBodySchema.parse({
-      data: { needsSetup: false, registration: "pending", methods: [], passwordRecovery: true },
+      data: {
+        needsSetup: false,
+        registration: "pending",
+        methods: [],
+        passwordRecovery: true,
+        passwordMinLength: 15,
+      },
     });
     assert.equal(status.data.registration, "pending");
     assert.equal(status.data.passwordRecovery, true);
@@ -384,10 +398,13 @@ describe("requests", () => {
     assert.equal(parse("Alice\u0007"), "Display name must not contain control characters.");
   });
 
-  test("passwords are measured in UTF-8 bytes", () => {
-    const parse = (password: string) => issue(newPasswordSchema.safeParse(password));
-    assert.equal(parse("a".repeat(11)), "Password must be at least 12 characters long.");
-    assert.equal(parse("😀😀😀"), undefined);
+  test("passwords are measured in characters and capped in UTF-8 bytes", () => {
+    const parse = (password: string, min = 15) => issue(newPasswordSchema(min).safeParse(password));
+    assert.equal(parse("a".repeat(14)), "Password must be at least 15 characters long.");
+    assert.equal(parse("a".repeat(15)), undefined);
+    assert.equal(parse("a".repeat(19), 20), "Password must be at least 20 characters long.");
+    assert.equal(parse("a".repeat(7), 1), "Password must be at least 8 characters long.");
+    assert.equal(parse("😀".repeat(7), 8), "Password must be at least 8 characters long.");
     assert.equal(parse("a".repeat(256)), undefined);
     assert.equal(parse("a".repeat(257)), "Password must be at most 256 bytes long.");
   });
@@ -478,7 +495,12 @@ test("password recovery takes a code with its address or the token of a link", (
   assert.equal(passwordResetRequestSchema.safeParse({ token: "a-token" }).success, true);
   assert.equal(passwordResetRequestSchema.safeParse({ ...code, token: "a-token" }).success, false);
   assert.equal(passwordResetRequestSchema.safeParse({ email: "jane@example.com" }).success, false);
-  const status = { needsSetup: false, registration: "off", methods: ["password"] };
+  const status = {
+    needsSetup: false,
+    registration: "off",
+    methods: ["password"],
+    passwordMinLength: 15,
+  };
   assert.equal(setupStatusResponseSchema.safeParse(status).success, false);
   const recovery = { ...status, passwordRecovery: true };
   const legacy = setupStatusResponseSchema.parse(recovery);
@@ -1194,7 +1216,8 @@ test("recovery client completes the typed OPAQUE enrollment without sending the 
       },
     },
     proof.enrollment,
-    password
+    password,
+    15
   );
   assert.equal(result.contentNeedsKey, true);
   assert.deepEqual(calls, [

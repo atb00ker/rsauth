@@ -209,8 +209,8 @@ impl fmt::Debug for OpaqueRegisterStartResponse {
 
 /// `POST /auth/opaque/register/finish`: the token of the start, the display name, the setup
 /// token for the first account, and the client's registration record (`registrationRecord` of
-/// `client.finishRegistration`). The client checks the new password against the policy (12 to
-/// 256 bytes): the server never sees it.
+/// `client.finishRegistration`). The client checks the new password against the policy
+/// (`passwordMinLength` of `GET /auth/setup`, at most 256 bytes): the server never sees it.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]

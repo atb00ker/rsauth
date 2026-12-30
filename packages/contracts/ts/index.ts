@@ -521,14 +521,22 @@ const displayName = z
   .refine((value) => chars(value) <= 80, "Display name must be at most 80 characters long.")
   .refine((value) => !control.test(value), "Display name must not contain control characters.");
 
+/** A client accepts no lower minimum for a new password, whatever a server says. */
+const LOWEST_PASSWORD_MIN_LENGTH = 8;
+
 /**
- * A new password: 12 to 256 UTF-8 bytes. The server never sees the password under OPAQUE, so
- * check it with this schema before a registration, enrollment, or password change starts.
+ * A new password: at least `minLength` characters (`passwordMinLength` of `GET /auth/setup`,
+ * never below 8) and at most 256 UTF-8 bytes. The server never sees the password under OPAQUE, so
+ * check it with this schema before a registration, enrollment, or password change starts. Not
+ * before a `rekey`, which registers the password the account already has.
  */
-export const newPasswordSchema = z
-  .string()
-  .refine((value) => bytes(value) >= 12, "Password must be at least 12 characters long.")
-  .refine((value) => bytes(value) <= 256, "Password must be at most 256 bytes long.");
+export function newPasswordSchema(minLength: number) {
+  const min = Math.max(minLength, LOWEST_PASSWORD_MIN_LENGTH);
+  return z
+    .string()
+    .refine((value) => chars(value) >= min, `Password must be at least ${min} characters long.`)
+    .refine((value) => bytes(value) <= 256, "Password must be at most 256 bytes long.");
+}
 
 export const errorResponseSchema = z.object({
   error: z.string(),
@@ -597,6 +605,8 @@ export const setupStatusResponseSchema = z.object({
   /** Who may sign up with a password: nobody, anyone pending approval, or anyone. */
   registration: signupsSchema,
   methods: z.array(signInMethodSchema),
+  /** The fewest characters of a new password: pass it to `newPasswordSchema`. */
+  passwordMinLength: z.number().int().positive(),
   /** The OpenID Connect provider, while the server enables `oidc`. */
   oidc: oidcProviderResponseSchema.optional(),
   /** The Google client, while the server enables `google`. */
@@ -1900,14 +1910,18 @@ export async function redeemPasswordRecovery(post: RecoveryPost, proof: Password
   return enrollmentBodySchema.parse(await post(authRoutes.passwordReset, request)).data;
 }
 
-/** Registers a password locally using either a recovery or an administrator enrollment. */
+/**
+ * Registers a password locally using either a recovery or an administrator enrollment.
+ * `minLength` is `passwordMinLength` of `GET /auth/setup`.
+ */
 export async function enrollPassword(
   post: RecoveryPost,
   client: PasswordEnrollmentClient,
   enrollment: string,
-  password: string
+  password: string,
+  minLength: number
 ) {
-  newPasswordSchema.parse(password);
+  newPasswordSchema(minLength).parse(password);
   const { clientRegistrationState, registrationRequest } = client.startRegistration({ password });
   const start = opaqueEnrollStartRequestSchema.parse({ enrollment, registrationRequest });
   const step = opaqueEnrollStartBodySchema.parse(

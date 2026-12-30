@@ -50,6 +50,9 @@ pub struct SetupStatus {
     pub registration: Signups,
     /// The enabled sign-in methods, so a client shows only those.
     pub methods: Vec<AuthMethod>,
+    /// The fewest characters of a new password (`AUTH_PASSWORD_MIN_LENGTH`), which the client
+    /// checks while password sign-in is on.
+    pub password_min_length: u32,
     /// Where a client signs in with OpenID Connect, while `oidc` is enabled.
     pub oidc: Option<OidcProvider>,
     /// Where a client signs in with Google, while `google` is enabled.

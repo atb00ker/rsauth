@@ -19,7 +19,7 @@ fn setup() -> Vec<u8> {
 
 /// Registers `password` and returns the record and the export key.
 fn register(server: &Server, setup: &[u8], password: &str) -> (Vec<u8>, Vec<u8>) {
-    let (registration, request) = Registration::start(password).expect("starts");
+    let (registration, request) = Registration::start(password, 15).expect("starts");
     let response = server
         .register(setup, &request, IDENTIFIER)
         .expect("setup")
@@ -139,7 +139,7 @@ fn malformed_messages_and_setups() {
             .start(&setup, Some(b"short"), b"", IDENTIFIER)
             .is_err()
     );
-    let (registration, _) = Registration::start(PASSWORD).expect("starts");
+    let (registration, _) = Registration::start(PASSWORD, 15).expect("starts");
     assert!(matches!(
         registration.finish(PASSWORD, b"short"),
         Err(ClientError::Malformed)
@@ -154,9 +154,11 @@ fn malformed_messages_and_setups() {
 #[test]
 fn registration_applies_the_password_policy() {
     assert!(matches!(
-        Registration::start("short"),
+        Registration::start("short", 15),
         Err(ClientError::Password(_))
     ));
+    // A rekey registers a password set under an earlier minimum.
+    assert!(Registration::again("short").is_ok());
 }
 
 /// Made with `@serenity-kit/opaque` 1.1.0 and its defaults: `server.createSetup()`,

@@ -19,6 +19,7 @@ async fn setup_status_reports_the_first_run() {
             "registration": "off",
             "methods": ["password"],
             "passwordRecovery": false,
+            "passwordMinLength": 15,
             "administratorPasswordEnrollment": true,
             "administratorMfaReset": false,
             "endToEndByDefault": false,
@@ -27,6 +28,16 @@ async fn setup_status_reports_the_first_run() {
     app.root().await;
     let reply = app.send(get("/auth/setup")).await;
     assert_eq!(reply.body["data"]["needsSetup"], false);
+}
+
+#[tokio::test]
+async fn setup_status_advertises_the_configured_password_minimum() {
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .password_min_length(20);
+    let app = App::with(config).await;
+    let reply = app.send(get("/auth/setup")).await;
+    assert_eq!(reply.body["data"]["passwordMinLength"], 20);
 }
 
 #[tokio::test]
