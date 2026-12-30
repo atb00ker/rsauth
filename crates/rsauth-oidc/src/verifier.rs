@@ -60,9 +60,10 @@ impl fmt::Debug for OidcVerifier {
 impl OidcVerifier {
     /// A verifier for `config` that fetches the provider's documents over HTTPS
     /// ([`HttpsDocuments`]). Fails with `rsauth.oidc.client-failed` when the HTTPS client cannot
-    /// be built. Nothing is fetched until the first token arrives.
-    pub fn new(config: &OidcConfig) -> AuthResult<Self> {
-        let source = HttpsDocuments::new()
+    /// be built. Nothing is fetched until the first token arrives. `hybrid_only` is
+    /// [`HttpsDocuments::new`]'s.
+    pub fn new(config: &OidcConfig, hybrid_only: bool) -> AuthResult<Self> {
+        let source = HttpsDocuments::new(hybrid_only)
             .map_err(|error| AuthError::internal("rsauth.oidc.client-failed", error))?;
         Ok(Self::with_source(config, Arc::new(source)))
     }

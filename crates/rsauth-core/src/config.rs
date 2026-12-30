@@ -60,6 +60,7 @@ const LOCKOUT_MAX_MINUTES: &str = "AUTH_LOCKOUT_MAX_MINUTES";
 const IP_FAILURE_LIMIT: &str = "AUTH_IP_FAILURE_LIMIT";
 const RATE_LIMIT_PER_MINUTE: &str = "AUTH_RATE_LIMIT_PER_MINUTE";
 const RECENT_SIGNIN_MINUTES: &str = "AUTH_RECENT_SIGNIN_MINUTES";
+const TLS_HYBRID_ONLY: &str = "AUTH_TLS_HYBRID_ONLY";
 /// Builder-only settings have no variable; errors name the builder method instead.
 const FAILURE_WINDOW: &str = "failure_window";
 const TOUCH_INTERVAL: &str = "touch_interval";
@@ -83,6 +84,7 @@ const ORDER: &[&str] = &[
     IP_FAILURE_LIMIT,
     RATE_LIMIT_PER_MINUTE,
     RECENT_SIGNIN_MINUTES,
+    TLS_HYBRID_ONLY,
     microsoft::TENANT_ID,
     microsoft::CLIENT_ID,
     microsoft::CLOUD,
@@ -185,7 +187,7 @@ const ORDER: &[&str] = &[
     auth0::MAX_AGE,
 ];
 
-/// Variables of other RSAuth crates (`rsauth-smtp`, `rsauth-https`), which read them themselves.
+/// Variables of `rsauth-smtp`, which reads them itself.
 const ELSEWHERE: &[&str] = &[
     "AUTH_SMTP_URL",
     "AUTH_SMTP_FROM",
@@ -194,7 +196,6 @@ const ELSEWHERE: &[&str] = &[
     "AUTH_SMTP_CHECK",
     "AUTH_SMTP_ALLOW_PLAIN",
     "AUTH_SMTP_LOG",
-    "AUTH_TLS_HYBRID_ONLY",
 ];
 
 /// Every variable RSAuth knows: the part of [`ORDER`] before the builder-only settings, and
@@ -325,6 +326,7 @@ pub struct AuthConfig {
     rate_limit_per_minute: u32,
     touch_interval: SignedDuration,
     recent_sign_in: SignedDuration,
+    tls_hybrid_only: bool,
 }
 
 impl Default for AuthConfig {
@@ -368,6 +370,7 @@ impl Default for AuthConfig {
             rate_limit_per_minute: 60,
             touch_interval: SignedDuration::from_hours(1),
             recent_sign_in: SignedDuration::from_mins(10),
+            tls_hybrid_only: false,
         }
     }
 }
@@ -460,6 +463,18 @@ impl AuthConfig {
         } else {
             (30, 90)
         };
+        // Read only while a method that fetches its provider's keys is on.
+        let tls_hybrid_only = methods.iter().any(|method| {
+            matches!(
+                method,
+                AuthMethod::Microsoft
+                    | AuthMethod::Oidc
+                    | AuthMethod::Google
+                    | AuthMethod::Apple
+                    | AuthMethod::Okta
+                    | AuthMethod::Auth0
+            )
+        }) && reader.flag(TLS_HYBRID_ONLY, false);
         let access_tokens = reader.flag(ACCESS_TOKENS, defaults.access_tokens);
         // Read only while access tokens are on.
         let access_token_days = if access_tokens {
@@ -501,7 +516,8 @@ impl AuthConfig {
             .lockout_max(SignedDuration::from_mins(lockout_max_minutes.into()))
             .ip_failure_limit(ip_failure_limit)
             .rate_limit_per_minute(rate_limit_per_minute)
-            .recent_sign_in(SignedDuration::from_mins(recent_minutes.into()));
+            .recent_sign_in(SignedDuration::from_mins(recent_minutes.into()))
+            .tls_hybrid_only(tls_hybrid_only);
         if let Some(token) = setup_token {
             builder = builder.setup_token(token);
         }
@@ -731,6 +747,12 @@ impl AuthConfig {
     /// (`AUTH_ACCESS_TOKEN_MAX_DAYS`, 1 to 3650 days, default 365).
     pub fn access_token_max(&self) -> SignedDuration {
         self.access_token_max
+    }
+
+    /// Whether the fetches of the providers' keys refuse a server without the hybrid
+    /// post-quantum key exchange (`AUTH_TLS_HYBRID_ONLY`, ADR-010). Default `false`.
+    pub fn tls_hybrid_only(&self) -> bool {
+        self.tls_hybrid_only
     }
 
     /// The two-factor settings while two-factor authentication is on (`AUTH_MFA`, ADR-008).
@@ -1072,6 +1094,15 @@ impl AuthConfigBuilder {
     /// How recent a sign-in must be for operations that need one: 1 minute to 1 day.
     pub fn recent_sign_in(mut self, window: SignedDuration) -> Self {
         self.config.recent_sign_in = window;
+        self
+    }
+
+    /// Limits the fetches of the providers' keys to TLS 1.3 with the hybrid post-quantum key
+    /// exchange (`AUTH_TLS_HYBRID_ONLY`). It does not change a key source or verifier of the
+    /// application's own.
+    #[must_use]
+    pub fn tls_hybrid_only(mut self, hybrid_only: bool) -> Self {
+        self.config.tls_hybrid_only = hybrid_only;
         self
     }
 
@@ -2698,5 +2729,26 @@ mod tests {
             ]),
             ["AUTH_MFA_ADMIN_RESET"]
         );
+    }
+
+    #[test]
+    fn reads_the_hybrid_only_switch_while_a_provider_is_fetched() {
+        const NAME: &str = "AUTH_TLS_HYBRID_ONLY";
+        let oidc = [
+            ("AUTH_METHODS", "oidc"),
+            ("AUTH_OIDC_ISSUER", "https://id.example"),
+            ("AUTH_OIDC_CLIENT_ID", "app"),
+        ];
+        let parse = |value| {
+            let mut pairs = oidc.to_vec();
+            pairs.push((NAME, value));
+            AuthConfig::parse(&env(&pairs))
+        };
+        assert!(parse("true").expect("valid").tls_hybrid_only());
+        assert!(!parse("false").expect("valid").tls_hybrid_only());
+        assert!(!parse("").expect("valid").tls_hybrid_only());
+        assert_eq!(parse("yes").expect_err("invalid").fields, [NAME]);
+        // Without such a method nothing fetches, so the setting would have no effect.
+        assert_eq!(ignored(&[(NAME, "true")]), [NAME]);
     }
 }

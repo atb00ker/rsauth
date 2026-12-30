@@ -31,9 +31,10 @@ pub struct HttpsKeys {
 
 impl HttpsKeys {
     /// A client for the key set at `url`. Fails for a URL that is not `https`, or when no TLS
-    /// configuration can be built.
-    pub fn new(url: &str) -> Result<Self, BoxError> {
-        let fetcher = Fetcher::new()?;
+    /// configuration can be built. With `hybrid_only` (`AUTH_TLS_HYBRID_ONLY`) a server without
+    /// the hybrid post-quantum key exchange is refused.
+    pub fn new(url: &str, hybrid_only: bool) -> Result<Self, BoxError> {
+        let fetcher = Fetcher::new(hybrid_only)?;
         fetcher.check(url)?;
         Ok(Self {
             url: url.to_owned(),
@@ -62,9 +63,15 @@ mod tests {
             "/keys",
             "not a url",
         ] {
-            assert!(HttpsKeys::new(url).is_err(), "{url}");
+            assert!(HttpsKeys::new(url, false).is_err(), "{url}");
         }
-        assert!(HttpsKeys::new("https://login.microsoftonline.com/x/discovery/v2.0/keys").is_ok());
+        assert!(
+            HttpsKeys::new(
+                "https://login.microsoftonline.com/x/discovery/v2.0/keys",
+                false
+            )
+            .is_ok()
+        );
     }
 
     /// Fetches Microsoft's published keys for its own tenant. Needs outbound HTTPS (through
@@ -74,7 +81,7 @@ mod tests {
     async fn fetches_microsoft_keys() {
         let tenant = "72f988bf-86f1-41af-91ab-2d7cd011db47";
         let url = format!("https://login.microsoftonline.com/{tenant}/discovery/v2.0/keys");
-        let body = HttpsKeys::new(&url)
+        let body = HttpsKeys::new(&url, false)
             .expect("client")
             .fetch()
             .await

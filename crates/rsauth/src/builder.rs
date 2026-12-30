@@ -1099,7 +1099,7 @@ fn microsoft_ports(
     }
     let verifier = match source {
         Some(source) => rsauth_microsoft::MicrosoftVerifier::with_source(settings, source),
-        None => rsauth_microsoft::MicrosoftVerifier::new(settings)?,
+        None => rsauth_microsoft::MicrosoftVerifier::new(settings, config.tls_hybrid_only())?,
     };
     Ok(ports.microsoft(Arc::new(verifier)))
 }
@@ -1123,7 +1123,7 @@ fn id_token_ports(
     let verifier = |settings| -> Result<Arc<dyn rsauth_core::IdentityVerifier>, BuildError> {
         Ok(Arc::new(match &source {
             Some(source) => rsauth_oidc::OidcVerifier::with_source(settings, source.clone()),
-            None => rsauth_oidc::OidcVerifier::new(settings)?,
+            None => rsauth_oidc::OidcVerifier::new(settings, config.tls_hybrid_only())?,
         }))
     };
     #[cfg(feature = "oidc")]

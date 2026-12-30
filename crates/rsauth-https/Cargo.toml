@@ -30,6 +30,7 @@ rcgen = { workspace = true, features = ["aws_lc_rs"] }
 # `net` and `io-util` serve the local TLS server.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
 tokio-rustls = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true
