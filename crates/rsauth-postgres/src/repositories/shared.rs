@@ -157,14 +157,14 @@ pub(crate) async fn admit(
     caller.admit(role, signed_in)
 }
 
-/// Ends the access of `user` at `at` on `conn`: its sessions but `keep`, open second-step
-/// challenges and ceremonies, and access tokens, and stores the time for the application's own
-/// credentials. Returns how many sessions ended.
-pub(crate) async fn end_access(
+/// Ends the sessions of `user` but `keep` on `conn`, and its open second-step challenges and
+/// ceremonies; returns how many sessions. Call it while the transaction holds the account
+/// ([`SqlxUserRepository::hold`](crate::SqlxUserRepository)): a session stored meanwhile would
+/// be missed otherwise.
+pub(crate) async fn end_sessions(
     conn: &mut PgConnection,
     user: UserId,
     keep: Option<SessionId>,
-    at: Timestamp,
     key: &'static str,
 ) -> AuthResult<u64> {
     let ended = sqlx::query(
@@ -179,7 +179,6 @@ pub(crate) async fn end_access(
     for statement in [
         "DELETE FROM auth.mfa_challenges WHERE user_id = $1",
         "DELETE FROM auth.webauthn_challenges WHERE user_id = $1",
-        "DELETE FROM auth.access_tokens WHERE user_id = $1",
     ] {
         sqlx::query(statement)
             .bind(user.as_uuid())
@@ -187,6 +186,25 @@ pub(crate) async fn end_access(
             .await
             .map_err(internal(key))?;
     }
+    Ok(ended)
+}
+
+/// Ends the access of `user` at `at` on `conn`: what [`end_sessions`] ends, and its access
+/// tokens, and stores the time for the application's own credentials. Returns how many sessions
+/// ended.
+pub(crate) async fn end_access(
+    conn: &mut PgConnection,
+    user: UserId,
+    keep: Option<SessionId>,
+    at: Timestamp,
+    key: &'static str,
+) -> AuthResult<u64> {
+    let ended = end_sessions(conn, user, keep, key).await?;
+    sqlx::query("DELETE FROM auth.access_tokens WHERE user_id = $1")
+        .bind(user.as_uuid())
+        .execute(&mut *conn)
+        .await
+        .map_err(internal(key))?;
     sqlx::query(
         "UPDATE auth.users SET access_ended_at = GREATEST(access_ended_at, $2) WHERE id = $1",
     )

@@ -11,9 +11,10 @@ use rsauth_core::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::repositories::mfa::{HAS_PRIMARY, lock_factors};
+use crate::repositories::mfa::HAS_PRIMARY;
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{admit, count, internal, orphaned, violates};
+use crate::repositories::shared::{admit, count, end_sessions, internal, orphaned, violates};
+use crate::repositories::users::SqlxUserRepository;
 
 /// The account `$1`'s keys as [`PasskeyRow`]s, oldest first.
 const LIST: &str = concat!(
@@ -131,7 +132,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         rows.into_iter().map(Passkey::try_from).collect()
     }
 
-    /// One transaction under the account's factor lock: the enrollment challenge is deleted
+    /// One transaction that holds the account: the enrollment challenge is deleted
     /// first (its row lock orders two requests with the same challenge), then the count and
     /// the insert. Fails with `NotFound` when the user no longer exists.
     async fn add(
@@ -144,7 +145,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         const KEY: &str = "rsauth.passkeys.add.failed";
         let user = key.user_id.as_uuid();
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        lock_factors(&mut tx, key.user_id, KEY).await?;
+        SqlxUserRepository::hold(&mut tx, key.user_id, KEY).await?;
         if let Some(caller) = caller {
             admit(&mut tx, caller, KEY).await?;
         }
@@ -211,8 +212,10 @@ impl PasskeyRepository for SqlxPasskeyRepository {
             Err(error) if orphaned(&error) => return Err(AuthError::not_found("User")),
             Err(error) => return Err(AuthError::internal(KEY, error)),
         }
+        let keep = caller.and_then(|caller| caller.session_id);
+        let sessions = end_sessions(&mut tx, key.user_id, keep, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
-        Ok(Added::Added)
+        Ok(Added::Added { sessions })
     }
 
     async fn rename(&self, user: UserId, id: PasskeyId, label: &str) -> AuthResult<bool> {
@@ -227,10 +230,12 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         Ok(done.rows_affected() > 0)
     }
 
-    async fn remove(&self, user: UserId, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
+    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
         const KEY: &str = "rsauth.passkeys.remove.failed";
+        let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        lock_factors(&mut tx, user, KEY).await?;
+        SqlxUserRepository::hold(&mut tx, user, KEY).await?;
+        admit(&mut tx, caller, KEY).await?;
         let removed = sqlx::query("DELETE FROM auth.passkeys WHERE id = $2 AND user_id = $1")
             .bind(user.as_uuid())
             .bind(id.as_uuid())
@@ -257,8 +262,9 @@ impl PasskeyRepository for SqlxPasskeyRepository {
                 .await
                 .map_err(internal(KEY))?;
         }
+        let sessions = end_sessions(&mut tx, user, caller.session_id, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
-        Ok(Removal::Removed)
+        Ok(Removal::Removed { sessions })
     }
 
     /// One statement that compares the stored counter, so of two parallel uses only one wins.

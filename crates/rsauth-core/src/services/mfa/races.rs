@@ -1,7 +1,8 @@
-//! The second step racing a change to the account: a password change, a reset, or a disabled
-//! account that lands after the second step checked the sign-in but before its session is
-//! stored. The change revokes the account's sessions before the new one exists, so the second
-//! step must withdraw it itself, as `OpaqueService::login_finish` does for one-step sign-in.
+//! The second step racing a change to the account: a password change, a reset, a disabled
+//! account, or a changed second factor that lands after the second step checked the sign-in but
+//! before its session is stored. The change revokes the account's sessions before the new one
+//! exists, so the second step must withdraw it itself, as `OpaqueService::login_finish` does for
+//! one-step sign-in.
 
 use crate::testing::SERVER;
 use crate::testing::bind_challenge;
@@ -11,7 +12,7 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
-use crate::entities::{Caller, NewRecord, Session, User, UserPatch};
+use crate::entities::{Caller, MustRemain, NewRecord, Removal, Session, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, MfaRepository, OpaqueRepository, Ports, SessionRepository, UserRepository,
@@ -32,6 +33,10 @@ enum Change {
     Password,
     /// The account is disabled by an administrator.
     Disable,
+    /// The person removes the authenticator on another device.
+    Remove,
+    /// An administrator resets the account's second factors.
+    Reset,
 }
 
 /// The fake session store, but the next insert of an armed account's session first applies a
@@ -88,6 +93,31 @@ impl Racing {
                 UserRepository::update(self.store.as_ref(), None, user, &patch, now)
                     .await
                     .expect("disabled");
+            }
+            Change::Remove => {
+                let caller = Caller {
+                    user_id: user,
+                    session_id: None,
+                    role: Role::User,
+                };
+                let removed =
+                    MfaRepository::remove(self.store.as_ref(), &caller, MustRemain::Nothing)
+                        .await
+                        .expect("removed");
+                assert!(matches!(removed, Removal::Removed { .. }), "{removed:?}");
+            }
+            Change::Reset => {
+                let users = self.store.all_users();
+                let administrator = users.iter().find(|user| user.role == Role::Administrator);
+                let caller = Caller {
+                    user_id: administrator.expect("root").id,
+                    session_id: None,
+                    role: Role::Administrator,
+                };
+                let (factors, _) = MfaRepository::reset(self.store.as_ref(), &caller, user, now)
+                    .await
+                    .expect("reset");
+                assert_eq!(factors, 1, "the one factor");
             }
         }
         // What the change revokes: every session and open challenge of the account (none of
@@ -198,6 +228,14 @@ async fn sign_in(harness: &Harness, username: &str) -> SignIn {
         .expect("correct password")
 }
 
+/// The open second-step challenge of a new sign-in.
+async fn challenge(harness: &Harness, username: &str) -> String {
+    let SignIn::MfaRequired(step) = sign_in(harness, username).await else {
+        panic!("second step");
+    };
+    step.challenge.expose().to_owned()
+}
+
 /// RFC 4648 base32 without padding, as `begin` and `enroll` return it.
 fn decode(text: &str) -> Vec<u8> {
     const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -248,10 +286,7 @@ async fn alice(harness: &Harness, mfa: &MfaService) -> (UserId, Vec<u8>, String)
         .await
         .expect("confirms");
     harness.fakes.clock.advance(SignedDuration::from_secs(30));
-    let SignIn::MfaRequired(step) = sign_in(harness, "alice").await else {
-        panic!("second step");
-    };
-    (alice.id, secret, step.challenge.expose().to_owned())
+    (alice.id, secret, challenge(harness, "alice").await)
 }
 
 /// `mgr`, a manager without a factor, an enrollment challenge of theirs, and the secret it
@@ -297,6 +332,36 @@ async fn verify_withdraws_the_session_of_an_account_disabled_before_it_was_store
 }
 
 #[tokio::test]
+async fn verify_withdraws_the_session_of_a_factor_changed_before_it_was_stored() {
+    for change in [Change::Remove, Change::Reset] {
+        for recovery in [false, true] {
+            let (harness, mfa, racing) = setup(false).await;
+            let (alice, secret, token) = alice(&harness, &mfa).await;
+            let mut answer = code(&harness, &secret);
+            if recovery {
+                let signed = mfa
+                    .verify(&token, &answer, &client())
+                    .await
+                    .expect("signs in");
+                let principal = harness.principal(&signed).await;
+                harness.fakes.clock.advance(SignedDuration::from_secs(30));
+                let codes = mfa
+                    .generate(&principal, &code(&harness, &secret), &client())
+                    .await
+                    .expect("recovery codes");
+                answer.clone_from(&codes[0]);
+            }
+            let token = challenge(&harness, "alice").await;
+            racing.arm(alice, change);
+            let raced = mfa.verify(&token, &answer, &client()).await;
+            assert!(!racing.armed(), "the change landed before the insert");
+            assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");
+            assert_eq!(sessions(&harness, alice), 0, "no session survives");
+        }
+    }
+}
+
+#[tokio::test]
 async fn verify_without_a_change_keeps_its_session() {
     let (harness, mfa, _) = setup(false).await;
     let (alice, secret, token) = alice(&harness, &mfa).await;
@@ -338,7 +403,29 @@ async fn finish_withdraws_the_session_of_an_account_disabled_before_it_was_store
 }
 
 #[tokio::test]
+async fn finish_withdraws_the_session_of_a_factor_reset_before_it_was_stored() {
+    let (harness, mfa, racing) = setup(false).await;
+    let (mgr, token, secret) = manager(&harness, &mfa).await;
+    racing.arm(mgr, Change::Reset);
+    let raced = mfa
+        .finish(&token, &code(&harness, &secret), &client())
+        .await;
+    assert!(!racing.armed(), "the change landed before the insert");
+    assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");
+    assert_eq!(sessions(&harness, mgr), 0, "no session survives");
+}
+
+#[tokio::test]
 async fn key_enrollment_withdraws_the_session_of_a_password_changed_before_it_was_stored() {
+    key_enrollment_withdraws(Change::Password).await;
+}
+
+#[tokio::test]
+async fn key_enrollment_withdraws_the_session_of_a_factor_reset_before_it_was_stored() {
+    key_enrollment_withdraws(Change::Reset).await;
+}
+
+async fn key_enrollment_withdraws(change: Change) {
     let (harness, mfa, racing) = setup(true).await;
     let root = harness.root().await;
     let mgr = harness.create(&root, "mgr", Role::Manager).await;
@@ -355,7 +442,7 @@ async fn key_enrollment_withdraws_the_session_of_a_password_changed_before_it_wa
         b"public-blue",
         &bind_challenge(SERVER, &options.challenge),
     );
-    racing.arm(mgr.id, Change::Password);
+    racing.arm(mgr.id, change);
     let raced = mfa.enroll_key(&token, &attestation, None, &client()).await;
     assert!(!racing.armed(), "the change landed before the insert");
     assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");

@@ -500,6 +500,11 @@ impl EmailService {
             tracing::info!(user_id = %signed.user.id, "rsauth.email.superseded");
             return Err(AuthError::InvalidCode);
         }
+        if let Some(mfa) = &self.mfa
+            && mfa.withdraw_outdated(&signed).await?
+        {
+            return Err(AuthError::InvalidCode);
+        }
         tracing::info!(user_id = %signed.user.id, ip = ?client.ip(), "rsauth.email.signed-in");
         Ok(SignIn::Session(Box::new(signed)))
     }

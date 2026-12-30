@@ -15,6 +15,10 @@ use crate::values::{AuthMethod, SessionId, TokenHash, UserId};
 /// a recovery code, a challenge, a failure count) is one atomic statement, so parallel requests
 /// with the same code or challenge cannot both pass.
 /// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
+///
+/// Adding or removing a factor ends the account's sessions but the caller's, and its open
+/// challenges and ceremonies, in the transaction of the change. That transaction holds the
+/// account, so a session stored at the same moment either ends too or comes after the change.
 #[async_trait]
 pub trait MfaRepository: Send + Sync {
     /// What the account has enrolled: a confirmed authenticator, its security keys (counted
@@ -32,9 +36,10 @@ pub trait MfaRepository: Send + Sync {
     /// Confirms the unconfirmed authenticator `seen` (still the same sealed secret) at time step
     /// `step`, storing `secret` instead when it is given (sealed again under the current key).
     /// With `challenge`, also consumes (deletes) that challenge while it is open at `at`, in the
-    /// same transaction: either both happen or neither does. `false` when the authenticator
-    /// changed, was confirmed meanwhile, or its last step is not below `step`, or when the
-    /// challenge is gone, or (with a challenge) when the account has a security key by now.
+    /// same transaction: either both happen or neither does. Returns how many sessions ended;
+    /// `None` when the authenticator changed, was confirmed meanwhile, or its last step is not
+    /// below `step`, or when the challenge is gone, or (with a challenge) when the account has a
+    /// security key by now.
     async fn confirm(
         &self,
         caller: Option<&Caller>,
@@ -43,7 +48,7 @@ pub trait MfaRepository: Send + Sync {
         secret: Option<&[u8]>,
         at: Timestamp,
         challenge: Option<&TokenHash>,
-    ) -> AuthResult<bool>;
+    ) -> AuthResult<Option<u64>>;
 
     /// Moves the confirmed authenticator `seen` (still the same sealed secret) to time step
     /// `step`, storing `secret` when given; `false` when it changed meanwhile or its stored step
@@ -55,9 +60,9 @@ pub trait MfaRepository: Send + Sync {
         secret: Option<&[u8]>,
     ) -> AuthResult<bool>;
 
-    /// Deletes the authenticator, and the recovery codes when no security key remains, in one
+    /// Deletes the caller's authenticator, and the recovery codes when no security key remains, in one
     /// transaction. Refuses ([`Removal::Last`]) when what `required` names does not remain.
-    async fn remove(&self, user: UserId, required: MustRemain) -> AuthResult<Removal>;
+    async fn remove(&self, caller: &Caller, required: MustRemain) -> AuthResult<Removal>;
 
     /// Replaces every recovery code of the account with `hashes`; `false` (and nothing changes)
     /// without a primary factor (a confirmed authenticator or a security key).

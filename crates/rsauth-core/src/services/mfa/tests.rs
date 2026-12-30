@@ -939,13 +939,13 @@ impl MfaRepository for Sealed {
         _: Option<&[u8]>,
         _: Timestamp,
         _: Option<&TokenHash>,
-    ) -> AuthResult<bool> {
+    ) -> AuthResult<Option<u64>> {
         panic!("{SEALED}")
     }
     async fn advance(&self, _: &TotpFactor, _: i64, _: Option<&[u8]>) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn remove(&self, _: UserId, _: MustRemain) -> AuthResult<Removal> {
+    async fn remove(&self, _: &Caller, _: MustRemain) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
     async fn replace_codes(&self, _: &Caller, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
