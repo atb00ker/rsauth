@@ -158,7 +158,7 @@ impl From<&Passkey> for KeyDescriptor {
 /// What a browser needs to register a key (`PublicKeyCredentialCreationOptions`). The JSON
 /// form for `PublicKeyCredential.parseCreationOptionsFromJSON` is
 /// `rsauth::contracts::WebAuthnCreationOptions::from(&options)`; the policy it carries (no
-/// attestation, a preferred resident key, `credProps`) is set here.
+/// attestation, a resident key that is preferred, and required for a sign-in passkey, `credProps`) is set here.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct CreationOptions {

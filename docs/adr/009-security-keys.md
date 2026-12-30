@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (part 2 of issue #11: security keys and passkeys as a second factor and for step-up, several per account). Passkey sign-in as a method of its own (`passkey` in `AUTH_METHODS`) is part 3; it reuses the storage, the verifier, and the ceremonies recorded here. Amended by [ADR-015](./015-passkey-sign-in.md), which makes the user handle an HMAC of the account id.
+Accepted (part 2 of issue #11: security keys and passkeys as a second factor and for step-up, several per account). Passkey sign-in as a method of its own (`passkey` in `AUTH_METHODS`) is part 3; it reuses the storage, the verifier, and the ceremonies recorded here. Amended by [ADR-015](./015-passkey-sign-in.md), which makes the user handle an HMAC of the account id. [ADR-015](./015-passkey-sign-in.md) also replaces the fixed `preferred` resident key: a sign-in passkey requires one.
 
 ## Context
 

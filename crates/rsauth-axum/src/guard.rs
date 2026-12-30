@@ -45,8 +45,8 @@ use crate::request_id::{request_id, within};
 ///
 /// - Without a valid token the guard answers `401` (`UNAUTHORIZED`), and with a role below
 ///   [`Guard::require`] it answers `403` (`FORBIDDEN`), both with the shared error body.
-/// - A pending account (created by a first sign-in with an identity provider and not approved
-///   yet) gets `403` (`ACCOUNT_PENDING`), unless the guard [`Guard::admit_pending`]: mount the
+/// - A pending account (from registration or a first sign-in with any method, and not
+///   approved yet) gets `403` (`ACCOUNT_PENDING`), unless the guard [`Guard::admit_pending`]: mount the
 ///   application's own registration or "waiting for approval" routes behind such a guard.
 /// - The session and user are loaded on every request, so a disabled user or a revoked session
 ///   loses access at once. A request an outer guard already verified is not verified again.

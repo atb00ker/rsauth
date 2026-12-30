@@ -271,7 +271,7 @@ impl MfaService {
 
     /// The account's two-factor state, for account screens (`GET /auth/me`). `method` is how the
     /// caller signed in ([`Principal::method`]): `required` is `false` for a method two-factor
-    /// authentication does not cover (Microsoft, OpenID Connect), since the policy does not
+    /// authentication does not cover (a provider or forward auth), since the policy does not
     /// apply to that sign-in.
     pub async fn summary(&self, user: &User, method: AuthMethod) -> AuthResult<MfaSummary> {
         let factors = self.repo.factors(user.id).await?;

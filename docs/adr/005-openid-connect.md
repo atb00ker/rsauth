@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amended by [ADR-019](./019-google-and-apple-sign-in.md), which adds the `google` method that this record turned down.
+Accepted. Amended by [ADR-019](./019-google-and-apple-sign-in.md), which adds the `google` method that this record turned down. Amended by [ADR-011](./011-opaque-password-authentication.md): there is no password hasher any more.
 
 ## Context
 

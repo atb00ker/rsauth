@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Amends [ADR-001](./001-architecture.md): the facade's default features and where HTTP status codes are decided.
+Accepted. Amends [ADR-001](./001-architecture.md): the facade's default features and where HTTP status codes are decided. Amended by [ADR-011](./011-opaque-password-authentication.md) and the records of the other methods: registration, sign-in, sessions and passwords are in the method services and `SessionService`, not in `AuthService`.
 
 ## Context
 
