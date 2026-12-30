@@ -80,7 +80,6 @@ pub(crate) async fn decision(
     Client(client): Client,
     JsonBody(body): JsonBody<DeviceDecisionRequest>,
 ) -> Result<StatusCode, HttpError> {
-    state.limiter().check(client.ip())?;
     state
         .devices()?
         .decide(&user, &body.user_code, body.approve, &client)

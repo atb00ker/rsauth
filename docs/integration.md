@@ -838,7 +838,7 @@ export function describe(error: unknown): { message: string; field?: string; wai
 - **Waiting.** On `429` (`RATE_LIMITED` or `ACCOUNT_LOCKED`), `retryAfterSecs(body)` says how long to keep the submit button disabled.
 - **Signed out.** A `401` with `UNAUTHORIZED` on any route means the session expired or was revoked: clear the token and show the sign-in screen. A wrong password answers `INVALID_CREDENTIALS` instead.
 - **Devices.** `GET /auth/sessions` lists the caller's sessions with the current one flagged; `DELETE /auth/sessions/{id}` and `POST /auth/sessions/revoke-others` revoke them.
-- **Versions.** Pin `@rsauth/contracts` to the same release as the server. Before 1.0 there is no compatibility across releases: a response with a role, factor kind, or sign-in method the package does not know fails parsing. Unknown fields are dropped.
+- **Versions.** Pin `@rsauth/contracts` to the same release as the server. Before 1.0 there is no compatibility across releases. Sign-in methods, factor kinds, and token scopes that the package does not know are left out of their lists; a single value it has to act on, such as a role, fails parsing. Unknown fields are dropped. The Rust types of `rsauth::contracts` refuse an answer with any value they do not know, so build a Rust client from the server's release.
 - **Request ids.** Sending `X-Request-Id` (`REQUEST_ID_HEADER`) makes error bodies echo it as `requestId`, for support and log correlation.
 
 ### Storing the Token

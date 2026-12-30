@@ -155,7 +155,7 @@ impl fmt::Debug for OpaqueConfirmRequest {
 #[serde(rename_all = "camelCase")]
 #[schema(as = rsauth::OpaqueRegisterStartRequest)]
 pub struct OpaqueRegisterStartRequest {
-    /// 3 to 64 characters: letters, digits, `.`, `_`, `-`.
+    /// 3 to 32 characters: letters, digits, `_`.
     pub username: String,
     /// base64url.
     pub registration_request: String,
@@ -405,7 +405,8 @@ impl fmt::Debug for OpaqueEnrollStartResponse {
 /// `POST /auth/opaque/enroll/finish`: the token of the start and the client's registration
 /// record (`registrationRecord` of `client.finishRegistration`). Spends the enrollment; the
 /// person then signs in with the new password. The client checks the password against the
-/// policy (12 to 256 bytes): the server never sees it.
+/// policy (at least `passwordMinLength` characters of `GET /auth/setup`, 15 by default, and at
+/// most 256 bytes): the server never sees it.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]

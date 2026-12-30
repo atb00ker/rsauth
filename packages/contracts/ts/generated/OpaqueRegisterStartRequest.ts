@@ -6,7 +6,7 @@
  */
 export type OpaqueRegisterStartRequest = { 
 /**
- * 3 to 64 characters: letters, digits, `.`, `_`, `-`.
+ * 3 to 32 characters: letters, digits, `_`.
  */
 username: string, 
 /**

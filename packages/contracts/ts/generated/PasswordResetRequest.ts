@@ -8,7 +8,8 @@
  */
 export type PasswordResetRequest = { email?: string, 
 /**
- * The code as the mail shows it (`ABCD-EFGH`); letter case, spaces, and hyphens do not
- * matter.
+ * The mailed code without its last group (`ABCD-EFGH` of `ABCD-EFGH-JKMN`), which
+ * `codeForServer` of `@rsauth/contracts` checks and takes off; letter case, spaces, and
+ * hyphens do not matter.
  */
 code?: string, token?: string, };

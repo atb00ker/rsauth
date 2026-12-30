@@ -8,6 +8,8 @@
 //! - Under the `ts` feature the types derive `ts_rs::TS`. `make contracts` exports them to
 //!   `packages/contracts/ts/generated/`, which the Zod schemas in `packages/contracts/ts/index.ts`
 //!   must satisfy.
+//! - An answer with an enum value that this release does not know fails to deserialize, also in the
+//!   lists that `@rsauth/contracts` filters: build a Rust client from the server's release.
 //!
 //! This crate must not depend on database or HTTP framework crates (`pnpm boundaries`).
 

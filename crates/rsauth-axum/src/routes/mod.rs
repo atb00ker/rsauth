@@ -43,6 +43,7 @@ mod recovery;
 mod sessions;
 mod sharing;
 mod signup;
+mod statuses;
 mod tokens;
 mod vault;
 mod vault_transfer;
@@ -50,7 +51,7 @@ mod webauthn;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use rsauth_core::{AuthService, Background, MAX_PRIVATE_GROUPS, MAX_TRUST_BYTES, Role};
 use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
@@ -60,10 +61,9 @@ use utoipa::openapi::tag::TagBuilder;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::error::HttpError;
 use crate::headers::response_headers;
-use crate::ip::client_info;
 use crate::request_id::request_scope;
+use crate::routes::statuses::{approved, describe_bodies, limited};
 use crate::state::AuthState;
 
 /// The most bytes of a body that carries a batch of group changes or sealed trust.
@@ -159,12 +159,13 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let sessions = state.auth().session_service().is_some();
-    let limited = || middleware::from_fn_with_state(state.clone(), limit);
 
-    let (public, signed_in) = device_routes(&state);
+    let (public, decision) = device_routes(&state);
+    // The person's decision is signed in and limited: the guard runs first.
+    let decision = approved(limited(decision, &state), state.guard());
     let mut public = public.routes(routes!(auth::setup));
     let mut pending = OpenApiRouter::default().routes(routes!(auth::me));
-    let mut signed_in = signed_in.routes(routes!(auth::update_me));
+    let mut signed_in = OpenApiRouter::default().routes(routes!(auth::update_me));
     let mut admin = OpenApiRouter::default()
         .routes(routes!(admin::list))
         .routes(routes!(admin::get, admin::update, admin::delete))
@@ -199,28 +200,29 @@ where
     signed_in = signed_in.merge(extra_signed_in);
     let router = router.merge(enrollment).merge(decisions);
     let mut router = router
-        .merge(public.route_layer(limited()))
+        .merge(limited(public, &state))
         .merge(pending.route_layer(state.guard().admit_pending()))
-        .merge(signed_in.route_layer(state.guard()))
+        .merge(decision)
+        .merge(approved(signed_in, state.guard()))
         .merge(
-            large_routes()
-                .route_layer(state.guard())
-                // The guard buffers the body, so the limit must wrap it.
-                .route_layer(DefaultBodyLimit::max(LARGE_BODY)),
+            // The guard buffers the body, so the limit must wrap it.
+            approved(large_routes(), state.guard()).route_layer(DefaultBodyLimit::max(LARGE_BODY)),
         )
         .merge(
-            OpenApiRouter::default()
-                .routes(routes!(vault::rotate))
-                .route_layer(state.guard())
-                .route_layer(DefaultBodyLimit::max(ROTATION_BODY)),
+            approved(
+                OpenApiRouter::default().routes(routes!(vault::rotate)),
+                state.guard(),
+            )
+            .route_layer(DefaultBodyLimit::max(ROTATION_BODY)),
         )
-        .merge(admin.route_layer(state.guard().require(Role::Administrator)))
+        .merge(approved(admin, state.guard().require(Role::Administrator)))
         .layer(middleware::from_fn(request_scope))
         .layer(middleware::from_fn(response_headers))
         .layer(middleware::from_fn_with_state(
             state.background().clone(),
             finish,
         ));
+    describe_bodies(&mut router);
     document(router.get_openapi_mut());
     router.with_state(state)
 }
@@ -260,9 +262,8 @@ fn signup_routes(state: &AuthState) -> (OpenApiRouter<AuthState>, OpenApiRouter<
     let decisions = OpenApiRouter::default()
         .routes(routes!(signup::review))
         .routes(routes!(signup::decide))
-        .route_layer(state.guard().optional())
-        .route_layer(middleware::from_fn_with_state(state.clone(), limit));
-    (pending, decisions)
+        .route_layer(state.guard().optional());
+    (pending, limited(decisions, state))
 }
 
 /// The routes of OpenID Connect sign-in, the vault, email sign-in, password recovery, and
@@ -313,9 +314,7 @@ fn optional_routes(
             signed_in = signed_in.merge(keys_signed_in);
             enrollment = enrollment.merge(keys_enrollment);
         }
-        enrollment = enrollment
-            .route_layer(state.guard().optional())
-            .route_layer(middleware::from_fn_with_state(state.clone(), limit));
+        enrollment = limited(enrollment.route_layer(state.guard().optional()), state);
     }
     (public, signed_in, enrollment)
 }
@@ -504,18 +503,7 @@ fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
     if routes.get_openapi().paths.paths.is_empty() {
         return routes;
     }
-    routes
-        .route_layer(state.guard().admit_pending())
-        .route_layer(middleware::from_fn_with_state(state.clone(), limit))
-}
-
-/// Request rate limit of the public routes, per client IP.
-async fn limit(State(state): State<AuthState>, request: Request, next: Next) -> Response {
-    let client = client_info(request.extensions(), request.headers(), state.proxies());
-    match state.limiter().check(client.ip()) {
-        Ok(()) => next.run(request).await,
-        Err(error) => HttpError::from(error).into_response(),
-    }
+    limited(routes.route_layer(state.guard().admit_pending()), state)
 }
 
 /// OpenAPI tag of the setup, sign-in, and own-account routes. Namespaced like the schemas, so it

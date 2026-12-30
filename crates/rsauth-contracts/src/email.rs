@@ -54,8 +54,9 @@ pub struct EmailStartResponse {
 pub struct EmailVerifyRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// The code as the mail shows it (`ABCD-EFGH`); letter case, spaces, and hyphens do not
-    /// matter.
+    /// The mailed code without its last group (`ABCD-EFGH` of `ABCD-EFGH-JKMN`), which
+    /// `codeForServer` of `@rsauth/contracts` checks and takes off; letter case, spaces, and
+    /// hyphens do not matter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,7 +75,8 @@ impl fmt::Debug for EmailVerifyRequest {
     }
 }
 
-/// `POST /auth/email/confirm`: the code mailed to the caller's new address.
+/// `POST /auth/email/confirm`: the code mailed to the caller's new address, without its last
+/// group, as in [`EmailVerifyRequest::code`].
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
@@ -122,8 +124,9 @@ impl fmt::Debug for EmailSetupRequest {
 pub struct PasswordResetRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// The code as the mail shows it (`ABCD-EFGH`); letter case, spaces, and hyphens do not
-    /// matter.
+    /// The mailed code without its last group (`ABCD-EFGH` of `ABCD-EFGH-JKMN`), which
+    /// `codeForServer` of `@rsauth/contracts` checks and takes off; letter case, spaces, and
+    /// hyphens do not matter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
