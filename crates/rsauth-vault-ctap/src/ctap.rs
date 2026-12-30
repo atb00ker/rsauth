@@ -1,6 +1,6 @@
 //! The CTAP2 commands this crate needs (CTAP 2.1, section 6).
 
-use std::time::Duration;
+use std::time::Instant;
 
 use ciborium::Value;
 use rsauth_vault::VaultError;
@@ -83,17 +83,18 @@ pub(crate) struct Info {
 /// One open key.
 pub(crate) struct Device {
     channel: Channel,
-    timeout: Duration,
+    /// When the ceremony's time is up.
+    pub(crate) deadline: Instant,
 }
 
 impl Device {
     pub(crate) fn open(
         transport: Box<dyn Transport>,
-        timeout: Duration,
+        deadline: Instant,
     ) -> Result<Self, VaultError> {
         Ok(Self {
             channel: Channel::open(transport)?,
-            timeout,
+            deadline,
         })
     }
 
@@ -112,7 +113,7 @@ impl Device {
                 .collect();
             request.extend(write(&Value::Map(map)));
         }
-        let answer = self.channel.call(&request, self.timeout, prompt)?;
+        let answer = self.channel.call(&request, self.deadline, prompt)?;
         let (&status, mut body) = answer.split_first().ok_or_else(malformed)?;
         if status != 0 {
             return Err(Failure::Status(status));

@@ -87,11 +87,10 @@ impl Channel {
     pub(crate) fn call(
         &mut self,
         request: &[u8],
-        timeout: Duration,
+        deadline: Instant,
         prompt: &mut dyn Prompt,
     ) -> Result<Zeroizing<Vec<u8>>, VaultError> {
         self.write(CBOR, request)?;
-        let deadline = Instant::now() + timeout;
         let mut touching = false;
         loop {
             let answer = self.read(deadline, &mut || {

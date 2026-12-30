@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ciborium::Value as Cbor;
 use hmac::{Hmac, KeyInit, Mac};
@@ -227,6 +227,8 @@ struct Answers {
     pins: VecDeque<&'static str>,
     /// Each PIN request: retries left, and whether the last PIN was wrong.
     asked: Vec<(u8, bool)>,
+    /// How many PINs had been asked for when each "unknown key" hint came.
+    hints: Vec<usize>,
 }
 
 #[derive(Clone, Default)]
@@ -257,22 +259,78 @@ impl Prompt for Person {
     }
 
     fn touch(&mut self) {}
+
+    fn unknown_key(&mut self) {
+        let mut answers = self.0.borrow_mut();
+        let asked = answers.asked.len();
+        answers.hints.push(asked);
+    }
+}
+
+fn in_memory(key: &Arc<Key>) -> Box<dyn Transport> {
+    Box::new(InMemory {
+        handler: CtapHidHandler::new(Handler(Arc::clone(key))),
+        answers: VecDeque::new(),
+    })
 }
 
 fn plugged_in(keys: &[&Arc<Key>], person: &Person) -> SecurityKeys<Person> {
     let keys: Vec<_> = keys.iter().map(|key| Arc::clone(key)).collect();
-    let find = move || {
-        Ok(keys
-            .iter()
-            .map(|key| {
-                Box::new(InMemory {
-                    handler: CtapHidHandler::new(Handler(Arc::clone(key))),
-                    answers: VecDeque::new(),
-                }) as Box<dyn Transport>
-            })
-            .collect())
-    };
+    let find = move || Ok(keys.iter().map(in_memory).collect());
     SecurityKeys::new(find, person.clone())
+}
+
+/// A key that cannot be used: one without FIDO2, or one that another application holds.
+struct Unusable {
+    busy: bool,
+    answers: VecDeque<[u8; REPORT_BYTES]>,
+}
+
+impl Transport for Unusable {
+    fn send(&mut self, report: &[u8; REPORT_BYTES]) -> io::Result<()> {
+        let mut answer = [0; REPORT_BYTES];
+        answer[..5].copy_from_slice(&report[..5]);
+        if report[4] == 0x86 {
+            // CTAPHID_INIT: the nonce, a channel, versions and the capabilities.
+            answer[6] = 17;
+            answer[7..15].copy_from_slice(&report[7..15]);
+            answer[15..19].copy_from_slice(&[9, 9, 9, 9]);
+            answer[23] = if self.busy { 0x04 } else { 0 };
+        } else {
+            // CTAPHID_ERROR: the channel is busy.
+            answer[4] = 0xbf;
+            answer[6] = 1;
+            answer[7] = 0x06;
+        }
+        self.answers.push_back(answer);
+        Ok(())
+    }
+
+    fn receive(&mut self, _: Duration) -> io::Result<Option<[u8; REPORT_BYTES]>> {
+        Ok(self.answers.pop_front())
+    }
+}
+
+/// A key that takes a while for every answer.
+struct Slow {
+    key: Box<dyn Transport>,
+    ready: Instant,
+}
+
+impl Transport for Slow {
+    fn send(&mut self, report: &[u8; REPORT_BYTES]) -> io::Result<()> {
+        self.ready = Instant::now() + Duration::from_millis(200);
+        self.key.send(report)
+    }
+
+    fn receive(&mut self, timeout: Duration) -> io::Result<Option<[u8; REPORT_BYTES]>> {
+        let wait = self.ready.saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            std::thread::sleep(wait.min(timeout));
+            return Ok(None);
+        }
+        self.key.receive(timeout)
+    }
 }
 
 fn setup() -> Setup {
@@ -490,6 +548,98 @@ fn the_output_does_not_depend_on_the_way_the_person_was_verified() {
         decode(text.as_str().expect("output"), "first").expect("base64url")
     };
     assert_eq!(output(), output());
+}
+
+#[test]
+fn a_key_that_fails_does_not_block_the_right_one() {
+    let key = Key::new(Model::default());
+    let person = Person::knows_the_pin();
+    let data = data_key();
+    let mut keys = plugged_in(&[&key], &person);
+    let slot = enroll(&mut keys, &mut OsRandom, &data, &setup(), "Key").expect("enrolled");
+    let header = vault(&data, std::slice::from_ref(&slot));
+
+    for busy in [false, true] {
+        for first in [false, true] {
+            let right = Arc::clone(&key);
+            let find = move || {
+                let answers = VecDeque::new();
+                let mut all = vec![
+                    Box::new(Unusable { busy, answers }) as Box<dyn Transport>,
+                    in_memory(&right),
+                ];
+                if first {
+                    all.reverse();
+                }
+                Ok(all)
+            };
+            let mut keys = SecurityKeys::new(find, person.clone());
+            let (_, id) = unlock(&mut keys, &mut OsRandom, RP, &header, None).expect("unlocked");
+            assert_eq!(id, slot.id, "busy {busy}, right key first {first}");
+        }
+    }
+
+    // A busy key may be the right one, so its reason is reported when no other holds the key.
+    let stranger = Key::new(Model::default());
+    let find = move || {
+        let answers = VecDeque::new();
+        Ok(vec![
+            in_memory(&stranger),
+            Box::new(Unusable {
+                busy: true,
+                answers,
+            }) as Box<dyn Transport>,
+        ])
+    };
+    let mut keys = SecurityKeys::new(find, person.clone());
+    let error = unlock(&mut keys, &mut OsRandom, RP, &header, None).expect_err("busy");
+    assert!(error.to_string().contains("busy"), "{error}");
+}
+
+#[test]
+fn a_single_wrong_key_says_so_before_the_pin() {
+    let key = Key::new(Model::default());
+    let data = data_key();
+    let mut keys = plugged_in(&[&key], &Person::knows_the_pin());
+    let slot = enroll(&mut keys, &mut OsRandom, &data, &setup(), "Key").expect("enrolled");
+    let header = vault(&data, std::slice::from_ref(&slot));
+
+    let person = Person::knows_the_pin();
+    let mut keys = plugged_in(&[&key], &person);
+    unlock(&mut keys, &mut OsRandom, RP, &header, None).expect("unlocked");
+    assert!(person.0.borrow().hints.is_empty());
+
+    let stranger = Key::new(Model::default());
+    let person = Person::knows_the_pin();
+    let mut keys = plugged_in(&[&stranger], &person);
+    unlock(&mut keys, &mut OsRandom, RP, &header, None).expect_err("not on this key");
+    assert_eq!(person.0.borrow().hints, [0]);
+    assert!(
+        !person.asked().is_empty(),
+        "the hint does not stop the person"
+    );
+}
+
+#[test]
+fn a_slow_key_gets_one_time_limit_for_the_whole_unlock() {
+    let key = Key::new(Model::default());
+    let data = data_key();
+    let person = Person::knows_the_pin();
+    let mut keys = plugged_in(&[&key], &person);
+    let slot = enroll(&mut keys, &mut OsRandom, &data, &setup(), "Key").expect("enrolled");
+    let target = Target::slots(RP, std::slice::from_ref(&slot)).expect("targets");
+    let mut options = prf::request_options(&mut OsRandom, RP, &target).expect("options");
+    // Longer than any one answer takes, shorter than all of them.
+    options.timeout = 500;
+
+    let find = move || {
+        let key = in_memory(&key);
+        let ready = Instant::now();
+        Ok(vec![Box::new(Slow { key, ready }) as Box<dyn Transport>])
+    };
+    let mut keys = SecurityKeys::new(find, person);
+    let error = keys.get(&options).expect_err("too slow");
+    assert!(error.to_string().contains("no answer in time"), "{error}");
 }
 
 /// The same through the kernel: the key is a uhid device and `SecurityKeys::usb` finds its

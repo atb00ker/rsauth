@@ -2018,7 +2018,7 @@ Native Rust clients use the same policy through `rsauth::vault::prf` (`Setup::op
 
 A native client that wraps its platform's API in `rsauth::vault::prf::native::Authenticator` (two blocking calls, `create` and `get`, WebAuthn JSON in and out, the equivalent of `navigator.credentials.create` and `get`) gets the whole ceremony from the library: `prf::native::enroll` creates the credential, evaluates PRF with an assertion when creation returned no output, wraps the slot, and opens it with a fresh assertion before returning it (send it with `Keys::change`); `prf::native::unlock` asks for any of the vault's keys at the relying party and opens the header with the seal and rollback checks. The platform table in [ADR-012](./adr/012-vault-security-keys.md) lists the APIs.
 
-For Linux, where WebKitGTK has no WebAuthn, the library ships that implementation for USB security keys (feature `vault-ctap`): `rsauth::vault::ctap::SecurityKeys::usb(prompt)`. Your `Prompt` asks for the PIN, shows "touch your security key" and says when the person gave up. The calls block, so run them off the interface's thread:
+For Linux, where WebKitGTK has no WebAuthn, the library ships that implementation for USB security keys (feature `vault-ctap`): `rsauth::vault::ctap::SecurityKeys::usb(prompt)`. Your `Prompt` asks for the PIN, shows "touch your security key" and says when the person gave up. Its `unknown_key` can say that the only key plugged in seems to hold no key for the account. The calls block, so run them off the interface's thread:
 
 ```rust
 let mut keys = rsauth::vault::ctap::SecurityKeys::usb(prompt);
