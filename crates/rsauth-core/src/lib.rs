@@ -55,8 +55,8 @@ pub use crate::entities::{
     RequestOptions, Verified, check_credential, check_prf,
 };
 pub use crate::entities::{
-    AcceptedWays, Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Identity,
-    IdentityKey, KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MAX_SLOTS, MfaChallenge,
+    AcceptedWays, Admission, Attempt, Caller, Challenge, ChallengeKey, Ended, Factors, Guess,
+    Identity, IdentityKey, KeySlot, Lockout, MAX_DEVICES, MAX_NOTE_CHARS, MAX_SLOTS, MfaChallenge,
     MfaPurpose, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState,
     Principal, Provider, Purpose, Refusal, RegisterPolicy, Reservation, RetiredKey, ServerCopy,
     Session, SignInWays, SignupRequest, StartedOver, Subject, Successor, TotpFactor, User,
@@ -106,13 +106,15 @@ pub use crate::services::{
     TrustInput, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
-pub use crate::services::{Delivery, EmailService};
+pub use crate::services::{
+    CaptchaChallenge, CaptchaParameters, Delivery, EmailService, KnownDevice,
+};
 pub use crate::values::{
-    AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DisplayName,
-    Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label, MAX_TRUST_BYTES,
-    Page, PasskeyId, Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt, Scope, Seal,
-    SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust, SessionId,
-    SessionToken, Signature, SigningKey, SlotId, SlotKind, TokenHash, UserId, Username,
+    AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DeviceId,
+    DisplayName, Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label,
+    MAX_TRUST_BYTES, Page, PasskeyId, Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt,
+    Scope, Seal, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust,
+    SessionId, SessionToken, Signature, SigningKey, SlotId, SlotKind, TokenHash, UserId, Username,
     VaultScheme, Verifier, Wrap,
 };
 pub use crate::vault_keys::{AccountKey, VaultKeys};

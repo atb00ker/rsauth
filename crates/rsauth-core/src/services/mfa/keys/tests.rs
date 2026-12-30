@@ -866,6 +866,7 @@ async fn a_key_stored_while_the_account_changes_sends_the_notice() {
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(
             EmailConfig::builder("https://app.example/auth/email", SECRET)
+                .captcha(false)
                 .build()
                 .expect("valid settings"),
         )

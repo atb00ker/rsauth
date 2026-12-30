@@ -104,6 +104,7 @@ pub(super) const ORDER: &[&str] = &[
     email::TTL_MINUTES,
     email::PER_HOUR,
     email::IP_PER_HOUR,
+    email::CAPTCHA,
     email::MAX_ATTEMPTS,
     forward::PROVIDER,
     forward::PROXIES,

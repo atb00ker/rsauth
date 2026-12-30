@@ -428,6 +428,10 @@ impl AuthService {
             okta: self.config.okta().map(OidcProvider::new),
             auth0: self.config.auth0().map(OidcProvider::new),
             password_recovery: self.recovers(),
+            email_captcha: self
+                .config
+                .email()
+                .is_some_and(crate::config::EmailConfig::captcha),
             administrator_password_enrollment: self.password(),
             administrator_mfa_reset: self.administrator_mfa_reset(),
             end_to_end_by_default: self.config.end_to_end_by_default(),
@@ -578,7 +582,7 @@ impl AuthService {
 
     /// Deletes expired sessions, the sign-in failures of usernames without an account that no
     /// longer count, expired email challenges, the records of exchanged OpenID Connect ID tokens
-    /// that no longer count, and (while `AUTH_MFA` is on) expired second-step challenges, stale
+    /// and used captcha answers that no longer count, and (while `AUTH_MFA` is on) expired second-step challenges, stale
     /// unconfirmed authenticators, and second-step failures that never locked and no longer
     /// count, (while password sign-in is on) expired OPAQUE states and enrollments, and (while
     /// passkey sign-in is on) expired passkey sign-in ceremonies, and (while

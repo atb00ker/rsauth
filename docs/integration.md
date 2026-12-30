@@ -1201,7 +1201,7 @@ export async function callback(): Promise<string> {
 }
 ```
 
-The exchange answers `401 UNAUTHORIZED` for any token that fails a check (signature, issuer, audience, `azp`, expiry, a nonce not made for this server, a token older than `max_age`, a token already exchanged) and `403 FORBIDDEN` for a disabled account; the reason is logged at debug level as `rsauth.oidc.token-rejected`, never the token. Store the session token as in [Storing the Token](#storing-the-token); the provider's tokens can be dropped right after the exchange (each ID token is exchanged once across every instance, recorded in `auth.oidc_exchanges`, so a retry after a lost response needs a new sign-in at the provider; an exchange that fails on the server's side, such as a disabled account, releases the token for another try). Custom ports need `Ports::replays` for this record.
+The exchange answers `401 UNAUTHORIZED` for any token that fails a check (signature, issuer, audience, `azp`, expiry, a nonce not made for this server, a token older than `max_age`, a token already exchanged) and `403 FORBIDDEN` for a disabled account; the reason is logged at info level as `rsauth.oidc.token-rejected` (at debug level for a token that is only too old), never the token. Store the session token as in [Storing the Token](#storing-the-token); the provider's tokens can be dropped right after the exchange (each ID token is exchanged once across every instance, recorded in `auth.replays`, so a retry after a lost response needs a new sign-in at the provider; an exchange that fails on the server's side, such as a disabled account, releases the token for another try). Custom ports need `Ports::replays` for this record.
 
 Applications without axum call the service with the same values: `auth.oidc().expect("oidc enabled").sign_in(&id_token, &nonce, &client).await?` returns the session token, its expiry, and the user.
 
@@ -1393,31 +1393,56 @@ The mails name the product from `AUTH_PRODUCT_NAME`. The mailer installs no rust
 | --- | --- | --- |
 | `AUTH_EMAIL_LINK_URL` | required | The application's page that the link opens; RSAuth appends `#token=<token>` as a fragment, so the token stays out of server and proxy logs (`https`; `http` only to `localhost`, `127.0.0.1`, or `[::1]`; no fragment) |
 | `AUTH_EMAIL_SECRET` | required | Server secret that keys the HMAC-SHA256 hashes codes and link tokens are stored as, so a copy of the database alone does not reveal codes. At least 32 bytes of random text (`openssl rand -base64 32`), the same on every instance, kept in the secret store with the database password, never in the database. Weak values (short, few distinct characters, whitespace, placeholder words such as `changeme` or `secret`) fail at startup |
-| `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: challenges issued under it still verify, new ones use `AUTH_EMAIL_SECRET`. To rotate, move the old value here and set a new `AUTH_EMAIL_SECRET` on every instance; remove this one after `AUTH_EMAIL_TTL_MINUTES` |
+| `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: challenges issued under it still verify, new ones use `AUTH_EMAIL_SECRET`. To rotate, move the old value here and set a new `AUTH_EMAIL_SECRET` on every instance; remove this one after `AUTH_EMAIL_TTL_MINUTES`, or after 90 days to keep the known devices |
 | `AUTH_PRODUCT_NAME` | empty | Named in the subject and text of the mails ("Your sign-in code for My App"); without it the mails name no product |
 | `AUTH_EMAIL_NEW_ACCOUNTS` | `off` | `off`: only addresses of existing accounts get mail; `pending`: the first sign-in creates an account that waits for approval; `open`: it creates an active account |
 | `AUTH_EMAIL_TTL_MINUTES` | `15` | How long a code and its link work (1 to 60) |
-| `AUTH_EMAIL_PER_HOUR` | `5` | Challenges per address per hour, counted in the database; over it, no mail (1 to 100). Plus-addressed variants (`jane+tag@example.com`) count against their mailbox (`jane@example.com`); they stay separate addresses otherwise. The same number bounds address changes per account per hour |
+| `AUTH_EMAIL_PER_HOUR` | `5` | Challenges per address per hour from unknown devices, and the same number for each [known device](#make-a-device-known), counted in the database; over it, no mail (1 to 100). Plus-addressed variants (`jane+tag@example.com`) count against their mailbox (`jane@example.com`); they stay separate addresses otherwise. The same number bounds address changes per account per hour |
 | `AUTH_EMAIL_IP_PER_HOUR` | `30` | Starts per client IP per hour on this instance, `429` over it |
+| `AUTH_EMAIL_CAPTCHA` | `true` | Sign-in and recovery need the [answer to a captcha](#show-the-captcha) before a mail goes out. Turn it off when every client is a native app |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent the sign-in must be to start an address change (1 to 1440) |
 
-Configuration in code: `EmailConfig::builder(link_url, secret)` (and `previous_secret` during a rotation) and `AuthConfig::builder().email(...)`; the builder also sets `max_attempts`, the wrong codes that end a challenge (default 5). Failed redemptions also count toward `AUTH_IP_FAILURE_LIMIT`, as wrong passwords do.
+Configuration in code: `EmailConfig::builder(link_url, secret)` (and `previous_secret` during a rotation) and `AuthConfig::builder().email(...)`; the builder also sets `max_attempts`, the wrong codes that end a challenge's code (default 5). Failed redemptions also count toward `AUTH_IP_FAILURE_LIMIT`, as wrong passwords do.
+
+### Show the Captcha
+
+While `emailCaptcha` of `GET /auth/setup` is `true` (`AUTH_EMAIL_CAPTCHA`, the default), asking for a sign-in or recovery mail needs the answer to a captcha. It is the proof of work of [ALTCHA](https://altcha.org/docs/v2/), which RSAuth makes and checks itself: the browser computes for a moment, and the person solves no puzzle. It makes many requests costly, and does not prove that a person is there ([ADR-006](./adr/006-email-sign-in.md#captcha)).
+
+Install the widget (`pnpm add altcha`, version 3) and bundle it with the web app, so that nothing is loaded from another server:
+
+```ts
+import "altcha"; // registers <altcha-widget>
+import { authRoutes } from "@rsauth/contracts";
+
+const widget = document.createElement("altcha-widget");
+widget.setAttribute("challenge", `/api${authRoutes.emailCaptcha}`);
+let captcha: string | undefined;
+widget.addEventListener("verified", (event) => {
+  captcha = (event as CustomEvent<{ payload: string }>).detail.payload;
+});
+form.append(widget);
+```
+
+An answer works once and for ten minutes. A missing, wrong, expired, or used one answers `400 INVALID_CAPTCHA` and sends no mail: call `widget.reset()` and let it solve a new challenge, also before every resend. A strict Content Security Policy needs `altcha/external`, as the widget's documentation describes. A native client can solve the challenge with an ALTCHA library of its language.
 
 ### Sign In From the Web App
 
 ```ts
-import { authRoutes, emailStartRequestSchema, emailVerifyRequestSchema, signInBodySchema } from "@rsauth/contracts";
+import { authRoutes, emailStartBodySchema, emailStartRequestSchema, emailVerifyRequestSchema, signInBodySchema } from "@rsauth/contracts";
 
-// 1. Ask for a mail. The answer is 202 with the same body for every address.
-await fetch(`/api${authRoutes.emailStart}`, {
+// 1. Ask for a mail. The answer is 202 with the same form for every address.
+const started = await fetch(`/api${authRoutes.emailStart}`, {
   method: "POST",
   headers: { "content-type": "application/json" },
-  body: JSON.stringify(emailStartRequestSchema.parse({ email })),
+  // `device` is the token of a known device, when there is one.
+  body: JSON.stringify(emailStartRequestSchema.parse({ email, captcha, device })),
 });
+// Keep it in memory: the code works only together with it.
+const { request } = emailStartBodySchema.parse(await started.json()).data;
 // Show: "If an account exists for this address, a code is on its way."
 
 // 2a. The person types the code from the mail.
-const body = emailVerifyRequestSchema.parse({ email, code });
+const body = emailVerifyRequestSchema.parse({ email, code, request });
 // 2b. Or, on the link's page, after the person presses a button: { token }.
 const response = await fetch(`/api${authRoutes.emailVerify}`, {
   method: "POST",
@@ -1428,7 +1453,15 @@ const { data } = signInBodySchema.parse(await response.json());
 // data.token: the session token; data.user.pending: the account waits for approval.
 ```
 
-Every failed redemption answers `401 INVALID_CODE` ("The code or link is invalid or has expired. Request a new one."), whatever the reason, so the answer never tells whether an address has an account. After a valid code, `AUTH_EMAIL_NEW_ACCOUNTS=off` answers `403 REGISTRATION_CLOSED` for an address without an account, and a disabled account answers `403 FORBIDDEN`.
+Every failed redemption answers `401 INVALID_CODE` ("The code or link is invalid or has expired. Request a new one."), whatever the reason, so the answer never tells whether an address has an account. A wrong code counts only against the mail of the `request` sent with it. Earlier mails keep working when the person asks again, so keep the `request` of each: with any one that is still open, the code of every open mail to the address works. When the limit held the last mail back its `request` opens nothing, so after `INVALID_CODE` try the one before it. The link needs no `request`. After a valid code, `AUTH_EMAIL_NEW_ACCOUNTS=off` answers `403 REGISTRATION_CLOSED` for an address without an account, and a disabled account answers `403 FORBIDDEN`.
+
+### Make a Device Known
+
+Strangers can use up the mails that an address gets in an hour. A device that the person signed in on before has an allowance of its own, once it holds a device token:
+
+- After a sign-in with any method, when the account has a verified address (`user.email`), call `POST /auth/email/device` (`authRoutes.emailDevice`, no body) and store `device` of the answer on the device, for each server and address. It ends at `expiresAt`, after 90 days: ask again now and then, and after the address changed. The tokens of one session share one allowance. Without a verified address the answer is `404`.
+- Send it as `device` with `POST /auth/email/start` and `POST /auth/password/forgot` for that address. A token that is invalid or for another address counts as none, without an error.
+- Keep it when the person signs out: it signs nobody in, and is needed exactly then. It is not the `device` token of [password sign-in](#16-opaque-password-authentication).
 
 ### Host the Link Page
 
@@ -1442,7 +1475,7 @@ RSAuth serves no HTML, so `AUTH_EMAIL_LINK_URL` points at a page of the web app.
 
 Password, Microsoft, and OpenID Connect accounts have no email until the person confirms one. Signed in, they call `POST /auth/email/change` with `{ email }` (`202`, a mail with a code only) and then `POST /auth/email/confirm` with `{ code }`, which answers the updated user.
 
-Because a confirmed address can then sign in, `change` needs the person's password, confirmed in the current session within `AUTH_RECENT_SIGNIN_MINUTES` (10 by default), in the same way as before a first second factor (`POST /auth/opaque/confirm`). An account without a password needs a session created within that time instead. Otherwise the answer is `401 REAUTH_REQUIRED`: ask for the password (or ask an account without one to sign in again) and retry. Callers without a session (Microsoft sign-in) cannot confirm anything and always get `REAUTH_REQUIRED` here; pending accounts get `403 ACCOUNT_PENDING`. `change` also works while `AUTH_EMAIL_NEW_ACCOUNTS=off`, since it confirms an address for an existing account, but it cannot be used to mail arbitrary addresses at volume: the per-IP start limit, the per-mailbox limit, and a per-account limit (`AUTH_EMAIL_PER_HOUR` changes an hour) all apply. From then on they can also sign in by email; an account is only ever found by an address it confirmed. An address that another account confirmed fails at `confirm` with `409 EMAIL_TAKEN`. When the account had a verified address before, that address gets a notice of the change (the new address masked), so a change made from a stolen session does not go unnoticed. The notice does not wait for the request (with the facade; custom wiring without it sets `Ports::spawner`). Changing the address also ends the account's other sessions, access tokens, and open second steps, and `User::admits` refuses the application's own credentials from before it; the session that made the change stays. Without axum: `email.change(&principal, address, &client)` and `email.confirm(&principal, code, &client)`.
+Because a confirmed address can then sign in, `change` needs the person's password, confirmed in the current session within `AUTH_RECENT_SIGNIN_MINUTES` (10 by default), in the same way as before a first second factor (`POST /auth/opaque/confirm`). An account without a password needs a session created within that time instead. Otherwise the answer is `401 REAUTH_REQUIRED`: ask for the password (or ask an account without one to sign in again) and retry. Callers without a session (Microsoft sign-in) cannot confirm anything and always get `REAUTH_REQUIRED` here; pending accounts get `403 ACCOUNT_PENDING`. `change` also works while `AUTH_EMAIL_NEW_ACCOUNTS=off`, since it confirms an address for an existing account, but it cannot be used to mail arbitrary addresses at volume: the per-IP start limit, the per-mailbox limit, and a per-account limit (`AUTH_EMAIL_PER_HOUR` changes an hour) all apply. It needs no captcha, and `confirm` no `request`. From then on they can also sign in by email; an account is only ever found by an address it confirmed. An address that another account confirmed fails at `confirm` with `409 EMAIL_TAKEN`. When the account had a verified address before, that address gets a notice of the change (the new address masked), so a change made from a stolen session does not go unnoticed. The notice does not wait for the request (with the facade; custom wiring without it sets `Ports::spawner`). Changing the address also ends the account's other sessions, access tokens, and open second steps, and `User::admits` refuses the application's own credentials from before it; the session that made the change stays. Without axum: `email.change(&principal, address, &client)` and `email.confirm(&principal, code, &client)`.
 
 ### Remove an Address
 
@@ -1456,8 +1489,8 @@ No email sign-in creates an administrator. While no active administrator exists,
 
 With password sign-in on, the same mail setup recovers a forgotten password without an administrator ([ADR-013](./adr/013-smtp-mailer.md)). Recovery is on while `password` and `email` are in `AUTH_METHODS` and `AUTH_PASSWORD_RECOVERY_URL` names the web app's recovery page (`https`, or `http` to the loopback host, with no fragment). With the variable set and a required method off, startup fails. `GET /auth/setup` then answers `passwordRecovery: true`, so a sign-in screen can offer "Forgot password". See the [account recovery contract](./account-recovery.md) for all capabilities, proof requirements, and errors.
 
-1. The person enters their address. `POST authRoutes.passwordForgot` with `{ email }` answers `202` with `{ data: { expiresInSecs } }` for every well-formed address within the client limit. Show the same message for everyone. Only an eligible account with a password whose verified address it is gets a mail with a code (`ABCD-EFGH-JKMN`) and a link (`AUTH_PASSWORD_RECOVERY_URL` with `#token=<token>` appended).
-2. The person redeems the mail. `POST authRoutes.passwordReset` with `{ email, code }` or `{ token }` answers `200` with an `EnrollmentResponse`. The account's sessions, access tokens, open MFA challenges, and sign-in passkeys end and its lockout clears at redemption. Its old password keeps working until the new one is registered. A wrong, expired, used, or superseded code or link answers `401 INVALID_CODE`, and failed attempts count against the client's IP.
+1. The person enters their address. `POST authRoutes.passwordForgot` with `{ email, captcha, device }`, [as for sign-in](#show-the-captcha), answers `202` with `{ data: { expiresInSecs, request } }` for every well-formed address within the client limit. Show the same message for everyone. Only an eligible account with a password whose verified address it is gets a mail with a code (`ABCD-EFGH-JKMN`) and a link (`AUTH_PASSWORD_RECOVERY_URL` with `#token=<token>` appended).
+2. The person redeems the mail. `POST authRoutes.passwordReset` with `{ email, code, request }` or `{ token }` answers `200` with an `EnrollmentResponse`. The account's sessions, access tokens, open MFA challenges, and sign-in passkeys end and its lockout clears at redemption. Its old password keeps working until the new one is registered. A wrong, expired, or used code or link answers `401 INVALID_CODE`, and failed attempts count against the client's IP.
 3. The page registers the new password with OPAQUE in the browser, just as for an [invitation](#invitations-and-password-resets). Call `POST authRoutes.opaqueEnrollStart` with `{ enrollment, registrationRequest }`, then `POST authRoutes.opaqueEnrollFinish` with `{ registration, registrationRecord }`. Finish answers `200` with `PasswordSetResponse`; it ends access once more, and the next sign-in applies the existing MFA policy. The enrollment works for `AUTH_EMAIL_TTL_MINUTES`. A person who loses it asks for another mail.
 
 ```ts
@@ -1474,12 +1507,13 @@ import { z } from "zod";
 // apiFetch from Call the Routes maps errors to ApiError. It posts only to the trusted API.
 const recoveryPost: RecoveryPost = (route, body) =>
   apiFetch(z.unknown(), route, { method: "POST", body });
-await startPasswordRecovery(recoveryPost, email); // 202 for an eligible or unknown address
+// 202 for an eligible or unknown address
+const { request } = await startPasswordRecovery(recoveryPost, { email, captcha, device });
 
 // For code entry, `server` is the trusted origin of the API this client calls.
 const code = await codeForServer(server, typed);
 if (code === null) throw new Error("This code does not match this server.");
-const offered = await redeemPasswordRecovery(recoveryPost, { email, code });
+const offered = await redeemPasswordRecovery(recoveryPost, { email, code, request });
 await opaque.ready;
 const effects = await enrollPassword(
   recoveryPost,
@@ -1497,27 +1531,33 @@ Recovery and enrollment finish return `403 FORBIDDEN` if revoking sign-in passke
 
 Show `passkeysEnded`, `signInEmail`, and `contentNeedsKey` using the result from both steps. When the server can open the account, normal sign-in gives the new device access to its data ([Open It on a New Device](#open-it-on-a-new-device)). `contentNeedsKey: true` means that the server cannot open the account, because only the person's devices can or it lost its copy of the key: they need an existing unlock method. Repair a `stale` vault password slot only after unlocking with another slot ([Unlock With the Sign-In Password](#unlock-with-the-sign-in-password)).
 
-Without axum, `auth.recovery()` is `Some` while recovery is on. `forgot(&address, &client)?` returns a `Delivery` to spawn after answering, as `EmailService::start` does. `reset_token(&token, &client).await?` and `reset_code(&address, &code, &client).await?` return the `Enrollment` to answer as `EnrollmentResponse`.
+Without axum, `auth.recovery()` is `Some` while recovery is on. `forgot(&address, captcha, &client).await?` returns a `Delivery` to spawn after answering, as `EmailService::start` does. `reset_token(&token, &client).await?` and `reset_code(&address, &code, &request, &client).await?` return the `Enrollment` to answer as `EnrollmentResponse`.
 
 ### Call It Without axum
 
-`start` checks the input and the client's limit and returns a `Delivery` without touching accounts; answer the client first, then send, so the answer and its timing never depend on the address:
+`start` checks the input, the client's limit, and the captcha and returns a `Delivery` without touching accounts; answer the client first, then send, so the answer and its timing never depend on the address:
 
 ```rust,ignore
 let email = auth.email().expect("email enabled");
-let delivery = email.start(&address, &client)?; // Validation or RateLimited only
+// GET /auth/email/captcha: `email.captcha()?` as JSON, `None` while the captcha is off.
+let client = client.with_device(device); // the known device's token, if the client sent one
+let delivery = email.start(&address, captcha.as_deref(), &client).await?; // Validation, RateLimited or InvalidCaptcha only
+// answer 202 { "data": { "expiresInSecs": ..., "request": ... } } (delivery.lifetime() and
+// delivery.request(), read before spawning)
 tokio::spawn(delivery.send()); // looks the address up, stores the challenge, calls the Mailer
-// answer 202 { "data": { "expiresInSecs": ... } } (delivery.lifetime(), read before spawning)
 
 // A `SignIn`: a session, or the second step the account needs (section 15).
-let outcome = email.redeem_code(&address, &code, &client).await?; // or redeem_token(&token, &client)
+let outcome = email.redeem_code(&address, &code, &request, &client).await?; // or redeem_token(&token, &client)
+
+// POST /auth/email/device, for a signed-in caller: { device: known.token, expiresAt }.
+let known = email.remember_device(&principal).await?;
 ```
 
-`auth.service().purge()` also deletes old challenges (and, with OpenID Connect sign-in, the records of exchanged ID tokens).
+`auth.service().purge()` also deletes old challenges, the records of used captcha answers and, with OpenID Connect sign-in, those of exchanged ID tokens.
 
 ### Test Without a Mail Server
 
-With the `testing` feature, `Fakes::new().mailer` is a `FakeMailer`: `fakes.ports()` wires it, `fakes.mailer.last("jane@example.com")` returns the last mail to an address (with its `code()` and `link()`), and `FakeMailer::token(&mail)` reads the token out of the link. Against a real database, pass it to `RsAuth::builder().pool(pool).mailer(...)`.
+With the `testing` feature, `Fakes::new().mailer` is a `FakeMailer`: `fakes.ports()` wires it, `fakes.mailer.last("jane@example.com")` returns the last mail to an address (with its `code()` and `link()`), and `FakeMailer::token(&mail)` reads the token out of the link. `solve_captcha` answers a captcha challenge. Against a real database, pass it to `RsAuth::builder().pool(pool).mailer(...)`.
 
 ## 14. Encrypting Application Data
 

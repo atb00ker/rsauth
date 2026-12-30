@@ -24,9 +24,10 @@ const FIXTURE: &str = "
         now() + interval '1 day', 'verify', 'password'
     FROM auth.users;
     INSERT INTO auth.email_challenges
-        (id, user_id, code_hash, token_hash, created_at, expires_at, purpose, email, mailbox)
+        (id, user_id, code_hash, token_hash, request_hash, created_at, expires_at, purpose, email,
+         mailbox)
     SELECT gen_random_uuid(), id, decode(repeat('06', 32), 'hex'), decode(repeat('07', 32), 'hex'),
-        now(), now() + interval '1 day', 'recover', 'alice@example.com', 'alice@example.com'
+        decode(repeat('11', 32), 'hex'), now(), now() + interval '1 day', 'recover', 'alice@example.com', 'alice@example.com'
     FROM auth.users;
     INSERT INTO auth.webauthn_challenges (user_id, created_at, expires_at, purpose, binding, challenge)
     SELECT id, now(), now() + interval '1 day', 'verify', decode(repeat('08', 32), 'hex'),
@@ -45,7 +46,7 @@ const FIXTURE: &str = "
     SELECT id, now(), now(), now() + interval '1 day', 'password',
         decode(repeat('0e', 32), 'hex'), decode(repeat('0f', 32), 'hex'), 'kept'
     FROM auth.users;
-    INSERT INTO auth.oidc_exchanges (expires_at, token_hash)
+    INSERT INTO auth.replays (expires_at, token_hash)
     VALUES (now() + interval '1 day', decode(repeat('10', 32), 'hex'));
 ";
 
@@ -101,7 +102,7 @@ async fn ends_temporary_access_in_the_callers_transaction(pool: PgPool) {
 
     let kept: (i64, i64, bool, i64, bool) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM auth.users),
-                (SELECT count(*) FROM auth.oidc_exchanges),
+                (SELECT count(*) FROM auth.replays),
                 EXISTS (SELECT 1 FROM auth.signup_requests WHERE note = 'kept' AND expires_at = 'epoch'::timestamptz),
                 (SELECT last_step FROM auth.totp_factors),
                 (SELECT consumed_at IS NOT NULL FROM auth.email_challenges)",

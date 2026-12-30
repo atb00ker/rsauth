@@ -104,6 +104,11 @@ impl KeyedHasher for FakeTokens {
         let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         TokenIssuer::hash(self, &format!("{key}|{message}"))
     }
+
+    /// Not PBKDF2: one round, whatever is asked for.
+    fn stretch(&self, password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
+        Self::mix(&[b"stretch", password, salt, &rounds.to_be_bytes()])
+    }
 }
 
 /// Not SHA-256: four seeded SipHash runs over the bytes, deterministic within a build.

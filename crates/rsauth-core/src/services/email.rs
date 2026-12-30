@@ -4,11 +4,16 @@
 //! [`EmailService::redeem_token`]). Signed-in people confirm a new address the same way, by
 //! code ([`EmailService::change`], [`EmailService::confirm`]).
 //!
-//! `start` answers the same for every address: it validates the input and checks the client's
-//! limit, and returns a [`Delivery`] that does the work that depends on the address (reading the
+//! `start` answers the same for every address: it validates the input, checks the client's limit
+//! and the captcha (`AUTH_EMAIL_CAPTCHA`, see `captcha`), and returns a [`Delivery`] that does the work that depends on the address (reading the
 //! account, storing the challenge, calling the [`Mailer`]). Run the delivery after answering
 //! (the axum route spawns it), so neither the answer nor its timing tells whether the address
 //! has an account. See ADR-006.
+//!
+//! A new mail leaves the earlier ones usable, since anyone may ask for one. Whoever asks gets a
+//! handle ([`Delivery::request`]) and sends it with the code: wrong codes count against the mail
+//! of that handle only. A device that signed in before has an allowance of mails of its own (see
+//! `device`).
 //!
 //! Password recovery ([`RecoveryService`]) mails its codes and links through the same
 //! challenges, limits, and delivery slots; see `recovery`.
@@ -18,6 +23,8 @@
 //! no longer verify.
 
 mod accounts;
+mod captcha;
+mod device;
 pub(crate) mod message;
 #[cfg(feature = "password")]
 mod recovery;
@@ -29,7 +36,8 @@ use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{
-    AcceptedWays, Challenge, ChallengeKey, Principal, Purpose, User, code, code_tag, read_code,
+    AcceptedWays, Challenge, ChallengeKey, Guess, Principal, Purpose, User, code, code_tag,
+    read_code,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -38,6 +46,7 @@ use crate::ports::OpaqueRepository;
 use crate::ports::{
     Clock, EmailRepository, KeyedHasher, Mailer, Ports, TokenIssuer, UserRepository,
 };
+use crate::services::email::captcha::Captcha;
 use crate::services::email::message::compose;
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::SignIn;
@@ -48,8 +57,12 @@ use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
 use crate::services::shared::stamp_access_end;
 use crate::services::stepup::StepUp;
-use crate::values::{AuthMethod, ChallengeId, ClientInfo, Email, Role, TokenHash, UserId};
+use crate::values::{
+    AuthMethod, ChallengeId, ClientInfo, Email, Role, SessionToken, TokenHash, UserId,
+};
 
+pub use crate::services::email::captcha::{CaptchaChallenge, CaptchaParameters};
+pub use crate::services::email::device::KnownDevice;
 #[cfg(feature = "password")]
 pub use crate::services::email::recovery::RecoveryService;
 
@@ -81,6 +94,8 @@ pub struct EmailService {
     guard: LoginGuard,
     /// Starts per client IP.
     starts: RateLimiter,
+    /// The captcha of starts, while `AUTH_EMAIL_CAPTCHA` is on.
+    captcha: Option<Captcha>,
     /// Deliveries in flight, at most [`MAX_DELIVERIES`].
     deliveries: Arc<AtomicUsize>,
     /// The second step of sign-in, while `AUTH_MFA` is on.
@@ -115,7 +130,8 @@ enum Kind {
 }
 
 impl EmailService {
-    /// Needs [`Ports::emails`], [`Ports::mailer`], and [`Ports::keyed`].
+    /// Needs [`Ports::emails`], [`Ports::mailer`], and [`Ports::keyed`], and [`Ports::replays`]
+    /// for the captcha.
     pub(crate) fn new(
         ports: &Ports,
         config: &AuthConfig,
@@ -134,7 +150,12 @@ impl EmailService {
                 "email sign-in needs Ports::emails, Ports::mailer, and Ports::keyed",
             ));
         };
+        let captcha = settings
+            .captcha()
+            .then(|| Captcha::new(ports, keyed.clone(), settings))
+            .transpose()?;
         Ok(Self {
+            captcha,
             emails,
             users: ports.users.clone(),
             mailer,
@@ -170,13 +191,48 @@ impl EmailService {
         &self.config
     }
 
-    /// Starts a sign-in for `email`: validates it (`Validation` on `email`) and counts the
-    /// start against the client's IP (`RateLimited` over `AUTH_EMAIL_IP_PER_HOUR`), then returns
-    /// the [`Delivery`] that mails the code and link. Answer the client first and run
-    /// [`Delivery::send`] after (spawn it): the answer must not depend on the address. While
-    /// 256 deliveries are in flight, further starts fail with `RateLimited` for every address.
-    pub fn start(self: &Arc<Self>, email: &str, client: &ClientInfo) -> AuthResult<Delivery> {
-        self.delivery(email, Kind::SignIn, client)
+    /// A new captcha challenge for [`EmailService::start`] and `RecoveryService::forgot`, to
+    /// serve as JSON to the ALTCHA widget; `None` while `AUTH_EMAIL_CAPTCHA` is off. Limit the
+    /// calls per client, as for every public route.
+    pub fn captcha(&self) -> AuthResult<Option<CaptchaChallenge>> {
+        self.captcha.as_ref().map(Captcha::challenge).transpose()
+    }
+
+    /// Starts a sign-in for `email`: validates it (`Validation` on `email`), counts the
+    /// start against the client's IP (`RateLimited` over `AUTH_EMAIL_IP_PER_HOUR`), and takes the
+    /// `captcha` answer (`InvalidCaptcha`; not read while `AUTH_EMAIL_CAPTCHA` is off), then
+    /// returns the [`Delivery`] that mails the code and link. Answer the client with
+    /// [`Delivery::request`] first and run [`Delivery::send`] after (spawn it): the answer must
+    /// not depend on the address. While 256 deliveries are in flight, further starts fail with
+    /// `RateLimited` for every address. Put the device token of
+    /// [`EmailService::remember_device`], when the client sent one, in `client`
+    /// ([`ClientInfo::with_device`]).
+    pub async fn start(
+        self: &Arc<Self>,
+        email: &str,
+        captcha: Option<&str>,
+        client: &ClientInfo,
+    ) -> AuthResult<Delivery> {
+        self.request(email, Kind::SignIn, captcha, client).await
+    }
+
+    /// A delivery anyone may ask for, so one that needs the captcha.
+    async fn request(
+        self: &Arc<Self>,
+        email: &str,
+        kind: Kind,
+        captcha: Option<&str>,
+        client: &ClientInfo,
+    ) -> AuthResult<Delivery> {
+        let mut delivery = self.delivery(email, kind, client)?;
+        if let Some(required) = &self.captcha
+            && let Err(error) = required.check(captcha).await
+        {
+            tracing::info!(ip = ?client.ip(), code = error.code(), "rsauth.email.captcha-refused");
+            return Err(error);
+        }
+        delivery.device = client.device().map(str::to_owned);
+        Ok(delivery)
     }
 
     /// Validates `email`, counts the start against the client's IP, and takes a delivery slot.
@@ -194,39 +250,57 @@ impl EmailService {
                 retry_after_secs: BUSY_RETRY_SECS,
             });
         };
+        let (request, request_hash) = self.tokens.issue();
         Ok(Delivery {
             service: self.clone(),
             email,
             kind,
+            request,
+            request_hash,
+            device: None,
             ip: client.ip(),
             _slot: slot,
         })
     }
 
+    /// Presents a typed `code` to the open challenges of `key`; `None` for every failure.
+    async fn redeem(
+        &self,
+        key: ChallengeKey,
+        code: &str,
+        request: Option<&str>,
+    ) -> AuthResult<Option<Challenge>> {
+        let Some(code) = read_code(code) else {
+            return Ok(None);
+        };
+        let guess = Guess {
+            request: request.map(|request| self.tokens.hash(request)),
+            code_hashes: self.code_hashes(&key, &code),
+            key,
+        };
+        self.emails
+            .redeem(&guess, self.clock.now(), self.config.max_attempts())
+            .await
+    }
+
     /// Redeems a sign-in challenge of `email` with the `code` from its mail, for a session
     /// (`methods` `{email}`) or the second step the account needs (see
-    /// `OpaqueService::login_finish`). Every failure (wrong, expired, used, or superseded code,
-    /// too many attempts, no challenge) is `InvalidCode` and counts against the client's IP
+    /// `OpaqueService::login_finish`). `request` is the handle of a start
+    /// ([`Delivery::request`]): a wrong code counts against the mail of that start, and the code
+    /// of any mail that still works is right. Every failure (wrong, expired, or used code, too
+    /// many attempts, an unknown handle) is `InvalidCode` and counts against the client's IP
     /// (`RateLimited` over `AUTH_IP_FAILURE_LIMIT`). Then as [`EmailService::redeem_token`].
     pub async fn redeem_code(
         &self,
         email: &str,
         code: &str,
+        request: &str,
         client: &ClientInfo,
     ) -> AuthResult<SignIn> {
         let email = Email::new(email)?;
         let slot = self.guard.admit(client)?;
         let key = ChallengeKey::SignIn(email);
-        let challenge = match read_code(code) {
-            Some(code) => {
-                let hashes = self.code_hashes(&key, &code);
-                self.emails
-                    .redeem(&key, &hashes, self.clock.now(), self.config.max_attempts())
-                    .await?
-            }
-            None => None,
-        };
-        let Some(challenge) = challenge else {
+        let Some(challenge) = self.redeem(key, code, Some(request)).await? else {
             slot.keep();
             tracing::warn!(ip = ?client.ip(), "rsauth.email.code-rejected");
             return Err(AuthError::InvalidCode);
@@ -236,8 +310,8 @@ impl EmailService {
     }
 
     /// Redeems a sign-in challenge with the token from its link, for a session (`methods`
-    /// `{email}`) or the second step the account needs. An unknown, expired, used, or
-    /// superseded token is `InvalidCode` and counts against the client's IP. The account with
+    /// `{email}`) or the second step the account needs. An unknown, expired, or used
+    /// token is `InvalidCode` and counts against the client's IP. The account with
     /// the verified address signs in (a disabled one fails with `Forbidden`); without one,
     /// `AUTH_EMAIL_NEW_ACCOUNTS` decides: `off` fails with `RegistrationClosed`, `pending` and
     /// `open` create an account (role `user`).
@@ -301,16 +375,7 @@ impl EmailService {
         let slot = self.guard.admit(client)?;
         let key = ChallengeKey::Change(principal.user_id);
         let now = self.clock.now();
-        let challenge = match read_code(code) {
-            Some(code) => {
-                let hashes = self.code_hashes(&key, &code);
-                self.emails
-                    .redeem(&key, &hashes, now, self.config.max_attempts())
-                    .await?
-            }
-            None => None,
-        };
-        let Some(challenge) = challenge else {
+        let Some(challenge) = self.redeem(key, code, None).await? else {
             slot.keep();
             tracing::warn!(user_id = %principal.user_id, ip = ?client.ip(), "rsauth.email.code-rejected");
             return Err(AuthError::InvalidCode);
@@ -424,9 +489,13 @@ impl EmailService {
     }
 
     /// Deletes challenges that expired more than an hour ago (the per-address limit no longer
-    /// counts them); returns how many.
+    /// counts them), and used captcha answers that expired; returns how many.
     pub async fn purge(&self) -> AuthResult<u64> {
-        self.emails.purge(self.clock.now() - WINDOW).await
+        let challenges = self.emails.purge(self.clock.now() - WINDOW).await?;
+        Ok(match &self.captcha {
+            Some(captcha) => challenges + captcha.purge().await?,
+            None => challenges,
+        })
     }
 
     /// The hash a new code is stored as: HMAC-SHA256 of the code with the challenge's key,
@@ -520,6 +589,10 @@ pub struct Delivery {
     service: Arc<EmailService>,
     email: Email,
     kind: Kind,
+    request: SessionToken,
+    request_hash: TokenHash,
+    /// The device token the client sent, not yet checked: that depends on the address.
+    device: Option<String>,
     ip: Option<std::net::IpAddr>,
     /// Held until the delivery is sent or dropped.
     _slot: Slot,
@@ -548,13 +621,21 @@ impl Drop for Slot {
 }
 
 impl Delivery {
+    /// The handle of this request (`request`), which every start has, also when nothing is
+    /// mailed. The client keeps it and sends it with the code. The code of an address change
+    /// needs none.
+    pub fn request(&self) -> &SessionToken {
+        &self.request
+    }
+
     /// How long the code (and link) will work, for the answer (`expiresInSecs`).
     pub fn lifetime(&self) -> SignedDuration {
         self.service.config.ttl()
     }
 
-    /// Stores the challenge and mails it. Mails nothing when the address has had
-    /// `AUTH_EMAIL_PER_HOUR` challenges in the last hour, for a sign-in of an address without an
+    /// Stores the challenge and mails it. Mails nothing when `AUTH_EMAIL_PER_HOUR`
+    /// challenges for the address counted together with this one in the last hour (those of the
+    /// same known device, or those of every other client), for a sign-in of an address without an
     /// account while new accounts are `off`, or of a disabled account; the challenge is stored
     /// all the same (except over the limit), so every address behaves alike. Failures are
     /// logged (`rsauth.email.delivery-failed`) and returned.
@@ -665,6 +746,11 @@ impl Delivery {
             user_id: plan.user,
             code_hash: service.code_hash(&plan.key, &code),
             token_hash,
+            request_hash: self.request_hash,
+            device: self
+                .device
+                .as_deref()
+                .and_then(|token| service.known_device(token, &self.email)),
             attempts: 0,
             created_at: now,
             expires_at: now + config.ttl(),

@@ -30,6 +30,7 @@ use rsauth_core::testing::FakeMailer;
 
 /// The routes meant for a caller who is not signed in.
 const PUBLIC: &[&str] = &[
+    "GET /api/auth/email/captcha",
     "GET /api/auth/setup",
     "POST /api/auth/apple/session",
     "POST /api/auth/auth0/session",

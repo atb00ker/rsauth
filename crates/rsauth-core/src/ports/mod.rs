@@ -96,8 +96,8 @@ pub struct Ports {
     pub spawner: Option<Arc<dyn Spawner>>,
     /// The keyed hash of codes and link tokens; needed for email sign-in.
     pub keyed: Option<Arc<dyn KeyedHasher>>,
-    /// The record of exchanged ID tokens, shared by every instance; needed for OpenID Connect
-    /// sign-in.
+    /// The record of exchanged ID tokens and used captcha answers, shared by every instance;
+    /// needed for OpenID Connect sign-in and for the captcha of email sign-in.
     pub replays: Option<Arc<dyn ReplayRepository>>,
     /// Vaults and their slots; always needed, as are the next three.
     pub vaults: Option<Arc<dyn VaultRepository>>,
@@ -343,7 +343,7 @@ impl Ports {
         self
     }
 
-    /// The record of exchanged ID tokens, for OpenID Connect sign-in.
+    /// The record of exchanged ID tokens and used captcha answers.
     #[must_use]
     pub fn replays(mut self, replays: Arc<dyn ReplayRepository>) -> Self {
         self.replays = Some(replays);

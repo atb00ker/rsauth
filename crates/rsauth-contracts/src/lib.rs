@@ -43,8 +43,9 @@ pub use crate::device::{
     DeviceErrorResponse, DeviceTokenRequest, DeviceTokenResponse,
 };
 pub use crate::email::{
-    EmailConfirmRequest, EmailSetupRequest, EmailStartRequest, EmailStartResponse,
-    EmailVerifyRequest, PasswordResetRequest,
+    EmailCaptchaParameters, EmailCaptchaResponse, EmailChangeRequest, EmailChangeResponse,
+    EmailConfirmRequest, EmailDeviceResponse, EmailSetupRequest, EmailStartRequest,
+    EmailStartResponse, EmailVerifyRequest, PasswordResetRequest,
 };
 pub use crate::envelopes::{DetailsResponse, ItemsResponse, ListResponse};
 pub use crate::error::ErrorResponse;

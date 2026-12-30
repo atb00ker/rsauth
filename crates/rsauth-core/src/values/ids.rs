@@ -1,4 +1,4 @@
-//! Identifiers: `UserId`, `SessionId`, `ChallengeId`, `PasskeyId`, and `AccessTokenId`, UUID v7
+//! Identifiers: `UserId`, `SessionId`, `ChallengeId`, `DeviceId`, `PasskeyId`, and `AccessTokenId`, UUID v7
 //! generated in Rust.
 
 use std::fmt;
@@ -68,6 +68,12 @@ identifier! {
     /// Identifies an email challenge (one mailed code and link). Not secret: the code and the
     /// token are.
     ChallengeId
+}
+
+identifier! {
+    /// Identifies a device that signed in before, for the limit on mails of ADR-006. Not secret:
+    /// it counts only inside a device token of the server.
+    DeviceId
 }
 
 identifier! {

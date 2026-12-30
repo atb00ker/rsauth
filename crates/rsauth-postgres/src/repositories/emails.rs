@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
     AcceptedWays, Attempt, AuthError, AuthMethod, AuthResult, Caller, Challenge, ChallengeKey,
-    Email, EmailRepository, Names, NewUser, Purpose, SignInWays, TokenHash, User, UserId,
+    Email, EmailRepository, Guess, Names, NewUser, Purpose, SignInWays, TokenHash, User, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 
@@ -108,7 +108,11 @@ impl EmailRepository for SqlxEmailRepository {
         let mailbox = challenge.email.mailbox();
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         // The order of `shared`: the advisory locks, the account's row, then its codes.
-        if let Some(user) = challenge.user_id {
+        // The limit and the one open challenge of an account are for its address changes only.
+        let changes = challenge
+            .user_id
+            .filter(|_| challenge.purpose == Purpose::Change);
+        if let Some(user) = changes {
             Self::lock(&mut tx, &format!("account:{user}"), KEY).await?;
         }
         Self::lock(&mut tx, &mailbox, KEY).await?;
@@ -117,55 +121,54 @@ impl EmailRepository for SqlxEmailRepository {
         }
         let recent: i64 = sqlx::query_scalar(concat!(
             "SELECT count(*) FROM auth.email_challenges ",
-            "WHERE mailbox = $1 AND created_at > $2"
+            "WHERE mailbox = $1 AND created_at > $2 AND device IS NOT DISTINCT FROM $3"
         ))
         .bind(&mailbox)
         .bind(since.sql())
+        .bind(challenge.device.map(|id| id.as_uuid()))
         .fetch_one(&mut *tx)
         .await
         .map_err(internal(KEY))?;
-        let changes: i64 = match challenge.user_id {
-            Some(user) => sqlx::query_scalar(
-                "SELECT count(*) FROM auth.email_challenges WHERE user_id = $1 AND purpose = $3 AND created_at > $2",
-            )
+        let changed: i64 = match changes {
+            Some(user) => sqlx::query_scalar(concat!(
+                "SELECT count(*) FROM auth.email_challenges ",
+                "WHERE user_id = $1 AND purpose = 'change' AND created_at > $2"
+            ))
             .bind(user.as_uuid())
             .bind(since.sql())
-            .bind(challenge.purpose.as_str())
             .fetch_one(&mut *tx)
             .await
             .map_err(internal(KEY))?,
             None => 0,
         };
-        if count(recent) >= u64::from(limit) || count(changes) >= u64::from(limit) {
+        if count(recent) >= u64::from(limit) || count(changed) >= u64::from(limit) {
             tx.rollback().await.map_err(internal(KEY))?;
             return Ok(false);
         }
-        // The newest challenge supersedes the open ones of the same address (sign-in) or the
-        // same account (address change).
-        sqlx::query(concat!(
-            "UPDATE auth.email_challenges SET consumed_at = $1 ",
-            "WHERE consumed_at IS NULL AND purpose = $2 ",
-            "AND CASE WHEN $3::uuid IS NULL THEN email = $4 AND user_id IS NULL ",
-            "ELSE user_id = $3 END"
-        ))
-        .bind(challenge.created_at.sql())
-        .bind(challenge.purpose.as_str())
-        .bind(challenge.user_id.map(|id| id.as_uuid()))
-        .bind(challenge.email.as_str())
-        .execute(&mut *tx)
-        .await
-        .map_err(internal(KEY))?;
+        if let Some(user) = changes {
+            sqlx::query(concat!(
+                "UPDATE auth.email_challenges SET consumed_at = $2 ",
+                "WHERE user_id = $1 AND purpose = 'change' AND consumed_at IS NULL"
+            ))
+            .bind(user.as_uuid())
+            .bind(challenge.created_at.sql())
+            .execute(&mut *tx)
+            .await
+            .map_err(internal(KEY))?;
+        }
         sqlx::query(concat!(
             "INSERT INTO auth.email_challenges (created_at, expires_at, consumed_at, attempts, ",
-            "id, user_id, code_hash, token_hash, purpose, email, mailbox) ",
-            "VALUES ($1, $2, NULL, 0, $3, $4, $5, $6, $7, $8, $9)"
+            "id, user_id, device, code_hash, token_hash, request_hash, purpose, email, mailbox) ",
+            "VALUES ($1, $2, NULL, 0, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
         ))
         .bind(challenge.created_at.sql())
         .bind(challenge.expires_at.sql())
         .bind(challenge.id.as_uuid())
         .bind(challenge.user_id.map(|id| id.as_uuid()))
+        .bind(challenge.device.map(|id| id.as_uuid()))
         .bind(challenge.code_hash.as_bytes().as_slice())
         .bind(challenge.token_hash.as_bytes().as_slice())
+        .bind(challenge.request_hash.as_bytes().as_slice())
         .bind(challenge.purpose.as_str())
         .bind(challenge.email.as_str())
         .bind(&mailbox)
@@ -178,57 +181,60 @@ impl EmailRepository for SqlxEmailRepository {
 
     async fn redeem(
         &self,
-        key: &ChallengeKey,
-        code_hashes: &[TokenHash],
+        guess: &Guess,
         at: Timestamp,
         max_attempts: u32,
     ) -> AuthResult<Option<Challenge>> {
         const KEY: &str = "rsauth.email-challenges.redeem.failed";
-        let (purpose, user, email) = match key {
-            ChallengeKey::SignIn(email) => ("sign_in", None, Some(email.as_str())),
-            ChallengeKey::Change(user) => ("change", Some(user.as_uuid()), None),
-            ChallengeKey::Recover(user) => ("recover", Some(user.as_uuid()), None),
+        let (purpose, user, email, name) = match &guess.key {
+            ChallengeKey::SignIn(email) => ("sign_in", None, Some(email.as_str()), email.mailbox()),
+            ChallengeKey::Change(user) => ("change", Some(*user), None, format!("account:{user}")),
+            ChallengeKey::Recover(user) => {
+                ("recover", Some(*user), None, format!("account:{user}"))
+            }
             _ => return Ok(None),
         };
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
-        // The newest open challenge, locked: concurrent attempts queue here and see each
-        // other's counts and redemptions.
-        let row: Option<ChallengeRow> = sqlx::query_as(concat!(
+        // Concurrent codes for one key queue here and see each other's counts and redemptions. No
+        // row is locked before the one that changes, so this cannot deadlock with a write that
+        // spends several.
+        Self::lock(&mut tx, &name, KEY).await?;
+        let rows: Vec<ChallengeRow> = sqlx::query_as(concat!(
             "SELECT ",
             challenge_columns!(),
             " FROM auth.email_challenges WHERE consumed_at IS NULL AND purpose = $1 ",
             "AND CASE WHEN $2::uuid IS NULL THEN email = $3 AND user_id IS NULL ",
             "ELSE user_id = $2 END ",
-            "ORDER BY created_at DESC LIMIT 1 FOR UPDATE"
+            "AND expires_at > $4"
         ))
         .bind(purpose)
-        .bind(user)
+        .bind(user.map(|id| id.as_uuid()))
         .bind(email)
-        .fetch_optional(&mut *tx)
+        .bind(at.sql())
+        .fetch_all(&mut *tx)
         .await
         .map_err(internal(KEY))?;
-        let Some(challenge) = row.map(Challenge::try_from).transpose()? else {
-            tx.rollback().await.map_err(internal(KEY))?;
-            return Ok(None);
-        };
-        let redeemed = match challenge.attempt(code_hashes, at, max_attempts) {
-            Attempt::Redeemed => {
-                sqlx::query("UPDATE auth.email_challenges SET consumed_at = $2 WHERE id = $1")
-                    .bind(challenge.id.as_uuid())
-                    .bind(at.sql())
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(internal(KEY))?;
-                Some(Challenge {
-                    consumed_at: Some(at),
-                    ..challenge
-                })
-            }
-            Attempt::Failed => {
+        let open: Vec<Challenge> = rows
+            .into_iter()
+            .map(Challenge::try_from)
+            .collect::<AuthResult<_>>()?;
+        // A link or a change of the address may have spent the challenge since it was read.
+        let redeemed: Option<ChallengeRow> = match guess.attempt(&open, at, max_attempts) {
+            Attempt::Redeemed(id) => sqlx::query_as(concat!(
+                "UPDATE auth.email_challenges SET consumed_at = $2 ",
+                "WHERE id = $1 AND consumed_at IS NULL RETURNING ",
+                challenge_columns!()
+            ))
+            .bind(id.as_uuid())
+            .bind(at.sql())
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(internal(KEY))?,
+            Attempt::Failed(id) => {
                 sqlx::query(
                     "UPDATE auth.email_challenges SET attempts = attempts + 1 WHERE id = $1",
                 )
-                .bind(challenge.id.as_uuid())
+                .bind(id.as_uuid())
                 .execute(&mut *tx)
                 .await
                 .map_err(internal(KEY))?;
@@ -237,7 +243,7 @@ impl EmailRepository for SqlxEmailRepository {
             Attempt::Spent => None,
         };
         tx.commit().await.map_err(internal(KEY))?;
-        Ok(redeemed)
+        redeemed.map(Challenge::try_from).transpose()
     }
 
     async fn redeem_link(

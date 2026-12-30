@@ -10,8 +10,8 @@ use std::net::IpAddr;
 
 use crate::repositories::shared::FromSql;
 use rsauth_core::{
-    Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, DisplayName, Email, Lockout,
-    Names, Purpose, Role, Session, TokenHash, User, UserId, Username,
+    Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, DeviceId, DisplayName,
+    Email, Lockout, Names, Purpose, Role, Session, TokenHash, User, UserId, Username,
 };
 use uuid::Uuid;
 
@@ -192,8 +192,8 @@ impl SignedInRow {
 /// The `auth.email_challenges` columns that [`ChallengeRow`] reads.
 macro_rules! challenge_columns {
     () => {
-        "id, email, purpose, user_id, code_hash, token_hash, attempts, created_at, expires_at, \
-         consumed_at"
+        "id, email, purpose, user_id, device, code_hash, token_hash, request_hash, attempts, \
+         created_at, expires_at, consumed_at"
     };
 }
 pub(crate) use challenge_columns;
@@ -209,8 +209,10 @@ pub(crate) struct ChallengeRow {
     email: String,
     purpose: String,
     user_id: Option<Uuid>,
+    device: Option<Uuid>,
     code_hash: Vec<u8>,
     token_hash: Vec<u8>,
+    request_hash: Vec<u8>,
     attempts: i32,
     created_at: jiff_sqlx::Timestamp,
     expires_at: jiff_sqlx::Timestamp,
@@ -228,6 +230,9 @@ impl TryFrom<ChallengeRow> for Challenge {
             user_id: row.user_id.map(UserId::from),
             code_hash: TokenHash::try_from(row.code_hash.as_slice()).map_err(challenge_error)?,
             token_hash: TokenHash::try_from(row.token_hash.as_slice()).map_err(challenge_error)?,
+            request_hash: TokenHash::try_from(row.request_hash.as_slice())
+                .map_err(challenge_error)?,
+            device: row.device.map(DeviceId::from),
             attempts: u32::try_from(row.attempts).map_err(challenge_error)?,
             created_at: row.created_at.jiff(),
             expires_at: row.expires_at.jiff(),

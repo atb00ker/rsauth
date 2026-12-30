@@ -30,7 +30,12 @@ import type { DeviceDecisionRequest } from "#generated/DeviceDecisionRequest";
 import type { DeviceErrorResponse } from "#generated/DeviceErrorResponse";
 import type { DeviceTokenRequest } from "#generated/DeviceTokenRequest";
 import type { DeviceTokenResponse } from "#generated/DeviceTokenResponse";
+import type { EmailCaptchaParameters } from "#generated/EmailCaptchaParameters";
+import type { EmailCaptchaResponse } from "#generated/EmailCaptchaResponse";
+import type { EmailChangeRequest } from "#generated/EmailChangeRequest";
+import type { EmailChangeResponse } from "#generated/EmailChangeResponse";
 import type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
+import type { EmailDeviceResponse } from "#generated/EmailDeviceResponse";
 import type { EmailSetupRequest } from "#generated/EmailSetupRequest";
 import type { EmailStartRequest } from "#generated/EmailStartRequest";
 import type { EmailStartResponse } from "#generated/EmailStartResponse";
@@ -156,7 +161,12 @@ export type { DeviceDecisionRequest } from "#generated/DeviceDecisionRequest";
 export type { DeviceErrorResponse } from "#generated/DeviceErrorResponse";
 export type { DeviceTokenRequest } from "#generated/DeviceTokenRequest";
 export type { DeviceTokenResponse } from "#generated/DeviceTokenResponse";
+export type { EmailCaptchaParameters } from "#generated/EmailCaptchaParameters";
+export type { EmailCaptchaResponse } from "#generated/EmailCaptchaResponse";
+export type { EmailChangeRequest } from "#generated/EmailChangeRequest";
+export type { EmailChangeResponse } from "#generated/EmailChangeResponse";
 export type { EmailConfirmRequest } from "#generated/EmailConfirmRequest";
+export type { EmailDeviceResponse } from "#generated/EmailDeviceResponse";
 export type { EmailSetupRequest } from "#generated/EmailSetupRequest";
 export type { EmailStartRequest } from "#generated/EmailStartRequest";
 export type { EmailStartResponse } from "#generated/EmailStartResponse";
@@ -332,6 +342,8 @@ export const authRoutes = {
   deviceToken: "/auth/device/token",
   deviceCancel: "/auth/device/cancel",
   deviceDecision: "/auth/device/decision",
+  emailCaptcha: "/auth/email/captcha",
+  emailDevice: "/auth/email/device",
   emailStart: "/auth/email/start",
   emailVerify: "/auth/email/verify",
   emailChange: "/auth/email/change",
@@ -406,6 +418,7 @@ export const AUTH_ERROR_CODES = [
   "ACCOUNT_PENDING",
   "METHOD_DISABLED",
   "INVALID_CODE",
+  "INVALID_CAPTCHA",
   "EMAIL_TAKEN",
   "REAUTH_REQUIRED",
   "VAULT_EXISTS",
@@ -642,6 +655,8 @@ export const setupStatusResponseSchema = z.object({
   auth0: oidcProviderResponseSchema.optional(),
   /** Password recovery by email is on (`/auth/password/forgot` and `/reset`). */
   passwordRecovery: z.boolean(),
+  /** Asking for a sign-in or recovery mail needs a solved captcha (`/auth/email/captcha`). */
+  emailCaptcha: z.boolean(),
   /** Administrators can issue local password enrollments on this deployment. */
   administratorPasswordEnrollment: z.boolean(),
   /** Administrator MFA reset is explicitly enabled on this deployment. */
@@ -680,47 +695,90 @@ const emailAddress = z
   .max(254)
   .regex(/^[\x21-\x7e]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/, "Enter a valid email address.");
 
-/** `POST /auth/email/start` and `POST /auth/email/change`: the address to mail a code to. */
-export const emailStartRequestSchema = z.object({
-  email: emailAddress,
-}) satisfies z.ZodType<EmailStartRequest>;
-
-/** The `202` answer of a start: the same for every address. */
-export const emailStartResponseSchema = z.object({
-  expiresInSecs: z.number().int().nonnegative(),
-}) satisfies z.ZodType<EmailStartResponse>;
+/** `GET /auth/email/captcha`: a challenge as the ALTCHA widget reads it (not in `data`). */
+export const emailCaptchaResponseSchema = z.object({
+  parameters: z.object({
+    algorithm: z.string(),
+    cost: z.number().int().positive(),
+    expiresAt: z.number().int(),
+    keyLength: z.number().int().positive(),
+    keyPrefix: z.string(),
+    nonce: z.string(),
+    salt: z.string(),
+  }) satisfies z.ZodType<EmailCaptchaParameters>,
+  signature: z.string(),
+}) satisfies z.ZodType<EmailCaptchaResponse>;
 
 /**
- * `POST /auth/email/verify`: the address and the mailed code (`codeForServer`), or the token of
- * the link (never both). The link's page reads `token` from the fragment (`location.hash`), clears it, and
+ * `POST /auth/email/start` and `POST /auth/password/forgot`: the address to mail a code to, the
+ * payload of the ALTCHA widget while `emailCaptcha` is on, and the token of
+ * `POST /auth/email/device` when this device has one.
+ */
+export const emailStartRequestSchema = z.object({
+  email: emailAddress,
+  captcha: z.string().min(1).max(2048).optional(),
+  device: z.string().min(1).max(128).optional(),
+}) satisfies z.ZodType<EmailStartRequest>;
+
+/**
+ * The `202` answer of a start, of the same form for every address. Keep `request` until the
+ * person typed the code, and send it with the code.
+ */
+export const emailStartResponseSchema = z.object({
+  expiresInSecs: z.number().int().nonnegative(),
+  request: z.string().min(1),
+}) satisfies z.ZodType<EmailStartResponse>;
+
+/** `POST /auth/email/change`: the caller's new address to mail a code to. */
+export const emailChangeRequestSchema = z.object({
+  email: emailAddress,
+}) satisfies z.ZodType<EmailChangeRequest>;
+
+export const emailChangeResponseSchema = z.object({
+  expiresInSecs: z.number().int().nonnegative(),
+}) satisfies z.ZodType<EmailChangeResponse>;
+
+/** `POST /auth/email/device`: keep `device` on the device, and send it with later starts. */
+export const emailDeviceResponseSchema = z.object({
+  device: z.string().min(1),
+  expiresAt: timestamp,
+}) satisfies z.ZodType<EmailDeviceResponse>;
+
+/**
+ * `POST /auth/email/verify`: the address, the mailed code (`codeForServer`), and the `request` of
+ * the start, or the token of the link (never both). The link's page reads `token` from the fragment (`location.hash`), clears it, and
  * POSTs it when the person presses a button, never on load.
  */
 export const emailVerifyRequestSchema = z.union([
   z.object({
     email: emailAddress,
     code: z.string().min(1).max(32),
+    request: z.string().min(1).max(128),
     token: z.undefined().optional(),
   }),
   z.object({
     email: z.undefined().optional(),
     code: z.undefined().optional(),
+    request: z.undefined().optional(),
     token: z.string().min(1).max(128),
   }),
 ]) satisfies z.ZodType<EmailVerifyRequest>;
 
 /**
- * `POST /auth/password/reset`: the address and code from the recovery mail (`codeForServer`), or
- * the token from its link. The answer is an enrollment: register the new password with `/auth/opaque/enroll/*`.
+ * `POST /auth/password/reset`: the address, the code from the recovery mail (`codeForServer`), and
+ * the `request` of the start, or the token from its link. The answer is an enrollment: register the new password with `/auth/opaque/enroll/*`.
  */
 export const passwordResetRequestSchema = z.union([
   z.object({
     email: emailAddress,
     code: z.string().min(1).max(32),
+    request: z.string().min(1).max(128),
     token: z.undefined().optional(),
   }),
   z.object({
     email: z.undefined().optional(),
     code: z.undefined().optional(),
+    request: z.undefined().optional(),
     token: z.string().min(1).max(128),
   }),
 ]) satisfies z.ZodType<PasswordResetRequest>;
@@ -1866,6 +1924,8 @@ export const signupDecisionBodySchema = detailsResponseSchema(signupDecisionResp
  * `POST /auth/email/start`, `POST /auth/email/change`, and `POST /auth/password/forgot` (`202`)
  */
 export const emailStartBodySchema = detailsResponseSchema(emailStartResponseSchema);
+export const emailChangeBodySchema = detailsResponseSchema(emailChangeResponseSchema);
+export const emailDeviceBodySchema = detailsResponseSchema(emailDeviceResponseSchema);
 /** `GET /auth/sessions` */
 export const sessionListBodySchema = listResponseSchema(sessionResponseSchema);
 /** `GET /auth/tokens` */
@@ -1968,9 +2028,12 @@ export interface PasswordEnrollmentClient {
   }): { registrationRecord: string };
 }
 
-/** The same result is returned for every valid address, regardless of eligibility. */
-export async function startPasswordRecovery(post: RecoveryPost, email: string) {
-  const request = emailStartRequestSchema.parse({ email });
+/**
+ * The result has the same form for every valid address, regardless of eligibility. Keep its
+ * `request` for the code.
+ */
+export async function startPasswordRecovery(post: RecoveryPost, start: EmailStartRequest) {
+  const request = emailStartRequestSchema.parse(start);
   return emailStartBodySchema.parse(await post(authRoutes.passwordForgot, request)).data;
 }
 

@@ -1356,6 +1356,7 @@ async fn disabled_password_sign_in_seals_the_opaque_ports() {
         "https://app.example/auth/email",
         "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya",
     )
+    .captcha(false)
     .build()
     .expect("valid");
     let config = AuthConfig::builder()

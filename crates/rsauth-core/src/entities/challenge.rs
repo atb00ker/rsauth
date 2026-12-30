@@ -7,7 +7,7 @@ use std::str::FromStr;
 use jiff::Timestamp;
 
 use crate::error::AuthError;
-use crate::values::{ChallengeId, Email, TokenHash, UserId};
+use crate::values::{ChallengeId, DeviceId, Email, TokenHash, UserId};
 
 /// The 32 symbols of a code: Crockford base32, without `I`, `L`, `O`, and `U`.
 pub const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -80,9 +80,8 @@ impl FromStr for Purpose {
     }
 }
 
-/// Which open challenge a code is checked against: the newest sign-in challenge of an
-/// address, the newest address change of an account, or the newest password recovery of an
-/// account.
+/// Which open challenges a code is checked against: the sign-in challenges of an address, the
+/// address change of an account, or the password recoveries of an account.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ChallengeKey {
@@ -115,47 +114,74 @@ pub struct Challenge {
     pub code_hash: TokenHash,
     /// HMAC-SHA256 of the link token, keyed by the server secret.
     pub token_hash: TokenHash,
+    /// SHA-256 of the handle that whoever asked for the mail got (`request`).
+    pub request_hash: TokenHash,
+    /// The known device that asked, whose requests count on their own; `None` for a request that
+    /// counts against the mailbox.
+    pub device: Option<DeviceId>,
     /// Wrong codes so far.
     pub attempts: u32,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
-    /// Set once redeemed or superseded by a newer challenge.
+    /// Set once redeemed or spent.
     pub consumed_at: Option<Timestamp>,
 }
 
-/// What presenting a code to a challenge does.
+/// A typed code, as a repository checks it.
+#[derive(Clone, Debug)]
+pub struct Guess {
+    pub key: ChallengeKey,
+    /// The hash of the handle the start answered, whose challenge a wrong code counts against.
+    /// `None` for an address change, which has one open challenge.
+    pub request: Option<TokenHash>,
+    /// The code's hashes under each accepted secret: the current one's, then the previous one's
+    /// during a rotation.
+    pub code_hashes: Vec<TokenHash>,
+}
+
+/// What presenting a code does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Attempt {
-    /// The code is right and the challenge open: it is redeemed (set `consumed_at`).
-    Redeemed,
-    /// The code is wrong and the challenge open: count it (`attempts + 1`).
-    Failed,
-    /// The challenge is used, expired, or out of attempts: change nothing.
+    /// The code is right: this challenge is redeemed (set `consumed_at`).
+    Redeemed(ChallengeId),
+    /// The code is wrong: count it against this challenge (`attempts + 1`).
+    Failed(ChallengeId),
+    /// The challenge of the handle is unknown, used, expired, or out of attempts: change nothing.
     Spent,
 }
 
+impl Guess {
+    /// The rule repositories apply under their lock when a code is presented at `now` to the
+    /// `stored` challenges of the key. The challenge of the handle must be open, so every guess
+    /// has one to count against; the code may be the one of any open challenge, since a person
+    /// who asked twice may type either. Every hash is compared, each in constant time.
+    pub fn attempt(&self, stored: &[Challenge], now: Timestamp, max_attempts: u32) -> Attempt {
+        let open = || {
+            stored
+                .iter()
+                .filter(|challenge| challenge.is_open(now, max_attempts))
+        };
+        let asked = match &self.request {
+            Some(request) => open().find(|challenge| challenge.request_hash.matches(request)),
+            None => open().next(),
+        };
+        let Some(asked) = asked else {
+            return Attempt::Spent;
+        };
+        let redeemed = open().fold(None, |found, challenge| {
+            let matched = self.code_hashes.iter().fold(false, |matched, hash| {
+                challenge.code_hash.matches(hash) | matched
+            });
+            if matched { Some(challenge.id) } else { found }
+        });
+        redeemed.map_or(Attempt::Failed(asked.id), Attempt::Redeemed)
+    }
+}
+
 impl Challenge {
-    /// Whether the challenge can still be redeemed at `now`.
+    /// Whether the challenge can still be redeemed by code at `now`.
     pub fn is_open(&self, now: Timestamp, max_attempts: u32) -> bool {
         self.consumed_at.is_none() && now < self.expires_at && self.attempts < max_attempts
-    }
-
-    /// The rule repositories apply inside their transaction when a code is presented at `now`,
-    /// as its hashes under each accepted secret (`code_hashes`: the current secret's, then the
-    /// previous one's during a rotation). It matches when any does; every candidate is compared,
-    /// each in constant time.
-    pub fn attempt(&self, code_hashes: &[TokenHash], now: Timestamp, max_attempts: u32) -> Attempt {
-        if !self.is_open(now, max_attempts) {
-            return Attempt::Spent;
-        }
-        let matched = code_hashes.iter().fold(false, |matched, hash| {
-            self.code_hash.matches(hash) | matched
-        });
-        if matched {
-            Attempt::Redeemed
-        } else {
-            Attempt::Failed
-        }
     }
 }
 
@@ -226,14 +252,17 @@ mod tests {
 
     use super::*;
 
-    fn challenge(now: Timestamp) -> Challenge {
+    /// An open challenge whose code and handle hash to `seed`.
+    fn challenge(now: Timestamp, seed: u8) -> Challenge {
         Challenge {
             id: ChallengeId::generate(),
             email: Email::new("jane@example.com").expect("valid"),
             purpose: Purpose::SignIn,
             user_id: None,
-            code_hash: TokenHash::new([1; 32]),
-            token_hash: TokenHash::new([2; 32]),
+            code_hash: hash(seed),
+            token_hash: hash(seed + 100),
+            request_hash: hash(seed),
+            device: None,
             attempts: 0,
             created_at: now,
             expires_at: now + SignedDuration::from_mins(15),
@@ -241,30 +270,56 @@ mod tests {
         }
     }
 
+    fn hash(seed: u8) -> TokenHash {
+        TokenHash::new([seed; 32])
+    }
+
+    fn guess(request: u8, codes: &[u8]) -> Guess {
+        Guess {
+            key: ChallengeKey::SignIn(Email::new("jane@example.com").expect("valid")),
+            request: Some(hash(request)),
+            code_hashes: codes.iter().map(|code| hash(*code)).collect(),
+        }
+    }
+
     #[test]
     fn redeems_the_right_code_while_open() {
         let now = Timestamp::UNIX_EPOCH;
-        let open = challenge(now);
-        let right = TokenHash::new([1; 32]);
-        let wrong = TokenHash::new([3; 32]);
-        assert_eq!(open.attempt(&[right], now, 5), Attempt::Redeemed);
-        assert_eq!(open.attempt(&[wrong], now, 5), Attempt::Failed);
-        assert_eq!(open.attempt(&[], now, 5), Attempt::Failed);
+        let open = [challenge(now, 1)];
+        let id = open[0].id;
+        let redeemed = Attempt::Redeemed(id);
+        assert_eq!(guess(1, &[1]).attempt(&open, now, 5), redeemed);
+        assert_eq!(guess(1, &[3]).attempt(&open, now, 5), Attempt::Failed(id));
+        assert_eq!(guess(1, &[]).attempt(&open, now, 5), Attempt::Failed(id));
         // Any accepted secret's hash redeems (a rotation in progress).
-        assert_eq!(open.attempt(&[wrong, right], now, 5), Attempt::Redeemed);
-        assert_eq!(open.attempt(&[right, wrong], now, 5), Attempt::Redeemed);
+        assert_eq!(guess(1, &[3, 1]).attempt(&open, now, 5), redeemed);
+        assert_eq!(guess(1, &[1, 3]).attempt(&open, now, 5), redeemed);
         let late = now + SignedDuration::from_mins(15);
-        assert_eq!(open.attempt(&[right], late, 5), Attempt::Spent);
-        let used = Challenge {
-            consumed_at: Some(now),
-            ..open.clone()
-        };
-        assert_eq!(used.attempt(&[right], now, 5), Attempt::Spent);
-        let guessed = Challenge {
-            attempts: 5,
-            ..open
-        };
-        assert_eq!(guessed.attempt(&[right], now, 5), Attempt::Spent);
+        assert_eq!(guess(1, &[1]).attempt(&open, late, 5), Attempt::Spent);
+        let mut used = open.clone();
+        used[0].consumed_at = Some(now);
+        assert_eq!(guess(1, &[1]).attempt(&used, now, 5), Attempt::Spent);
+        let mut guessed = open;
+        guessed[0].attempts = 5;
+        assert_eq!(guess(1, &[1]).attempt(&guessed, now, 5), Attempt::Spent);
+    }
+
+    #[test]
+    fn a_wrong_code_counts_against_the_challenge_of_the_handle() {
+        let now = Timestamp::UNIX_EPOCH;
+        let mut stored = [challenge(now, 1), challenge(now, 2)];
+        let [first, second] = [stored[0].id, stored[1].id];
+        let failed = Attempt::Failed(second);
+        assert_eq!(guess(2, &[9]).attempt(&stored, now, 5), failed);
+        // The code of another open challenge is right as well.
+        let redeemed = Attempt::Redeemed(first);
+        assert_eq!(guess(2, &[1]).attempt(&stored, now, 5), redeemed);
+        // Without a known handle no code is checked.
+        assert_eq!(guess(3, &[1]).attempt(&stored, now, 5), Attempt::Spent);
+        // A challenge that is out of attempts is redeemed through no handle.
+        stored[0].attempts = 5;
+        assert_eq!(guess(2, &[1]).attempt(&stored, now, 5), failed);
+        assert_eq!(guess(1, &[2]).attempt(&stored, now, 5), Attempt::Spent);
     }
 
     #[test]

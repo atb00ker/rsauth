@@ -123,35 +123,40 @@ CREATE TABLE auth.identities (
 
 CREATE INDEX identities_user_id_idx ON auth.identities (user_id);
 
--- ID tokens that OpenID Connect sign-in exchanged for a session, by SHA-256 hash, until the
--- verifier could no longer accept them (`expires_at`). Inserted if absent before the session is
--- created, so each token mints one session in the whole deployment; deleted again when that
--- exchange fails, and purged with the other expired rows.
-CREATE TABLE auth.oidc_exchanges (
+-- What may be used once and was used, by hash, until it would be refused anyway (`expires_at`):
+-- ID tokens that OpenID Connect sign-in exchanged for a session (ADR-005; deleted again when that
+-- exchange fails) and captcha answers of requests for mails (ADR-006). Inserted if absent before
+-- the use, so each counts once in the whole deployment; purged with the other expired rows.
+CREATE TABLE auth.replays (
   expires_at timestamptz NOT NULL,
   token_hash bytea       PRIMARY KEY
 );
 
-CREATE INDEX oidc_exchanges_expires_at_idx ON auth.oidc_exchanges (expires_at);
+CREATE INDEX replays_expires_at_idx ON auth.replays (expires_at);
 
 -- Mailed challenges (ADR-006, ADR-013): an 8-character code and a link token, of which only
 -- SHA-256 hashes are stored. `sign_in` challenges belong to an address; `change` challenges
 -- confirm a new address for an account, and `recover` ones recover its password. A challenge is
 -- redeemed once (`consumed_at`), and ends after `expires_at` or too many wrong codes
--- (`attempts`). mailbox is the address without a `+tag` (`Email::mailbox`), the key the
--- per-address sending limit counts by, so plus-addressed variants of one mailbox share one limit.
+-- (`attempts`), which count against the challenge whose handle came with them (`request_hash`, the
+-- SHA-256 hash of what the start answered). mailbox is the address without a `+tag`
+-- (`Email::mailbox`), the key the per-address sending limit counts by, so plus-addressed variants
+-- of one mailbox share one limit. device is the known device that asked, the id from its
+-- token, whose requests count on their own; null for every other request.
 CREATE TABLE auth.email_challenges (
-  created_at  timestamptz NOT NULL,
-  expires_at  timestamptz NOT NULL,
-  consumed_at timestamptz,
-  attempts    integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-  id          uuid        PRIMARY KEY,
-  user_id     uuid        REFERENCES auth.users (id) ON DELETE CASCADE,
-  code_hash   bytea       NOT NULL,
-  token_hash  bytea       NOT NULL UNIQUE,
-  purpose     text        NOT NULL CHECK (purpose IN ('sign_in', 'change', 'recover')),
-  email       text        NOT NULL,
-  mailbox     text        NOT NULL,
+  created_at   timestamptz NOT NULL,
+  expires_at   timestamptz NOT NULL,
+  consumed_at  timestamptz,
+  attempts     integer     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  id           uuid        PRIMARY KEY,
+  user_id      uuid        REFERENCES auth.users (id) ON DELETE CASCADE,
+  device       uuid,
+  code_hash    bytea       NOT NULL,
+  token_hash   bytea       NOT NULL UNIQUE,
+  request_hash bytea       NOT NULL UNIQUE,
+  purpose      text        NOT NULL CHECK (purpose IN ('sign_in', 'change', 'recover')),
+  email        text        NOT NULL,
+  mailbox      text        NOT NULL,
   CHECK ((purpose IN ('change', 'recover')) = (user_id IS NOT NULL))
 );
 

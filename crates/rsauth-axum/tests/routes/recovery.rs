@@ -19,8 +19,9 @@ const NEW: &str = "a brand new passphrase";
 const TEST_SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
 
 fn config(recovery: bool) -> AuthConfigBuilder {
-    let email =
-        EmailConfig::builder("https://app.example/auth/email", TEST_SECRET).product("Example");
+    let email = EmailConfig::builder("https://app.example/auth/email", TEST_SECRET)
+        .captcha(false)
+        .product("Example");
     let email = if recovery {
         email.recovery("https://app.example/auth/reset")
     } else {
@@ -139,12 +140,16 @@ async fn root(app: &App) -> String {
     token
 }
 
-async fn forgot(app: &App, email: &str) {
+/// Starts a recovery; returns the handle for its code.
+async fn forgot(app: &App, email: &str) -> Value {
     let reply = app
         .send(post("/auth/password/forgot").json(json!({ "email": email })))
         .await;
     assert_eq!(reply.status, StatusCode::ACCEPTED, "{}", reply.body);
-    assert_eq!(reply.body, json!({ "data": { "expiresInSecs": 900 } }));
+    assert_eq!(reply.body["data"]["expiresInSecs"], 900);
+    let request = reply.body["data"]["request"].clone();
+    assert!(request.is_string());
+    request
 }
 
 #[tokio::test]
@@ -193,13 +198,17 @@ async fn resets_with_the_code_and_answers_alike_for_unknown_addresses() {
     forgot(&app, "nobody@example.com").await;
     settle().await;
     assert_eq!(app.fakes.mailer.sent().len(), before, "no mail");
-    forgot(&app, JANE).await;
+    let request = forgot(&app, JANE).await;
     let mail = mailed(&app, JANE, Purpose::Recover).await;
     let reply = app
         .send(post("/auth/password/reset").json(json!({ "email": JANE })))
         .await;
     reply.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
     assert_eq!(reply.body["field"], "code");
+    let code = json!({ "email": JANE, "code": &mail.code()[..9] });
+    let reply = app.send(post("/auth/password/reset").json(code)).await;
+    reply.assert_error(StatusCode::BAD_REQUEST, "VALIDATION_ERROR");
+    assert_eq!(reply.body["field"], "request");
     let reply = app
         .send(post("/auth/password/reset").json(json!({
             "email": JANE,
@@ -211,7 +220,8 @@ async fn resets_with_the_code_and_answers_alike_for_unknown_addresses() {
     assert_eq!(reply.body["field"], "token");
     let reply = app
         .send(
-            post("/auth/password/reset").json(json!({ "email": JANE, "code": &mail.code()[..9] })),
+            post("/auth/password/reset")
+                .json(json!({ "email": JANE, "code": &mail.code()[..9], "request": request })),
         )
         .await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);

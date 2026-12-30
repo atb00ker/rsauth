@@ -18,13 +18,13 @@ use crate::entities::GroupChanges;
 use crate::entities::{
     AcceptedWays, AccessToken, AccessTokenChoice, Added, Attempt, Caller, Ceremony,
     CeremonyPurpose, Challenge, ChallengeKey, Changed, Ended, Enrolling, Factors, GroupAccess,
-    GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving, Lockout, MANAGERS_PAGE, MAX_DEVICES,
-    MAX_SESSIONS, Membership, MfaChallenge, MustRemain, NewRecord, NewUser, OpaqueEnrollment,
-    OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey, PasskeyChallenge,
-    PastKey, PersonKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal, Reservation,
-    RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignInWays, SignedHeader,
-    SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus,
-    Verdict, check_setup_open,
+    GroupItem, GroupPage, GroupPerson, Guess, IdentityKey, Leaving, Lockout, MANAGERS_PAGE,
+    MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, MustRemain, NewRecord, NewUser,
+    OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey,
+    PasskeyChallenge, PastKey, PersonKey, Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal,
+    Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignInWays,
+    SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User, UserPatch, Vault,
+    VaultStatus, Verdict, check_setup_open,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -270,6 +270,11 @@ impl State {
 
     /// Ends what a new password ends: the account's access, and its sign-in passkeys.
     fn end_password(&mut self, user: UserId, keep: Option<SessionId>, at: Timestamp) -> Ended {
+        for challenge in self.challenges.values_mut() {
+            if challenge.user_id == Some(user) && challenge.purpose == Purpose::Recover {
+                challenge.consumed_at = challenge.consumed_at.or(Some(at));
+            }
+        }
         Ended {
             sessions: self.end_access(user, keep, at),
             passkeys: self.end_passkeys(user),
@@ -378,14 +383,6 @@ impl State {
         self.users
             .values()
             .find(|user| user.verified_email() == Some(email))
-    }
-
-    /// The newest open challenge of `key`.
-    fn open_challenge(&mut self, key: &ChallengeKey) -> Option<&mut Challenge> {
-        self.challenges
-            .values_mut()
-            .filter(|challenge| challenge.consumed_at.is_none() && key_matches(key, challenge))
-            .max_by_key(|challenge| challenge.created_at)
     }
 
     fn administrators(&self) -> u64 {
@@ -1336,33 +1333,30 @@ impl EmailRepository for MemoryStore {
         let recent = state
             .challenges
             .values()
-            .filter(|stored| stored.email.mailbox() == mailbox && stored.created_at > since)
+            .filter(|stored| {
+                stored.email.mailbox() == mailbox
+                    && stored.device == challenge.device
+                    && stored.created_at > since
+            })
             .count();
         if recent >= limit as usize {
             return Ok(false);
         }
-        if let Some(user) = challenge.user_id {
-            let changes = state
-                .challenges
-                .values()
-                .filter(|stored| {
-                    stored.user_id == Some(user)
-                        && stored.purpose == challenge.purpose
-                        && stored.created_at > since
-                })
-                .count();
-            if changes >= limit as usize {
+        if let (Purpose::Change, Some(user)) = (challenge.purpose, challenge.user_id) {
+            let key = ChallengeKey::Change(user);
+            let changes = || {
+                state
+                    .challenges
+                    .values()
+                    .filter(|stored| key_matches(&key, stored))
+            };
+            if changes().filter(|stored| stored.created_at > since).count() >= limit as usize {
                 return Ok(false);
             }
-        }
-        let key = match challenge.user_id {
-            Some(user) if challenge.purpose == Purpose::Change => ChallengeKey::Change(user),
-            Some(user) if challenge.purpose == Purpose::Recover => ChallengeKey::Recover(user),
-            _ => ChallengeKey::SignIn(challenge.email.clone()),
-        };
-        for stored in state.challenges.values_mut() {
-            if stored.consumed_at.is_none() && key_matches(&key, stored) {
-                stored.consumed_at = Some(challenge.created_at);
+            for stored in state.challenges.values_mut() {
+                if stored.consumed_at.is_none() && key_matches(&key, stored) {
+                    stored.consumed_at = Some(challenge.created_at);
+                }
             }
         }
         state.challenges.insert(challenge.id, challenge.clone());
@@ -1371,26 +1365,30 @@ impl EmailRepository for MemoryStore {
 
     async fn redeem(
         &self,
-        key: &ChallengeKey,
-        code_hashes: &[TokenHash],
+        guess: &Guess,
         at: Timestamp,
         max_attempts: u32,
     ) -> AuthResult<Option<Challenge>> {
         let mut state = self.open()?;
-        let Some(challenge) = state.open_challenge(key) else {
+        let stored: Vec<Challenge> = state
+            .challenges
+            .values()
+            .filter(|challenge| key_matches(&guess.key, challenge))
+            .cloned()
+            .collect();
+        let attempt = guess.attempt(&stored, at, max_attempts);
+        let (Attempt::Redeemed(id) | Attempt::Failed(id)) = attempt else {
             return Ok(None);
         };
-        match challenge.attempt(code_hashes, at, max_attempts) {
-            Attempt::Redeemed => {
-                challenge.consumed_at = Some(at);
-                Ok(Some(challenge.clone()))
-            }
-            Attempt::Failed => {
-                challenge.attempts += 1;
-                Ok(None)
-            }
-            Attempt::Spent => Ok(None),
+        let Some(challenge) = state.challenges.get_mut(&id) else {
+            return Ok(None);
+        };
+        if attempt == Attempt::Redeemed(id) {
+            challenge.consumed_at = Some(at);
+            return Ok(Some(challenge.clone()));
         }
+        challenge.attempts += 1;
+        Ok(None)
     }
 
     async fn redeem_link(

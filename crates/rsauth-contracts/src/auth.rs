@@ -125,6 +125,9 @@ pub struct SetupStatusResponse {
     /// Password recovery by email is on (`POST /auth/password/forgot` and
     /// `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".
     pub password_recovery: bool,
+    /// `POST /auth/email/start` and `POST /auth/password/forgot` need the answer to a challenge of
+    /// `GET /auth/email/captcha` (`AUTH_EMAIL_CAPTCHA`).
+    pub email_captcha: bool,
     /// The deployment allows administrator-assisted local password enrollment.
     pub administrator_password_enrollment: bool,
     /// The deployment explicitly enables administrator reset of another account's MFA.
@@ -392,6 +395,7 @@ mod tests {
             okta: None,
             auth0: None,
             password_recovery: false,
+            email_captcha: false,
             password_min_length: 15,
             administrator_password_enrollment: true,
             administrator_mfa_reset: false,
@@ -405,6 +409,7 @@ mod tests {
                 "registration": "off",
                 "methods": ["microsoft", "password"],
                 "passwordRecovery": false,
+                "emailCaptcha": false,
                 "passwordMinLength": 15,
                 "administratorPasswordEnrollment": true,
                 "administratorMfaReset": false,
@@ -441,6 +446,7 @@ mod tests {
             okta: None,
             auth0: None,
             password_recovery: false,
+            email_captcha: false,
             password_min_length: 15,
             administrator_password_enrollment: false,
             administrator_mfa_reset: false,

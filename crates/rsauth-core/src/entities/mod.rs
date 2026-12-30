@@ -25,7 +25,7 @@ pub use crate::entities::access_token::{
     ACCESS_TOKEN_PREFIX, AccessToken, AccessTokenChoice, MAX_ACCESS_TOKENS, MAX_TOKEN_NAME_CHARS,
 };
 pub use crate::entities::challenge::{
-    Attempt, CODE_ALPHABET, CODE_CHARS, Challenge, ChallengeKey, Purpose, TAG_CHARS, code,
+    Attempt, CODE_ALPHABET, CODE_CHARS, Challenge, ChallengeKey, Guess, Purpose, TAG_CHARS, code,
     code_tag, display_code, read_code, read_tagged_code,
 };
 pub use crate::entities::group_changes::GroupChanges;

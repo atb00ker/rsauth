@@ -72,7 +72,9 @@ pub use crate::services::devices::{DEVICE_CODE_SECS, DEVICE_POLL_SECS, DeviceCod
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::email::RecoveryService;
 #[cfg(feature = "email")]
-pub use crate::services::email::{Delivery, EmailService};
+pub use crate::services::email::{
+    CaptchaChallenge, CaptchaParameters, Delivery, EmailService, KnownDevice,
+};
 #[cfg(feature = "forward")]
 pub use crate::services::forward::ForwardService;
 pub use crate::services::guard::{LoginGuard, Slot};

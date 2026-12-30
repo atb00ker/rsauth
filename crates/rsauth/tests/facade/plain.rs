@@ -414,7 +414,7 @@ async fn signs_in_by_email_without_a_framework() {
 
     use rsauth::ports::Ports;
     use rsauth::{AuthMethod, BuildError, EmailConfig, Signups};
-    use rsauth_core::testing::FakeMailer;
+    use rsauth_core::testing::{FakeMailer, solve_captcha};
 
     let config = || {
         AuthConfig::builder()
@@ -456,8 +456,26 @@ async fn signs_in_by_email_without_a_framework() {
         })
     ));
     let mailer = Arc::new(FakeMailer::new());
-    let auth = RsAuth::builder()
+    // Without a shared record of used captcha answers, the captcha cannot run.
+    let unrecorded = RsAuth::builder()
         .ports(bare())
+        .mailer(mailer.clone())
+        .config(config())
+        .build()
+        .await;
+    assert!(matches!(
+        unrecorded.err(),
+        Some(BuildError::MethodUnavailable {
+            method: "email",
+            ..
+        })
+    ));
+    let auth = RsAuth::builder()
+        .ports(
+            bare()
+                .replays(fakes.store.clone())
+                .keyed(fakes.tokens.clone()),
+        )
         .mailer(mailer.clone())
         .config(config())
         .build()
@@ -465,12 +483,19 @@ async fn signs_in_by_email_without_a_framework() {
         .expect("built");
     let email = auth.email().expect("email sign-in");
     let client = ClientInfo::new(Some(ip("203.0.113.9")), "example-agent/1.0");
-    let delivery = email.start("jane@example.com", &client).expect("started");
-    // Answer the client here, then deliver (in a server: `tokio::spawn(delivery.send())`).
+    // The client's widget solves the challenge; its payload comes with the request.
+    let challenge = email.captcha().expect("made").expect("on");
+    let answer = solve_captcha(fakes.tokens.as_ref(), &challenge);
+    let started = email
+        .start("jane@example.com", Some(&answer), &client)
+        .await;
+    let delivery = started.expect("started");
+    let request = delivery.request().expose().to_owned();
+    // Answer the client with the handle here, then deliver (in a server: `tokio::spawn(delivery.send())`).
     delivery.send().await.expect("delivered");
     let mail = mailer.last("jane@example.com").expect("mailed");
     let signed = email
-        .redeem_code("jane@example.com", &mail.code()[..9], &client)
+        .redeem_code("jane@example.com", &mail.code()[..9], &request, &client)
         .await
         .expect("redeemed")
         .session()

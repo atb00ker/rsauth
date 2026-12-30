@@ -2,7 +2,7 @@
 //! rule of the assertion check, the lockout, accounts that may not sign in, the sealed ports
 //! while the method is off, and the administrator reset of second factors.
 
-use crate::services::fixture::by_code;
+use crate::services::fixture::{by_code, start_mail};
 use crate::testing::SERVER;
 use crate::testing::bind_challenge;
 use std::sync::Arc;
@@ -986,6 +986,7 @@ fn with_email() -> AuthConfigBuilder {
         "https://app.example/auth/email",
         "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa",
     )
+    .captcha(false)
     .recovery("https://app.example/auth/reset")
     .new_accounts(Signups::Open)
     .build()
@@ -1114,15 +1115,15 @@ async fn enrollment_cannot_remove_the_last_second_factor() {
             sign_in(&passkey, &key, 2).await.expect("key stays");
             assert!(mfa_factors(&harness, user.id).await, "{name}");
             let recovery = harness.auth.recovery().expect("recovery on");
-            recovery
-                .forgot("alice@example.com", &client())
-                .expect("starts")
-                .send()
+            let delivery = recovery
+                .forgot("alice@example.com", None, &client())
                 .await
-                .expect("sent");
+                .expect("starts");
+            let request = delivery.request().expose().to_owned();
+            delivery.send().await.expect("sent");
             let code = read_code(&mail(&harness).code()[..9]).expect("code");
             let refused = recovery
-                .reset_code("alice@example.com", &code, &client())
+                .reset_code("alice@example.com", &code, &request, &client())
                 .await;
             assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
             sign_in(&passkey, &key, 3).await.expect("key stays");
@@ -1173,12 +1174,7 @@ async fn mfa_factors(harness: &Harness, user: UserId) -> bool {
 async fn by_mail(harness: &Harness) -> SignedIn {
     harness.root().await;
     let email = harness.auth.email().expect("email on");
-    email
-        .start("jane@example.com", &client())
-        .expect("starts")
-        .send()
-        .await
-        .expect("sent");
+    let request = start_mail(email, "jane@example.com").await;
     let code = read_code(
         &harness
             .fakes
@@ -1188,7 +1184,7 @@ async fn by_mail(harness: &Harness) -> SignedIn {
             .code()[..9],
     )
     .expect("code");
-    by_code(email, "jane@example.com", &code, &client())
+    by_code(email, "jane@example.com", &code, &request, &client())
         .await
         .expect("signs in")
 }

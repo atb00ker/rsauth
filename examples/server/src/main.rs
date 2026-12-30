@@ -458,6 +458,7 @@ mod tests {
 
     #[tokio::test]
     async fn email_sign_in_redeems_the_mailed_code() {
+        use rsauth::testing::solve_captcha;
         use rsauth::{EmailConfig, Signups};
 
         let fakes = Fakes::new();
@@ -481,13 +482,21 @@ mod tests {
             .await
             .expect("built");
         let router = app(&auth, None);
+        // The page's widget gets a challenge and answers it with the request.
+        let captcha = Request::get("/api/auth/email/captcha")
+            .body(Body::empty())
+            .expect("valid request");
+        let (status, challenge) = send(&router, captcha).await;
+        assert_eq!(status, StatusCode::OK, "{challenge}");
+        let challenge = serde_json::from_value(challenge).expect("a challenge");
+        let captcha = solve_captcha(fakes.tokens.as_ref(), &challenge);
         let start = Request::post("/api/auth/email/start")
             .header("content-type", "application/json")
             .body(Body::from(
-                json!({ "email": "jane@example.com" }).to_string(),
+                json!({ "email": "jane@example.com", "captcha": captcha }).to_string(),
             ))
             .expect("valid request");
-        let (status, _) = send(&router, start).await;
+        let (status, started) = send(&router, start).await;
         assert_eq!(status, StatusCode::ACCEPTED);
         let mut mail = None;
         for _ in 0..1000 {
@@ -501,7 +510,12 @@ mod tests {
         let verify = Request::post("/api/auth/email/verify")
             .header("content-type", "application/json")
             .body(Body::from(
-                json!({ "email": "jane@example.com", "code": &mail.code()[..9] }).to_string(),
+                json!({
+                    "email": "jane@example.com",
+                    "code": &mail.code()[..9],
+                    "request": started["data"]["request"],
+                })
+                .to_string(),
             ))
             .expect("valid request");
         let (status, body) = send(&router, verify).await;

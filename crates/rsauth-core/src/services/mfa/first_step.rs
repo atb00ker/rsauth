@@ -11,8 +11,8 @@ use crate::config::{AuthConfig, EmailConfig, MfaConfig, Signups};
 use crate::entities::*;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::*;
-use crate::services::fixture::by_code;
 use crate::services::fixture::{PASSWORD, SETUP, client, enroll, login, register, sign_in};
+use crate::services::fixture::{by_code, start_mail};
 use crate::services::{AdminService, AuthService, Invitee, OpaqueService, SignIn};
 use crate::testing::{FakeClock, FakeOpaque, Fakes, MemoryStore, SERVER};
 use crate::totp;
@@ -212,6 +212,7 @@ async fn setup() -> (
         .methods(vec![AuthMethod::Password, AuthMethod::Email])
         .email(
             EmailConfig::builder("https://app.example/auth/email", SECRET)
+                .captcha(false)
                 .new_accounts(Signups::Open)
                 .build()
                 .unwrap(),
@@ -341,15 +342,16 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
     let email = auth.email().unwrap().clone();
     let first =
         |fakes: &Fakes| fakes.mailer.last("jane@example.com").unwrap().code()[..9].to_owned();
-    email
-        .start("jane@example.com", &client())
-        .unwrap()
-        .send()
-        .await
-        .unwrap();
-    let signed = by_code(&email, "jane@example.com", &first(&fakes), &client())
-        .await
-        .unwrap();
+    let request = start_mail(&email, "jane@example.com").await;
+    let signed = by_code(
+        &email,
+        "jane@example.com",
+        &first(&fakes),
+        &request,
+        &client(),
+    )
+    .await
+    .unwrap();
     let jane = auth.verify(signed.token.expose()).await.unwrap();
     auth.session_service().unwrap().vouch(&jane).await.unwrap();
     let mfa = auth.mfa().unwrap();
@@ -360,12 +362,7 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
         .unwrap();
     fakes.clock.advance(SignedDuration::from_secs(90));
 
-    email
-        .start("jane@example.com", &client())
-        .unwrap()
-        .send()
-        .await
-        .unwrap();
+    let request = start_mail(&email, "jane@example.com").await;
     let mailed = first(&fakes);
     let (store, clock) = (racing.store.clone(), racing.clock.clone());
     let caller = Caller {
@@ -388,7 +385,7 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
         })
     }));
     let outcome = email
-        .redeem_code("jane@example.com", &mailed, &client())
+        .redeem_code("jane@example.com", &mailed, &request, &client())
         .await;
     let Ok(SignIn::MfaRequired(step)) = outcome else {
         panic!("the challenge of the mailed code: {outcome:?}");
@@ -610,19 +607,20 @@ async fn an_email_sign_in_during_an_enrollment_gets_no_session() {
     let (fakes, auth, _opaque, _admin, racing) = setup().await;
     let email = auth.email().unwrap().clone();
     let mailed = async || {
-        let delivery = email.start("jane@example.com", &client()).unwrap();
-        delivery.send().await.unwrap();
-        fakes.mailer.last("jane@example.com").unwrap().code()[..9].to_owned()
+        let request = start_mail(&email, "jane@example.com").await;
+        let mail = fakes.mailer.last("jane@example.com").unwrap();
+        (mail.code()[..9].to_owned(), request)
     };
-    let own = by_code(&email, "jane@example.com", &mailed().await, &client())
+    let (code, request) = mailed().await;
+    let own = by_code(&email, "jane@example.com", &code, &request, &client())
         .await
         .unwrap();
     let jane = auth.verify(own.token.expose()).await.unwrap();
     auth.session_service().unwrap().vouch(&jane).await.unwrap();
-    let code = mailed().await;
+    let (code, request) = mailed().await;
     confirm_next(&fakes, &auth, &racing, &jane).await;
     let raced = email
-        .redeem_code("jane@example.com", &code, &client())
+        .redeem_code("jane@example.com", &code, &request, &client())
         .await;
     assert!(
         racing.on_factors.lock().unwrap().is_none(),

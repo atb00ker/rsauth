@@ -10,7 +10,7 @@
 //!
 //! `forgot` answers the same for every address, as email sign-in's `start` does: the work that
 //! depends on the address runs in the returned [`Delivery`], after the answer. The challenges,
-//! the per-mailbox and per-IP limits, the delivery slots, and the failure counts per client IP
+//! the captcha, the limits per mailbox, device, and IP, the delivery slots, and the failure counts per client IP
 //! are email sign-in's.
 //!
 //! Built by `AuthService::new` only while `password` and `email` are enabled,
@@ -24,7 +24,7 @@ use std::sync::Arc;
 use jiff::SignedDuration;
 
 use crate::config::AuthConfig;
-use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose, read_code};
+use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultRepository};
@@ -80,19 +80,25 @@ impl RecoveryService {
         })
     }
 
-    /// Starts a recovery for `email`: validates it (`Validation` on `email`) and counts the
-    /// start against the client's IP with email sign-in's starts (`RateLimited` over
-    /// `AUTH_EMAIL_IP_PER_HOUR`), then returns the [`Delivery`] that mails the code and link.
-    /// Answer the client first and run [`Delivery::send`] after (spawn it): the answer must not
-    /// depend on the address. The delivery mails only an enabled account with a password whose
-    /// verified address `email` is, within the per-mailbox and per-account limit
-    /// (`AUTH_EMAIL_PER_HOUR`); it does nothing for any other address.
-    pub fn forgot(&self, email: &str, client: &ClientInfo) -> AuthResult<Delivery> {
-        self.email.delivery(email, Kind::Recover, client)
+    /// Starts a recovery for `email`, with the checks, the `captcha`, and the device token of
+    /// [`EmailService::start`], and returns the [`Delivery`] that mails the code and link.
+    /// Answer the client with [`Delivery::request`] first and run [`Delivery::send`] after
+    /// (spawn it): the answer must not depend on the address. The delivery mails only an enabled
+    /// account with a password whose verified address `email` is, within the limit of mails to an
+    /// address (`AUTH_EMAIL_PER_HOUR`); it does nothing for any other address.
+    pub async fn forgot(
+        &self,
+        email: &str,
+        captcha: Option<&str>,
+        client: &ClientInfo,
+    ) -> AuthResult<Delivery> {
+        self.email
+            .request(email, Kind::Recover, captcha, client)
+            .await
     }
 
     /// Resets the account to an OPAQUE enrollment with the token from a recovery link. An
-    /// unknown, expired, used, or superseded token is `InvalidCode` and counts against the
+    /// unknown, expired, or used token is `InvalidCode` and counts against the
     /// client's IP (`RateLimited` over `AUTH_IP_FAILURE_LIMIT`). Then as
     /// [`RecoveryService::reset_code`].
     pub async fn reset_token(&self, token: &str, client: &ClientInfo) -> AuthResult<Enrollment> {
@@ -117,8 +123,9 @@ impl RecoveryService {
     }
 
     /// Resets the account to an OPAQUE enrollment with the address and the `code` from a
-    /// recovery mail. Every failure (wrong, expired, used, or superseded code, too many
-    /// attempts, an address without an account) is `InvalidCode` and counts against the
+    /// recovery mail, with the `request` handle of a [`RecoveryService::forgot`] as in
+    /// [`EmailService::redeem_code`]. Every failure (wrong, expired, or used code, too many
+    /// attempts, an unknown handle, an address without an account) is `InvalidCode` and counts against the
     /// client's IP.
     ///
     /// The reset offers the account an OPAQUE enrollment in place of any earlier one, revokes
@@ -134,34 +141,20 @@ impl RecoveryService {
         &self,
         email: &str,
         code: &str,
+        request: &str,
         client: &ClientInfo,
     ) -> AuthResult<Enrollment> {
         let email = Email::new(email)?;
         let service = &self.email;
         let slot = service.guard.admit(client)?;
-        let challenge = match read_code(code) {
-            Some(code) => {
-                // An unknown address redeems under an account that does not exist, so every
-                // address costs the same database work and answers alike.
-                let user = match self.users.find_by_email(&email).await? {
-                    Some(user) => user.id,
-                    None => UserId::generate(),
-                };
-                let key = ChallengeKey::Recover(user);
-                let hashes = service.code_hashes(&key, &code);
-                service
-                    .emails
-                    .redeem(
-                        &key,
-                        &hashes,
-                        self.clock.now(),
-                        service.config.max_attempts(),
-                    )
-                    .await?
-            }
-            None => None,
+        // An unknown address redeems under an account that does not exist, so every address
+        // costs the same database work and answers alike.
+        let user = match self.users.find_by_email(&email).await? {
+            Some(user) => user.id,
+            None => UserId::generate(),
         };
-        let Some(challenge) = challenge else {
+        let key = ChallengeKey::Recover(user);
+        let Some(challenge) = service.redeem(key, code, Some(request)).await? else {
             slot.keep();
             tracing::warn!(ip = ?client.ip(), "rsauth.recovery.code-rejected");
             return Err(AuthError::InvalidCode);
