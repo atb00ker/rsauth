@@ -429,6 +429,7 @@ impl AuthService {
             password_recovery: self.recovers(),
             administrator_password_enrollment: self.password(),
             administrator_mfa_reset: self.administrator_mfa_reset(),
+            end_to_end_by_default: self.config.end_to_end_by_default(),
         })
     }
 

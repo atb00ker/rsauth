@@ -149,6 +149,7 @@ describe("responses", () => {
       passwordRecovery: false,
       administratorPasswordEnrollment: true,
       administratorMfaReset: false,
+      endToEndByDefault: false,
     };
     assert.deepEqual(setupStatusBodySchema.parse({ data }).data, data);
     const unknown = { ...data, methods: ["microsoft", "saml"] };
@@ -486,6 +487,9 @@ test("password recovery takes a code with its address or the token of a link", (
   assert.equal(legacy.administratorMfaReset, false);
   const optedIn = setupStatusResponseSchema.parse({ ...recovery, administratorMfaReset: true });
   assert.equal(optedIn.administratorMfaReset, true);
+  assert.equal(legacy.endToEndByDefault, false);
+  const endToEnd = setupStatusResponseSchema.parse({ ...recovery, endToEndByDefault: true });
+  assert.equal(endToEnd.endToEndByDefault, true);
 });
 
 test("vault requests refuse plaintext secrets and responses parse", () => {

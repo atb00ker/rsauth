@@ -44,6 +44,10 @@ A device keeps, for each server address and username as the person typed them, t
 
 The switch is one rotation (`enableEndToEnd`): a new data key and a new sharing key, since the server had both, and slots that the person can unlock without the server, in place of the server slot. The server refuses a closing rotation that keeps the old sharing key. It deletes its copy in the same transaction. Then the device renews every group the account manages, and encrypts the account's records again under the new key; until that is done, the setting says so. The application says that the setting protects what is written from then on.
 
+### Starting With End-to-End Encryption
+
+`AUTH_END_TO_END_BY_DEFAULT=true` starts new accounts with it: the server refuses a first vault with a server slot, so it never holds the first key, and no friend later sees a changed sharing key because of the switch. It applies once, at the first vault. Nothing turns an account's end-to-end encryption off because the server says so, also not after starting over. The facade refuses the setting until the application declares that its clients show the recovery key at sign-up. A dishonest server can still tell a new client that the setting is off; the device reads the state from the vault itself.
+
 ### Switching Back
 
 A change that adds a server slot with its copy, proven with the data key. Nothing is encrypted again.

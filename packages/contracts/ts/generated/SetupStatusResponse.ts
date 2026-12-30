@@ -56,4 +56,9 @@ administratorPasswordEnrollment: boolean,
 /**
  * The deployment explicitly enables administrator reset of another account's MFA.
  */
-administratorMfaReset: boolean, };
+administratorMfaReset: boolean, 
+/**
+ * New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`): the client
+ * makes the first vault without a server slot, after the person saved the recovery key.
+ */
+endToEndByDefault: boolean, };

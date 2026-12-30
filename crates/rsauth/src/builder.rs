@@ -124,6 +124,15 @@ pub enum BuildError {
     #[error("AUTH_ENCRYPTION_KEY is missing, the key that encrypts data at rest")]
     MissingEncryptionKey,
 
+    /// New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`), but the
+    /// application has not declared with [`RsAuthBuilder::clients_show_recovery_key`] that its
+    /// clients show the recovery key at sign-up. Without that step the operator would trust an
+    /// encryption that is not there.
+    #[error(
+        "AUTH_END_TO_END_BY_DEFAULT is on, but this application has not declared that its clients show the recovery key at sign-up"
+    )]
+    EndToEndUnsupported,
+
     /// The services could not start (for example the database is unreachable).
     #[error(transparent)]
     Auth(#[from] AuthError),
@@ -389,6 +398,7 @@ enum Storage {
 pub struct RsAuthBuilder {
     storage: Storage,
     device_client: Option<(String, String)>,
+    shows_recovery_key: bool,
     config: Option<AuthConfig>,
     mailer: Option<Arc<dyn Mailer>>,
     #[cfg(feature = "microsoft")]
@@ -423,6 +433,16 @@ impl RsAuthBuilder {
     #[must_use]
     pub fn device_client(mut self, id: impl Into<String>, path: impl Into<String>) -> Self {
         self.device_client = Some((id.into(), path.into()));
+        self
+    }
+
+    /// Declares that every client of the application makes the first vault of a new account
+    /// without a server slot when `GET /auth/setup` says `endToEndByDefault`, after the person
+    /// saved the recovery key and confirmed it. Only then does `build()` accept
+    /// `AUTH_END_TO_END_BY_DEFAULT`.
+    #[must_use]
+    pub fn clients_show_recovery_key(mut self) -> Self {
+        self.shows_recovery_key = true;
         self
     }
 
@@ -577,6 +597,9 @@ impl RsAuthBuilder {
     /// the first ID token of that method, not here.
     pub async fn build(self) -> Result<RsAuth, BuildError> {
         let config = self.config.unwrap_or_default();
+        if config.end_to_end_by_default() && !self.shows_recovery_key {
+            return Err(BuildError::EndToEndUnsupported);
+        }
         #[cfg(feature = "postgres")]
         let pool_backed = matches!(&self.storage, Storage::Pool(_));
         let ports = match self.storage {

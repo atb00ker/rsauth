@@ -521,6 +521,41 @@ async fn every_account_has_a_vault() {
     );
 }
 
+/// `AUTH_END_TO_END_BY_DEFAULT` starts only in an application whose clients show the recovery
+/// key at sign-up, and `GET /auth/setup` tells them.
+#[tokio::test]
+async fn end_to_end_by_default_needs_the_clients_step() {
+    let env: std::collections::HashMap<&str, &str> = [
+        ("AUTH_PUBLIC_URL", SERVER),
+        ("AUTH_OPAQUE_SETUP", Fakes::SETUP),
+        ("AUTH_END_TO_END_BY_DEFAULT", "true"),
+    ]
+    .into();
+    let config = AuthConfig::parse(&env).expect("valid config");
+    assert!(config.end_to_end_by_default());
+    let error = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(config.clone())
+        .build()
+        .await
+        .expect_err("no step declared");
+    assert!(
+        matches!(error, rsauth::BuildError::EndToEndUnsupported),
+        "{error:?}"
+    );
+    let auth = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .config(config)
+        .clients_show_recovery_key()
+        .build()
+        .await
+        .expect("declared");
+    let setup = auth.service().setup_status().await.expect("read");
+    assert!(setup.end_to_end_by_default);
+    let off = build().await.service().setup_status().await.expect("read");
+    assert!(!off.end_to_end_by_default, "off by default");
+}
+
 #[tokio::test]
 async fn access_tokens_run_only_while_they_are_on() {
     let auth = build().await;

@@ -61,6 +61,7 @@ const IP_FAILURE_LIMIT: &str = "AUTH_IP_FAILURE_LIMIT";
 const RATE_LIMIT_PER_MINUTE: &str = "AUTH_RATE_LIMIT_PER_MINUTE";
 const RECENT_SIGNIN_MINUTES: &str = "AUTH_RECENT_SIGNIN_MINUTES";
 const TLS_HYBRID_ONLY: &str = "AUTH_TLS_HYBRID_ONLY";
+const END_TO_END_BY_DEFAULT: &str = "AUTH_END_TO_END_BY_DEFAULT";
 /// Builder-only settings have no variable; errors name the builder method instead.
 const FAILURE_WINDOW: &str = "failure_window";
 const TOUCH_INTERVAL: &str = "touch_interval";
@@ -85,6 +86,7 @@ const ORDER: &[&str] = &[
     RATE_LIMIT_PER_MINUTE,
     RECENT_SIGNIN_MINUTES,
     TLS_HYBRID_ONLY,
+    END_TO_END_BY_DEFAULT,
     microsoft::TENANT_ID,
     microsoft::CLIENT_ID,
     microsoft::CLOUD,
@@ -327,6 +329,7 @@ pub struct AuthConfig {
     touch_interval: SignedDuration,
     recent_sign_in: SignedDuration,
     tls_hybrid_only: bool,
+    end_to_end_by_default: bool,
 }
 
 impl Default for AuthConfig {
@@ -371,6 +374,7 @@ impl Default for AuthConfig {
             touch_interval: SignedDuration::from_hours(1),
             recent_sign_in: SignedDuration::from_mins(10),
             tls_hybrid_only: false,
+            end_to_end_by_default: false,
         }
     }
 }
@@ -499,6 +503,7 @@ impl AuthConfig {
         let ip_failure_limit = reader.number(IP_FAILURE_LIMIT, 30, u32::MAX);
         let rate_limit_per_minute = reader.number(RATE_LIMIT_PER_MINUTE, 60, u32::MAX);
         let recent_minutes = reader.number(RECENT_SIGNIN_MINUTES, 10, MAX_RECENT_SIGNIN_MINUTES);
+        let end_to_end_by_default = reader.flag(END_TO_END_BY_DEFAULT, false);
 
         let mut builder = Self::builder()
             .methods(methods)
@@ -517,7 +522,8 @@ impl AuthConfig {
             .ip_failure_limit(ip_failure_limit)
             .rate_limit_per_minute(rate_limit_per_minute)
             .recent_sign_in(SignedDuration::from_mins(recent_minutes.into()))
-            .tls_hybrid_only(tls_hybrid_only);
+            .tls_hybrid_only(tls_hybrid_only)
+            .end_to_end_by_default(end_to_end_by_default);
         if let Some(token) = setup_token {
             builder = builder.setup_token(token);
         }
@@ -755,6 +761,13 @@ impl AuthConfig {
         self.tls_hybrid_only
     }
 
+    /// Whether new accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`):
+    /// the first vault of an account has no server slot. Default `false`. It is used once, at
+    /// the first vault; nothing turns an account's end-to-end encryption off because of it.
+    pub fn end_to_end_by_default(&self) -> bool {
+        self.end_to_end_by_default
+    }
+
     /// The two-factor settings while two-factor authentication is on (`AUTH_MFA`, ADR-008).
     /// `None` (the default): no MFA service, routes, second sign-in step, step-up, or storage
     /// access.
@@ -877,6 +890,8 @@ impl fmt::Debug for AuthConfig {
             .field("rate_limit_per_minute", &self.rate_limit_per_minute)
             .field("touch_interval", &self.touch_interval)
             .field("recent_sign_in", &self.recent_sign_in)
+            .field("tls_hybrid_only", &self.tls_hybrid_only)
+            .field("end_to_end_by_default", &self.end_to_end_by_default)
             .finish()
     }
 }
@@ -1103,6 +1118,15 @@ impl AuthConfigBuilder {
     #[must_use]
     pub fn tls_hybrid_only(mut self, hybrid_only: bool) -> Self {
         self.config.tls_hybrid_only = hybrid_only;
+        self
+    }
+
+    /// Starts new accounts with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`). The facade
+    /// refuses to start with it on until the application declares that its clients show the
+    /// recovery key at sign-up.
+    #[must_use]
+    pub fn end_to_end_by_default(mut self, on: bool) -> Self {
+        self.config.end_to_end_by_default = on;
         self
     }
 
