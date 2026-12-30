@@ -18,7 +18,11 @@ use crate::{
 };
 
 const TRANSFER: &str = "rsauth/vault/transfer/v1";
+/// The latest end that a device or the server accepts, in seconds from its own clock.
 const LIFETIME: i64 = 300;
+/// The end that a new device asks for. A minute below the limit, so clocks that differ by
+/// up to a minute still accept it.
+const REQUESTED: i64 = 240;
 const PAYLOAD_BYTES: usize = KEY_BYTES * 2 + size_of::<i64>();
 const SEALED_BYTES: usize = 1 + x_wing::CIPHERTEXT_SIZE + NONCE_BYTES + PAYLOAD_BYTES + TAG_BYTES;
 
@@ -104,7 +108,7 @@ impl fmt::Debug for VaultTransfer {
 }
 
 impl VaultTransfer {
-    /// Starts a five-minute request for a signed-in device that still needs to unlock.
+    /// Starts a four-minute request for a signed-in device that still needs to unlock.
     pub fn begin(source: &mut dyn Random, local: TransferContext<'_>) -> Result<Self, VaultError> {
         check_origin(local.origin)?;
         let header = local.header;
@@ -125,7 +129,7 @@ impl VaultTransfer {
             epoch: header.epoch,
             expires_at: local
                 .now
-                .checked_add(LIFETIME)
+                .checked_add(REQUESTED)
                 .ok_or_else(|| VaultError::invalid("Invalid transfer time."))?,
         };
         request.check(local)?;

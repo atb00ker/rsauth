@@ -20,7 +20,7 @@ The QR code commits to the whole request, including the recipient public key. Th
 
 ### What the server relays
 
-Allow one short-lived request per account. Both clients and the server enforce a five-minute deadline. Bound the number of approval attempts and poll frequency. Before accepting a response, require the normal vault proof and applicable step-up from the approving session. Recheck the account, sessions, key ID, epoch and absence of a server slot before releasing the response once to the initiating session. A session ending, a vault change or expiry stops the exchange.
+Allow one short-lived request per account. Both clients and the server refuse a deadline more than five minutes ahead of their own clock. The new device asks for four minutes, so clocks that differ by up to a minute still accept the request. Bound the number of approval attempts and poll frequency. Before accepting a response, require the normal vault proof and applicable step-up from the approving session. Recheck the account, sessions, key ID, epoch and absence of a server slot before releasing the response once to the initiating session. A session ending, a vault change or expiry stops the exchange.
 
 The client format uses the existing public key and sealed box of [ADR-024](./024-sharing-between-encrypted-accounts.md). The recipient is independent of the account's sharing identity. The transfer label is `rsauth/vault/transfer/v1`.
 
