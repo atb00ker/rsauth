@@ -7,7 +7,9 @@ use rsauth::vault::{
 
 use crate::ring::device::{Device, Team, group_id};
 use crate::ring::rotation::rotate_with;
-use crate::ring::{CHILD, OTHER, ROOT, add, create, kid, make_shared, remove, renew, share};
+use crate::ring::{
+    CHILD, OTHER, ROOT, add, create, kid, make_shared, move_group, remove, renew, share,
+};
 
 fn notices(device: &Device) -> Vec<(String, KeyChange, String)> {
     device
@@ -596,4 +598,109 @@ async fn the_server_reports_the_fingerprint_that_clients_compute() {
             device.identity.public().fingerprint(&device.id()).unwrap()
         );
     }
+}
+
+/// Root has the switch on and shares [`ROOT`] with Bob and Carol; [`OTHER`] is private.
+async fn a_careful_manager() -> Team {
+    let mut team = Team::new(Access::EndToEnd).await;
+    let Team { auth, a, b, c, .. } = &mut team;
+    a.trust.stop_on_change(true);
+    a.save(auth).await;
+    make_shared(auth, a, ROOT, vec![b.id(), c.id()]).await;
+    for device in [&mut *b, c] {
+        device.accept(auth, ROOT).await;
+        assert!(device.read(auth).await.is_empty());
+    }
+    assert!(a.read(auth).await.is_empty());
+    a.act(auth, &[create(OTHER, None)]).await;
+    team
+}
+
+#[tokio::test]
+async fn with_the_switch_on_no_group_moves_to_somebody_held_back() {
+    let Team {
+        auth, mut a, mut b, ..
+    } = a_careful_manager().await;
+    let new_key = b.replace_sharing_key(&auth).await;
+    assert!(a.read(&auth).await.is_empty());
+    let into = [
+        vec![move_group(OTHER, Some(ROOT))],
+        vec![create(CHILD, Some(ROOT))],
+    ];
+    let refused = async |a: &Device| {
+        for operations in &into {
+            let plan = a.prepare(&auth, operations, &mut People::new()).await;
+            assert!(matches!(plan, Err(VaultError::KeyChanged(id)) if id == b.id()));
+        }
+    };
+    refused(&a).await;
+    // Also once the app took the reported change, and so the notice.
+    assert!(!a.trust.take(&b.id(), &new_key).unwrap());
+    assert!(a.trust.held(&b.id()));
+    refused(&a).await;
+
+    // After comparing the codes, the list gets its new key first, in the same request.
+    a.trust.accept(&b.id(), &new_key, true).unwrap();
+    let before = kid(&a, ROOT);
+    a.save(&auth).await;
+    a.act(&auth, &into[0]).await;
+    assert_ne!(kid(&a, ROOT), before);
+    assert_eq!(listed_signing(&a, ROOT, &b.id()), new_key.signing);
+    assert!(b.read(&auth).await.is_empty());
+    assert_eq!(kid(&b, OTHER), kid(&a, OTHER));
+}
+
+#[tokio::test]
+async fn with_the_switch_on_a_group_moves_once_the_person_is_removed() {
+    let Team {
+        auth, mut a, mut b, ..
+    } = a_careful_manager().await;
+    b.replace_sharing_key(&auth).await;
+    assert!(a.read(&auth).await.is_empty());
+    let operations = [remove(ROOT, vec![b.id()]), move_group(OTHER, Some(ROOT))];
+    a.act(&auth, &operations).await;
+    b.read(&auth).await;
+    assert!(b.ring.group(OTHER).is_none());
+    assert_eq!(a.ring.group(OTHER).unwrap().parent(), Some(ROOT));
+}
+
+#[tokio::test]
+async fn with_the_switch_on_an_inner_group_waits_for_the_people_of_its_parent() {
+    let Team {
+        auth,
+        mut a,
+        mut b,
+        d,
+        ..
+    } = a_careful_manager().await;
+    a.act(
+        &auth,
+        &[create(CHILD, Some(ROOT)), add(CHILD, vec![d.id()])],
+    )
+    .await;
+    make_shared(&auth, &mut a, OTHER, vec![d.id()]).await;
+    let before = kid(&a, CHILD);
+    let new_key = b.replace_sharing_key(&auth).await;
+    for group in [CHILD, OTHER] {
+        auth.sharing()
+            .leave(&d.principal, group_id(group))
+            .await
+            .unwrap();
+    }
+    assert!(a.read(&auth).await.is_empty());
+    assert!(a.ring.due(a.caller(), &a.trust, CHILD).unwrap());
+    let due = |a: &Device| a.ring.chores(a.caller(), &a.trust).unwrap();
+    assert_eq!(due(&a), [renew(OTHER)]);
+    chores(&auth, &mut a).await;
+    let plan = a.prepare(&auth, &[renew(CHILD)], &mut People::new()).await;
+    assert!(matches!(plan, Err(VaultError::KeyChanged(id)) if id == b.id()));
+    assert_eq!(kid(&a, CHILD), before);
+
+    a.trust.accept(&b.id(), &new_key, true).unwrap();
+    a.save(&auth).await;
+    assert_eq!(due(&a), [renew(ROOT)]);
+    chores(&auth, &mut a).await;
+    assert_ne!(kid(&a, CHILD), before);
+    assert!(b.read(&auth).await.is_empty());
+    assert_eq!(kid(&b, CHILD), kid(&a, CHILD));
 }
