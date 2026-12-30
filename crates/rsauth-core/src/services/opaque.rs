@@ -144,8 +144,14 @@ impl OpaqueService {
     /// Counts a password check of `subject` before it is answered: against the client IP (`slot`),
     /// the lockout, and the limit of wrong passwords in a row. The answer alone tests a password,
     /// so every start that answers with an account's record comes through here and heeds
-    /// [`Attempt::exhausted`]. `NotFound` for an account that was deleted meanwhile.
-    async fn attempt(&self, slot: Slot<'_>, subject: &Subject) -> AuthResult<Attempt> {
+    /// [`Attempt::exhausted`]. The line it logs is the only one of a client that sees the wrong
+    /// password for itself and stops. `NotFound` for an account that was deleted meanwhile.
+    async fn attempt(
+        &self,
+        slot: Slot<'_>,
+        subject: &Subject,
+        client: &ClientInfo,
+    ) -> AuthResult<Attempt> {
         let seen = match self.guard.begin(subject).await {
             Err(error @ AuthError::NotFound { .. }) => {
                 slot.keep();
@@ -153,11 +159,21 @@ impl OpaqueService {
             }
             other => other?,
         };
+        tracing::info!(
+            user_id = name(subject),
+            ip = ?client.ip(),
+            count = seen.failed_count,
+            "rsauth.login.started"
+        );
         let ip = slot.defer();
-        let locked_until = self.guard.hold(subject, seen).await?;
+        let locked_until = self.guard.hold(client, subject, seen).await?;
         let exhausted = matches!(subject, Subject::User(_)) && seen.streak > Lockout::LIMIT;
         if exhausted {
-            tracing::warn!(user_id = name(subject), "rsauth.login.password-exhausted");
+            tracing::warn!(
+                user_id = name(subject),
+                ip = ?client.ip(),
+                "rsauth.login.password-exhausted"
+            );
         }
         Ok(Attempt {
             failures: seen.failed_count,
@@ -197,7 +213,7 @@ impl OpaqueService {
             Some((user, _)) => account(user.id, device),
             None => Subject::Name(username.clone()),
         };
-        let attempt = match self.attempt(slot, &subject).await {
+        let attempt = match self.attempt(slot, &subject, client).await {
             Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCredentials),
             other => other?,
         };
@@ -525,6 +541,7 @@ impl OpaqueService {
         }
         tracing::info!(
             user_id = %principal.user_id,
+            session_id = principal.session_id.map(tracing::field::display),
             protocol = "opaque",
             "rsauth.password.rekeyed"
         );
@@ -650,7 +667,7 @@ impl OpaqueService {
         let slot = self.guard.admit(client)?;
         let device = self.device(Some((user.id, &record)), client).await?;
         let subject = account(user.id, device);
-        let attempt = self.attempt(slot, &subject).await.map_err(stale)?;
+        let attempt = self.attempt(slot, &subject, client).await.map_err(stale)?;
         if attempt.exhausted {
             self.guard.forgive(attempt.ip);
             return Err(AuthError::validation(
@@ -751,6 +768,8 @@ impl OpaqueService {
         stamp_access_end(&self.ports.users, &self.ports.clock, principal.user_id).await;
         tracing::info!(
             user_id = %principal.user_id,
+            session_id = principal.session_id.map(tracing::field::display),
+            ip = ?client.ip(),
             revoked = ended.sessions,
             passkeys = ended.passkeys,
             protocol = "opaque",

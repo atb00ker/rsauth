@@ -170,6 +170,7 @@ impl MfaService {
         };
         tracing::info!(
             user_id = %user.id,
+            session_id = principal.session_id.map(tracing::field::display),
             factor = %FactorKind::WebAuthn,
             sign_in = key.sign_in,
             revoked,
@@ -264,6 +265,7 @@ impl MfaService {
         drop(slot);
         tracing::info!(
             user_id = %user.id,
+            ip = ?client.ip(),
             factor = %FactorKind::WebAuthn,
             revoked,
             "rsauth.mfa.enrolled"
@@ -351,6 +353,8 @@ impl MfaService {
         };
         tracing::info!(
             user_id = %user.id,
+            session_id = %session,
+            ip = ?client.ip(),
             factor = %FactorKind::WebAuthn,
             revoked,
             "rsauth.mfa.removed"

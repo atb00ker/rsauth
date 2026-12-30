@@ -590,3 +590,54 @@ async fn no_route_takes_or_logs_a_password() {
         assert!(!logs.contains(&encoded), "an encoded password in the logs");
     }
 }
+
+/// Starts a sign-in from `peer` and stops there, as a client does when the answer shows that the
+/// password is wrong.
+async fn start_from(app: &App, username: &str, peer: &str) -> StatusCode {
+    let start = post("/auth/opaque/login/start")
+        .peer(Some(peer))
+        .json(json!({
+            "username": username,
+            "credentialRequest": request(),
+        }));
+    app.send(start).await.status
+}
+
+#[tokio::test]
+async fn password_checks_locks_and_sessions_are_logged_with_their_source() {
+    let app = App::start().await;
+    let capture = Capture::start();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(capture.clone())
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let session = register(&app, "root", PASSWORD).await;
+    let line = |key: &str, field: &str| {
+        let logs = capture.text();
+        let found = logs
+            .lines()
+            .any(|line| line.contains(&format!("{key} ")) && line.contains(field));
+        assert!(found, "no {key} with {field} in:\n{logs}");
+    };
+    line("rsauth.session.created", "203.0.113.10");
+    for _ in 0..5 {
+        assert_eq!(
+            start_from(&app, "root", "203.0.113.66").await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        start_from(&app, "ghost", "203.0.113.67").await,
+        StatusCode::OK
+    );
+    line("rsauth.login.started", "203.0.113.66");
+    line("rsauth.login.started", "203.0.113.67");
+    line("rsauth.login.started", "unknown");
+    line("rsauth.login.locked", "203.0.113.66");
+    app.fakes.clock.advance(jiff::SignedDuration::from_hours(2));
+    let changed = app.change(&session, PASSWORD, NEW_PASSWORD).await;
+    assert_eq!(changed.status, StatusCode::OK);
+    line("rsauth.password.changed", "session_id=");
+}

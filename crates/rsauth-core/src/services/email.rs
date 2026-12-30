@@ -386,7 +386,13 @@ impl EmailService {
             .emails
             .verify(&principal.caller(Role::User), &challenge.email, now)
             .await?;
-        tracing::info!(user_id = %user.id, email = %challenge.email, "rsauth.email.verified");
+        tracing::info!(
+            user_id = %user.id,
+            session_id = principal.session_id.map(tracing::field::display),
+            ip = ?client.ip(),
+            email = %challenge.email,
+            "rsauth.email.verified"
+        );
         match previous {
             // The change ended the account's other access with it. The old address hears of
             // it first: nothing may come between the change and the notice.
@@ -427,7 +433,11 @@ impl EmailService {
                 &self.accepted,
             )
             .await?;
-        tracing::info!(user_id = %user.id, "rsauth.email.removed");
+        tracing::info!(
+            user_id = %user.id,
+            session_id = principal.session_id.map(tracing::field::display),
+            "rsauth.email.removed"
+        );
         if let Some(removed) = removed {
             self.notices.removed(user.id, removed).await;
         }
