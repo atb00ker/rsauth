@@ -5,9 +5,10 @@ mod pages;
 
 use async_trait::async_trait;
 use rsauth_core::{
-    AuthError, AuthResult, Changed, EncryptionKey, GroupChanges, GroupId, GroupItem, GroupPage,
-    Kid, MANAGERS_PAGE, Membership, PastKey, PersonKey, PublicKey, RetiredWrap, SealedIdentity,
-    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Since, UserId,
+    AuthError, AuthResult, Changed, EncryptionKey, Fingerprint, GroupChanges, GroupId, GroupItem,
+    GroupPage, Kid, MANAGERS_PAGE, Membership, PastKey, PersonKey, PublicKey, RetiredWrap,
+    SealedIdentity, SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader,
+    SigningKey, Since, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -39,6 +40,7 @@ struct KeyRow {
     scheme: String,
     encryption: String,
     signing: String,
+    fingerprint: String,
     sealed: String,
     trust: String,
     vouch: Option<String>,
@@ -95,6 +97,7 @@ impl TryFrom<KeyRow> for SharingKey {
             revision: row.revision,
             kid: Kid::parse(&row.kid, "kid").map_err(decode)?,
             public_key: public(row.scheme, &row.encryption, &row.signing)?,
+            fingerprint: Fingerprint::parse(&row.fingerprint, "fingerprint").map_err(decode)?,
             vouch: vouch(row.vouch)?,
             sealed: SealedIdentity::parse(&row.sealed, "sealed").map_err(decode)?,
             trust: SealedTrust::parse(&row.trust, "trust").map_err(decode)?,
@@ -205,8 +208,8 @@ impl SharingRepository for SqlxSharingRepository {
 
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
         let row: Option<KeyRow> = sqlx::query_as(
-            "SELECT user_id, revision, kid, scheme, encryption, signing, sealed, trust, vouch, \
-             created_at, updated_at FROM auth.sharing_keys WHERE user_id = $1",
+            "SELECT user_id, revision, kid, scheme, encryption, signing, fingerprint, sealed, \
+             trust, vouch, created_at, updated_at FROM auth.sharing_keys WHERE user_id = $1",
         )
         .bind(user.as_uuid())
         .fetch_optional(&self.pool)
@@ -230,7 +233,8 @@ impl SharingRepository for SqlxSharingRepository {
         }
         let saved = sqlx::query(
             "UPDATE auth.sharing_keys AS stored SET updated_at = $2, revision = $3, kid = $5, \
-             scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10, vouch = $11 \
+             scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10, vouch = $11, \
+             fingerprint = $12 \
              FROM auth.vaults AS vault WHERE stored.user_id = $4 AND stored.revision = $3 - 1 \
              AND stored.created_at = $1 AND vault.user_id = stored.user_id AND vault.kid = $5",
         )
@@ -245,6 +249,7 @@ impl SharingRepository for SqlxSharingRepository {
         .bind(key.sealed.as_str())
         .bind(key.trust.as_str())
         .bind(key.vouch.as_ref().map(Signature::as_str))
+        .bind(key.fingerprint.as_str())
         .execute(&mut *tx)
         .await
         .map_err(internal(LOG))?

@@ -114,8 +114,8 @@ async fn managers_with_a_group_to_renew_come_in_pages(pool: PgPool) {
         "INSERT INTO auth.vault_slots (created_at, updated_at, id, user_id, kind, scheme) \
          SELECT now(), now(), user_id, user_id, 'server', 'rsauth/v1' FROM auth.vaults",
         "INSERT INTO auth.sharing_keys (created_at, updated_at, revision, user_id, kid, scheme, \
-         encryption, signing, sealed, trust) \
-         SELECT now(), now(), 1, user_id, '', 'rsauth/sharing/v1', '', '', '', '' \
+         encryption, signing, fingerprint, sealed, trust) \
+         SELECT now(), now(), 1, user_id, '', 'rsauth/sharing/v1', '', '', '', '', '' \
          FROM auth.vaults",
         "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, position, placed, id, \
          kid) SELECT now(), now(), 1, 1, 1, id, '' FROM auth.users",

@@ -112,9 +112,9 @@ pub use crate::services::{
 };
 pub use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, ClientInfo, CredentialId, DeviceId,
-    DisplayName, Email, EncryptionKey, FactorKind, GroupId, IpRange, KdfParams, Kid, Label,
-    MAX_TRUST_BYTES, Page, PasskeyId, Password, PrfSalt, Proof, RetiredWrap, Role, RpId, Salt,
-    Scope, Seal, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust,
+    DisplayName, Email, EncryptionKey, FactorKind, Fingerprint, GroupId, IpRange, KdfParams, Kid,
+    Label, MAX_TRUST_BYTES, Page, PasskeyId, Password, PrfSalt, Proof, RetiredWrap, Role, RpId,
+    Salt, Scope, Seal, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust,
     SessionId, SessionToken, Signature, SigningKey, SlotId, SlotKind, TokenHash, UserId, Username,
     VaultScheme, Verifier, Wrap,
 };

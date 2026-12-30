@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 use crate::Random;
 use crate::encoding::{decode_exact, encode};
 use crate::error::VaultError;
-use crate::group::Member;
+use crate::group::{KeyName, Member};
 use crate::identity::{Identity, PublicKey, fingerprint_code, vouched};
 use crate::keys::Keys;
 use crate::memory::Access;
@@ -37,8 +37,8 @@ pub enum Familiarity {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pin {
-    pub(crate) fingerprint: String,
-    pub(crate) signing: String,
+    fingerprint: String,
+    signing: String,
     verified: bool,
     /// Whether the server could open their account when a group last said so, `None` before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,8 +57,11 @@ pub(crate) struct Pin {
 }
 
 impl Pin {
-    pub(crate) fn matches(&self, member: &Member) -> bool {
-        self.fingerprint == member.fingerprint && self.signing == member.signing
+    pub(crate) fn key(&self) -> KeyName<'_> {
+        KeyName {
+            fingerprint: &self.fingerprint,
+            signing: &self.signing,
+        }
     }
 
     /// Puts another key in this one's place, as not compared.
@@ -330,7 +333,7 @@ impl Trust {
     /// "Stop Sharing When a Key Changes" is off.
     pub(crate) fn saw_listed(&mut self, member: &Member) {
         let known = self.people.get(&member.account).is_none_or(|pin| {
-            pin.matches(member)
+            pin.key() == member.key()
                 || pin.replaced.contains(&member.fingerprint)
                 || (!self.stop_on_change && pin.dismissed.as_ref() == Some(&member.fingerprint))
         });
@@ -446,7 +449,7 @@ impl Trust {
     /// for an account that the server can open ([`Access::Server`]).
     pub(crate) fn accept_listed(&mut self, member: &Member) {
         let pin = self.people.get(&member.account);
-        if pin.is_none_or(|pin| pin.fingerprint != member.fingerprint) {
+        if pin.is_none_or(|pin| pin.key() != member.key()) {
             self.put_key(&member.account, &member.fingerprint, &member.signing);
         }
     }

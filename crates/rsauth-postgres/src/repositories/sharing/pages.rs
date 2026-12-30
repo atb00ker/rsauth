@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use rsauth_core::{
-    AuthResult, GroupAccess, GroupId, GroupItem, GroupPage, GroupPerson, GroupRest, Kid, OwnSlot,
-    PageEntry, PastKey, SHARING_GROUPS_BYTES, SealedGrant, SealedOwnSlot, SealedParentSlot,
-    Signature, SignedHeader, SigningKey, Since, UserId,
+    AuthResult, Fingerprint, GroupAccess, GroupId, GroupItem, GroupPage, GroupPerson, GroupRest,
+    Kid, OwnSlot, PageEntry, PastKey, SHARING_GROUPS_BYTES, SealedGrant, SealedOwnSlot,
+    SealedParentSlot, Signature, SignedHeader, SigningKey, Since, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -247,7 +247,7 @@ async fn page_bounds(
 
 /// How many of `entries` a page takes, by the stored size of what each one sends and a running
 /// total in one query. At least one. The member rows are not read for it: the current header
-/// lists every member and stands for them.
+/// lists every member, in about as many bytes as the answer does, and stands for them.
 async fn count_fitting(
     db: &mut PgConnection,
     entries: &[Visible],
@@ -281,7 +281,7 @@ async fn count_fitting(
                        FROM auth.sharing_headers AS h
                        WHERE h.group_id = g.id AND h.epoch >= wanted.first), 0)
                    + COALESCE((SELECT octet_length(h.header) FROM auth.sharing_headers AS h
-                       WHERE h.group_id = g.id AND h.epoch = g.epoch), 0) * 3 / 4
+                       WHERE h.group_id = g.id AND h.epoch = g.epoch), 0)
                    + COALESCE((SELECT sum(octet_length(p.wrap) + 96)
                        FROM auth.sharing_past_keys AS p
                        WHERE p.group_id = g.id AND p.position > wanted.after), 0)
@@ -536,6 +536,7 @@ struct PersonRow {
     user_id: Uuid,
     accepted: bool,
     signing: String,
+    fingerprint: String,
     vouch: Option<String>,
     open: bool,
 }
@@ -546,7 +547,7 @@ async fn add_members(
     ids: &[Uuid],
 ) -> AuthResult<()> {
     let rows: Vec<PersonRow> = sqlx::query_as(
-        "SELECT m.group_id, m.user_id, m.accepted, k.signing, k.vouch, EXISTS (
+        "SELECT m.group_id, m.user_id, m.accepted, k.signing, k.fingerprint, k.vouch, EXISTS (
            SELECT 1 FROM auth.vault_slots AS s WHERE s.user_id = m.user_id AND s.kind = 'server'
          ) AS open
            FROM auth.sharing_members AS m JOIN auth.sharing_keys AS k ON k.user_id = m.user_id
@@ -564,6 +565,7 @@ async fn add_members(
                 account: UserId::from(row.user_id),
                 accepted: row.accepted,
                 open: row.open,
+                fingerprint: Fingerprint::parse(&row.fingerprint, "fingerprint").map_err(decode)?,
                 signing: SigningKey::parse(&row.signing, "signing").map_err(decode)?,
                 vouch: row
                     .vouch

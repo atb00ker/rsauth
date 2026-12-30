@@ -480,6 +480,46 @@ fn another_key_of_a_known_manager_is_key_changed_when_the_switch_is_on() {
     assert_eq!(problems[GROUP], VaultError::KeyChanged(ALICE.to_owned()));
 }
 
+/// The key of a manager changes with a group that they signed, so a header without their signature
+/// replaces no accepted key and leaves no notice, whatever the server reports.
+#[test]
+fn a_header_that_nobody_signed_replaces_no_accepted_key() {
+    for stop in [false, true] {
+        for signed in [false, true] {
+            let mut shared = Shared::new();
+            shared.bob.trust.stop_on_change(stop);
+            let other = person(ALICE, 77);
+            let key = other.public();
+            let fingerprint = key.fingerprint(ALICE).unwrap();
+            let mut state = shared.state();
+            resign(&mut state, &other.identity, |header| {
+                for member in header.members.iter_mut().filter(|one| one.account == ALICE) {
+                    member.signing.clone_from(&key.signing);
+                    member.fingerprint.clone_from(&fingerprint);
+                }
+            });
+            if signed {
+                // Signed, but the grant does not open.
+                state.grant = Some("AA".to_owned());
+            } else {
+                state.headers[0].signature = "AA".to_owned();
+            }
+            for member in state.members.iter_mut().filter(|one| one.account == ALICE) {
+                member.signing.clone_from(&key.signing);
+                member.fingerprint.clone_from(&fingerprint);
+            }
+            let mut ring = KeyRing::new();
+            let waiting = read(&mut ring, &mut shared.bob, &shared.account, 1, vec![state]);
+            assert_eq!(waiting.len(), 1);
+            let known = shared.bob.trust.familiarity(ALICE, &shared.alice.public());
+            assert_eq!(known.unwrap(), Familiarity::Verified);
+            // With the switch on, a signed one asks for a comparison before it is opened.
+            let notices = usize::from(stop && signed);
+            assert_eq!(shared.bob.trust.notices().count(), notices);
+        }
+    }
+}
+
 #[test]
 fn another_key_of_a_known_manager_opens_with_a_notice() {
     let mut shared = Shared::new();
@@ -538,11 +578,13 @@ fn report_listed(_: &mut Vec<GroupPerson>) {}
 
 fn report_accepted(members: &mut Vec<GroupPerson>) {
     leave_out(members);
+    let accepted = person(CAROL, 3).public();
     members.push(GroupPerson {
         account: CAROL.to_owned(),
         accepted: true,
         open: false,
-        signing: person(CAROL, 3).public().signing,
+        fingerprint: accepted.fingerprint(CAROL).unwrap(),
+        signing: accepted.signing,
         vouch: None,
     });
 }
@@ -1203,8 +1245,7 @@ fn closing_the_account_remembers_every_shared_group() {
         .manager(ALICE)
         .unwrap();
     let pin = shared.bob.trust.pin(ALICE).unwrap();
-    assert_eq!(pin.signing, manager.signing);
-    assert_eq!(pin.fingerprint, manager.fingerprint);
+    assert_eq!(pin.key(), manager.key());
 
     shared.bob.access = Access::EndToEnd;
     let mut other_device = KeyRing::new();

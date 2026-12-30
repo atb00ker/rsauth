@@ -13,7 +13,7 @@ use crate::keys::Keys;
 use crate::memory::Access;
 use crate::ring::plan::draft::Want;
 use crate::ring::{GroupEdit, HeldGroup, KeyRing, People, Place, ReplacedKey};
-use crate::trust::Trust;
+use crate::trust::{Pin, Trust};
 
 pub(super) struct Emitter<'a> {
     ring: &'a KeyRing,
@@ -163,19 +163,17 @@ impl<'a> Emitter<'a> {
                         .iter()
                         .find(|person| person.account == member.account)
                 });
-                let signing = if member.account == actor
+                let key = if member.account == actor
                     || grants
                         .iter()
                         .any(|recipient| recipient.account == member.account)
                 {
-                    member.signing.clone()
+                    member.key()
                 } else {
-                    before
-                        .map_or(&member.signing, |person| &person.signing)
-                        .clone()
+                    before.map_or(member.key(), Person::key)
                 };
                 let vouch = before
-                    .filter(|person| person.signing == signing)
+                    .filter(|person| person.key() == key)
                     .and_then(|person| person.vouch.clone());
                 Person {
                     account: member.account.clone(),
@@ -186,7 +184,8 @@ impl<'a> Emitter<'a> {
                     } else {
                         before.is_none_or(|person| person.open)
                     },
-                    signing,
+                    fingerprint: key.fingerprint.to_owned(),
+                    signing: key.signing.to_owned(),
                     vouch,
                 }
             })
@@ -264,7 +263,7 @@ impl<'a> Emitter<'a> {
                 listed.or(parent_manager).cloned().ok_or(VaultError::Seal)?
             };
             if let Some(manager) = parent_manager {
-                if member.signing != manager.signing || member.fingerprint != manager.fingerprint {
+                if member.key() != manager.key() {
                     return Err(VaultError::KeyChanged(account.clone()));
                 }
                 member.manager = true;
@@ -304,12 +303,13 @@ impl<'a> Emitter<'a> {
             // Somebody whom another manager added: their key goes on as listed, or, unless changes
             // stop here, as the server reports it now. It is not accepted by that.
             let pin = self.trust.pin(account);
-            let (fingerprint, signing) = pin
-                .map(|pin| (&pin.fingerprint, &pin.signing))
-                .or_else(|| listed.map(|member| (&member.fingerprint, &member.signing)))
+            let known = pin
+                .map(Pin::key)
+                .or_else(|| listed.map(Member::key))
                 .ok_or_else(|| VaultError::Untrusted(account.to_owned()))?;
             if (pin.is_some() || self.trust.stops_on_change())
-                && (*fingerprint != public.fingerprint(account)? || *signing != public.signing)
+                && (known.fingerprint != public.fingerprint(account)?
+                    || known.signing != public.signing)
             {
                 return Err(VaultError::KeyChanged(account.to_owned()));
             }
@@ -329,7 +329,7 @@ impl<'a> Emitter<'a> {
         let actor = self.caller.identity.account();
         let previous = before.manager(actor).ok_or(VaultError::Seal)?;
         let current = header.manager(actor).ok_or(VaultError::Seal)?;
-        if previous.fingerprint == current.fingerprint && previous.signing == current.signing {
+        if previous.key() == current.key() {
             return Ok(());
         }
         let signer = self

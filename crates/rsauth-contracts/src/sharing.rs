@@ -374,7 +374,7 @@ pub struct SharingOwnSlot {
     pub parent: Option<String>,
 }
 
-/// A group's own member and their current signing key.
+/// A group's own member and their current key.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
@@ -384,6 +384,9 @@ pub struct SharingMember {
     pub accepted: bool,
     /// Whether the server can open this member's account vault.
     pub open: bool,
+    /// Identifies the member's current key. Clients take a key that a header names only when this
+    /// and `signing` are both the header's.
+    pub fingerprint: String,
     pub signing: String,
     /// The member's earlier signing key's signature over their current key, when they turned on
     /// end-to-end encryption.

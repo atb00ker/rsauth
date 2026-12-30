@@ -52,9 +52,19 @@ pub struct Member {
     pub inherited: bool,
 }
 
+/// What names a sharing key. Two are the same key only when both parts agree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct KeyName<'a> {
+    pub(crate) fingerprint: &'a str,
+    pub(crate) signing: &'a str,
+}
+
 impl Member {
-    pub(crate) fn same_key(&self, other: &Self) -> bool {
-        self.fingerprint == other.fingerprint && self.signing == other.signing
+    pub(crate) fn key(&self) -> KeyName<'_> {
+        KeyName {
+            fingerprint: &self.fingerprint,
+            signing: &self.signing,
+        }
     }
 }
 
@@ -248,11 +258,22 @@ pub struct Person {
     pub accepted: bool,
     /// Whether the server can open this member's account vault.
     pub open: bool,
+    /// [`PublicKey::fingerprint`] of the current key.
+    pub fingerprint: String,
     pub signing: String,
     /// The member's earlier signing key's signature over their current key, when they turned on
     /// end-to-end encryption.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vouch: Option<String>,
+}
+
+impl Person {
+    pub(crate) fn key(&self) -> KeyName<'_> {
+        KeyName {
+            fingerprint: &self.fingerprint,
+            signing: &self.signing,
+        }
+    }
 }
 
 /// The account that makes or changes a group.

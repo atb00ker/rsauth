@@ -104,6 +104,7 @@ impl SharingService {
             kid,
             Some(&stored),
             Vouching::Refused,
+            |data| self.digest.sha256(data),
             now,
         )?;
         let known = stored.public_key == key.public_key;

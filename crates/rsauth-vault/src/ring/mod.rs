@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Random;
 use crate::error::VaultError;
-use crate::group::{Caller, GroupHeader, GroupState, Member, PastKey, Person, group_key};
+use crate::group::{Caller, GroupHeader, GroupState, KeyName, Member, PastKey, Person, group_key};
 use crate::group_slots::{OwnKey, OwnSlot};
 use crate::key::Kid;
 use crate::keys::Keys;
@@ -155,23 +155,22 @@ impl HeldGroup {
 #[derive(Default)]
 struct Listed<'a> {
     keys: Vec<&'a Member>,
-    /// The signing key the server reports, `None` for somebody who left every group.
-    reported: Option<&'a str>,
+    /// The key the server reports, `None` for somebody who left every group.
+    reported: Option<KeyName<'a>>,
 }
 
 impl Listed<'_> {
     fn settle(&self, trust: &mut Trust) {
-        let is_reported = |key: &&&Member| self.reported == Some(key.signing.as_str());
+        let is_reported = |key: &&&Member| self.reported == Some(key.key());
         let mut current = self.keys.iter().filter(is_reported);
         let Some(key) = current.next_back().or(self.keys.last()) else {
             return;
         };
-        let agreed = self
-            .keys
-            .iter()
-            .all(|other| other.signing == key.signing && other.fingerprint == key.fingerprint)
-            && self.reported.is_none_or(|signing| signing == key.signing)
-            && trust.pin(&key.account).is_none_or(|pin| pin.matches(key));
+        let agreed = self.keys.iter().all(|other| other.key() == key.key())
+            && self.reported.is_none_or(|reported| reported == key.key())
+            && trust
+                .pin(&key.account)
+                .is_none_or(|pin| pin.key() == key.key());
         if trust.stops_on_change() && !agreed {
             trust.hold_listed(key);
         } else if is_reported(&key) {
@@ -273,7 +272,7 @@ impl KeyRing {
             }
             for person in members {
                 if let Some(listed) = people.get_mut(person.account.as_str()) {
-                    listed.reported = Some(&person.signing);
+                    listed.reported = Some(person.key());
                 }
             }
         }
@@ -456,11 +455,11 @@ impl KeyRing {
                 trust.held(&member.account)
                     || trust
                         .pin(&member.account)
-                        .is_some_and(|pin| !pin.matches(member))
+                        .is_some_and(|pin| pin.key() != member.key())
             }) || reported.any(|person| {
                 trust
                     .pin(&person.account)
-                    .is_some_and(|pin| pin.signing != person.signing)
+                    .is_some_and(|pin| pin.key() != person.key())
             })
         })
     }

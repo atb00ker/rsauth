@@ -1,9 +1,9 @@
 use crate::error::VaultError;
-use crate::group::{Caller, GroupHeader, Member, SignedHeader};
+use crate::group::{Caller, GroupHeader, KeyName, Member, SignedHeader};
 use crate::memory::Access;
 use crate::ring::HeldGroup;
 use crate::ring::opening::Stop;
-use crate::trust::Trust;
+use crate::trust::{Pin, Trust};
 
 pub(super) struct Read<'a> {
     pub(super) header: GroupHeader,
@@ -51,8 +51,7 @@ impl<'a> Read<'a> {
         let listed = self.signer()?;
         if parent.parent().is_some()
             || place.kid != parent.keys.kid().to_string()
-            || manager.fingerprint != listed.fingerprint
-            || manager.signing != listed.signing
+            || manager.key() != listed.key()
         {
             return Err(VaultError::Seal);
         }
@@ -140,17 +139,14 @@ fn introduced(caller: Caller<'_>, trust: &Trust, chain: &[Read<'_>]) -> Result<u
     for (index, next) in chain.iter().enumerate().rev() {
         let signer = next.signer()?;
         let known = if signer.account == account {
-            Some((fingerprint.as_str(), own.signing.as_str()))
+            Some(KeyName {
+                fingerprint: &fingerprint,
+                signing: &own.signing,
+            })
         } else {
-            trust
-                .pin(&signer.account)
-                .map(|pin| (pin.fingerprint.as_str(), pin.signing.as_str()))
+            trust.pin(&signer.account).map(Pin::key)
         };
-        if let Some((fingerprint, signing)) = known
-            && signer.fingerprint == fingerprint
-            && signer.signing == signing
-            && next.signed.check(signing).is_ok()
-        {
+        if known == Some(signer.key()) && next.signed.check(&signer.signing).is_ok() {
             return Ok(index);
         }
     }

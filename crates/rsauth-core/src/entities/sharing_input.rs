@@ -80,6 +80,7 @@ impl SharingInput {
         kid: Kid,
         earlier: Option<&SharingKey>,
         vouching: Vouching,
+        sha256: impl Fn(&[u8]) -> [u8; 32],
         now: Timestamp,
     ) -> AuthResult<SharingKey> {
         if self.public_key.scheme != SHARING_SCHEME {
@@ -110,6 +111,7 @@ impl SharingInput {
             user_id: user,
             revision: next(self.revision)?,
             kid,
+            fingerprint: public_key.fingerprint(user, sha256),
             public_key,
             vouch,
             sealed: SealedIdentity::parse(&self.sealed, "sealed")?,

@@ -1811,6 +1811,7 @@ impl State {
                             .vaults
                             .get(&account)
                             .is_some_and(Vault::server_can_open),
+                        fingerprint: key.fingerprint.clone(),
                         signing: key.public_key.signing.clone(),
                         vouch: key.vouch.clone(),
                     })
