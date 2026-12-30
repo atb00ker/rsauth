@@ -22,7 +22,7 @@ impl DeviceClient {
             || id.len() > 128
             || !id
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
             || !path.starts_with('/')
             || path.len() > 512
             || path[1..].split('/').any(|part| {
@@ -30,7 +30,7 @@ impl DeviceClient {
                     || matches!(part, "." | "..")
                     || !part
                         .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
             })
         {
             return Err(AuthError::validation(

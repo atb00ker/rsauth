@@ -1,6 +1,6 @@
 //! A group that does not open and the server's renewal of everybody's groups.
 use rsauth::RsAuth;
-use rsauth::vault::{Access, GroupHeader, Operation, People, changes_of};
+use rsauth::vault::{Access, GroupHeader, Operation, People, to_changes};
 
 use crate::ring::device::{Device, Team, group_id};
 use crate::ring::{CHILD, OTHER, ROOT};
@@ -80,7 +80,7 @@ async fn an_invitation_that_does_not_open_stops_no_renewal() {
         grant.sealed = own.clone();
     }
     auth.sharing()
-        .change_groups(&team.a.principal, &changes_of(request))
+        .change_groups(&team.a.principal, &to_changes(request))
         .await
         .expect("stored");
 

@@ -134,12 +134,16 @@ impl Channel {
         report[4] = command | INITIAL;
         report[5..7].copy_from_slice(&length.to_be_bytes());
         report[7..7 + first.len()].copy_from_slice(first);
-        self.transport.send(&report).map_err(|e| broken(&e))?;
+        self.transport
+            .send(&report)
+            .map_err(|error| broken(&error))?;
         for (sequence, part) in (0u8..).zip(rest.chunks(NEXT_DATA)) {
             report[4] = sequence;
             report[5..].fill(0);
             report[5..5 + part.len()].copy_from_slice(part);
-            self.transport.send(&report).map_err(|e| broken(&e))?;
+            self.transport
+                .send(&report)
+                .map_err(|error| broken(&error))?;
         }
         Ok(())
     }
@@ -190,7 +194,7 @@ impl Channel {
             let report = self
                 .transport
                 .receive(left.min(SLICE))
-                .map_err(|e| broken(&e))?;
+                .map_err(|error| broken(&error))?;
             if let Some(report) = report.filter(|report| report[..4] == self.id) {
                 return Ok(Zeroizing::new(report));
             }

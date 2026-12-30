@@ -1289,7 +1289,7 @@ pub(crate) mod agreement {
         let opened = auth
             .vault()
             .open_for(user, "test job", |key| async move {
-                Ok::<_, rsauth::AuthError>(rsauth::vault::keys_of(&key).expect("keys").export())
+                Ok::<_, rsauth::AuthError>(rsauth::vault::to_keys(&key).expect("keys").export())
             })
             .await
             .expect("opened");
@@ -1315,7 +1315,7 @@ pub(crate) mod agreement {
         let opened = replaced
             .vault()
             .open_for(user, "test job", |key| async move {
-                Ok::<_, rsauth::AuthError>(rsauth::vault::keys_of(&key).expect("keys").export())
+                Ok::<_, rsauth::AuthError>(rsauth::vault::to_keys(&key).expect("keys").export())
             })
             .await
             .expect("opened under the previous key");

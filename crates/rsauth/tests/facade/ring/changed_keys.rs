@@ -1,6 +1,6 @@
 //! A changed key of somebody the account shares with: a notice by default, and nothing more for
 //! them while "Stop Sharing When a Key Changes" is on.
-use rsauth::vault::{Access, KeyChange, People, VaultError, sharing_of};
+use rsauth::vault::{Access, KeyChange, People, VaultError, to_sharing};
 
 use crate::ring::device::{Device, Team};
 use crate::ring::{OTHER, ROOT, kid, make_shared, renew};
@@ -147,6 +147,6 @@ async fn an_older_copy_cannot_turn_the_switch_off() {
     let older = auth.sharing().get(&a.principal).await.unwrap();
     a.trust.stop_on_change(true);
     a.save(&auth).await;
-    let opened = sharing_of(&older).open(&a.keys, &a.id(), a.revision, Access::EndToEnd);
+    let opened = to_sharing(&older).open(&a.keys, &a.id(), a.revision, Access::EndToEnd);
     assert!(matches!(opened, Err(VaultError::Rollback)));
 }

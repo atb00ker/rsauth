@@ -52,7 +52,7 @@ impl SqlxOpaqueRepository {
         .await
         .map_err(internal(key))?;
         if clears_mfa {
-            return Err(AuthError::password_enrollment_would_clear_mfa());
+            return Err(AuthError::enrollment_clears_mfa());
         }
         Ok(())
     }

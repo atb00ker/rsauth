@@ -13,7 +13,7 @@ mod sync;
 mod world;
 
 use rsauth::vault::{
-    Access, Caller, Keys, Operation, OsRandom, People, VaultError, changes_of, group_of, page_of,
+    Access, Caller, Keys, Operation, OsRandom, People, VaultError, to_changes, to_group, to_page,
 };
 use rsauth::{AuthError, RsAuth, Since, UserChanges};
 
@@ -516,7 +516,7 @@ async fn a_lost_answer_is_found_by_the_next_round() {
         .unwrap()
         .unwrap();
     auth.sharing()
-        .change_groups(&a.principal, &changes_of(plan.request().clone()))
+        .change_groups(&a.principal, &to_changes(plan.request().clone()))
         .await
         .unwrap();
     assert!(a.ring.group(ROOT).unwrap().header().is_none());
@@ -616,9 +616,9 @@ async fn a_waiting_child_blocks_related_chores_but_leaves_unrelated_renewals() {
         .group(&a.principal, group_id(CHILD), None)
         .await
         .unwrap();
-    let mut waiting = group_of(&stored);
+    let mut waiting = to_group(&stored);
     waiting.slot = None;
-    let mut page = page_of(
+    let mut page = to_page(
         &auth
             .sharing()
             .page(&a.principal, Since::default())

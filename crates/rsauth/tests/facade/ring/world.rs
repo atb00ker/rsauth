@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use rsauth::ports::SharingRepository;
 
-use rsauth::vault::{Access, Envelope, KeyRing, Operation, People, Random, VaultError, page_of};
+use rsauth::vault::{Access, Envelope, KeyRing, Operation, People, Random, VaultError, to_page};
 use rsauth::{AuthError, RsAuth, Since};
 
 use crate::plain::agreement::{change, header};
@@ -396,7 +396,7 @@ impl World {
             .unwrap()
             .unwrap();
         assert!(
-            round.add(&reader.keys, page_of(&first)).unwrap(),
+            round.add(&reader.keys, to_page(&first)).unwrap(),
             "{context}: expected a second page"
         );
 
@@ -448,7 +448,7 @@ impl World {
                 .unwrap();
             let mut round = secondary.ring.begin(secondary.access, &secondary.trust);
             assert_eq!(
-                round.add(&secondary.keys, page_of(&page)),
+                round.add(&secondary.keys, to_page(&page)),
                 Err(VaultError::OtherKey),
                 "{context}"
             );

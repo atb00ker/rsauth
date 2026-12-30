@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use crate::ports::SlotId;
 use crate::vault::{
     Access, Caller, KeyRing, Operation, OsRandom, People, Plan, Planned, Trust, VaultError,
-    changed_of, changes_of, group_of, keys_of, page_of, public_key_of, sharing_of,
+    to_changed, to_changes, to_group, to_keys, to_page, to_public_key, to_sharing,
 };
 use crate::{
     AuthError, AuthResult, GroupId, JobSharing, JobVault, MANAGERS_PAGE, MAX_MEMBERS, RsAuth,
@@ -71,10 +71,10 @@ async fn renew_for(
     opened: &JobVault,
     renewal: &mut SharingRenewal,
 ) -> AuthResult<()> {
-    let keys = keys_of(opened.key()).map_err(vault_error)?;
+    let keys = to_keys(opened.key()).map_err(vault_error)?;
     let account = opened.user().to_string();
     let stored = job.get().await?;
-    let (identity, mut trust) = sharing_of(&stored)
+    let (identity, mut trust) = to_sharing(&stored)
         .open(&keys, &account, 0, Access::Server)
         .map_err(vault_error)?;
     let caller = Caller {
@@ -95,10 +95,10 @@ async fn renew_for(
             return Ok(());
         };
         let answer = job
-            .change_groups(&changes_of(plan.request().clone()))
+            .change_groups(&to_changes(plan.request().clone()))
             .await?;
         renewal.saved += 1;
-        ring.done(&mut trust, *plan, &changed_of(&answer));
+        ring.done(&mut trust, *plan, &to_changed(&answer));
     }
 }
 
@@ -116,7 +116,7 @@ async fn read_round(
         let page = job.page(since).await?;
         since.after = Some(page.position);
         since.after_group = page.after_group;
-        let mut page = page_of(&page);
+        let mut page = to_page(&page);
         page.groups.retain(|group| group.own.is_none());
         if !round.add(caller.keys, page).map_err(vault_error)? {
             break;
@@ -127,7 +127,7 @@ async fn read_round(
     for (id, from) in waiting {
         let group = GroupId::parse(&id, "group")?;
         let item = match job.group(group, Some(from)).await {
-            Ok(item) if item.own.is_none() => Some(group_of(&item)),
+            Ok(item) if item.own.is_none() => Some(to_group(&item)),
             Ok(_) => None,
             Err(AuthError::NotFound { .. }) => None,
             Err(error) => return Err(error),
@@ -171,7 +171,7 @@ async fn plan_for(
                         .collect::<AuthResult<Vec<_>>>()?;
                     people.extend(batch.iter().cloned().map(|account| (account, None)));
                     for (id, key) in job.people(&ids).await? {
-                        people.insert(id.to_string(), Some(public_key_of(&key)));
+                        people.insert(id.to_string(), Some(to_public_key(&key)));
                     }
                 }
             }

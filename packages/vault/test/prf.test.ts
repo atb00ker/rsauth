@@ -24,12 +24,12 @@ import {
   newSlotId,
   open,
   openWithSecurityKey,
+  prfCreationOptions,
+  prfEvaluationOptions,
+  prfRequestOptions,
   readAsserted,
   readCreated,
   recoverySlot,
-  securityKeyCreationOptions,
-  securityKeyEvaluationOptions,
-  securityKeyRequestOptions,
   securityKeySlot,
   splitCredential,
   withoutPrf,
@@ -80,7 +80,7 @@ before(async () => {
 describe("security key slots", () => {
   test("creation options ask for PRF with the slot's salt", () => {
     const salt = newPrfSalt();
-    const options = securityKeyCreationOptions(
+    const options = prfCreationOptions(
       { rpId: RP, rpName: "Example", account: ACCOUNT, name: "alice" },
       salt
     );
@@ -98,7 +98,7 @@ describe("security key slots", () => {
       credProps: true,
       prf: { eval: { first: encode(salt) } },
     });
-    const key = securityKeyCreationOptions(
+    const key = prfCreationOptions(
       { rpId: RP, rpName: "Example", account: ACCOUNT, name: "alice", attachment: "security_key" },
       salt
     );
@@ -106,7 +106,7 @@ describe("security key slots", () => {
     assert.deepEqual(key.hints, ["security-key"]);
     assert.throws(
       () =>
-        securityKeyCreationOptions(
+        prfCreationOptions(
           { rpId: "https://vault.example.com", rpName: "Example", account: ACCOUNT, name: "a" },
           salt
         ),
@@ -154,7 +154,7 @@ describe("security key slots", () => {
       const salt = newPrfSalt();
       // Creation gave no PRF result: evaluate it with an assertion first.
       const made = readCreated(credential(id, { prf: { enabled: true } }));
-      const evaluation = securityKeyEvaluationOptions(RP, made.credentialId, salt);
+      const evaluation = prfEvaluationOptions(RP, made.credentialId, salt);
       const evaluated = readAsserted(assertion(id, evaluation));
       const slot = securityKeySlot(
         keys,
@@ -181,7 +181,7 @@ describe("security key slots", () => {
     header = edited.header;
     check(keys, header, 2);
 
-    const options = securityKeyRequestOptions(RP, header.slots);
+    const options = prfRequestOptions(RP, header.slots);
     assert.equal(options.rpId, RP);
     assert.equal(options.userVerification, "required");
     assert.deepEqual(
@@ -211,7 +211,7 @@ describe("security key slots", () => {
       (error) => isVaultError(error, "Rollback")
     );
     assert.throws(
-      () => securityKeyRequestOptions("example.org", header.slots),
+      () => prfRequestOptions("example.org", header.slots),
       (error) => isVaultError(error, "MissingSlot")
     );
 

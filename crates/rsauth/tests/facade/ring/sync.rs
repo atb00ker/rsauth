@@ -8,7 +8,7 @@ use rsauth::RsAuth;
 use rsauth::ports::SharingRepository;
 use rsauth::vault::{
     Access, Caller, Changed, Envelope, GroupHeader, GroupPage, GroupState, KeyRing, Operation,
-    PastKey, People, Person, VaultError, group_of, page_of,
+    PastKey, People, Person, VaultError, to_group, to_page,
 };
 
 use crate::ring::device::{Device, Team, group_id, query};
@@ -48,7 +48,7 @@ impl FakeServer {
             .await
             .unwrap()
             .unwrap();
-        page_of(&page)
+        to_page(&page)
     }
 
     async fn page(&mut self, device: &Device, cursor: &str) -> Option<GroupPage> {
@@ -89,7 +89,7 @@ impl FakeServer {
             .group(&device.principal, group_id(id), Some(from))
             .await
             .unwrap();
-        Some(group_of(&group))
+        Some(to_group(&group))
     }
 }
 

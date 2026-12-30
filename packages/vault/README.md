@@ -142,9 +142,9 @@ import {
   openWithSecurityKey,
   readAsserted,
   readCreated,
-  securityKeyCreationOptions,
-  securityKeyEvaluationOptions,
-  securityKeyRequestOptions,
+  prfCreationOptions,
+  prfEvaluationOptions,
+  prfRequestOptions,
   securityKeySlot,
 } from "@rsauth/vault";
 
@@ -152,7 +152,7 @@ const rpId = location.hostname; // or the relying party id the application uses 
 
 // Add a key (vault unlocked as `keys`, `header` from GET /auth/vault).
 const salt = newPrfSalt();
-const creation = securityKeyCreationOptions(
+const creation = prfCreationOptions(
   { rpId, rpName: "Example", account: me.id, name: me.username },
   salt,
   header.slots // excludes keys that already hold a slot
@@ -162,7 +162,7 @@ const made = await navigator.credentials.create({
 });
 const created = readCreated(made); // throws NoPrf: refuse this key, offer another
 const evaluate = async () => {
-  const options = securityKeyEvaluationOptions(rpId, created.credentialId, salt);
+  const options = prfEvaluationOptions(rpId, created.credentialId, salt);
   const asserted = await navigator.credentials.get({
     publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options),
   });
@@ -176,7 +176,7 @@ confirmSlot(keys, slot, { kind: "security_key", output: await evaluate() });
 const { change: body } = change(keys, header, { insert: [slot] }, seenEpoch); // PATCH /auth/vault
 
 // Unlock: one touch of any key that holds a slot for this relying party.
-const request = securityKeyRequestOptions(rpId, header.slots);
+const request = prfRequestOptions(rpId, header.slots);
 const assertion = await navigator.credentials.get({
   publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(request),
 });

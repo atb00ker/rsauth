@@ -1684,8 +1684,8 @@ async fn group_from_job(
     id: &str,
 ) -> rsauth::vault::Keys {
     use rsauth::vault::{
-        Access, Caller, KeyRing, Operation, OsRandom, People, Planned, changed_of, changes_of,
-        keys_of, page_of, public_key_of, sharing_of,
+        Access, Caller, KeyRing, Operation, OsRandom, People, Planned, to_changed, to_changes,
+        to_keys, to_page, to_public_key, to_sharing,
     };
     use rsauth::{AuthError, GroupId, Since};
 
@@ -1711,16 +1711,16 @@ async fn group_from_job(
                 "{refused:?}"
             );
             let sharing = auth.sharing().for_job(job);
-            let keys = keys_of(job.key()).unwrap();
+            let keys = to_keys(job.key()).unwrap();
             let stored = sharing.get().await?;
             assert_eq!(stored.user_id, owner);
-            let (identity, mut trust) = sharing_of(&stored)
+            let (identity, mut trust) = to_sharing(&stored)
                 .open(&keys, &owner.to_string(), 0, Access::Server)
                 .unwrap();
             let recipient_keys = sharing.people(&[recipient]).await?;
             assert_eq!(recipient_keys.len(), 1);
             assert_eq!(recipient_keys[0].0, recipient);
-            let recipient_key = public_key_of(&recipient_keys[0].1);
+            let recipient_key = to_public_key(&recipient_keys[0].1);
             assert_eq!(recipient_key, bob.identity.public());
             let people = People::from([(recipient.to_string(), Some(recipient_key))]);
             let caller = Caller {
@@ -1732,7 +1732,7 @@ async fn group_from_job(
             assert!(page.groups.is_empty());
             let mut ring = KeyRing::new();
             let mut round = ring.begin(Access::Server, &trust);
-            assert!(!round.add(&keys, page_of(&page)).unwrap());
+            assert!(!round.add(&keys, to_page(&page)).unwrap());
             assert!(ring.apply(caller, &mut trust, round).unwrap().is_empty());
 
             let Planned::Ready(plan) = ring
@@ -1757,7 +1757,7 @@ async fn group_from_job(
             else {
                 panic!("ready first share");
             };
-            let input = changes_of(plan.request().clone());
+            let input = to_changes(plan.request().clone());
             let mut invalid = input.clone();
             invalid.proof = encode(&[0; 32]);
             assert!(matches!(
@@ -1765,7 +1765,7 @@ async fn group_from_job(
                 Err(AuthError::ProofInvalid)
             ));
             let created = sharing.change_groups(&input).await?;
-            ring.done(&mut trust, *plan, &changed_of(&created));
+            ring.done(&mut trust, *plan, &to_changed(&created));
             let group = GroupId::parse(id, "group")?;
             let view = sharing.group(group, None).await?;
             assert_eq!(view.headers.len(), 1);
@@ -1786,9 +1786,9 @@ async fn group_from_job(
             else {
                 panic!("ready renewal");
             };
-            let input = changes_of(plan.request().clone());
+            let input = to_changes(plan.request().clone());
             let changed = sharing.change_groups(&input).await?;
-            ring.done(&mut trust, *plan, &changed_of(&changed));
+            ring.done(&mut trust, *plan, &to_changed(&changed));
             let view = sharing.group(group, Some(2)).await?;
             assert_eq!(view.headers[0].header, input.groups[0].headers[0].0);
             let renewed = ring.group(id).unwrap().keys().clone();

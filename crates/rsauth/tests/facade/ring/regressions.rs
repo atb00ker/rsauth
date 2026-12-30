@@ -1,5 +1,5 @@
 use rsauth::RsAuth;
-use rsauth::vault::{Access, Caller, OsRandom, People, VaultError, group_of, page_of};
+use rsauth::vault::{Access, Caller, OsRandom, People, VaultError, to_group, to_page};
 
 use crate::ring::device::{Device, Team, group_id, query};
 use crate::ring::{CHILD, OTHER, ROOT, add, create, make_shared, move_group, nested, renew};
@@ -12,7 +12,7 @@ async fn apply_page(device: &mut Device, auth: &RsAuth) -> Vec<(String, i64)> {
             .page(&device.principal, query(&round.query()))
             .await
             .unwrap();
-        if !round.add(&device.keys, page_of(&page)).unwrap() {
+        if !round.add(&device.keys, to_page(&page)).unwrap() {
             break;
         }
     }
@@ -44,7 +44,7 @@ async fn a_first_read_uses_the_header_signed_with_the_current_accepted_key() {
         .group(&c.principal, group_id(ROOT), Some(0))
         .await
         .unwrap();
-    let state = group_of(&full);
+    let state = to_group(&full);
     assert_eq!(state.headers.len(), 3);
     c.ring.begin(c.access, &c.trust);
     let caller = Caller {
@@ -152,7 +152,7 @@ async fn a_direct_grant_does_not_bypass_a_held_parents_key_check() {
         .retry(
             caller,
             &mut c.trust,
-            vec![(CHILD.to_owned(), Some(group_of(&full)))],
+            vec![(CHILD.to_owned(), Some(to_group(&full)))],
         )
         .unwrap();
     assert_eq!(problems.get(CHILD), Some(&VaultError::Seal));

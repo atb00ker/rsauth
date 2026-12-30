@@ -495,7 +495,7 @@ impl AuthService {
     /// The accounts with these ids (missing ones are left out, order not kept), for job runners
     /// that resolve many users at once.
     pub async fn users(&self, ids: &[UserId]) -> AuthResult<Vec<User>> {
-        self.users.get_many(ids).await
+        self.users.find_many(ids).await
     }
 
     /// The active account ([`User::is_active`]) a person names by username or verified email

@@ -667,12 +667,12 @@ async fn gets_many_accounts_at_once(pool: PgPool) {
     let bob = create(&pool, "bob", Role::Manager).await;
     create(&pool, "carol", Role::User).await;
     let mut found = users
-        .get_many(&[bob.id, alice.id, UserId::generate()])
+        .find_many(&[bob.id, alice.id, UserId::generate()])
         .await
         .expect("read");
     found.sort_by_key(|user| user.username.canonical());
     assert_eq!(found, [alice, bob]);
-    assert!(users.get_many(&[]).await.expect("read").is_empty());
+    assert!(users.find_many(&[]).await.expect("read").is_empty());
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
