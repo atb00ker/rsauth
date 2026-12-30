@@ -51,7 +51,7 @@ commit
 expect push "$(git rev-parse HEAD^)" 'false false true'
 touch docs/reference.md
 commit
-expect push "$(git rev-parse HEAD^)" 'true false true'
+expect push "$(git rev-parse HEAD^)" 'true true true'
 touch docs/integration.md
 commit
 expect push "$(git rev-parse HEAD^)" 'true false true'
