@@ -31,10 +31,11 @@ pub struct HttpsDocuments {
 }
 
 impl HttpsDocuments {
-    /// Fails when no TLS configuration can be built.
-    pub fn new() -> Result<Self, BoxError> {
+    /// Fails when no TLS configuration can be built. With `hybrid_only` (`AUTH_TLS_HYBRID_ONLY`)
+    /// a server without the hybrid post-quantum key exchange is refused.
+    pub fn new(hybrid_only: bool) -> Result<Self, BoxError> {
         Ok(Self {
-            fetcher: Fetcher::new()?.loopback(),
+            fetcher: Fetcher::new(hybrid_only)?.loopback(),
         })
     }
 }
@@ -52,7 +53,7 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_urls_it_must_not_fetch() {
-        let documents = HttpsDocuments::new().expect("client");
+        let documents = HttpsDocuments::new(false).expect("client");
         for url in [
             "http://auth.example.com/.well-known/openid-configuration",
             "http://localhost.example.com/keys",

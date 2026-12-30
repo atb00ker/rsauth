@@ -57,9 +57,10 @@ impl fmt::Debug for MicrosoftVerifier {
 impl MicrosoftVerifier {
     /// A verifier for `config` that fetches the tenant's keys over HTTPS from the cloud's
     /// sign-in host ([`HttpsKeys`]). Fails with `rsauth.microsoft.client-failed` when the
-    /// HTTPS client cannot be built (for example an unsupported proxy).
-    pub fn new(config: &MicrosoftConfig) -> AuthResult<Self> {
-        let source = HttpsKeys::new(&config.keys_url())
+    /// HTTPS client cannot be built (for example an unsupported proxy). `hybrid_only` is
+    /// [`HttpsKeys::new`]'s.
+    pub fn new(config: &MicrosoftConfig, hybrid_only: bool) -> AuthResult<Self> {
+        let source = HttpsKeys::new(&config.keys_url(), hybrid_only)
             .map_err(|error| AuthError::internal("rsauth.microsoft.client-failed", error))?;
         Ok(Self::with_source(config, Arc::new(source)))
     }

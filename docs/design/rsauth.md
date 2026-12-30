@@ -969,7 +969,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 
 ### Configuration
 
-`AuthConfig::parse(env)` reads these variables (applications may also build the struct directly). A variable that begins with `AUTH_` and is not read stops the start (`ConfigError::ignored`): nothing enabled uses it, or no setting has that name, and then the error names the closest one. The names Kubernetes sets for a service called `auth` or `auth-...` are left alone. `parse_with` takes the application's own names; the variables of `rsauth-smtp` and `AUTH_TLS_HYBRID_ONLY` are known. The builder refuses the case that would leave accounts unprotected, `mfa` without a method a second factor covers. It accepts the settings objects of methods that are off, so that an application can build them all and choose the methods at startup.
+`AuthConfig::parse(env)` reads these variables (applications may also build the struct directly). A variable that begins with `AUTH_` and is not read stops the start (`ConfigError::ignored`): nothing enabled uses it, or no setting has that name, and then the error names the closest one. The names Kubernetes sets for a service called `auth` or `auth-...` are left alone. `parse_with` takes the application's own names; the variables of `rsauth-smtp` are known. The builder refuses the case that would leave accounts unprotected, `mfa` without a method a second factor covers. It accepts the settings objects of methods that are off, so that an application can build them all and choose the methods at startup.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -1008,7 +1008,7 @@ Bodies use the same envelopes as the RustInit template so applications parse one
 | `AUTH_AUTH0_CLIENT_ID` | required for `auth0` | The client id of the Auth0 application |
 | `AUTH_AUTH0_CLIENTS` | empty | Other client ids to accept, such as the mobile apps (at most 16) |
 | `AUTH_AUTH0_NEW_ACCOUNTS` | `pending` | `pending` or `active`: what a first Auth0 sign-in creates |
-| `AUTH_TLS_HYBRID_ONLY` | `false` | `true` limits the Microsoft, OpenID Connect, Google, Apple, Okta, and Auth0 fetches to TLS 1.3 with `X25519MLKEM768`, refusing providers without it ([ADR-010](../adr/010-post-quantum-tls.md)); read by `rsauth-https` when the verifier is built, any other value stops startup |
+| `AUTH_TLS_HYBRID_ONLY` | `false` | `true` limits the Microsoft, OpenID Connect, Google, Apple, Okta, and Auth0 fetches to TLS 1.3 with `X25519MLKEM768`, refusing providers without it ([ADR-010](../adr/010-post-quantum-tls.md)); read by `AuthConfig::parse` while one of these methods is enabled, any other value than `true` or `false` stops startup |
 | `AUTH_EMAIL_LINK_URL` | required for `email` | The application's page the link opens; `#token=<token>` is appended as a fragment (`https`, or `http` to the loopback host; no fragment or user info) |
 | `AUTH_EMAIL_SECRET` | required for `email` | Server secret that keys the HMAC-SHA256 hashes of codes and link tokens: 32 to 512 bytes, at least 10 distinct characters, no whitespace, no placeholder words (`changeme`, `example`, `secret`, ...); the same on every instance |
 | `AUTH_EMAIL_SECRET_PREVIOUS` | empty | The secret before a rotation: verifies challenges issued under it, never keys new ones; same rules, and different from `AUTH_EMAIL_SECRET` |

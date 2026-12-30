@@ -1,4 +1,8 @@
-//! The TLS configuration, the fetch over hybrid post-quantum TLS, and the URL rules.
+//! The TLS configuration, the root certificates, the fetch over hybrid post-quantum TLS, and the
+//! URL rules.
+
+use std::io;
+use std::sync::Mutex;
 
 use rcgen::{CertifiedKey, generate_simple_self_signed};
 use rustls::crypto::aws_lc_rs::{self, kx_group};
@@ -10,6 +14,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
+use tracing_subscriber::fmt::MakeWriter;
 
 use super::*;
 
@@ -158,35 +163,8 @@ async fn hybrid_only_reaches_hybrid_servers_and_refuses_classical_ones() {
 }
 
 #[test]
-fn reads_the_hybrid_only_switch() {
-    assert_eq!(
-        KeyExchange::parse(None).ok(),
-        Some(KeyExchange::PreferHybrid)
-    );
-    assert_eq!(
-        KeyExchange::parse(Some("")).ok(),
-        Some(KeyExchange::PreferHybrid)
-    );
-    assert_eq!(
-        KeyExchange::parse(Some("false")).ok(),
-        Some(KeyExchange::PreferHybrid)
-    );
-    assert_eq!(
-        KeyExchange::parse(Some(" true ")).ok(),
-        Some(KeyExchange::HybridOnly)
-    );
-    for value in ["yes", "1", "TRUE"] {
-        let error = KeyExchange::parse(Some(value)).expect_err("refused");
-        assert_eq!(
-            error.to_string(),
-            "rsauth.config.invalid AUTH_TLS_HYBRID_ONLY"
-        );
-    }
-}
-
-#[test]
 fn refuses_urls_it_must_not_fetch() {
-    let fetcher = Fetcher::new().expect("client");
+    let fetcher = Fetcher::new(false).expect("client");
     for url in [
         "http://127.0.0.1/keys",
         "http://auth.example.com/keys",
@@ -223,5 +201,46 @@ fn knows_the_loopback_hosts() {
     }
     for host in ["127.0.0.2", "localhost.example.com", "example.com"] {
         assert!(!is_loopback(host), "{host}");
+    }
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Log {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+#[test]
+fn a_wrong_certificate_path_is_logged_with_the_use_of_the_bundled_list() {
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt().with_writer(log.clone()).finish();
+    // Global, since a thread's own subscriber can miss a line that another test logged first.
+    tracing::subscriber::set_global_default(subscriber).expect("the only global subscriber");
+    let path = std::path::Path::new("/nonexistent/operator-roots.pem");
+    let roots = roots(rustls_native_certs::load_certs_from_paths(Some(path), None));
+    assert!(!roots.is_empty(), "the bundled roots");
+    let logged = String::from_utf8(log.0.lock().expect("lock").clone()).expect("utf-8");
+    for text in [
+        "rsauth.https.roots.load-failed",
+        "/nonexistent/operator-roots.pem",
+        "rsauth.https.roots.bundled",
+    ] {
+        assert!(logged.contains(text), "{logged}");
     }
 }

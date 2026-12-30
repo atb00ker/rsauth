@@ -22,7 +22,7 @@ fn config(issuer: &str) -> OidcConfig {
 }
 
 fn verifier(provider: &LocalProvider) -> OidcVerifier {
-    let source = Arc::new(HttpsDocuments::new().expect("client"));
+    let source = Arc::new(HttpsDocuments::new(false).expect("client"));
     OidcVerifier::with_source(&config(&provider.issuer), source)
 }
 
@@ -164,7 +164,7 @@ async fn accepts_issuer_aliases_and_links_under_the_issuer() {
         .aliases(vec![alias.clone()])
         .build()
         .expect("valid");
-    let source = Arc::new(HttpsDocuments::new().expect("client"));
+    let source = Arc::new(HttpsDocuments::new(false).expect("client"));
     let verifier = OidcVerifier::with_source(&config, source);
     let now = now();
     for issuer in [provider.issuer.clone(), alias] {
@@ -192,7 +192,7 @@ async fn hosted_domains_require_a_matching_hd_claim() {
         .domains(vec!["example.com".to_owned()])
         .build()
         .expect("valid");
-    let source = Arc::new(HttpsDocuments::new().expect("client"));
+    let source = Arc::new(HttpsDocuments::new(false).expect("client"));
     let checked = OidcVerifier::with_source(&config, source);
     let now = now();
     for domain in ["example.com", "Example.COM"] {
@@ -323,8 +323,10 @@ async fn accepts_ml_dsa_tokens_when_configured_beside_classical_ones() {
         )
         .build()
         .expect("valid");
-    let verifier =
-        OidcVerifier::with_source(&config, Arc::new(HttpsDocuments::new().expect("client")));
+    let verifier = OidcVerifier::with_source(
+        &config,
+        Arc::new(HttpsDocuments::new(false).expect("client")),
+    );
     verifier
         .verify(&rs256("rsa-1", &claims), at(now))
         .await
@@ -356,8 +358,10 @@ async fn only_the_configured_algorithms_are_accepted() {
         .algorithms(vec!["RS256".to_owned()])
         .build()
         .expect("valid");
-    let verifier =
-        OidcVerifier::with_source(&config, Arc::new(HttpsDocuments::new().expect("client")));
+    let verifier = OidcVerifier::with_source(
+        &config,
+        Arc::new(HttpsDocuments::new(false).expect("client")),
+    );
     let now = now();
     let claims = claims(&provider.issuer, now);
     verifier
@@ -374,7 +378,7 @@ async fn an_unknown_key_id_refreshes_once_per_cooldown() {
         cooldown: Duration::from_millis(200),
         ..Timing::default()
     };
-    let source = Arc::new(HttpsDocuments::new().expect("client"));
+    let source = Arc::new(HttpsDocuments::new(false).expect("client"));
     let verifier = Arc::new(OidcVerifier::with_timing(
         &config(&provider.issuer),
         source,
@@ -475,8 +479,10 @@ async fn the_age_limit_follows_the_configuration() {
         .clock_skew(SignedDuration::ZERO)
         .build()
         .expect("valid");
-    let verifier =
-        OidcVerifier::with_source(&config, Arc::new(HttpsDocuments::new().expect("client")));
+    let verifier = OidcVerifier::with_source(
+        &config,
+        Arc::new(HttpsDocuments::new(false).expect("client")),
+    );
     let now = now();
     let fresh = changed(&provider, now, |claims| claims["iat"] = (now - 60).into());
     verifier
@@ -494,7 +500,7 @@ async fn more_clients_are_accepted_in_aud_and_azp() {
         .clients(vec!["my-app-android".to_owned()])
         .build()
         .expect("valid");
-    let source = Arc::new(HttpsDocuments::new().expect("client"));
+    let source = Arc::new(HttpsDocuments::new(false).expect("client"));
     let verifier = OidcVerifier::with_source(&config, source);
     let now = now();
     // A mobile token: the main client in `aud`, the mobile client in `azp`.
