@@ -8,8 +8,8 @@ use uuid::Uuid;
 use crate::entities::VaultStatus;
 use crate::error::{AuthError, AuthResult};
 use crate::values::{
-    EncryptionKey, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity, SealedOwnSlot,
-    SealedParentSlot, SealedTrust, Signature, SigningKey, UserId,
+    EncryptionKey, Fingerprint, GroupId, Kid, RetiredWrap, SealedGrant, SealedIdentity,
+    SealedOwnSlot, SealedParentSlot, SealedTrust, Signature, SigningKey, UserId,
 };
 
 /// The scheme of the sharing keys this version knows.
@@ -42,6 +42,31 @@ pub struct PublicKey {
     pub signing: SigningKey,
 }
 
+impl PublicKey {
+    /// What identifies this key of `user`, as the client library computes it: the hash of the
+    /// scheme, the account and both keys, each behind its length.
+    pub(crate) fn fingerprint(
+        &self,
+        user: UserId,
+        sha256: impl Fn(&[u8]) -> [u8; 32],
+    ) -> Fingerprint {
+        let account = user.to_string();
+        let parts = [
+            self.scheme.as_str(),
+            &account,
+            self.encryption.as_str(),
+            self.signing.as_str(),
+        ];
+        let mut text = Vec::new();
+        for part in parts {
+            let length = u32::try_from(part.len()).unwrap_or(u32::MAX);
+            text.extend_from_slice(&length.to_be_bytes());
+            text.extend_from_slice(part.as_bytes());
+        }
+        Fingerprint::of(&sha256(&text))
+    }
+}
+
 /// An account's sharing key, with its private half and what the account knows about others, both
 /// sealed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,6 +77,8 @@ pub struct SharingKey {
     /// The data key that seals `sealed`: the vault's key when it was saved.
     pub kid: Kid,
     pub public_key: PublicKey,
+    /// The server's own hash of the account and `public_key`, for [`GroupPerson::fingerprint`].
+    pub fingerprint: Fingerprint,
     /// The earlier signing key's signature over this key, made on the device when the account
     /// turned on end-to-end encryption. `None` after a fresh start or a replacement.
     pub vouch: Option<Signature>,
@@ -281,11 +308,12 @@ impl GroupItem {
             .iter()
             .map(|person| {
                 person.signing.as_str().len()
+                    + person.fingerprint.as_str().len()
                     + person
                         .vouch
                         .as_ref()
                         .map_or(0, |vouch| vouch.as_str().len() + 12)
-                    + 96
+                    + 113
             })
             .sum();
         192 + own + headers + grant + slot + past + members
@@ -331,13 +359,16 @@ pub struct OwnSlot {
     pub parent: Option<GroupId>,
 }
 
-/// One own member and their current signing key.
+/// One own member and their current key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GroupPerson {
     pub account: UserId,
     pub accepted: bool,
     /// Whether the server can open this account's vault.
     pub open: bool,
+    /// Of the current key. A client takes a key that a header lists only when this and `signing`
+    /// are both the listed ones.
+    pub fingerprint: Fingerprint,
     pub signing: SigningKey,
     /// The earlier key's signature over the current one ([`SharingKey::vouch`]).
     pub vouch: Option<Signature>,

@@ -1378,7 +1378,7 @@ test("a sharing page parses shared and private groups and rejects unknown own-sl
     grant: "Z3JhbnQ",
     past: [],
     accepted: true,
-    members: [{ account, open: false, accepted: true, signing: "a2V5" }],
+    members: [{ account, open: false, accepted: true, fingerprint: "aGFzaA", signing: "a2V5" }],
   };
   const privateGroup = {
     id: "0195a2b4-7c1d-7e3f-8a9b-000000000223",
@@ -1461,7 +1461,7 @@ test("the id of a slot or a group is any UUID that the server accepts", () => {
     own: own(parent),
     headers: [],
     past: [],
-    members: [{ account, accepted: true, open: false, signing: "AAAA" }],
+    members: [{ account, accepted: true, open: false, fingerprint: "BBBB", signing: "AAAA" }],
     accepted: true,
   });
   const page = (ids: { group?: string; parent?: string; gone?: string; after?: string }) => ({

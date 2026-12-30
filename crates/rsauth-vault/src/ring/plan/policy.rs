@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::VaultError;
-use crate::group::{Caller, MAX_CHANGES, Member, Person};
+use crate::group::{Caller, KeyName, MAX_CHANGES, Member, Person};
 use crate::memory::Access;
 use crate::ring::plan::{MAX_CHORE_GRANTS, MAX_GRANTS};
 use crate::ring::{HeldGroup, KeyRing, Operation, People, Place};
@@ -157,7 +157,7 @@ impl KeyRing {
         Ok(found)
     }
 
-    /// Accounts whose reported signing key differs from the accepted key, or from the listed one for
+    /// Accounts whose reported key differs from the accepted key, or from the listed one for
     /// somebody whose key was never accepted here.
     pub fn changed(&self, caller: Caller<'_>, trust: &Trust) -> Vec<String> {
         if caller.access == Access::Server {
@@ -185,13 +185,13 @@ fn stops(trust: &Trust, group: &HeldGroup, person: &Person) -> bool {
 /// `group` stands in for a key that was never accepted.
 fn other_key(trust: &Trust, group: &HeldGroup, person: &Person) -> bool {
     let known = match trust.pin(&person.account) {
-        Some(pin) => Some(&pin.signing),
+        Some(pin) => Some(pin.key()),
         None => group
             .header()
             .and_then(|header| header.member(&person.account))
-            .map(|member| &member.signing),
+            .map(Member::key),
     };
-    known.is_some_and(|signing| signing != &person.signing)
+    known.is_some_and(|key| key != person.key())
 }
 
 fn key_is_due(
@@ -213,9 +213,9 @@ fn key_is_due(
     }
     if caller.access == Access::EndToEnd {
         if let Some(pin) = trust.pin(account) {
-            return Ok(pin.signing != member.signing
-                || pin.fingerprint != member.fingerprint
-                || (!trust.stops_on_change() && reported(group, parent, account, &pin.signing)));
+            return Ok(pin.key() != member.key()
+                || (!trust.stops_on_change()
+                    && reported_other(group, parent, account, pin.key())));
         }
         if trust.stops_on_change() {
             return Ok(false);
@@ -224,15 +224,20 @@ fn key_is_due(
     if let Some(Some(key)) = asked {
         return Ok(key.signing != member.signing || key.fingerprint(account)? != member.fingerprint);
     }
-    Ok(reported(group, parent, account, &member.signing))
+    Ok(reported_other(group, parent, account, member.key()))
 }
 
-/// Whether the server reports another signing key for `account` than `signing`.
-fn reported(group: &HeldGroup, parent: Option<&HeldGroup>, account: &str, signing: &str) -> bool {
+/// Whether the server reports another key for `account` than `key`.
+fn reported_other(
+    group: &HeldGroup,
+    parent: Option<&HeldGroup>,
+    account: &str,
+    key: KeyName<'_>,
+) -> bool {
     group
         .members()
         .iter()
         .chain(parent.into_iter().flat_map(HeldGroup::members))
         .find(|person| person.account == account)
-        .is_some_and(|person| person.signing != signing)
+        .is_some_and(|person| person.key() != key)
 }

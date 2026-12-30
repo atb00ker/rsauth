@@ -488,3 +488,112 @@ async fn with_the_switch_on_the_changed_key_of_somebody_never_accepted_waits() {
     chores(&auth, &mut a).await;
     assert_eq!(listed_signing(&a, ROOT, &d.id()), new_key.signing);
 }
+
+/// Carol's list [`OTHER`] names Root and Bob, whose entry agrees with the reported key in one of its
+/// two parts only.
+async fn a_mixed_entry(auth: &rsauth::RsAuth, a: &Device, b: &Device, c: &mut Device) {
+    let other = Identity::generate(&mut OsRandom, &b.id()).unwrap().public();
+    let mixed = PublicKey {
+        encryption: other.encryption,
+        ..b.identity.public()
+    };
+    c.read(auth).await;
+    c.trust.take(&b.id(), &b.identity.public()).unwrap();
+    let operations = [create(OTHER, None), share(OTHER, vec![a.id(), b.id()], &[])];
+    let mut people = People::from([(b.id(), Some(mixed))]);
+    let plan = c.prepare(auth, &operations, &mut people).await;
+    c.send(auth, *plan.unwrap().unwrap()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_listed_key_counts_only_when_its_fingerprint_is_the_reported_one() {
+    for stop in [false, true] {
+        for changed in [false, true] {
+            let Team {
+                auth,
+                mut a,
+                mut b,
+                mut c,
+                ..
+            } = Team::new(Access::EndToEnd).await;
+            a.trust.stop_on_change(stop);
+            a.save(&auth).await;
+            make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+            b.accept(&auth, ROOT).await;
+            assert!(a.read(&auth).await.is_empty());
+            let accepted = b.identity.public();
+            if changed {
+                b.replace_sharing_key(&auth).await;
+            }
+            a_mixed_entry(&auth, &a, &b, &mut c).await;
+            assert!(a.read(&auth).await.is_empty());
+
+            assert_eq!(notices(&a).len(), 1);
+            let of = |a: &Device, key| a.trust.familiarity(&b.id(), key).unwrap();
+            if changed && !stop {
+                // The real new key came with the list that names the old one, if any key did.
+                assert_ne!(of(&a, &b.identity.public()), Familiarity::Verified);
+                chores(&auth, &mut a).await;
+                assert_eq!(
+                    listed_signing(&a, ROOT, &b.id()),
+                    b.identity.public().signing
+                );
+                assert!(!b.read(&auth).await.contains_key(ROOT));
+                assert_eq!(kid(&b, ROOT), kid(&a, ROOT));
+            } else {
+                assert_eq!(of(&a, &accepted), Familiarity::Verified);
+            }
+            if !changed {
+                // The entry holds back its own list alone.
+                assert!(!a.trust.held(&b.id()));
+                assert!(a.ring.chores(a.caller(), &a.trust).unwrap().is_empty());
+                assert!(a.ring.writing(&a.keys, &a.trust, ROOT).is_some());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn closing_the_account_takes_the_reported_key_of_two_with_one_signing_key() {
+    let Team {
+        auth,
+        mut a,
+        b,
+        mut c,
+        ..
+    } = Team::new(Access::Server).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    a_mixed_entry(&auth, &a, &b, &mut c).await;
+    a.accept(&auth, OTHER).await;
+    assert!(a.read(&auth).await.is_empty());
+    rotate_with(&auth, &mut a, true, &mut OsRandom)
+        .await
+        .unwrap();
+    let known = a.trust.familiarity(&b.id(), &b.identity.public()).unwrap();
+    assert_eq!(known, Familiarity::Accepted);
+}
+
+/// The server's fingerprint of a key is the one the client library computes.
+#[tokio::test]
+async fn the_server_reports_the_fingerprint_that_clients_compute() {
+    let Team { auth, mut a, b, .. } = Team::new(Access::EndToEnd).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    let group = auth
+        .sharing()
+        .group(&a.principal, group_id(ROOT), None, None)
+        .await
+        .unwrap();
+    assert_eq!(group.members.len(), 2);
+    for device in [&a, &b] {
+        let reported = group
+            .members
+            .iter()
+            .find(|person| person.account.to_string() == device.id())
+            .unwrap();
+        assert_eq!(
+            reported.fingerprint.as_str(),
+            device.identity.public().fingerprint(&device.id()).unwrap()
+        );
+    }
+}

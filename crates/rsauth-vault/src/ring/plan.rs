@@ -92,7 +92,7 @@ impl KeyRing {
                     for member in header.members.iter().filter(|one| one.account != actor) {
                         if before
                             .member(&member.account)
-                            .is_some_and(|old| !old.same_key(member))
+                            .is_some_and(|old| old.key() != member.key())
                         {
                             trust.gave_other_key(member);
                         }

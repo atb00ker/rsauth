@@ -1865,6 +1865,7 @@ export const sharingMemberSchema = z.object({
   account: z.uuid(),
   accepted: z.boolean(),
   open: z.boolean(),
+  fingerprint: base64url,
   signing: base64url,
   vouch: base64url.optional(),
 }) satisfies z.ZodType<SharingMember>;

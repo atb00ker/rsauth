@@ -13,6 +13,8 @@ use crate::values::base64;
 pub(crate) const KID_BYTES: usize = 16;
 /// Size of a proof and of a verifier in bytes (SHA-256).
 pub(crate) const PROOF_BYTES: usize = 32;
+/// Size of a sharing key's fingerprint in bytes (SHA-256).
+const FINGERPRINT_BYTES: usize = 32;
 /// Size of a wrap's nonce in bytes (XChaCha20-Poly1305).
 pub(crate) const NONCE_BYTES: usize = 24;
 /// Shortest and longest ciphertext of a wrap in bytes (a tag alone is 16).
@@ -165,6 +167,18 @@ opaque! {
 opaque! {
     /// An account's public Ed25519 key.
     SigningKey, SIGNING_KEY_BYTES..=SIGNING_KEY_BYTES
+}
+
+opaque! {
+    /// What identifies a sharing key of one account: the SHA-256 that the client library calls
+    /// `PublicKey::fingerprint`, which group headers name for each member.
+    Fingerprint, FINGERPRINT_BYTES..=FINGERPRINT_BYTES
+}
+
+impl Fingerprint {
+    pub(crate) fn of(hash: &[u8; FINGERPRINT_BYTES]) -> Self {
+        Self(base64::encode(hash))
+    }
 }
 
 opaque! {

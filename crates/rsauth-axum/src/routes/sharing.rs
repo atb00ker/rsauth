@@ -85,6 +85,7 @@ fn to_group(view: GroupItem) -> SharingGroup {
                 account: member.account.to_string(),
                 accepted: member.accepted,
                 open: member.open,
+                fingerprint: member.fingerprint.to_string(),
                 signing: member.signing.to_string(),
                 vouch: member.vouch.map(|vouch| vouch.as_str().to_owned()),
             })

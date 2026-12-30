@@ -278,6 +278,9 @@ CREATE TABLE auth.sharing_keys (
                          CHECK (scheme IN ('rsauth/sharing/v1')),
   encryption text        NOT NULL,
   signing    text        NOT NULL,
+  -- The server's hash of the account and its public key, base64url, reported for each member of a
+  -- group.
+  fingerprint text       NOT NULL,
   sealed     text        NOT NULL,
   trust      text        NOT NULL,
   -- The earlier signing key's Ed25519 signature over this key, base64url, made by the device that

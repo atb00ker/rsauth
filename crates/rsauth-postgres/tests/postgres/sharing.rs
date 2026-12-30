@@ -10,11 +10,12 @@ mod restore;
 use std::sync::Arc;
 
 use rsauth_core::{
-    AcceptedWays, AuthError, AuthResult, Changed, EncryptionKey, GrantInput, GroupChangeInput,
-    GroupId, KeySlot, Kid, Label, Membership, PastInput, PastKey, PublicKey, Replaced, RetiredKey,
-    RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey,
-    SharingRepository, Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId,
-    UserRepository, Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
+    AcceptedWays, AuthError, AuthResult, Changed, EncryptionKey, Fingerprint, GrantInput,
+    GroupChangeInput, GroupId, KeySlot, Kid, Label, Membership, PastInput, PastKey, PublicKey,
+    Replaced, RetiredKey, RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity,
+    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, SlotId,
+    SlotKind, Successor, UserId, UserRepository, Vault, VaultRepository, VaultScheme, VaultStatus,
+    Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -57,6 +58,7 @@ fn key(user_id: UserId, revision: i64, byte: u8) -> SharingKey {
             encryption: EncryptionKey::parse(&encode(&[byte; 1216]), "key").expect("key"),
             signing: SigningKey::parse(&encode(&[byte; 32]), "key").expect("key"),
         },
+        fingerprint: Fingerprint::parse(&encode(&[byte; 32]), "fingerprint").expect("fingerprint"),
         vouch: None,
         sealed: SealedIdentity::parse(&encode(&[byte; 73]), "sealed").expect("sealed"),
         trust: SealedTrust::parse(&encode(&[byte; 90]), "trust").expect("trust"),

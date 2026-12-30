@@ -145,6 +145,7 @@ impl Server {
                 account: member.account.clone(),
                 accepted: true,
                 open: false,
+                fingerprint: member.fingerprint.clone(),
                 signing: member.signing.clone(),
                 vouch: None,
             })

@@ -6,10 +6,10 @@ mod transfer;
 use std::sync::Arc;
 
 use rsauth_core::{
-    AcceptedWays, AuthError, CredentialId, EncryptionKey, KdfParams, KeySlot, Kid, Label, PrfSalt,
-    PublicKey, Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt, Seal,
-    SealedIdentity, SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver, Successor,
-    UserId, UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
+    AcceptedWays, AuthError, CredentialId, EncryptionKey, Fingerprint, KdfParams, KeySlot, Kid,
+    Label, PrfSalt, PublicKey, Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt,
+    Seal, SealedIdentity, SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver,
+    Successor, UserId, UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -125,6 +125,7 @@ fn sharing(vault: &Vault, revision: i64) -> SharingKey {
             encryption: EncryptionKey::parse(&encode(&[1; 1216]), "key").expect("key"),
             signing: SigningKey::parse(&encode(&[1; 32]), "key").expect("key"),
         },
+        fingerprint: Fingerprint::parse(&encode(&[1; 32]), "fingerprint").expect("fingerprint"),
         vouch: None,
         sealed: SealedIdentity::parse(&encode(&[1; 73]), "sealed").expect("sealed"),
         trust: SealedTrust::parse(&encode(&[1; 90]), "trust").expect("trust"),

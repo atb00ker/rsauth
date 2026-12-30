@@ -53,12 +53,18 @@ impl KeyRing {
                     error: VaultError::KeyChanged(signer),
                     ..
                 }) = &result
-                && take_signer(trust, &state, signer)
             {
-                result = self.open(caller, trust, &state).and_then(|held| {
-                    held.check_mark()?;
-                    Ok(held)
-                });
+                let before = trust.clone();
+                if take_signer(trust, &state, signer) {
+                    result = self.open(caller, trust, &state).and_then(|held| {
+                        held.check_mark()?;
+                        Ok(held)
+                    });
+                    // A group that does not open changes no accepted key.
+                    if result.is_err() {
+                        *trust = before;
+                    }
+                }
             }
             match result {
                 Ok(held) => {
@@ -243,7 +249,7 @@ fn take_listed(trust: &mut Trust, account: &str, header: &GroupHeader, members: 
             trust.saw_open(&person.account, person.open);
         }
         match reported {
-            Some(person) if person.signing == member.signing => {
+            Some(person) if person.key() == member.key() => {
                 trust.take_listed(member, person.vouch.as_deref());
             }
             _ => trust.saw_listed(member),
@@ -252,18 +258,19 @@ fn take_listed(trust: &mut Trust, account: &str, header: &GroupHeader, members: 
 }
 
 /// Takes the changed key of the signer of the newest header, when the server reports it as the
-/// signer's current one. Returns whether the key now counts, so that the group can open again.
+/// signer's current one and the header carries its signature. Returns whether the key now counts, so that the group can open again.
 fn take_signer(trust: &mut Trust, state: &GroupState, signer: &str) -> bool {
-    let Some(header) = state
-        .headers
-        .last()
-        .and_then(|signed| serde_json::from_str::<GroupHeader>(&signed.header).ok())
-    else {
+    let Some(signed) = state.headers.last() else {
+        return false;
+    };
+    let Ok(header) = serde_json::from_str::<GroupHeader>(&signed.header) else {
         return false;
     };
     let reported = state.members.iter().find(|person| person.account == signer);
     match (header.member(signer), reported) {
-        (Some(member), Some(person)) if member.signing == person.signing => {
+        (Some(member), Some(person))
+            if member.key() == person.key() && signed.check(&member.signing).is_ok() =>
+        {
             trust.take_listed(member, person.vouch.as_deref())
         }
         _ => false,
@@ -290,6 +297,7 @@ mod tests {
             account: BOB.into(),
             accepted: true,
             open: false,
+            fingerprint: current.fingerprint(BOB).expect("fingerprint"),
             signing: current.signing.clone(),
             vouch: None,
         }];

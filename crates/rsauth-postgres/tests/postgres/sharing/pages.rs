@@ -604,7 +604,7 @@ async fn member_rows_read(pool: &PgPool) -> i64 {
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "needs Postgres (set DATABASE_URL)"]
-async fn pages_read_each_member_row_at_most_twice(pool: PgPool) {
+async fn pages_read_the_member_rows_that_they_send(pool: PgPool) {
     let (ann, _) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
@@ -647,8 +647,10 @@ async fn pages_read_each_member_row_at_most_twice(pool: PgPool) {
     let before = member_rows_read(&single).await;
     let mut since = Since::default();
     let mut seen = std::collections::BTreeSet::new();
+    let mut pages = 0;
     loop {
         let page = read_page(&sharing, ann, since, GROUPS_PAGE).await;
+        pages += 1;
         let bytes: usize = page.groups.iter().map(GroupItem::size).sum();
         assert!(bytes <= SHARING_GROUPS_BYTES, "{bytes}");
         for group in &page.groups {
@@ -663,7 +665,9 @@ async fn pages_read_each_member_row_at_most_twice(pool: PgPool) {
     }
     assert_eq!(seen.len(), 500);
     let read = member_rows_read(&single).await - before;
-    assert!((stored..=2 * stored).contains(&read), "{read}");
+    // Each row at most twice, and ann's own 500 for every page.
+    let most = 2 * stored + pages * 500;
+    assert!((stored..=most).contains(&read), "{read} in {pages}");
     single.close().await;
 }
 

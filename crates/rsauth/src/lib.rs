@@ -337,8 +337,8 @@ pub mod ports {
         Salt, Seal, ServerCopy, SlotId, VaultPorts, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
-        EncryptionKey, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust,
-        SharingRepository, Signature, SigningKey,
+        EncryptionKey, Fingerprint, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot,
+        SealedTrust, SharingRepository, Signature, SigningKey,
     };
     pub use rsauth_core::{
         Ended, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository,
@@ -505,6 +505,7 @@ pub mod vault {
                     account: person.account.to_string(),
                     accepted: person.accepted,
                     open: person.open,
+                    fingerprint: person.fingerprint.to_string(),
                     signing: person.signing.to_string(),
                     vouch: person.vouch.as_ref().map(|vouch| vouch.as_str().to_owned()),
                 })
