@@ -56,6 +56,8 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one statement may run, lock waits included, far below [`REQUEST_DEADLINE`], so a
 /// slow query frees its connection instead of holding it after the client has its answer.
 const STATEMENT_TIMEOUT: &str = "5s";
+/// How long a stopping server waits for the mails on their way.
+const DRAIN_LIMIT: Duration = Duration::from_secs(10);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -101,6 +103,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown())
     .await?;
+    // Notices and decision mails that are still on their way.
+    auth.drain(DRAIN_LIMIT).await;
     pool.close().await;
     Ok(())
 }

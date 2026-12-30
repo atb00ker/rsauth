@@ -19,6 +19,7 @@
 //! The `testing` feature adds in-memory fakes of every port ([`testing`]) for unit tests here, in
 //! the adapter crates, and in applications.
 
+mod background;
 pub mod config;
 pub mod entities;
 pub mod error;
@@ -34,6 +35,7 @@ pub mod totp;
 pub mod values;
 mod vault_keys;
 
+pub use crate::background::Background;
 pub use crate::config::{
     APPLE_ISSUER, AuthConfig, AuthConfigBuilder, ConfigError, EmailBuilder, EmailConfig,
     EncryptionConfig, ForwardBuilder, ForwardConfig, GOOGLE_ISSUER, GOOGLE_KEYS_URL, Ignored,
@@ -74,9 +76,9 @@ pub use crate::ports::{
     EmailRepository, HeldSession, IdentityRepository, IdentityVerifier, KeyBoxes, KeyedHasher,
     Mail, Mailer, MfaCrypto, MfaRepository, OpaqueRepository, OpaqueServer, PasskeyRepository,
     PasskeyVerifier, Ports, Replaced, ReplayRepository, SessionRepository, SharingRepository,
-    SignupRepository, StoredTransfer, SystemClock, TRANSFER_ATTEMPTS, TRANSFER_POLL, TokenIssuer,
-    TransferVault, UserRepository, VaultRepository, VaultTransferOffer, VaultTransferOfferInput,
-    VaultTransferOp, VaultTransferReply, VaultTransferSession,
+    SignupRepository, Spawner, StoredTransfer, SystemClock, TRANSFER_ATTEMPTS, TRANSFER_POLL,
+    TokenIssuer, TransferVault, UserRepository, VaultRepository, VaultTransferOffer,
+    VaultTransferOfferInput, VaultTransferOp, VaultTransferReply, VaultTransferSession, Work,
 };
 pub use crate::request::{RESPONSE_HEADERS, bearer, client_ip};
 pub use crate::sealer::{Place, SealedField, Sealer};

@@ -18,6 +18,7 @@ mod replays;
 mod sessions;
 mod sharing;
 mod signups;
+mod spawner;
 mod tokens;
 mod users;
 mod vaults;
@@ -40,6 +41,7 @@ pub use crate::ports::replays::ReplayRepository;
 pub use crate::ports::sessions::SessionRepository;
 pub use crate::ports::sharing::SharingRepository;
 pub use crate::ports::signups::SignupRepository;
+pub use crate::ports::spawner::{Spawner, Work};
 pub use crate::ports::tokens::TokenIssuer;
 pub use crate::ports::users::UserRepository;
 pub use crate::ports::vaults::{
@@ -88,11 +90,10 @@ pub struct Ports {
     pub emails: Option<Arc<dyn EmailRepository>>,
     /// The application's mail delivery; needed for email sign-in.
     pub mailer: Option<Arc<dyn Mailer>>,
-    /// Sends the notices that tell a person about a change of their account. A notice must not
-    /// make a request wait or depend on it, so this mailer queues and returns: the `rsauth`
-    /// facade sends on a task of its own. Without it, notices go through [`Ports::mailer`]
-    /// inside the request.
-    pub notices: Option<Arc<dyn Mailer>>,
+    /// Runs the sending of the notices that tell a person about a change of their account. A
+    /// notice must not make a request wait or depend on it: the `rsauth` facade fills this
+    /// with a task for each send. Without it, notices are sent inside the request.
+    pub spawner: Option<Arc<dyn Spawner>>,
     /// The keyed hash of codes and link tokens; needed for email sign-in.
     pub keyed: Option<Arc<dyn KeyedHasher>>,
     /// The record of exchanged ID tokens, shared by every instance; needed for OpenID Connect
@@ -155,7 +156,7 @@ impl Ports {
             auth0: None,
             emails: None,
             mailer: None,
-            notices: None,
+            spawner: None,
             keyed: None,
             replays: None,
             vaults: None,
@@ -272,10 +273,10 @@ impl Ports {
         self
     }
 
-    /// The mailer of notices, which queues and returns ([`Ports::notices`]).
+    /// What runs the notices apart from the request ([`Ports::spawner`]).
     #[must_use]
-    pub fn notices(mut self, notices: Arc<dyn Mailer>) -> Self {
-        self.notices = Some(notices);
+    pub fn spawner(mut self, spawner: Arc<dyn Spawner>) -> Self {
+        self.spawner = Some(spawner);
         self
     }
 

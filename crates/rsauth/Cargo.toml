@@ -103,8 +103,9 @@ rsauth-webauthn = { workspace = true, optional = true }
 # Names `PgPool` in the builder; the application picks the TLS backend.
 sqlx = { workspace = true, optional = true, features = ["postgres"] }
 thiserror = { workspace = true }
-# Sends notices on a task of their own, so no request waits for them.
-tokio = { workspace = true, features = ["rt"] }
+# Sends notices on a task of their own, so no request waits for them, and waits for those tasks
+# with a time limit.
+tokio = { workspace = true, features = ["rt", "time"] }
 tracing = { workspace = true }
 utoipa-axum = { workspace = true, optional = true }
 

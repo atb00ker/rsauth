@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::config::{AuthConfig, EmailConfig};
 use crate::entities::Purpose;
 use crate::entities::User;
-use crate::ports::{Mail, Mailer, Ports, UserRepository};
+use crate::ports::{Mail, Mailer, Ports, Spawner, UserRepository};
 use crate::services::shared::escape;
 use crate::values::{AuthMethod, Email, UserId};
 
@@ -46,20 +46,21 @@ impl FactorChange {
 pub(crate) struct Notices {
     users: Arc<dyn UserRepository>,
     mail: Option<(Arc<dyn Mailer>, EmailConfig)>,
+    spawner: Option<Arc<dyn Spawner>>,
     /// Whether email sign-in is enabled.
     email: bool,
 }
 
 impl Notices {
     pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> Self {
-        let mailer = ports.notices.clone().or_else(|| ports.mailer.clone());
         let email = config
             .enabled(AuthMethod::Email)
             .then(|| config.email().cloned())
             .flatten();
         Self {
             users: ports.users.clone(),
-            mail: mailer.zip(email),
+            mail: ports.mailer.clone().zip(email),
+            spawner: ports.spawner.clone(),
             email: config.enabled(AuthMethod::Email),
         }
     }
@@ -77,7 +78,7 @@ impl Notices {
             return;
         };
         let mail = crate::services::email::message::notice(config, previous, new);
-        send(mailer.as_ref(), user, mail).await;
+        self.send(mailer.clone(), user, mail).await;
     }
 
     /// Tells the address `to` that the account of `user` no longer has it.
@@ -95,7 +96,7 @@ impl Notices {
             None => "Your email address was removed".to_owned(),
         };
         let mail = notice_mail(to, subject, &body, Purpose::Changed);
-        send(mailer.as_ref(), user, mail).await;
+        self.send(mailer.clone(), user, mail).await;
     }
 
     /// Tells the verified address of `user` about `change`.
@@ -111,7 +112,29 @@ impl Notices {
             }
         };
         if let Some(to) = to {
-            send(mailer.as_ref(), user, factor_mail(config, to, change)).await;
+            self.send(mailer.clone(), user, factor_mail(config, to, change))
+                .await;
+        }
+    }
+
+    /// Sends `mail` once and logs how that ended, where the sending ends.
+    async fn send(&self, mailer: Arc<dyn Mailer>, user: UserId, mail: Mail) {
+        let work = async move {
+            match mailer.send(&mail).await {
+                Ok(()) => {
+                    tracing::info!(user_id = %user, email = %mail.recipient(), "rsauth.notice.sent");
+                }
+                Err(error) => tracing::warn!(
+                    user_id = %user,
+                    email = %mail.recipient(),
+                    error = %error,
+                    "rsauth.notice.failed"
+                ),
+            }
+        };
+        match &self.spawner {
+            Some(spawner) => spawner.spawn(Box::pin(work)).await,
+            None => work.await,
         }
     }
 }
@@ -121,20 +144,6 @@ pub(crate) fn account(config: &EmailConfig) -> String {
     match config.product() {
         Some(product) => format!("your {product} account"),
         None => "your account".to_owned(),
-    }
-}
-
-async fn send(mailer: &dyn Mailer, user: UserId, mail: Mail) {
-    match mailer.send(&mail).await {
-        Ok(()) => {
-            tracing::info!(user_id = %user, email = %mail.recipient(), "rsauth.notice.sent");
-        }
-        Err(error) => tracing::warn!(
-            user_id = %user,
-            email = %mail.recipient(),
-            error = %error,
-            "rsauth.notice.failed"
-        ),
     }
 }
 

@@ -51,7 +51,7 @@ mod webauthn;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use rsauth_core::{AuthService, Role};
+use rsauth_core::{AuthService, Background, Role};
 use tracing::Instrument;
 use tracing::instrument::WithSubscriber;
 use utoipa::openapi::OpenApi;
@@ -204,7 +204,10 @@ where
         .merge(admin.route_layer(state.guard().require(Role::Administrator)))
         .layer(middleware::from_fn(request_scope))
         .layer(middleware::from_fn(response_headers))
-        .layer(middleware::from_fn(finish));
+        .layer(middleware::from_fn_with_state(
+            state.background().clone(),
+            finish,
+        ));
     document(router.get_openapi_mut());
     router.with_state(state)
 }
@@ -224,11 +227,11 @@ fn device_routes(state: &AuthState) -> (OpenApiRouter<AuthState>, OpenApiRouter<
 
 /// Runs the request on a task of its own. A client that hangs up drops only the wait for it, so
 /// nobody can store a change and cut off what follows: the sessions it ends and the notice.
-async fn finish(request: Request, next: Next) -> Response {
+async fn finish(State(background): State<Background>, request: Request, next: Next) -> Response {
     let running = async move { next.run(request).await }
         .in_current_span()
         .with_current_subscriber();
-    match tokio::spawn(running).await {
+    match tokio::spawn(background.track(running)).await {
         Ok(response) => response,
         Err(error) => std::panic::resume_unwind(error.into_panic()),
     }

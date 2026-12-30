@@ -473,6 +473,19 @@ A client can also hang up right after its change is stored. The auth routes run 
 
 Give the server deadlines as well, so that a request cannot stay open for as long as its client likes. The [example server](../examples/server/src/main.rs) answers `408` for a request that takes longer than 30 seconds.
 
+### Stop Without Losing Mail
+
+Notices and decision mails are sent after the answer, each tried once. Stop on SIGTERM as on Ctrl+C, let the server finish its requests, then wait for the mails with a time limit before the program ends:
+
+```rust,ignore
+axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+    .with_graceful_shutdown(shutdown())
+    .await?;
+auth.drain(Duration::from_secs(10)).await; // false, and logged, when some were not done
+```
+
+Without axum, the notices are counted all the same. Send a `Notice` or a `Delivery` of your own as `tokio::spawn(auth.background().track(notice.send()))`.
+
 ## 7. Map `AuthError` Into Your Error Type
 
 Services and `AuthUser::require` fail with `AuthError`. It is `#[non_exhaustive]`: match with a wildcard arm and fall back on `error.code()`. Without the axum feature, map it with `status()`, `public_message()`, and `code()` as in step 5; the rest of this step uses the axum adapter's `HttpError`.
@@ -927,7 +940,7 @@ With `AUTH_SIGNUP_LINK_URL` set and a mailer ([ADR-014](./adr/014-self-signup.md
 2. Host the decision page at `AUTH_SIGNUP_LINK_URL`. Read the token from `location.hash`, remove it from the address bar, and `POST authRoutes.signupReview` with `{ token }` to show the request and what the link does. Only when the administrator presses the button, `POST authRoutes.signupDecide` with `{ token }`. Send the administrator's session with both (the link alone is never enough); while `AUTH_MFA` is on, let them step up when `signupDecide` answers `401 STEP_UP_REQUIRED`, then send it again. The link works once and expires after `AUTH_SIGNUP_TTL_DAYS`.
 3. The person is told the decision by mail. Approved accounts sign in as usual; rejected ones are deleted.
 
-Without axum, call `auth.signup()` (`request`, `review`, `decide`, and `approve` and `reject` with the administrator as `actor`) and run the returned `Notice::send` after answering.
+Without axum, call `auth.signup()` (`request`, `review`, `decide`, and `approve` and `reject` with the administrator as `actor`) and run the returned `Notice::send` after answering, wrapped in `auth.background().track(..)` so that [a stopping server waits for it](#stop-without-losing-mail).
 
 With Authelia as the only identity provider, new people cannot create the Authelia user they need, since Authelia has no self-registration. Turn on `email` with `AUTH_EMAIL_NEW_ACCOUNTS=pending` next to `oidc`: new people sign up with a magic link and ask for approval, existing Authelia users keep signing in through Authelia.
 
@@ -1429,7 +1442,7 @@ RSAuth serves no HTML, so `AUTH_EMAIL_LINK_URL` points at a page of the web app.
 
 Password, Microsoft, and OpenID Connect accounts have no email until the person confirms one. Signed in, they call `POST /auth/email/change` with `{ email }` (`202`, a mail with a code only) and then `POST /auth/email/confirm` with `{ code }`, which answers the updated user.
 
-Because a confirmed address can then sign in, `change` needs the person's password, confirmed in the current session within `AUTH_RECENT_SIGNIN_MINUTES` (10 by default), in the same way as before a first second factor (`POST /auth/opaque/confirm`). An account without a password needs a session created within that time instead. Otherwise the answer is `401 REAUTH_REQUIRED`: ask for the password (or ask an account without one to sign in again) and retry. Callers without a session (Microsoft sign-in) cannot confirm anything and always get `REAUTH_REQUIRED` here; pending accounts get `403 ACCOUNT_PENDING`. `change` also works while `AUTH_EMAIL_NEW_ACCOUNTS=off`, since it confirms an address for an existing account, but it cannot be used to mail arbitrary addresses at volume: the per-IP start limit, the per-mailbox limit, and a per-account limit (`AUTH_EMAIL_PER_HOUR` changes an hour) all apply. From then on they can also sign in by email; an account is only ever found by an address it confirmed. An address that another account confirmed fails at `confirm` with `409 EMAIL_TAKEN`. When the account had a verified address before, that address gets a notice of the change (the new address masked), so a change made from a stolen session does not go unnoticed. The notice does not wait for the request (with the facade; custom wiring without it sets `Ports::notices`). Changing the address also ends the account's other sessions, access tokens, and open second steps, and `User::admits` refuses the application's own credentials from before it; the session that made the change stays. Without axum: `email.change(&principal, address, &client)` and `email.confirm(&principal, code, &client)`.
+Because a confirmed address can then sign in, `change` needs the person's password, confirmed in the current session within `AUTH_RECENT_SIGNIN_MINUTES` (10 by default), in the same way as before a first second factor (`POST /auth/opaque/confirm`). An account without a password needs a session created within that time instead. Otherwise the answer is `401 REAUTH_REQUIRED`: ask for the password (or ask an account without one to sign in again) and retry. Callers without a session (Microsoft sign-in) cannot confirm anything and always get `REAUTH_REQUIRED` here; pending accounts get `403 ACCOUNT_PENDING`. `change` also works while `AUTH_EMAIL_NEW_ACCOUNTS=off`, since it confirms an address for an existing account, but it cannot be used to mail arbitrary addresses at volume: the per-IP start limit, the per-mailbox limit, and a per-account limit (`AUTH_EMAIL_PER_HOUR` changes an hour) all apply. From then on they can also sign in by email; an account is only ever found by an address it confirmed. An address that another account confirmed fails at `confirm` with `409 EMAIL_TAKEN`. When the account had a verified address before, that address gets a notice of the change (the new address masked), so a change made from a stolen session does not go unnoticed. The notice does not wait for the request (with the facade; custom wiring without it sets `Ports::spawner`). Changing the address also ends the account's other sessions, access tokens, and open second steps, and `User::admits` refuses the application's own credentials from before it; the session that made the change stays. Without axum: `email.change(&principal, address, &client)` and `email.confirm(&principal, code, &client)`.
 
 ### Remove an Address
 

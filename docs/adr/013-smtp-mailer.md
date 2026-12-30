@@ -25,6 +25,10 @@ Password sign-in had no way back for a person who forgot their password except a
 - `pnpm boundaries` keeps lettre out of every crate but `rsauth-smtp`, and `scripts/check-defaults.sh` keeps it out of the facade's default features.
 - The product name the mails show is `AUTH_PRODUCT_NAME` (it was `AUTH_EMAIL_PRODUCT_NAME`; no alias is kept before 1.0).
 
+### Notices
+
+- A notice of a change, and a decision mail, is tried once: no queue, no retry, and no record. It is sent after the answer, and `rsauth.notice.sent` or `rsauth.notice.failed` is logged when the sending ends. A stopping program waits for the ones on their way with `RsAuth::drain` and a time limit; what is not done by then, or is lost by a crash, is gone.
+
 ### Password Recovery by Email
 
 - Recovery is on while `password` and `email` are enabled, and `AUTH_PASSWORD_RECOVERY_URL` names the application's recovery page (password sign-in is OPAQUE only, ADR-011); configuration names `AUTH_PASSWORD_RECOVERY_URL` otherwise. It needs email sign-in because accounts get a verified address only through it (sign-in or an address change), and recovery mails only verified addresses.
