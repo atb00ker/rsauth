@@ -1,5 +1,7 @@
 //! Pairs of writes that lock the same rows run many times at once, and neither one fails: the
-//! order is written down in the repositories' `shared` module.
+//! order is written down in the repositories' `shared` module. Cleaning up passes a held row.
+
+use std::time::Duration;
 
 use rsauth_core::{
     AcceptedWays, AuthResult, Challenge, ChallengeId, Email, EmailRepository, OpaqueRepository,
@@ -111,30 +113,22 @@ async fn starting_over_waits_for_a_password_change(pool: PgPool) {
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn cleaning_up_waits_for_no_ending_session(pool: PgPool) {
     let sessions = SqlxSessionRepository::new(pool.clone(), names());
-    let users = SqlxUserRepository::new(pool.clone(), names());
     let jane = create(&pool, "jane", Role::User).await.id;
-    let end = UserPatch {
-        end_access: true,
-        ..UserPatch::default()
-    };
-    for round in 0..TRIES {
-        sqlx::query(
-            "INSERT INTO auth.sessions (created_at, last_used_at, expires_at, id, user_id, \
-             token_hash, methods, assurance, user_agent) \
-             SELECT now(), now(), now(), gen_random_uuid(), $1, \
-             sha256(convert_to($2 || '.' || n, 'UTF8')), '{password}', 'aal1', '' \
-             FROM generate_series(1, 200) n",
-        )
-        .bind(jane.as_uuid())
-        .bind(i32::from(round).to_string())
-        .execute(&pool)
+    let ending = session(jane, 1);
+    done(sessions.insert(&ending).await);
+    done(sessions.insert(&session(jane, 2)).await);
+    // Held as a sign-out or the end of all access holds a session it deletes.
+    let mut held = pool.begin().await.expect("begun");
+    sqlx::query("SELECT id FROM auth.sessions WHERE id = $1 FOR UPDATE")
+        .bind(ending.id.as_uuid())
+        .execute(&mut *held)
         .await
-        .expect("signed in");
-        let (purged, ended) = tokio::join!(
-            sessions.purge_expired(at(0)),
-            users.update(None, jane, &end, at(1)),
-        );
-        done(purged);
-        done(ended);
-    }
+        .expect("locked");
+    let purged = tokio::time::timeout(
+        Duration::from_secs(10),
+        sessions.purge_expired(at(1_000_000)),
+    )
+    .await
+    .expect("cleaning up does not wait");
+    assert_eq!(done(purged), 1);
 }
