@@ -386,12 +386,15 @@ CREATE TABLE auth.recovery_codes (
 );
 
 -- Second-step challenges between a correct first factor and the second one, by the SHA-256 of
--- the challenge token. Consumed (deleted) once; `AuthService::purge` deletes expired ones.
+-- the challenge token. `proof` is a keyed hash of what the first factor proved (the password
+-- record's credential identifier or the mailed address); the challenge works only while the
+-- account still has it. Consumed (deleted) once; `AuthService::purge` deletes expired ones.
 CREATE TABLE auth.mfa_challenges (
   created_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
   user_id    uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
   token_hash bytea       PRIMARY KEY,
+  proof      bytea       NOT NULL CHECK (length(proof) = 32),
   purpose    text        NOT NULL CHECK (purpose IN ('verify', 'enroll')),
   method     text        NOT NULL CHECK (method IN ('password', 'email'))
 );

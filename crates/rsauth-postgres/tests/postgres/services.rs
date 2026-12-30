@@ -391,3 +391,153 @@ async fn device_authorization_obeys_cancellation_expiry_refusal_and_poll_interva
     ));
     assert_eq!(sessions.list(&browser).await.expect("sessions").len(), 1);
 }
+
+fn base32_decode(text: &str) -> Vec<u8> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let (mut bits, mut count, mut bytes) = (0u32, 0, Vec::new());
+    for char in text.bytes() {
+        let value = ALPHABET
+            .iter()
+            .position(|symbol| *symbol == char)
+            .expect("base32");
+        bits = (bits << 5) | u32::try_from(value).expect("small");
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            bytes.push(u8::try_from((bits >> count) & 0xff).expect("a byte"));
+        }
+    }
+    bytes
+}
+
+/// A sign-in with the old password that finishes beside a password change never leaves a
+/// second-step challenge that still works, however the two interleave.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn no_second_step_finishes_with_a_password_changed_meanwhile(pool: PgPool) {
+    use rsauth_core::{MfaConfig, SystemClock};
+    let fakes = Fakes::new();
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP_TOKEN)
+        .opaque_setup(setup())
+        .lockout_threshold(100_000)
+        .ip_failure_limit(100_000)
+        .rate_limit_per_minute(100_000)
+        .mfa(
+            MfaConfig::builder(crate::support::ENCRYPTION_KEY)
+                .build()
+                .expect("mfa"),
+        )
+        .build()
+        .expect("config");
+    let mut ports = ports(&pool, &fakes)
+        .mfa(Arc::new(rsauth_postgres::SqlxMfaRepository::new(
+            pool.clone(),
+        )))
+        .mfa_crypto(fakes.tokens.clone());
+    ports.clock = Arc::new(SystemClock);
+    let auth = AuthService::new(ports, config).await.expect("service");
+    let signed = register(&auth, "alice").await;
+    let principal = auth.verify(signed.token.expose()).await.expect("principal");
+    // Confirm the password in the session, then enroll an authenticator.
+    let step = opaque(&auth)
+        .login_start("alice", &FakeOpaque::request(), &client())
+        .await
+        .expect("started");
+    opaque(&auth)
+        .confirm_finish(
+            &principal,
+            step.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
+            &client(),
+        )
+        .await
+        .expect("confirmed");
+    let mfa = auth.mfa().expect("mfa").clone();
+    let begun = mfa.begin(&principal).await.expect("begun");
+    let secret = base32_decode(&begun.secret);
+    let now = rsauth_core::totp::step(jiff::Timestamp::now());
+    let code = |step| {
+        rsauth_core::totp::format(rsauth_core::totp::code(
+            fakes.tokens.as_ref(),
+            &secret,
+            step,
+        ))
+    };
+    mfa.confirm(&principal, &code(now), &client())
+        .await
+        .expect("enrolled");
+    let principal = auth.verify(signed.token.expose()).await.expect("principal");
+    // The next step's code is allowed by the skew.
+    let codes = mfa
+        .generate(&principal, code(now + 1).as_str(), &client())
+        .await
+        .expect("codes");
+
+    let mut old = PASSWORD.to_owned();
+    let mut challenges = 0;
+    for round in 0..100 {
+        let new = format!("password number {round} is new");
+        let login = opaque(&auth)
+            .login_start("alice", &FakeOpaque::request(), &client())
+            .await
+            .expect("started");
+        let change = opaque(&auth)
+            .change_start(
+                &principal,
+                &FakeOpaque::request(),
+                &FakeOpaque::request(),
+                &client(),
+            )
+            .await
+            .expect("change started");
+        let (finalization, proof) = (
+            FakeOpaque::finalization(&old),
+            FakeOpaque::proof(SERVER, &old),
+        );
+        let attacker_client = client();
+        let attacker = async {
+            opaque(&auth)
+                .login_finish(
+                    login.token.expose(),
+                    &finalization,
+                    &proof,
+                    &attacker_client,
+                )
+                .await
+        };
+        let upload = FakeOpaque::upload(&new);
+        let owner_client = client();
+        let owner = async {
+            tokio::time::sleep(std::time::Duration::from_micros(round % 40 * 250)).await;
+            opaque(&auth)
+                .change_finish(
+                    &principal,
+                    change.token.expose(),
+                    &finalization,
+                    &proof,
+                    &upload,
+                    &owner_client,
+                )
+                .await
+        };
+        let (raced, changed) = tokio::join!(attacker, owner);
+        changed.expect("changed");
+        old = new;
+        if let Ok(signed) = raced
+            && let SignIn::MfaRequired(step) = signed.outcome
+        {
+            challenges += 1;
+            let finished = mfa
+                .verify(step.challenge.expose(), codes[0].as_str(), &client())
+                .await;
+            assert!(
+                matches!(finished, Err(AuthError::InvalidCode)),
+                "round {round}: {finished:?}"
+            );
+        }
+    }
+    assert!(challenges > 0, "some sign-ins reached the second step");
+}

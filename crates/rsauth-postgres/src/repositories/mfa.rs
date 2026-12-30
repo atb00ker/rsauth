@@ -78,6 +78,7 @@ struct ChallengeRow {
     expires_at: jiff_sqlx::Timestamp,
     user_id: Uuid,
     token_hash: Vec<u8>,
+    proof: Vec<u8>,
     purpose: String,
     method: String,
 }
@@ -97,6 +98,7 @@ impl TryFrom<ChallengeRow> for MfaChallenge {
             user_id: row.user_id.into(),
             purpose: row.purpose.parse::<MfaPurpose>().map_err(challenge_error)?,
             method,
+            proof: TokenHash::try_from(row.proof.as_slice()).map_err(challenge_error)?,
             created_at: row.created_at.jiff(),
             expires_at: row.expires_at.jiff(),
         })
@@ -390,13 +392,14 @@ impl MfaRepository for SqlxMfaRepository {
     async fn issue(&self, challenge: &MfaChallenge) -> AuthResult<()> {
         sqlx::query(concat!(
             "INSERT INTO auth.mfa_challenges ",
-            "(created_at, expires_at, user_id, token_hash, purpose, method) ",
-            "VALUES ($1, $2, $3, $4, $5, $6)"
+            "(created_at, expires_at, user_id, token_hash, proof, purpose, method) ",
+            "VALUES ($1, $2, $3, $4, $5, $6, $7)"
         ))
         .bind(challenge.created_at.sql())
         .bind(challenge.expires_at.sql())
         .bind(challenge.user_id.as_uuid())
         .bind(challenge.token_hash.as_bytes().as_slice())
+        .bind(challenge.proof.as_bytes().as_slice())
         .bind(challenge.purpose.as_str())
         .bind(challenge.method.as_str())
         .execute(&self.pool)
@@ -413,7 +416,7 @@ impl MfaRepository for SqlxMfaRepository {
 
     async fn challenge(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<Option<MfaChallenge>> {
         let row: Option<ChallengeRow> = sqlx::query_as(concat!(
-            "SELECT created_at, expires_at, user_id, token_hash, purpose, method ",
+            "SELECT created_at, expires_at, user_id, token_hash, proof, purpose, method ",
             "FROM auth.mfa_challenges WHERE token_hash = $1 AND expires_at > $2"
         ))
         .bind(hash.as_bytes().as_slice())

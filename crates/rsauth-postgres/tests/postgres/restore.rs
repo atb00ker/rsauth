@@ -18,8 +18,9 @@ const FIXTURE: &str = "
     INSERT INTO auth.opaque_states (user_id, token_hash, created_at, expires_at, purpose)
     SELECT id, decode(repeat('04', 32), 'hex'), now(), now() + interval '1 day', 'login'
     FROM auth.users;
-    INSERT INTO auth.mfa_challenges (user_id, token_hash, created_at, expires_at, purpose, method)
-    SELECT id, decode(repeat('05', 32), 'hex'), now(), now() + interval '1 day', 'verify', 'password'
+    INSERT INTO auth.mfa_challenges (user_id, token_hash, proof, created_at, expires_at, purpose, method)
+    SELECT id, decode(repeat('05', 32), 'hex'), decode(repeat('0a', 32), 'hex'), now(),
+        now() + interval '1 day', 'verify', 'password'
     FROM auth.users;
     INSERT INTO auth.email_challenges
         (id, user_id, code_hash, token_hash, created_at, expires_at, purpose, email, mailbox)

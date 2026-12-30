@@ -246,6 +246,7 @@ async fn enrollment_consumes_the_challenge_or_stores_nothing(pool: PgPool) {
         user_id: alice.id,
         purpose: MfaPurpose::Enroll,
         method: AuthMethod::Password,
+        proof: hash(0x0a),
         created_at: at(0),
         expires_at: at(5),
     };

@@ -35,7 +35,7 @@ use crate::services::guard::LoginGuard;
 use crate::services::inputs::{
     AccessLeft, OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, SignedIn,
 };
-use crate::services::mfa::MfaService;
+use crate::services::mfa::{MfaService, Proved};
 use crate::services::notices::{FactorChange, Notices};
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
@@ -226,8 +226,8 @@ impl OpaqueService {
     /// `AccountLocked` when this attempt locked the account); a disabled account fails with
     /// `Forbidden` only after the correct password. While `AUTH_MFA` is on, an account that
     /// needs a second step gets its challenge instead of a session, unless its record was
-    /// replaced (a password change or reset) since the start: that change revoked the
-    /// account's challenges, and this attempt proved the old password. A record made under the
+    /// replaced (a password change or reset) since the start. The challenge is bound to the
+    /// record this attempt proved, so a change that lands later voids it too. A record made under the
     /// previous setup also gets a rekey token ([`OpaqueSignIn::rekey`]), with the session or
     /// the challenge.
     pub async fn login_finish(
@@ -249,7 +249,10 @@ impl OpaqueService {
                 tracing::info!(user_id = %user.id, "rsauth.login.superseded");
                 return Err(AuthError::InvalidCredentials);
             };
-            if let Some(step) = mfa.screen(&user, AuthMethod::Password, true).await? {
+            if let Some(step) = mfa
+                .screen(&user, Proved::Password(&record.identifier), true)
+                .await?
+            {
                 let rekey = self.offer(&user, &record, &state).await?;
                 return Ok(OpaqueSignIn {
                     outcome: step,
