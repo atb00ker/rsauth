@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Checks crate dependency boundaries declared in boundaries.config.mjs against
- * `cargo metadata`. Exits non-zero when an "error" rule is violated.
+ * `cargo metadata`. Exits non-zero for a dependency that is not listed, and for a crate without a list.
  *
  * Usage: node scripts/boundaries.mjs   (or `pnpm boundaries`)
  */
@@ -31,33 +31,28 @@ const dependencies = new Map(
   ])
 );
 
-let errors = 0;
-let warnings = 0;
+const problems = [];
 
-for (const rule of config.forbidden) {
-  const deps = dependencies.get(rule.from);
-  if (!deps) {
-    console.error(`boundaries.rule.unknown-crate ${rule.name}: no workspace crate "${rule.from}"`);
-    errors++;
+for (const name of Object.keys(config)) {
+  if (!dependencies.has(name)) {
+    problems.push(`boundaries.rule.unknown-crate: no workspace crate "${name}"`);
+  }
+}
+for (const [name, deps] of dependencies) {
+  const rule = config[name];
+  if (!rule) {
+    problems.push(`boundaries.crate.without-rule: add "${name}" to boundaries.config.mjs`);
     continue;
   }
-
-  const broken = rule.only
-    ? [...deps].filter((name) => !rule.only.includes(name))
-    : rule.to.filter((name) => deps.has(name));
-  for (const target of broken) {
-    const label = rule.severity === "error" ? "error" : "warn";
-    console.error(`${label} ${rule.name}: ${rule.from} -> ${target}\n  ${rule.comment}`);
-    if (rule.severity === "error") errors++;
-    else warnings++;
+  for (const target of deps) {
+    if (!rule.only.includes(target)) {
+      problems.push(`boundaries.dependency.forbidden: ${name} -> ${target}\n  ${rule.comment}`);
+    }
   }
 }
 
-const checked = config.forbidden.length;
-if (errors > 0) {
-  console.error(
-    `\nx ${errors} boundary violation(s), ${warnings} warning(s) across ${checked} rules`
-  );
+if (problems.length > 0) {
+  console.error(`${problems.join("\n")}\n\nx ${problems.length} boundary violation(s)`);
   process.exit(1);
 }
-console.log(`✔ no boundary violations (${checked} rules, ${dependencies.size} crates)`);
+console.log(`✔ no boundary violations (${dependencies.size} crates)`);

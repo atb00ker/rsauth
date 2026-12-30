@@ -51,6 +51,8 @@ Each later feature adds tables and services; none changes the existing tables ex
 
 The [package map](../dev.md#package-map) lists every crate and package. [`boundaries.config.mjs`](../../boundaries.config.mjs), checked by `pnpm boundaries`, is the list of what each crate may depend on. Its rules follow from these.
 
+Dependency rules: [`boundaries.config.mjs`](../../boundaries.config.mjs) lists everything each crate may depend on, and `pnpm boundaries` fails for anything else and for a crate without a list. Dev-dependencies are free.
+
 - `rsauth-core` depends on no framework, database, HTTP or cryptography crate and on no other rsauth crate.
 - Each adapter knows the core and no other adapter. The two identity provider crates share `rsauth-https`, the only crate that makes outbound HTTPS requests.
 - `rsauth-vault` is the client side of the vault. It does no IO and builds for `wasm32-unknown-unknown`.
