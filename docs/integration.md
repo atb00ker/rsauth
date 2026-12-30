@@ -269,6 +269,18 @@ let auth = RsAuth::builder()
 
 `build()` needs a reachable database: it checks the `auth` schema (and counts accounts when no setup token is configured) once, without retrying. An application that starts with a lazy pool while Postgres may be down (for example to report itself not ready instead of exiting) builds `RsAuth` once the database answers, retrying with a backoff; or it fails startup and lets the orchestrator restart it.
 
+Give the pool two limits, so that one slow query cannot hold every connection, and keep both well below the deadline of a request:
+
+```rust,ignore
+let options: PgConnectOptions = database_url.parse()?;
+let pool = PgPoolOptions::new()
+    .acquire_timeout(Duration::from_secs(3))
+    .connect_with(options.options([("statement_timeout", "5s")]))
+    .await?;
+```
+
+Without a statement timeout, PostgreSQL keeps working on a query after the server dropped its request, and the connection stays taken. Run migrations and long jobs on a pool without it. The [example server](../examples/server/src/main.rs) does both.
+
 Every operation is a method on `auth.service()` (`AuthService`, what every sign-in method shares), the service of an enabled sign-in method (`auth.opaque()` for `OpaqueService`, password sign-in; `auth.microsoft()` for `MicrosoftService`; each `None` while `AUTH_METHODS` leaves it off), `auth.sessions()` (`SessionService`, while a method that issues sessions is on), or `auth.admin()` (`AdminService`). The application's handlers, whatever serves them, call these:
 
 | Operation | Method | Caller |
@@ -1834,7 +1846,7 @@ Send `plan.request()` as the batch and keep the successful receipt. Native clien
 
 Confirm the application's permissions independently. `memberships` supplies accepted group access and current key status. The application decides which members are editors or viewers and who can remove application rows. The example gives all accepted members permission to read and write records.
 
-**Group changes with application rows.** On Postgres, begin a caller-owned SQLx transaction at the default `READ COMMITTED` isolation. Run RSAuth first, write the application rows, then commit. The test verifies both commit and rollback for a group and its row. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
+**Group changes with application rows.** On Postgres, begin a caller-owned SQLx transaction at the default `READ COMMITTED` isolation. Run RSAuth first, write the application rows, then commit. A group change locks one row that every group change needs, so all other group changes wait until the transaction commits. Keep only short writes in it, with one statement for each kind of write, and no call to another system. The test verifies both commit and rollback for a group and its row. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
 
 ```rust,ignore
 let mut tx = pool.begin().await.expect("transaction");
@@ -2453,6 +2465,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 
 - [ ] `rsauth` from git, pinned by `rev` or `tag`, with only the needed features (`axum` only for axum applications); one copy of `sqlx` (and of `axum` and `utoipa`) in `cargo tree -d`.
 - [ ] Migrate step runs `rsauth::migrate` before the application's migrations, in deployments and in database tests.
+- [ ] The pool that serves requests has an acquire timeout of at most 5 seconds and a `statement_timeout`, both well below the deadline of a request.
 - [ ] Application tables use only the database contract (step 3) and never read or write other `auth` tables.
 - [ ] Each use of an application's own lasting credential checks `User::admits`.
 - [ ] `AUTH_ENCRYPTION_KEY` from the secret store, the same on every instance and backed up apart from the database; nothing reads `auth.users.display_name` in SQL; secrets the server must read are sealed with `rsauth::sealer`.

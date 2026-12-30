@@ -2,7 +2,8 @@
 //! application integrates it:
 //!
 //! 1. Reads `DATABASE_URL` and the `AUTH_*` variables (`AuthConfig::parse`).
-//! 2. Runs `rsauth::migrate` (an application would run its own migrations right after).
+//! 2. Runs `rsauth::migrate` (an application would run its own migrations right after), then
+//!    opens the pool that serves requests, with an acquire and a statement timeout.
 //! 3. Builds `RsAuth` on the pool, which checks the `auth` schema; display names are sealed
 //!    under keys derived from `AUTH_ENCRYPTION_KEY` (required with Postgres storage; 32 random
 //!    bytes as base64url, for example `openssl rand -base64 32 | tr '+/' '-_'`).
@@ -40,7 +41,7 @@ use rsauth::{AuthConfig, AuthUser, RsAuth};
 use crate::mailer::{LogMailer, REVEAL_VARIABLE};
 use serde::Serialize;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::net::TcpListener;
 use utoipa::{OpenApi, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
@@ -50,6 +51,11 @@ use utoipa_axum::routes;
 const DEFAULT_ADDR: &str = "127.0.0.1:3100";
 /// How long one request may take, from its headers to its answer.
 const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+/// How long a request waits for a database connection before it fails.
+const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long one statement may run, lock waits included, far below [`REQUEST_DEADLINE`], so a
+/// slow query frees its connection instead of holding it after the client has its answer.
+const STATEMENT_TIMEOUT: &str = "5s";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -67,12 +73,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mailer = LogMailer::parse(env.get(REVEAL_VARIABLE).map(String::as_str));
 
+    let options: PgConnectOptions = database_url.parse()?;
+    // Migrations may take longer than a request's statements, so they run on a connection of
+    // their own.
+    let setup = PgPool::connect_with(options.clone()).await?;
+    rsauth::migrate(&setup).await?;
+    collections::install(&setup).await?;
+    setup.close().await;
     let pool = PgPoolOptions::new()
         .max_connections(5)
-        .connect(database_url)
+        .acquire_timeout(ACQUIRE_TIMEOUT)
+        .connect_with(options.options([("statement_timeout", STATEMENT_TIMEOUT)]))
         .await?;
-    rsauth::migrate(&pool).await?;
-    collections::install(&pool).await?;
     let auth = RsAuth::builder()
         .pool(pool.clone())
         .config(config)

@@ -35,6 +35,7 @@ Answer each question with a place in the code or a test. "The client does not do
 - [ ] `AUTH_TRUSTED_PROXIES` names the proxy and nothing wider, and the server's own port is not reachable around it.
 - [ ] Secrets and content the server has to read are sealed with `rsauth::sealer` under the application's own name, bound to their row, and never with a cipher of the application's own. Lookups of typed codes use `Sealer::hashes`.
 - [ ] An application that depends on a setting, such as `AUTH_MFA` for second factors, refuses to start without it.
+- [ ] The pool that serves requests has an acquire timeout of at most 5 seconds and a `statement_timeout` shorter than the deadline of a request.
 
 ### A Second, Dishonest Server
 
@@ -102,7 +103,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] Every collection has a group from creation, including private collections. First share keeps the existing key and records. A collection created inside a shared parent inherits its audience.
 - [ ] Every record write locks the group and reads `memberships` in the same transaction. The server refuses an envelope whose key ID differs from the current group key.
 - [ ] Everybody who can read the group receives every record encrypted under that group's key.
-- [ ] Application rows and sharing changes commit in one transaction. Run RSAuth before application writes.
+- [ ] Application rows and sharing changes commit in one transaction. Run RSAuth before application writes. Keep the writes short: other group changes wait for the commit.
 - [ ] Store the ring and record position together with the records. If the writes are separate, commit the records and their position first.
 - [ ] Read group changes and capture the record snapshot before asking for the latest record position.
 - [ ] Use `admit` for every record newer than the device's copy. Use `HeldGroup::key` for records already on the device and for a complete reread.
