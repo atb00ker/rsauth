@@ -274,6 +274,18 @@ fn the_seal_catches_a_changed_header() {
 }
 
 #[test]
+fn a_header_no_seal_can_be_made_of_is_a_broken_seal() {
+    let vault = vault();
+    let mut epoch = vault.header.clone();
+    epoch.epoch = 0;
+    let mut verifier = vault.header.clone();
+    verifier.verifier = "not base64url".to_owned();
+    for header in [epoch, verifier] {
+        assert_eq!(vault.keys.check(&header), Err(VaultError::Seal));
+    }
+}
+
+#[test]
 fn an_older_header_is_a_rollback() {
     let vault = vault();
     vault.keys.current(&vault.header, 1).expect("current");
@@ -908,9 +920,16 @@ fn the_seal_catches_a_change_to_any_field() {
                 continue;
             }
             checked += 1;
-            assert!(
-                vault.keys.check(&header).is_err(),
-                "{pointer} = {variant} passed the seal"
+            // Another scheme is named as such, before any key is used.
+            let expected = if pointer == "/scheme" {
+                VaultError::UnknownVaultScheme(variant.as_str().unwrap_or_default().to_owned())
+            } else {
+                VaultError::Seal
+            };
+            assert_eq!(
+                vault.keys.check(&header),
+                Err(expected),
+                "{pointer} = {variant}"
             );
         }
     }

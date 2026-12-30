@@ -815,3 +815,17 @@ fn a_renewed_group_is_closed_to_the_server() {
             && old.kid().to_string() != closing.rotation.sharing.kid
     );
 }
+
+#[test]
+fn a_locked_device_hears_of_a_start_over_after_a_rotation() {
+    let (mut world, mut device, identity) = opened();
+    let identity = close(&mut world, &mut device, &identity);
+    let mut away = device.clone();
+    away.keys = None;
+    device.keys = Some(replace_key(&mut world, &device, &identity, 130));
+    world.start_over();
+    let fresh = Keys::generate(&mut stream(61));
+    let slot = recovery_slot(&fresh, 71);
+    world.header = Some(fresh.header(vec![slot], 9).expect("header"));
+    assert_eq!(away.sync(&world), Err(VaultError::StartedOver));
+}

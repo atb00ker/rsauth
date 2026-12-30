@@ -422,7 +422,10 @@ impl Keys {
         if header.slots.iter().any(|slot| slot.check().is_err()) {
             return Err(VaultError::Seal);
         }
-        let expected = self.seal(header.epoch, &header.verifier, &header.slots)?;
+        // What no seal can be made of is as broken as a wrong one.
+        let expected = self
+            .seal(header.epoch, &header.verifier, &header.slots)
+            .map_err(|_| VaultError::Seal)?;
         let given = decode(&header.seal, "seal").map_err(|_| VaultError::Seal)?;
         let expected = decode(&expected, "seal")?;
         let key = hkdf(self.key.bytes(), None, SEAL);
