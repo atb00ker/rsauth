@@ -13,7 +13,7 @@ Browsers kept the data key in memory only, so every reload asked for it again. F
 A browser keeps the data key, for every account, until the sign-in ends. There is no option: a person on a shared computer signs out.
 
 - **How it rests.** In IndexedDB, encrypted under a WebCrypto key that cannot be exported, bound to the server's address and the account. Each entry is indexed by the pair of the normalized server address and the account id from `GET /auth/me`.
-- **When it goes.** At sign-out, when the server ends that account's session, at a start without that session, or when the key is replaced. Signing in to another account on the same server leaves this one unlocked.
+- **When it goes.** At sign-out, when the server ends that account's session, at a start without that session, or when the key is replaced. A tab whose vault header is older than the kept key neither deletes nor replaces it: the key to delete is compared with the stored one in the transaction that deletes it. Signing in to another account on the same server leaves this one unlocked.
 - **Tabs.** A sign-in has an identity of its own. When it ends, only tabs watching that account on that server are told to drop its key from memory. A tab of a sign-in that ended cannot store the key again.
 
 ## Consequences
