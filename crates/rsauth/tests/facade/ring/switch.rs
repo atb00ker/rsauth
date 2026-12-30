@@ -1,8 +1,9 @@
 //! Turning on end-to-end encryption builds only on what the account accepted.
-use rsauth::RsAuth;
 use rsauth::vault::{
-    Access, Familiarity, Identity, OsRandom, People, PublicKey, VaultError, to_changes,
+    Access, Caller, Familiarity, Identity, KeyRing, OsRandom, People, PublicKey, VaultError,
+    to_changes, to_page,
 };
+use rsauth::{RsAuth, Since};
 
 use crate::ring::device::{Device, Team};
 use crate::ring::rotation::rotate_with;
@@ -257,4 +258,46 @@ async fn with_the_switch_on_an_undisputed_key_still_counts() {
         .unwrap();
     assert_eq!(familiarity(&b, &c), Familiarity::Accepted);
     assert!(!b.trust.held(&c.id()));
+}
+
+#[tokio::test]
+async fn with_the_switch_on_two_listed_keys_hold_without_a_reported_one() {
+    let Team {
+        auth,
+        mut b,
+        c,
+        mut d,
+        ..
+    } = Team::new(Access::Server).await;
+    make_shared(&auth, &mut b, ROOT, vec![c.id()]).await;
+    c.accept(&auth, ROOT).await;
+    let listed = Identity::generate(&mut OsRandom, &c.id()).unwrap().public();
+    invitation_listing_key(&auth, &mut d, &b, (&c, listed)).await;
+    b.accept(&auth, OTHER).await;
+    b.trust.stop_on_change(true);
+    b.ring = KeyRing::new();
+    let since = Since::default();
+    let mut page = to_page(&auth.sharing().page(&b.principal, since).await.unwrap());
+    for group in &mut page.groups {
+        group.members.retain(|member| member.account != c.id());
+    }
+    let mut round = b.ring.begin(b.access, &b.trust);
+    assert!(!round.add(&b.keys, page).unwrap());
+    let caller = Caller {
+        identity: &b.identity,
+        keys: &b.keys,
+        access: b.access,
+    };
+    let waiting = b.ring.apply(caller, &mut b.trust, round).unwrap();
+    assert!(waiting.is_empty());
+
+    rotate_with(&auth, &mut b, true, &mut OsRandom)
+        .await
+        .unwrap();
+    assert!(b.trust.held(&c.id()));
+    assert_eq!(b.trust.notices().count(), 1);
+    assert!(b.read(&auth).await.is_empty());
+    for group in [ROOT, OTHER] {
+        assert!(b.ring.writing(&b.keys, &b.trust, group).is_none());
+    }
 }

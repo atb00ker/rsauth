@@ -62,17 +62,24 @@ impl std::fmt::Debug for SharingInput {
     }
 }
 
+/// Whether a new public key may come with the earlier key's signature.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Vouching {
+    Refused,
+    /// The account is turning on end-to-end encryption.
+    Allowed,
+}
+
 impl SharingInput {
     /// The stored form of this input: the next revision of `user`'s sharing key under `kid`.
     /// `earlier` is the stored key it follows, `None` for a new vault. The same public key keeps
-    /// the stored signature; a new one takes the input's, which only a key that follows another
-    /// may carry.
+    /// the stored signature; a new one carries the input's only as `vouching` allows.
     pub(crate) fn stored(
         &self,
         user: UserId,
         kid: Kid,
         earlier: Option<&SharingKey>,
-        created_at: Timestamp,
+        vouching: Vouching,
         now: Timestamp,
     ) -> AuthResult<SharingKey> {
         if self.public_key.scheme != SHARING_SCHEME {
@@ -88,14 +95,16 @@ impl SharingInput {
         };
         let vouch = match (earlier, &self.public_key.vouch) {
             (Some(earlier), _) if earlier.public_key == public_key => earlier.vouch.clone(),
-            (None, Some(_)) => {
+            (_, None) => None,
+            (_, Some(vouch)) if vouching == Vouching::Allowed => {
+                Some(Signature::parse(vouch, "publicKey.vouch")?)
+            }
+            (_, Some(_)) => {
                 return Err(AuthError::validation(
                     "publicKey.vouch",
-                    "A new vault has no earlier key to sign for it.",
+                    "Only turning on end-to-end encryption signs a new key.",
                 ));
             }
-            (_, Some(vouch)) => Some(Signature::parse(vouch, "publicKey.vouch")?),
-            (_, None) => None,
         };
         Ok(SharingKey {
             user_id: user,
@@ -105,7 +114,7 @@ impl SharingInput {
             vouch,
             sealed: SealedIdentity::parse(&self.sealed, "sealed")?,
             trust: SealedTrust::parse(&self.trust, "trust")?,
-            created_at,
+            created_at: earlier.map_or(now, |key| key.created_at),
             updated_at: now,
         })
     }

@@ -158,21 +158,20 @@ struct Listed<'a> {
 
 impl Listed<'_> {
     fn settle(&self, trust: &mut Trust) {
-        let Some(reported) = self.reported else {
-            return;
-        };
-        let mut current = self.keys.iter().filter(|key| key.signing == reported);
+        let is_reported = |key: &&&Member| self.reported == Some(key.signing.as_str());
+        let mut current = self.keys.iter().filter(is_reported);
         let Some(key) = current.next_back().or(self.keys.last()) else {
             return;
         };
         let agreed = self
             .keys
             .iter()
-            .all(|other| other.signing == reported && other.fingerprint == key.fingerprint)
+            .all(|other| other.signing == key.signing && other.fingerprint == key.fingerprint)
+            && self.reported.is_none_or(|signing| signing == key.signing)
             && trust.pin(&key.account).is_none_or(|pin| pin.matches(key));
         if trust.stops_on_change() && !agreed {
             trust.hold_listed(key);
-        } else if key.signing == reported {
+        } else if is_reported(&key) {
             trust.accept_listed(key);
         }
     }

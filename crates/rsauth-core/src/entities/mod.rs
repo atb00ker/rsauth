@@ -57,6 +57,7 @@ pub use crate::entities::sharing::{
     MAX_PRIVATE_GROUPS, Membership, OwnSlot, PageEntry, PastKey, PersonKey, PublicKey,
     SHARING_SCHEME, SharingKey, SignedHeader, Since,
 };
+pub(crate) use crate::entities::sharing_input::Vouching;
 pub use crate::entities::sharing_input::{OwnSlotInput, PublicKeyInput, SharingInput};
 pub use crate::entities::signup::{MAX_NOTE_CHARS, SignupRequest, Verdict};
 pub use crate::entities::user::{

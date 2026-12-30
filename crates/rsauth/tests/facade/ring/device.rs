@@ -385,22 +385,11 @@ impl Device {
     }
 
     pub(super) async fn replace_sharing_key(&mut self, auth: &RsAuth) -> PublicKey {
-        self.replace_sharing_key_signed(auth, None).await
-    }
-
-    /// Replaces the sharing key and stores `signer`'s signature over the new one with it.
-    pub(super) async fn replace_sharing_key_signed(
-        &mut self,
-        auth: &RsAuth,
-        signer: Option<&Identity>,
-    ) -> PublicKey {
         self.identity = self.trust.replace(&mut OsRandom, &self.identity).unwrap();
-        let mut data = self
+        let data = self
             .identity
             .save(&mut OsRandom, &self.keys, &self.trust, self.revision)
             .unwrap();
-        data.public_key.vouch =
-            signer.map(|signer| signer.vouch_for(&self.identity.public()).unwrap());
         let saved = auth
             .sharing()
             .save(&self.principal, sharing_input(data))

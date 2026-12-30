@@ -1671,6 +1671,47 @@ async fn a_server_slot_comes_with_the_right_key() {
     assert_eq!(field(&error.expect_err("one server")), "slots");
 }
 
+/// [`new_sharing`] with a signature of the key before.
+fn signed_sharing(revision: i64, byte: u8) -> SharingInput {
+    let mut input = new_sharing(revision, byte);
+    input.public_key.vouch = Some(encode(&[9; 64]));
+    input
+}
+
+#[tokio::test]
+async fn only_closing_the_account_signs_a_new_key() {
+    let setup = created().await;
+    let mut replacing = rotation(1, 1, 2);
+    replacing.vault.sharing = signed_sharing(1, 2);
+    let error = setup.vault.rotate(&setup.caller, replacing).await;
+    assert_eq!(field(&error.expect_err("refused")), "publicKey.vouch");
+
+    let setup = open_to_server().await;
+    let mut closing = rotation(1, 1, 2);
+    closing.vault.sharing = signed_sharing(1, 2);
+    closing.vault.sharing.public_key.vouch = Some(encode(&[9; 32]));
+    let error = setup.vault.rotate(&setup.caller, closing.clone()).await;
+    assert_eq!(field(&error.expect_err("short")), "publicKey.vouch");
+    closing.vault.sharing = signed_sharing(1, 2);
+    let closed = setup.vault.rotate(&setup.caller, closing).await;
+    closed.expect("closed");
+    let sharing = setup.harness.auth.sharing();
+    let vouch = async || {
+        let stored = sharing.get(&setup.caller).await.expect("stored");
+        stored.vouch.map(|vouch| vouch.to_string())
+    };
+    assert_eq!(vouch().await, Some(encode(&[9; 64])));
+
+    // Saving the same key again keeps the signature, another key drops it.
+    let same = new_sharing(2, 2);
+    sharing.save(&setup.caller, same).await.expect("saved");
+    assert_eq!(vouch().await, Some(encode(&[9; 64])));
+    let mut other = new_sharing(3, 2);
+    other.public_key = new_sharing(3, 5).public_key;
+    sharing.save(&setup.caller, other).await.expect("replaced");
+    assert_eq!(vouch().await, None);
+}
+
 #[tokio::test]
 async fn closing_the_account_needs_new_keys_and_deletes_the_copy() {
     let setup = open_to_server().await;

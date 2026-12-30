@@ -1032,7 +1032,7 @@ pub fn key_notices(trust: JsValue) -> Result<JsValue, JsValue> {
     write(&notices)
 }
 
-/// `trust` without the notice about `account`.
+/// `trust` without the notices about `account` ([`Trust::dismiss`]).
 #[wasm_bindgen(js_name = dismissNotice)]
 pub fn dismiss_notice(trust: JsValue, account: &str) -> Result<JsValue, JsValue> {
     let mut trust: Trust = read(trust)?;

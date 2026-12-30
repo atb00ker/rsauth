@@ -6,9 +6,9 @@ use crate::encoding::{decode, encode};
 use crate::group::{GroupHeader, GroupState, PastKey, Person as GroupPerson, SignedHeader};
 use crate::tests::stream;
 use crate::{
-    Access, Caller, Changed, Envelope, GroupEdit, HeldGroup, Identity, KeyRing, Keys, Operation,
-    OwnKey, OwnSlot, Parent, People, Planned, PublicKey, SaveSharing, Sharing, SharingChanges,
-    Trust, VaultError, open_parent_slot, seal_parent_slot,
+    Access, Caller, Changed, Envelope, GroupEdit, HeldGroup, Identity, KeyChange, KeyRing, Keys,
+    Operation, OwnKey, OwnSlot, Parent, People, Planned, PublicKey, SaveSharing, Sharing,
+    SharingChanges, Trust, VaultError, open_parent_slot, seal_parent_slot,
 };
 
 pub(crate) const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
@@ -820,7 +820,7 @@ fn turning_off_end_to_end_encryption_gives_a_notice() {
     bob.trust.saw_open(ALICE, true);
     let notices: Vec<_> = bob.trust.notices().collect();
     assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].1.change, crate::KeyChange::ServerCanOpen);
+    assert_eq!(notices[0].1.change, KeyChange::ServerCanOpen);
     assert!(!bob.trust.held(ALICE));
     bob.trust.dismiss(ALICE);
     assert_eq!(bob.trust.notices().count(), 0);
@@ -881,4 +881,114 @@ fn a_person_keeps_a_bounded_number_of_replaced_keys() {
     assert_eq!(replaced(&alice.trust), 8);
     alice.accept(&keys[10]);
     assert_eq!(replaced(&alice.trust), 4, "the later keys did not hold");
+}
+
+/// `next` with `signer`'s signature, as the server hands it out.
+fn signed(signer: &Person, next: &Person) -> PublicKey {
+    let mut key = next.public();
+    key.vouch = Some(signer.identity.vouch_for(&key).unwrap());
+    key
+}
+
+fn changes(trust: &Trust) -> Vec<(KeyChange, String)> {
+    let notices = trust.notices();
+    notices
+        .map(|(_, notice)| (notice.change, notice.code().unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_key_signed_by_the_accepted_one_is_confirmed() {
+    let (bob, next, last) = (person(BOB, 2), person(BOB, 90), person(BOB, 91));
+    for stop in [true, false] {
+        let mut alice = person(ALICE, 1);
+        alice.accept(&bob);
+        alice.trust.stop_on_change(stop);
+        alice.trust.take(BOB, &signed(&bob, &next)).unwrap();
+        let code = next.public().code(BOB).unwrap();
+        assert_eq!(changes(&alice.trust), [(KeyChange::EndToEnd, code)]);
+        assert_eq!(alice.trust.held(BOB), stop);
+    }
+    // The signed key confirms the one after it.
+    let mut alice = person(ALICE, 1);
+    alice.accept(&bob);
+    assert!(alice.trust.take(BOB, &signed(&bob, &next)).unwrap());
+    assert!(alice.trust.take(BOB, &signed(&next, &last)).unwrap());
+    let code = last.public().code(BOB).unwrap();
+    assert_eq!(changes(&alice.trust), [(KeyChange::EndToEnd, code)]);
+}
+
+#[test]
+fn a_signature_counts_only_for_its_key_and_its_signer() {
+    let (bob, next, other) = (person(BOB, 2), person(BOB, 90), person(BOB, 91));
+    let mut moved = other.public();
+    moved.vouch = signed(&bob, &next).vouch;
+    for key in [moved, signed(&next, &other), signed(&other, &other)] {
+        let mut alice = person(ALICE, 1);
+        alice.accept(&bob);
+        assert!(alice.trust.take(BOB, &key).unwrap());
+        let code = other.public().code(BOB).unwrap();
+        assert_eq!(changes(&alice.trust), [(KeyChange::NotConfirmed, code)]);
+    }
+}
+
+#[test]
+fn a_change_that_is_not_confirmed_stays_so() {
+    let (bob, next, last) = (person(BOB, 2), person(BOB, 90), person(BOB, 91));
+    let code = |who: &Person| who.public().code(BOB).unwrap();
+    for stop in [true, false] {
+        for dismissed in [true, false] {
+            let mut alice = person(ALICE, 1);
+            alice.accept(&bob);
+            alice.trust.stop_on_change(stop);
+            alice.trust.take(BOB, &next.public()).unwrap();
+            if dismissed {
+                alice.trust.dismiss(BOB);
+            }
+            alice.trust.take(BOB, &signed(&next, &last)).unwrap();
+            assert_eq!(
+                changes(&alice.trust),
+                [(KeyChange::NotConfirmed, code(&last))]
+            );
+            assert_eq!(alice.trust.held(BOB), stop, "sharing goes on by default");
+        }
+    }
+    // Also while the accepted key signs yet another one and the person has not seen the first.
+    let mut alice = person(ALICE, 1);
+    alice.accept(&bob);
+    alice.trust.stop_on_change(true);
+    alice.trust.take(BOB, &next.public()).unwrap();
+    alice.trust.take(BOB, &signed(&bob, &last)).unwrap();
+    assert_eq!(
+        changes(&alice.trust),
+        [(KeyChange::NotConfirmed, code(&last))]
+    );
+    // Once the person accepted the key, it confirms the next one.
+    let mut alice = person(ALICE, 1);
+    alice.accept(&bob);
+    alice.trust.take(BOB, &next.public()).unwrap();
+    alice.accept(&next);
+    alice.trust.take(BOB, &signed(&next, &last)).unwrap();
+    assert_eq!(changes(&alice.trust), [(KeyChange::EndToEnd, code(&last))]);
+}
+
+#[test]
+fn who_can_open_an_account_is_a_notice_of_its_own() {
+    let (bob, next) = (person(BOB, 2), person(BOB, 90));
+    for stop in [true, false] {
+        let mut alice = person(ALICE, 1);
+        alice.accept(&bob);
+        alice.trust.stop_on_change(stop);
+        alice.trust.saw_open(BOB, false);
+        alice.trust.take(BOB, &next.public()).unwrap();
+        alice.trust.saw_open(BOB, true);
+        let shown: Vec<_> = changes(&alice.trust).into_iter().map(|one| one.0).collect();
+        assert_eq!(shown, [KeyChange::NotConfirmed, KeyChange::ServerCanOpen]);
+        assert_eq!(alice.trust.held(BOB), stop);
+        alice.trust.dismiss(BOB);
+        assert_eq!(alice.trust.notices().count(), usize::from(stop));
+        assert_eq!(alice.trust.held(BOB), stop);
+        alice.accept(&next);
+        assert_eq!(alice.trust.notices().count(), 0);
+    }
 }
