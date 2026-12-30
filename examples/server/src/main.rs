@@ -26,6 +26,8 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(unix)]
+use tokio::signal::unix::{SignalKind, signal};
 
 mod collections;
 mod mailer;
@@ -56,6 +58,8 @@ const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one statement may run, lock waits included, far below [`REQUEST_DEADLINE`], so a
 /// slow query frees its connection instead of holding it after the client has its answer.
 const STATEMENT_TIMEOUT: &str = "5s";
+/// How often expired sessions and records are deleted.
+const PURGE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// How long a stopping server waits for the mails on their way.
 const DRAIN_LIMIT: Duration = Duration::from_secs(10);
 
@@ -95,6 +99,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()
         .await?;
 
+    let purging = tokio::spawn(purge(auth.clone()));
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, version = rsauth::VERSION, "example.server.listening");
     axum::serve(
@@ -103,6 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown())
     .await?;
+    purging.abort();
     // Notices and decision mails that are still on their way.
     auth.drain(DRAIN_LIMIT).await;
     pool.close().await;
@@ -218,11 +224,40 @@ async fn health() -> &'static str {
     "ok"
 }
 
-/// Resolves on Ctrl+C. If the signal handler cannot be installed, the server keeps running.
+/// Deletes expired sessions and records, now and then.
+async fn purge(auth: RsAuth) {
+    let mut ticks = tokio::time::interval(PURGE_EVERY);
+    loop {
+        ticks.tick().await;
+        if let Err(error) = auth.service().purge().await {
+            tracing::warn!(error = %error, "example.server.purge-failed");
+        }
+    }
+}
+
+/// Resolves on a signal to stop. If no handler can be installed, the server keeps running.
 async fn shutdown() {
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::error!(error = %error, "example.server.signal-failed");
+    // Ctrl+C at a terminal, SIGTERM from Docker or systemd.
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(error = %error, "example.server.signal-failed");
+            std::future::pending::<()>().await;
+        }
+    };
+    let terminate = async {
+        #[cfg(unix)]
+        match signal(SignalKind::terminate()) {
+            Ok(mut stream) => {
+                stream.recv().await;
+                return;
+            }
+            Err(error) => tracing::error!(error = %error, "example.server.signal-failed"),
+        }
         std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
     }
 }
 

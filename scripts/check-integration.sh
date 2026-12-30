@@ -107,15 +107,42 @@ fakes=$(found testing)
 [ -z "$fakes" ] || fail "the testing feature is on outside dev-dependencies" "$fakes"
 
 # The database contract (ADR-025). Every other column and table is RSAuth's own.
-contract='auth\.(users|_sqlx_migrations)\b|\bfrom +auth\.accounts_named *\('
-contract+='|\breferences +auth\.sessions *\( *id *\) +on +delete +cascade'
-contract+='|\breferences +auth\.vaults *\( *user_id *\)'
-tables=$({
-  search -i '\b(from|join|into|update|references|table) +(only +)?auth\.[a-z_]+' -- '*.sql' "${source[@]}" \
-    | grep -viE "$contract" || true
-  search -i '\b(into|update|delete from) +auth\.users\b|auth\.users\b.*\b(username|display_name|role|disabled_at|pending_since)\b' \
-    -- '*.sql' "${source[@]}"
-} | outside_tests)
+# A search of one line at a time: SQL over several lines, or built at run time, is for the review.
+# Each match on a line is judged by itself, so a contract match excuses nothing beside it, and
+# quoted names read as plain ones. A column without a table in front counts as one of `auth.users`
+# when the line reads that table, so qualify the columns of other tables there. `created_at` and
+# `updated_at`, which most tables have, count only with `auth.users` or its alias in front.
+private_sql() {
+  node -e '
+const contract = new RegExp([
+  String.raw`auth\.(users|_sqlx_migrations)\b`,
+  String.raw`\bfrom +auth\.accounts_named *\(`,
+  String.raw`\breferences +auth\.sessions *\( *id *\) +on +delete +cascade`,
+  String.raw`\breferences +auth\.vaults *\( *user_id *\)`,
+].join("|"), "gi");
+const table = /\b(from|join|into|update|references|table) +(only +)?auth\.[a-z_]+/i;
+const write = /\b(into|update|delete +from) +(only +)?auth\.users\b/i;
+const reference = /\breferences +auth\.users( *\( *id *\)|(?! *\())/gi;
+const own = ["username", "display_name", "role", "email", "email_verified_at", "disabled_at",
+  "pending_since", "access_ended_at", "last_failed_login_at", "locked_until", "failed_login_count",
+  "lockout_count", "failed_streak"];
+const column = new RegExp(String.raw`(?:\b(\w+)\.)?\b(${own.join("|")}|created_at|updated_at)\b`, "gi");
+// Whether the line reads a column of auth.users other than its id.
+const reads = (line) => {
+  const sql = line.replace(reference, " ");
+  const users = [...sql.matchAll(/\bauth\.users\b(?: +(?:as +)?(\w+))?/gi)];
+  const names = ["users", ...users.map((match) => match[1]?.toLowerCase())];
+  return users.length > 0 && [...sql.matchAll(column)].some(([, table, name]) =>
+    table ? names.includes(table.toLowerCase()) : own.includes(name.toLowerCase()));
+};
+for (const hit of require("node:fs").readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+  const sql = hit.replace(/^[^:]*:\d+:/, "").replace(/\\?"/g, "");
+  if (write.test(sql) || reads(sql)
+    || table.test(sql.replace(contract, " "))) console.log(hit);
+}
+'
+}
+tables=$(search -i 'auth(\\?")?\.' -- '*.sql' "${source[@]}" | private_sql | outside_tests)
 [ -z "$tables" ] || fail "SQL on RSAuth's tables beyond the database contract" "$tables"
 
 # An application with a server builds RsAuth; a client that only uses the vault stops here.
