@@ -88,6 +88,7 @@ impl SessionService {
         tracing::info!(
             user_id = %user.id,
             session_id = %session.id,
+            ip = ?client.ip(),
             method = %method,
             "rsauth.session.created"
         );
@@ -235,7 +236,8 @@ impl SessionService {
         if !self.sessions.delete(principal.user_id, id).await? {
             return Err(AuthError::not_found("Session"));
         }
-        tracing::info!(user_id = %principal.user_id, session_id = %id, "rsauth.session.revoked");
+        let by = principal.session_id.map(tracing::field::display);
+        tracing::info!(user_id = %principal.user_id, session_id = %id, by, "rsauth.session.revoked");
         Ok(())
     }
 
@@ -249,7 +251,8 @@ impl SessionService {
             .delete_all(principal.user_id, principal.session_id)
             .await?;
         self.step.revoke(principal.user_id).await?;
-        tracing::info!(user_id = %principal.user_id, revoked, "rsauth.session.revoked-others");
+        let session_id = principal.session_id.map(tracing::field::display);
+        tracing::info!(user_id = %principal.user_id, session_id, revoked, "rsauth.session.revoked-others");
         Ok(revoked)
     }
 

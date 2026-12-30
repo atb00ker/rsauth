@@ -116,7 +116,8 @@ impl RecoveryService {
             return Err(AuthError::InvalidCode);
         };
         drop(slot);
-        self.reset(challenge.user_id, &challenge.email).await
+        self.reset(challenge.user_id, &challenge.email, client)
+            .await
     }
 
     /// Resets the account to an OPAQUE enrollment with the address and the `code` from a
@@ -157,11 +158,17 @@ impl RecoveryService {
             return Err(AuthError::InvalidCode);
         };
         drop(slot);
-        self.reset(challenge.user_id, &challenge.email).await
+        self.reset(challenge.user_id, &challenge.email, client)
+            .await
     }
 
     /// Resets the account a redeemed challenge belongs to to a new enrollment.
-    async fn reset(&self, user: Option<UserId>, email: &Email) -> AuthResult<Enrollment> {
+    async fn reset(
+        &self,
+        user: Option<UserId>,
+        email: &Email,
+        client: &ClientInfo,
+    ) -> AuthResult<Enrollment> {
         let Some(user) = user else {
             return Err(AuthError::InvalidCode);
         };
@@ -193,6 +200,7 @@ impl RecoveryService {
         user.lockout = Lockout::default();
         tracing::info!(
             user_id = %user.id,
+            ip = ?client.ip(),
             revoked = ended.sessions,
             passkeys = ended.passkeys,
             protocol = "opaque",

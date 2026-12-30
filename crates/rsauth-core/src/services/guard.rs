@@ -222,7 +222,12 @@ impl LoginGuard {
     /// threshold must lock before the outcome is known; the attempt that proves the password
     /// lifts the lock it set again. `None` when the window is not full, or when another attempt
     /// changed the state first.
-    pub async fn hold(&self, subject: &Subject, seen: Lockout) -> AuthResult<Option<Timestamp>> {
+    pub async fn hold(
+        &self,
+        client: &ClientInfo,
+        subject: &Subject,
+        seen: Lockout,
+    ) -> AuthResult<Option<Timestamp>> {
         if seen.failed_count < self.threshold {
             return Ok(None);
         }
@@ -230,7 +235,7 @@ impl LoginGuard {
         if !self.users.lock(subject, seen, until).await? {
             return Ok(None);
         }
-        tracing::info!(user_id = name(subject), until = %until, "rsauth.login.locked");
+        locked(client, subject, until);
         Ok(Some(until))
     }
 
@@ -261,7 +266,6 @@ impl LoginGuard {
         subject: &Subject,
         seen: Lockout,
     ) -> AuthResult<AuthError> {
-        let user_id = name(subject);
         self.failed(client, subject, seen.failed_count);
         if seen.failed_count < self.threshold {
             return Ok(AuthError::InvalidCredentials);
@@ -271,7 +275,7 @@ impl LoginGuard {
         // `false` means a concurrent failure locked first (it is locked either way) or a correct
         // password cleared the count meanwhile; this attempt used the last check either way.
         if self.users.lock(subject, seen, until).await? {
-            tracing::info!(user_id, until = %until, "rsauth.login.locked");
+            locked(client, subject, until);
         }
         Ok(AuthError::AccountLocked {
             retry_after_secs: seconds_until(now, until),
@@ -294,6 +298,16 @@ impl LoginGuard {
             }
         }
     }
+}
+
+/// Logs the lock an attempt of `client` set.
+fn locked(client: &ClientInfo, subject: &Subject, until: Timestamp) {
+    tracing::warn!(
+        user_id = name(subject),
+        ip = ?client.ip(),
+        until = %until,
+        "rsauth.login.locked"
+    );
 }
 
 /// The subject as logs show it: the account id, or `unknown` for a username without one.

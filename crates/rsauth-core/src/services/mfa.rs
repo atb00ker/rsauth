@@ -514,7 +514,7 @@ impl MfaService {
         {
             return Err(AuthError::Unauthorized);
         }
-        tracing::info!(user_id = %principal.user_id, factor = %kind, "rsauth.mfa.stepped-up");
+        tracing::info!(user_id = %principal.user_id, session_id = %session, ip = ?client.ip(), factor = %kind, "rsauth.mfa.stepped-up");
         Ok(())
     }
 
@@ -645,7 +645,7 @@ impl MfaService {
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Authenticator")),
         };
-        tracing::info!(user_id = %user.id, factor = %FactorKind::Totp, revoked, "rsauth.mfa.removed");
+        tracing::info!(user_id = %user.id, session_id = %session, ip = ?client.ip(), factor = %FactorKind::Totp, revoked, "rsauth.mfa.removed");
         self.notices
             .factors(user.id, FactorChange::AuthenticatorRemoved)
             .await;
@@ -682,7 +682,7 @@ impl MfaService {
         {
             return Err(AuthError::not_found("Authenticator"));
         }
-        tracing::info!(user_id = %user.id, "rsauth.mfa.recovery-generated");
+        tracing::info!(user_id = %user.id, session_id = %session, ip = ?client.ip(), "rsauth.mfa.recovery-generated");
         Ok(codes.iter().map(|code| display_recovery(code)).collect())
     }
 
@@ -712,7 +712,7 @@ impl MfaService {
         let Some(deleted) = self.repo.delete_codes(user.id, keys).await? else {
             return Err(AuthError::LastAnswer);
         };
-        tracing::info!(user_id = %user.id, deleted, "rsauth.mfa.recovery-cleared");
+        tracing::info!(user_id = %user.id, session_id = %session, ip = ?client.ip(), deleted, "rsauth.mfa.recovery-cleared");
         Ok(())
     }
 
@@ -1294,7 +1294,9 @@ impl MfaService {
                     return Ok(false);
                 };
                 // Told right away: nothing that fails later may keep the notice back.
-                tracing::info!(user_id = %factor.user_id, revoked, "rsauth.mfa.enrolled");
+                let session_id = enrolling.caller.and_then(|caller| caller.session_id);
+                let session_id = session_id.map(tracing::field::display);
+                tracing::info!(user_id = %factor.user_id, session_id, factor = %FactorKind::Totp, revoked, "rsauth.mfa.enrolled");
                 self.notices
                     .factors(factor.user_id, FactorChange::AuthenticatorAdded)
                     .await;
