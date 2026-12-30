@@ -4,8 +4,6 @@
 
 use std::fmt;
 use std::sync::Arc;
-#[cfg(all(feature = "postgres", feature = "vault-os"))]
-use std::sync::atomic::AtomicI64;
 
 use crate::notices::Detached;
 
@@ -164,7 +162,7 @@ pub struct RsAuth {
     #[cfg(feature = "postgres")]
     pool_backed: bool,
     #[cfg(all(feature = "postgres", feature = "vault-os"))]
-    sharing_renewed: Arc<AtomicI64>,
+    sharing_renewed: Arc<crate::sharing_renewal::RenewalState>,
 }
 
 impl RsAuth {
@@ -266,7 +264,7 @@ impl RsAuth {
 
     /// Renews shared groups with outdated membership. Call periodically from a server job.
     /// Returns the committed batches and the accounts and groups that failed; those are logged,
-    /// skipped and tried again on the next call.
+    /// skipped, and a failed account is tried again on the next two calls.
     #[cfg(all(feature = "postgres", feature = "vault-os"))]
     pub async fn renew_shared_groups(&self) -> crate::AuthResult<crate::SharingRenewal> {
         crate::sharing_renewal::renew(self, &self.sharing_renewed).await

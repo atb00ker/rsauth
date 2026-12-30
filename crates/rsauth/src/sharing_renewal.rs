@@ -1,4 +1,5 @@
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use crate::ports::SlotId;
 use crate::vault::{
@@ -16,54 +17,132 @@ use crate::{
 pub struct SharingRenewal {
     /// Committed sharing batches.
     pub saved: usize,
-    /// Accounts and groups that failed. Each is logged with its id, skipped and tried again on
-    /// the next call.
+    /// Accounts and groups that failed. Each is logged with its id and skipped; its account is
+    /// tried again on the next calls, up to three times in all.
     pub failed: usize,
 }
 
-pub(crate) async fn renew(auth: &RsAuth, cursor: &AtomicI64) -> AuthResult<SharingRenewal> {
-    let since = cursor.load(Ordering::Relaxed);
-    let (position, mut managers) = auth.sharing().due(since, None).await?;
-    let mut page = managers.len();
-    while page == MANAGERS_PAGE as usize {
-        let (_, next) = auth.sharing().due(since, managers.last().copied()).await?;
-        page = next.len();
-        managers.extend(next);
+/// How many calls in a row try an account that failed, or hold back the scan for one that was
+/// skipped, before the job lets it go until its groups change again.
+const ATTEMPTS: u8 = 3;
+
+/// The most accounts kept for another try. Past it, an account waits for its next change.
+const RETRY_LIMIT: usize = 1000;
+
+/// What the job keeps between calls: where the scan of due groups goes on, the failed accounts it
+/// tries again, and how many calls in a row held the scan back.
+#[derive(Debug, Default)]
+pub(crate) struct RenewalState {
+    inner: Mutex<Progress>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Progress {
+    cursor: i64,
+    held: u8,
+    retry: BTreeMap<UserId, u8>,
+}
+
+impl RenewalState {
+    fn load(&self) -> Progress {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
+
+    fn store(&self, progress: Progress) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cursor = inner.cursor.max(progress.cursor);
+        *inner = Progress { cursor, ..progress };
+    }
+}
+
+pub(crate) async fn renew(auth: &RsAuth, state: &RenewalState) -> AuthResult<SharingRenewal> {
+    let progress = state.load();
+    let (position, managers) = due(auth, &progress).await?;
     let mut renewal = SharingRenewal::default();
-    let mut retry = false;
+    let mut skipped = false;
+    let mut retry = BTreeMap::new();
     for user in managers {
-        let result = auth
-            .vault()
-            .open_for_job(user, "renew shared groups", async |opened| {
-                renew_for(auth.sharing().for_job(opened), opened, &mut renewal).await
-            })
-            .await;
-        match result {
-            Ok(()) => (),
-            Err(
-                error @ (AuthError::SharingConflict
-                | AuthError::VaultClosed
-                | AuthError::VaultMissing
-                | AuthError::AccountPending
-                | AuthError::Unauthorized),
-            ) => {
-                // A fresh scan can choose another manager if eligibility changed after selection.
-                retry = true;
-                tracing::debug!(user_id = %user, code = error.code(), "rsauth.sharing.renewal-skipped");
-            }
-            Err(error) => {
-                // One account must not hold back the groups of everybody after it.
-                retry = true;
-                renewal.failed += 1;
-                tracing::warn!(user_id = %user, code = error.code(), error = %error, "rsauth.sharing.renewal.account-failed");
+        let before = renewal.failed;
+        skipped |= renew_account(auth, user, &mut renewal).await;
+        if renewal.failed > before {
+            let attempts = progress.retry.get(&user).copied().unwrap_or(0) + 1;
+            if attempts < ATTEMPTS && retry.len() < RETRY_LIMIT {
+                retry.insert(user, attempts);
+            } else {
+                tracing::warn!(user_id = %user, "rsauth.sharing.renewal.given-up");
             }
         }
     }
-    if !retry && renewal.failed == 0 {
-        cursor.fetch_max(position, Ordering::Relaxed);
-    }
+    // A skip holds the scan back for a few calls, a failure never does: failed accounts are tried
+    // again from the retry list, so one of them cannot make every later call read more.
+    let held = if skipped && progress.held + 1 < ATTEMPTS {
+        progress.held + 1
+    } else {
+        0
+    };
+    let cursor = if held > 0 { progress.cursor } else { position };
+    state.store(Progress {
+        cursor,
+        held,
+        retry,
+    });
     Ok(renewal)
+}
+
+/// The managers of groups that changed since the cursor, then the accounts to try again.
+async fn due(auth: &RsAuth, progress: &Progress) -> AuthResult<(i64, Vec<UserId>)> {
+    let (position, mut managers) = auth.sharing().due(progress.cursor, None).await?;
+    let mut page = managers.len();
+    while page == MANAGERS_PAGE as usize {
+        let (_, next) = auth
+            .sharing()
+            .due(progress.cursor, managers.last().copied())
+            .await?;
+        page = next.len();
+        managers.extend(next);
+    }
+    for user in progress.retry.keys() {
+        if !managers.contains(user) {
+            managers.push(*user);
+        }
+    }
+    Ok((position, managers))
+}
+
+/// Renews the groups one account manages. Returns whether the account was skipped for a reason
+/// that a fresh scan may resolve with another manager; a failure is counted in `renewal`.
+async fn renew_account(auth: &RsAuth, user: UserId, renewal: &mut SharingRenewal) -> bool {
+    let result = auth
+        .vault()
+        .open_for_job(user, "renew shared groups", async |opened| {
+            renew_for(auth.sharing().for_job(opened), opened, renewal).await
+        })
+        .await;
+    match result {
+        Ok(()) => false,
+        Err(
+            error @ (AuthError::SharingConflict
+            | AuthError::VaultClosed
+            | AuthError::VaultMissing
+            | AuthError::AccountPending
+            | AuthError::Unauthorized),
+        ) => {
+            tracing::debug!(user_id = %user, code = error.code(), "rsauth.sharing.renewal-skipped");
+            true
+        }
+        Err(error) => {
+            // One account must not hold back the groups of everybody after it.
+            renewal.failed += 1;
+            tracing::warn!(user_id = %user, code = error.code(), error = %error, "rsauth.sharing.renewal.account-failed");
+            false
+        }
+    }
 }
 
 async fn renew_for(

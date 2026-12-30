@@ -352,8 +352,19 @@ async fn a_lost_server_copy_is_skipped(pool: PgPool) {
         "{logs}"
     );
     assert!(logs.contains(&mallory.id()), "{logs}");
-    // The next call tries Mallory's account again.
+    // The next two calls try Mallory's account again, then the job lets it go until it changes.
+    for call in 0..2 {
+        let (result, logs) = capture_logs(auth.renew_shared_groups()).await;
+        let renewal = result.expect("the job goes on past a failure");
+        assert_eq!((renewal.saved, renewal.failed), (0, 1), "{logs}");
+        assert_eq!(
+            logs.contains("rsauth.sharing.renewal.given-up"),
+            call == 1,
+            "{logs}"
+        );
+    }
     let (result, logs) = capture_logs(auth.renew_shared_groups()).await;
-    let renewal = result.expect("the job goes on past a failure");
-    assert_eq!((renewal.saved, renewal.failed), (0, 1), "{logs}");
+    let renewal = result.expect("nothing left to do");
+    assert_eq!((renewal.saved, renewal.failed), (0, 0), "{logs}");
+    assert!(!logs.contains(&mallory.id()), "{logs}");
 }
