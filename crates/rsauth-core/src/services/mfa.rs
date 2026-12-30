@@ -142,6 +142,20 @@ pub(crate) enum Check<'a> {
     Nothing,
 }
 
+/// A second factor that passed, and the lock that other failures of the same moment set
+/// meanwhile.
+pub(crate) struct Passed {
+    kind: FactorKind,
+    locked: Option<AuthError>,
+}
+
+impl Passed {
+    /// The kind of factor that passed, or the lock: the answer of a check that stores nothing.
+    pub(crate) fn unlocked(self) -> AuthResult<FactorKind> {
+        self.locked.map_or(Ok(self.kind), Err)
+    }
+}
+
 /// The ports and relying party of security keys, while they are on.
 pub(crate) struct Keys {
     repo: Arc<dyn PasskeyRepository>,
@@ -348,7 +362,8 @@ impl MfaService {
         };
         let kind = self
             .prove(challenge.user_id, proof.into(), expect, slot, client)
-            .await?;
+            .await?
+            .unlocked()?;
         let user = self.settle(&hash, &challenge).await?;
         let methods = vec![challenge.method, kind.method()];
         let signed = self.establish(user, &challenge, methods, client).await?;
@@ -382,7 +397,9 @@ impl MfaService {
     /// The sign-in checks (a disabled account, a password or address changed since the first
     /// factor) run before the code, and the confirmation consumes the challenge in the same
     /// atomic step, so a challenge that is spent, expired, or revoked (a password change revokes
-    /// it) never confirms a factor. The checks run again after the code and once more after the
+    /// it) never confirms a factor. Once the authenticator is stored, the sessions end and the
+    /// notice goes out, also when other wrong codes locked the second step meanwhile (then the
+    /// answer is `MfaLocked`). The checks run again after the code and once more after the
     /// session is stored, so a change that lands meanwhile leaves no session.
     pub async fn finish(
         &self,
@@ -404,21 +421,24 @@ impl MfaService {
             challenge: Some(&hash),
             caller: None,
         };
-        self.prove(
-            challenge.user_id,
-            MfaProof::Code(code),
-            expect,
-            slot,
-            client,
-        )
-        .await?;
+        let passed = self
+            .prove(
+                challenge.user_id,
+                MfaProof::Code(code),
+                expect,
+                slot,
+                client,
+            )
+            .await?;
+        // The authenticator is stored: the sessions end and the notice goes out in every case.
+        let revoked = self.revoke(challenge.user_id, None).await?;
+        tracing::info!(user_id = %challenge.user_id, revoked, "rsauth.mfa.enrolled");
+        self.notices
+            .factors(challenge.user_id, FactorChange::AuthenticatorAdded)
+            .await;
+        passed.unlocked()?;
         // A change that landed during the check still keeps the session from being issued.
         let user = self.vet(&challenge).await?;
-        let revoked = self.revoke(user.id, None).await?;
-        tracing::info!(user_id = %user.id, revoked, "rsauth.mfa.enrolled");
-        self.notices
-            .factors(user.id, FactorChange::AuthenticatorAdded)
-            .await;
         let methods = vec![challenge.method, AuthMethod::Totp];
         self.establish(user, &challenge, methods, client).await
     }
@@ -446,7 +466,8 @@ impl MfaService {
                 slot,
                 client,
             )
-            .await?;
+            .await?
+            .unlocked()?;
         let now = self.clock.now();
         if !self
             .repo
@@ -477,7 +498,10 @@ impl MfaService {
 
     /// Confirms the caller's unconfirmed authenticator with a current code: it becomes a factor,
     /// the caller's other sessions are revoked, and the current one becomes `aal2`. Runs the
-    /// checks of [`MfaService::begin`] again, so a secret begun long ago confirms nothing.
+    /// checks of [`MfaService::begin`] again, so a secret begun long ago confirms nothing. Once
+    /// the authenticator is stored, the other sessions end and the notice goes out, also when
+    /// other wrong codes locked the second step meanwhile; the answer is then `MfaLocked` and the
+    /// current session keeps its assurance.
     /// `NotFound` (`Authenticator`) without an unconfirmed one (or after a day);
     /// `FactorExists` when one is confirmed already; `InvalidCode` and `MfaLocked` as for
     /// [`MfaService::verify`].
@@ -500,23 +524,27 @@ impl MfaService {
             challenge: None,
             caller: Some(&caller),
         };
-        self.prove(
-            principal.user_id,
-            MfaProof::Code(code),
-            expect,
-            slot,
-            client,
-        )
-        .await?;
-        let revoked = self.revoke(principal.user_id, Some(session)).await?;
-        let now = self.clock.now();
-        self.repo
-            .step_up(principal.user_id, session, AuthMethod::Totp, now)
+        let passed = self
+            .prove(
+                principal.user_id,
+                MfaProof::Code(code),
+                expect,
+                slot,
+                client,
+            )
             .await?;
+        // The authenticator is stored: the other sessions end and the notice goes out in every
+        // case, and a lock set meanwhile keeps only the current session from `aal2`.
+        let revoked = self.revoke(principal.user_id, Some(session)).await?;
         tracing::info!(user_id = %principal.user_id, revoked, "rsauth.mfa.enrolled");
         self.notices
             .factors(principal.user_id, FactorChange::AuthenticatorAdded)
             .await;
+        passed.unlocked()?;
+        let now = self.clock.now();
+        self.repo
+            .step_up(principal.user_id, session, AuthMethod::Totp, now)
+            .await?;
         Ok(())
     }
 
@@ -545,7 +573,8 @@ impl MfaService {
         }
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
-            .await?;
+            .await?
+            .unlocked()?;
         match self.repo.remove(user.id, keep, keys).await? {
             Removal::Removed => {}
             Removal::Last => return Err(AuthError::LastFactor),
@@ -572,7 +601,8 @@ impl MfaService {
         let (user, session) = self.change(principal).await?;
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
-            .await?;
+            .await?
+            .unlocked()?;
         let codes: Vec<String> = (0..RECOVERY_CODES)
             .map(|_| recovery_code(&self.crypto.random()))
             .collect();
@@ -604,7 +634,8 @@ impl MfaService {
         let (user, session) = self.change(principal).await?;
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
-            .await?;
+            .await?
+            .unlocked()?;
         let deleted = self.repo.delete_codes(user.id).await?;
         tracing::info!(user_id = %user.id, deleted, "rsauth.mfa.recovery-cleared");
         Ok(())
@@ -914,7 +945,8 @@ impl MfaService {
     /// Checks a code under the account's second-step lockout: prepares the check (an
     /// unreadable secret fails here, without counting), reserves it, runs it, and clears the
     /// failures on success or settles the failure (locking at the limit, longer after each
-    /// consecutive lock). A failure also keeps the client's slot.
+    /// consecutive lock). A failure also keeps the client's slot. A pass reports the lock
+    /// other failures set meanwhile ([`Passed`]).
     async fn prove(
         &self,
         user: UserId,
@@ -922,7 +954,7 @@ impl MfaService {
         expect: Expect<'_>,
         slot: Slot<'_>,
         client: &ClientInfo,
-    ) -> AuthResult<FactorKind> {
+    ) -> AuthResult<Passed> {
         let Some(check) = self.prepare(user, proof, &expect).await? else {
             // No open ceremony: like an unknown challenge, counted against the client only.
             return Err(reject(slot, client));
@@ -938,7 +970,8 @@ impl MfaService {
 
     /// Runs a prepared check under the account's second-step lockout: reserves it, runs it, and
     /// clears the failures on success or settles the failure. `confirming` as for
-    /// [`MfaService::totp`].
+    /// [`MfaService::totp`]. A check that passed while other failures locked the second step
+    /// meanwhile answers the lock with it: a confirmed authenticator is stored by then.
     async fn guarded(
         &self,
         user: UserId,
@@ -946,7 +979,7 @@ impl MfaService {
         confirming: Option<Confirming<'_>>,
         slot: Slot<'_>,
         client: &ClientInfo,
-    ) -> AuthResult<FactorKind> {
+    ) -> AuthResult<Passed> {
         let now = self.clock.now();
         let threshold = self.config.max_failures();
         let seen = match self
@@ -967,12 +1000,14 @@ impl MfaService {
         if let Some(kind) = self.attempt(user, check, confirming).await? {
             drop(slot);
             let now = self.clock.now();
-            return match self.repo.clear(user, now).await? {
-                None => Ok(kind),
-                Some(lockout) => Err(AuthError::MfaLocked {
+            let locked = self
+                .repo
+                .clear(user, now)
+                .await?
+                .map(|lockout| AuthError::MfaLocked {
                     retry_after_secs: seconds_until(now, lockout.locked(now).unwrap_or(now)),
-                }),
-            };
+                });
+            return Ok(Passed { kind, locked });
         }
         slot.keep();
         tracing::warn!(

@@ -315,7 +315,8 @@ impl MfaService {
         }
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
-            .await?;
+            .await?
+            .unlocked()?;
         match keys.repo.remove(user.id, id, keep).await? {
             Removal::Removed => {}
             Removal::Last => return Err(AuthError::LastFactor),
