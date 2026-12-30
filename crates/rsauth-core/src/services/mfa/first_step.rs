@@ -1,6 +1,7 @@
 //! The first step racing a change of the account: a password change or a removed address that
 //! lands after the first factor was checked but before its second-step challenge is stored. The
-//! challenge is bound to what the first factor proved, so it never outlives the change.
+//! challenge is bound to what the first factor proved, so it never outlives the change. And a
+//! lock of the second step while a new authenticator is confirmed.
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -10,7 +11,7 @@ use crate::config::{AuthConfig, EmailConfig, MfaConfig, Signups};
 use crate::entities::*;
 use crate::error::{AuthError, AuthResult};
 use crate::ports::*;
-use crate::services::fixture::{PASSWORD, SETUP, client, enroll, register};
+use crate::services::fixture::{PASSWORD, SETUP, client, enroll, register, sign_in};
 use crate::services::{AdminService, AuthService, Invitee, OpaqueService, SignIn};
 use crate::testing::{FakeClock, FakeOpaque, Fakes, MemoryStore, SERVER};
 use crate::totp;
@@ -393,4 +394,121 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
         .verify(step.challenge.expose(), &code(&fakes, &secret), &client())
         .await;
     assert!(matches!(signed, Err(AuthError::InvalidCode)), "{signed:?}");
+}
+
+/// Confirming the first authenticator while the session is signed in and other wrong codes
+/// lock the second step: the authenticator is stored, so the other sessions end and the notice
+/// goes out before the lock is reported.
+#[tokio::test]
+async fn a_lock_during_the_confirmation_still_ends_the_other_sessions_and_sends_the_notice() {
+    let (fakes, auth, opaque, _admin, racing) = setup().await;
+    register(&opaque, "root", PASSWORD).await.unwrap();
+    let SignIn::Session(other) = sign_in(&opaque, "root", PASSWORD, &client()).await.unwrap()
+    else {
+        panic!()
+    };
+    let SignIn::Session(own) = sign_in(&opaque, "root", PASSWORD, &client()).await.unwrap() else {
+        panic!()
+    };
+    let root = auth.verify(own.token.expose()).await.unwrap();
+    auth.session_service().unwrap().vouch(&root).await.unwrap();
+    let caller = Caller {
+        user_id: root.user_id,
+        session_id: root.session_id,
+        role: Role::User,
+    };
+    EmailRepository::verify(
+        fakes.store.as_ref(),
+        &caller,
+        &Email::new("root@example.com").unwrap(),
+        fakes.clock.now(),
+    )
+    .await
+    .unwrap();
+    let mfa = auth.mfa().unwrap();
+    let setup = mfa.begin(&root).await.unwrap();
+    let secret = decode(&setup.secret);
+    let sent = fakes.mailer.sent().len();
+    *racing.lock_on_clear.lock().unwrap() = true;
+    let answer = mfa.confirm(&root, &code(&fakes, &secret), &client()).await;
+    assert!(
+        matches!(answer, Err(AuthError::MfaLocked { .. })),
+        "{answer:?}"
+    );
+    assert!(
+        MfaRepository::factors(fakes.store.as_ref(), root.user_id)
+            .await
+            .unwrap()
+            .totp,
+        "stored"
+    );
+    assert!(
+        auth.verify(other.token.expose()).await.is_err(),
+        "the other session ended"
+    );
+    assert_eq!(fakes.mailer.sent().len(), sent + 1, "the notice went out");
+}
+
+/// The same lock while a manager enrolls the first authenticator during a sign-in: the
+/// authenticator is stored, the notice goes out, and no session is issued.
+#[tokio::test]
+async fn a_lock_during_an_enrollment_at_sign_in_still_sends_the_notice() {
+    let (fakes, auth, opaque, admin, racing) = setup().await;
+    let root = register(&opaque, "root", PASSWORD).await.unwrap();
+    let root = auth.verify(root.token.expose()).await.unwrap();
+    let invited = admin
+        .invite(&root, Invitee::new("mgr", "mgr", Role::Manager).unwrap())
+        .await
+        .unwrap();
+    enroll(&opaque, invited.token.expose(), PASSWORD)
+        .await
+        .unwrap();
+    let mgr = invited.user.id;
+    let caller = Caller {
+        user_id: mgr,
+        session_id: None,
+        role: Role::User,
+    };
+    EmailRepository::verify(
+        fakes.store.as_ref(),
+        &caller,
+        &Email::new("mgr@example.com").unwrap(),
+        fakes.clock.now(),
+    )
+    .await
+    .unwrap();
+    let outcome = sign_in(&opaque, "mgr", PASSWORD, &client()).await.unwrap();
+    let SignIn::EnrollmentRequired(step) = outcome else {
+        panic!("{outcome:?}")
+    };
+    let mfa = auth.mfa().unwrap();
+    let setup = mfa
+        .enroll(step.challenge.expose(), &client())
+        .await
+        .unwrap();
+    let secret = decode(&setup.secret);
+    let sent = fakes.mailer.sent().len();
+    *racing.lock_on_clear.lock().unwrap() = true;
+    let answer = mfa
+        .finish(step.challenge.expose(), &code(&fakes, &secret), &client())
+        .await;
+    assert!(
+        matches!(answer, Err(AuthError::MfaLocked { .. })),
+        "{answer:?}"
+    );
+    assert!(
+        MfaRepository::factors(fakes.store.as_ref(), mgr)
+            .await
+            .unwrap()
+            .totp,
+        "stored"
+    );
+    assert_eq!(fakes.mailer.sent().len(), sent + 1, "the notice went out");
+    assert!(
+        SessionRepository::list(fakes.store.as_ref(), mgr)
+            .await
+            .unwrap()
+            .is_empty(),
+        "no session"
+    );
 }
