@@ -88,7 +88,7 @@ The `microsoft`, `oidc`, `google`, `apple`, `okta`, and `auth0` features make th
 
 The library owns the Postgres schema `auth` and tracks its migrations in `auth._sqlx_migrations`, apart from the application's `_sqlx_migrations`. The application's migrate step runs them first, because the application's tables reference `auth.users`:
 
-```rust
+```rust,ignore
 /// The migrate step: the `auth` schema first, then the application's own migrations.
 async fn migrate(pool: &PgPool) -> Result<(), Box<dyn std::error::Error>> {
     rsauth::migrate(pool).await?;
@@ -236,7 +236,7 @@ fn example(auth: &RsAuth, owner: UserId, row: i64, token: &[u8]) -> Result<(), A
 1. On every instance at once, move the current value of `AUTH_ENCRYPTION_KEY` to `AUTH_ENCRYPTION_KEY_PREVIOUS` and set a new key. New values use it; old ones still open.
 2. Run `rsauth::reseal(&pool, &sealer, &COLUMNS)` from one process (a command of the application, or a background task), with every column the application seals (plain tables only, no partitions), until `finished()`. It runs beside the application, a hundred rows per transaction, and skips rows that are being changed, so run it again until nothing is left. Display names are included.
 
-   ```rust
+   ```rust,ignore
    use rsauth::SealedColumn;
 
    const COLUMNS: [SealedColumn; 2] = [
@@ -260,14 +260,19 @@ A backup can contain accounts, password or MFA registrations, or permissions tha
 Build the library once at startup and keep it in the application state; it is cheap to clone.
 
 ```rust
+use std::collections::HashMap;
+
 use rsauth::{AuthConfig, RsAuth};
 
-let env: HashMap<String, String> = std::env::vars().collect();
-let auth = RsAuth::builder()
-    .pool(pool.clone())
-    .config(AuthConfig::parse(&env)?)
-    .build() // checks the `auth` schema, wires the crypto and Postgres adapters
-    .await?;
+async fn start(pool: sqlx::PgPool) -> Result<RsAuth, Box<dyn std::error::Error>> {
+    let env: HashMap<String, String> = std::env::vars().collect();
+    let auth = RsAuth::builder()
+        .pool(pool.clone())
+        .config(AuthConfig::parse(&env)?)
+        .build() // checks the `auth` schema, wires the crypto and Postgres adapters
+        .await?;
+    Ok(auth)
+}
 ```
 
 `build()` needs a reachable database: it checks the `auth` schema (and counts accounts when no setup token is configured) once, without retrying. An application that starts with a lazy pool while Postgres may be down (for example to report itself not ready instead of exiting) builds `RsAuth` once the database answers, retrying with a backoff; or it fails startup and lets the orchestrator restart it.
@@ -383,6 +388,10 @@ The axum adapter logs server errors as `rsauth.http.internal-error`, and every o
 Delete expired sessions, and the sign-in failure records of usernames without an account that no longer count, now and then with `auth.service().purge()`:
 
 ```rust
+use std::time::Duration;
+
+use rsauth::RsAuth;
+
 fn purge_hourly(auth: &RsAuth) {
     let service = auth.service().clone();
     tokio::spawn(async move {
@@ -401,7 +410,7 @@ fn purge_hourly(auth: &RsAuth) {
 
 With the `axum` feature, the library brings the routes, a guard layer, and extractors on top of the same services and helpers:
 
-```rust
+```rust,ignore
 use rsauth::Role;
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
@@ -443,7 +452,7 @@ A client chooses when its body arrives. It can send the headers while its sessio
 
 The guard therefore checks a request with a body twice: from the headers, so a stranger's body is never read, and again after the whole body has arrived. It buffers the body for this, answers `408` after 60 seconds, and keeps to the route's `DefaultBodyLimit` (2 MB by default). A larger limit must be a layer outside the guard, or the guard does not see it:
 
-```rust
+```rust,ignore
 let imports = OpenApiRouter::new()
     .routes(routes!(import_widgets))
     .layer(auth.guard())
@@ -469,7 +478,7 @@ Services and `AuthUser::require` fail with `AuthError`. It is `#[non_exhaustive]
 
 The simplest mapping wraps `HttpError`, which answers like the auth routes (status, error body, `Retry-After`, `WWW-Authenticate: Bearer`, and the `rsauth.http.*` log line). Its body echoes the request id as `requestId` in handlers behind `auth.guard()`; for application routes without a guard, add `.layer(axum::middleware::from_fn(rsauth::request_scope))` (see the request id note in step 6):
 
-```rust
+```rust,ignore
 //! The application's rsauth adapter module.
 
 use axum::extract::FromRequestParts;
@@ -506,7 +515,7 @@ impl IntoResponse for AppError {
 
 An application with its own error body takes the status and body from `HttpError` and adds the headers itself. The body is already the shared envelope (`error`, `code`, `field`, `details`, `requestId`), and internal errors carry only a generic message, so log their key and source:
 
-```rust
+```rust,ignore
 use std::error::Error as _;
 
 use rsauth::contracts::ErrorResponse;
@@ -530,7 +539,7 @@ impl From<AuthError> for ApiError {
 
 The adapter module turns it into the application's own actor type, so handlers and services never name rsauth types:
 
-```rust
+```rust,ignore
 /// The application's own view of the caller.
 pub struct Actor {
     pub user_id: Uuid,
@@ -584,7 +593,7 @@ Service clients (an MCP client, a script) use personal access tokens instead of 
 
 Mount the routes for service clients behind a guard that names a scope:
 
-```rust
+```rust,ignore
 let mcp = OpenApiRouter::new()
     .routes(routes!(list_widgets_for_clients))
     .layer(auth.guard().scope(Scope::Read));   // only access tokens holding `read`
@@ -600,8 +609,12 @@ A password change or recovery, a change or removal of the email address, an admi
 An application's own lasting credentials, such as a password for another program, follow the same rule with `User::admits`. Store when each was made (`jiff::Timestamp::now()` of the server, not rounded down), and check it on every use:
 
 ```rust
-let user = auth.service().user(credential.user_id).await?;
-let admitted = user.is_some_and(|user| user.admits(credential.created_at));
+use rsauth::{AuthResult, RsAuth, UserId};
+
+async fn admitted(auth: &RsAuth, owner: UserId, made: jiff::Timestamp) -> AuthResult<bool> {
+    let user = auth.service().user(owner).await?;
+    Ok(user.is_some_and(|user| user.admits(made)))
+}
 ```
 
 It is `false` for a disabled or pending account, and for a credential from before the account's access was last ended (`User::access_ended_at`), also with `AUTH_ACCESS_TOKENS` off.
@@ -612,17 +625,21 @@ The `testing` feature builds the real services (and, with axum, the real router 
 
 ```rust
 use rsauth::testing::Fakes;
+use rsauth::{AuthConfig, RsAuth};
 
-let config = AuthConfig::builder()
-    .public_url("https://app.example")
-    .setup_token("a-long-enough-setup-token")
-    .opaque_setup(Fakes::SETUP) // password sign-in needs an OPAQUE setup
-    .build()?;
-let auth = RsAuth::builder().ports(Fakes::new().ports()).config(config).build().await?;
-// Register the first account with that setup token over OPAQUE (`auth.opaque()` with
-// `register_start` and `register_finish`, or with axum POST /api/auth/opaque/register/start and
-// /finish), with `FakeOpaque::request()` and `FakeOpaque::upload(password)` as the client's
-// messages; then send its token as `Authorization: Bearer <token>`.
+async fn on_fakes() -> Result<RsAuth, Box<dyn std::error::Error>> {
+    let config = AuthConfig::builder()
+        .public_url("https://app.example")
+        .setup_token("a-long-enough-setup-token")
+        .opaque_setup(Fakes::SETUP) // password sign-in needs an OPAQUE setup
+        .build()?;
+    let auth = RsAuth::builder().ports(Fakes::new().ports()).config(config).build().await?;
+    // Register the first account with that setup token over OPAQUE (`auth.opaque()` with
+    // `register_start` and `register_finish`, or with axum POST /api/auth/opaque/register/start
+    // and /finish), with `FakeOpaque::request()` and `FakeOpaque::upload(password)` as the
+    // client's messages; then send its token as `Authorization: Bearer <token>`.
+    Ok(auth)
+}
 ```
 
 Axum handler tests that skip the guard insert a caller directly: `request.extensions_mut().insert(AuthUser::new(Principal::new(user_id, username, Role::Manager, session_id)))`. `Principal` and `Ports` are built with their constructors (`Principal::new`, `Ports::new`), never struct literals, so fields added later do not break the application.
@@ -1521,7 +1538,7 @@ The first vault needs only a sign-in, for every method. Every later write needs 
 
 Ask `standing` on every read of the vault, before anything is sent. A device keeps a `Memory` of each account at `Memory::place(server, username)`, from the server address and the username as the person typed them, outside of what a sign-out or the server deletes:
 
-```rust
+```rust,ignore
 use rsauth::vault::{Memory, Standing, VaultError, standing};
 
 // `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired (all pages:
@@ -1546,7 +1563,7 @@ Keep the key in the platform's secret store, never in a file or a database. [ADR
 
 `rsauth::vault` does everything on the client. Randomness is passed in as a closure or any `Random`; the library does no IO. Slot ids are UUIDs that the client chooses with `new_id`, so it can seal the header before sending it.
 
-```rust
+```rust,ignore
 use rsauth::vault::{Identity, Keys, NewVault, new_id};
 
 let mut random = rsauth::vault::OsRandom; // feature `vault-os`: the operating system's generator; never a fixed stream
@@ -1567,7 +1584,7 @@ let exported = keys.export(); // Keys::import(&text) reads it back
 
 For an account that starts with end-to-end encryption ([below](#start-new-accounts-with-end-to-end-encryption)), pass slots and `None`:
 
-```rust
+```rust,ignore
 let id = new_id(&mut random);
 let recovery = RecoveryKey::generate(&mut random);
 let slot = keys.recovery(&mut random, &id, "Recovery key", &recovery)?;
@@ -1600,7 +1617,7 @@ Limits: a dishonest server can tell a new sign-up that the setting is off, and t
 
 While the server can open the account, a new device asks it for the key, sealed to a key pair the device makes for this one request:
 
-```rust
+```rust,ignore
 use rsauth::vault::DeviceKey;
 
 let device = DeviceKey::generate(&mut random);
@@ -1614,7 +1631,7 @@ Only a full sign-in gets the key: a personal access token (`401`), a pending acc
 
 For an account that only the person's devices open:
 
-```rust
+```rust,ignore
 use rsauth::vault::{Header, RecoveryKey, Secret, SlotKind, unlock};
 
 #[derive(serde::Deserialize)]
@@ -1638,7 +1655,7 @@ let keys = unlock(&header, &slot.id, &Secret::Passphrase(&typed), seen)?;
 
 ### Add, Replace, or Remove a Slot
 
-```rust
+```rust,ignore
 let recovery = RecoveryKey::generate(&mut random);
 let id = new_id(&mut random);
 let spare = keys.recovery(&mut random, &id, "Spare recovery key", &recovery)?;
@@ -1656,7 +1673,7 @@ let body = serde_json::to_string(&change)?;
 
 **Turning on end-to-end encryption.** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry. Show the new recovery key and wait until the person confirms that they stored it, before you send the request: the server replaces every slot when it accepts the rotation, so after a lost answer the new secret is the only way in.
 
-```rust
+```rust,ignore
 use rsauth::vault::{Current, RecoveryKey, State};
 
 let fresh = Keys::generate(&mut random);
@@ -1679,7 +1696,7 @@ The server deletes its copy in the same transaction and requires a new sharing k
 
 **Turning off end-to-end encryption.** A change adds a server slot with the server's copy, proven with the data key. Nothing is encrypted again:
 
-```rust
+```rust,ignore
 let (change, next) = keys.change(&header, seen).open_to_server(&mut random, &server, account)?.finish()?;
 ```
 
@@ -1689,7 +1706,7 @@ A refused switch back already gave the server the key: rotate to take it back.
 
 Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction. Every new secret, such as a recovery key or a passphrase, is stored by the person before the request is sent, as for [the switch](#switch-the-setting):
 
-```rust
+```rust,ignore
 let fresh = Keys::generate(&mut random);
 let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
@@ -1712,7 +1729,7 @@ Encryption cannot be turned off. A person who lost every way to unlock an accoun
 
 While the server can open an account, its jobs (search, exports, reminders, an assistant) open it for one job at a time:
 
-```rust
+```rust,ignore
 let summary = auth
     .vault()
     .open_for(user_id, "weekly summary", |key| async move {
@@ -1762,7 +1779,7 @@ Use `JobSharing::change_groups` when no application rows need to change in the s
 
 `Keys::seal_value` encrypts a record as an envelope `{ kid, sealed }`, to store in place of its JSON. It is bound to a label of the application's choosing, the key id, the record's kind, and its id, so it never opens as another record, and its size is padded:
 
-```rust
+```rust,ignore
 use rsauth::vault::Envelope;
 
 let envelope: Envelope = keys.seal_value(&mut random, "my-app/record/v1", "widgets", &widget_id, &widget)?;
@@ -1774,7 +1791,7 @@ Leave outside the envelope only what the server needs, such as the id, the owner
 
 Files are sealed in chunks, so they are never whole in memory:
 
-```rust
+```rust,ignore
 use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Keys, SEALED_CHUNK_BYTES};
 
 let file_keys = Keys::generate(&mut random);
@@ -1802,7 +1819,7 @@ Finish the file upload before committing its record. Report a missing file as a 
 
 On the application's server, check the key id of every record a client sends (`None` for plaintext, which is always refused):
 
-```rust
+```rust,ignore
 let status = auth.vault().status(principal.user_id).await?;
 if let Err(refusal) = rsauth::admit(status.as_ref(), envelope.as_ref().map(|envelope| envelope.kid.as_str())) {
     // 409 with refusal.code() (ENCRYPTION_REQUIRED, ENCRYPTION_KEY_REPLACED, ENCRYPTION_NOT_SET_UP): the client
@@ -2049,7 +2066,7 @@ A native client that wraps its platform's API in `rsauth::vault::prf::native::Au
 
 For Linux, where WebKitGTK has no WebAuthn, the library ships that implementation for USB security keys (feature `vault-ctap`): `rsauth::vault::ctap::SecurityKeys::usb(prompt)`. Your `Prompt` asks for the PIN, shows "touch your security key" and says when the person gave up. Its `unknown_key` can say that the only key plugged in seems to hold no key for the account. The calls block, so run them off the interface's thread:
 
-```rust
+```rust,ignore
 let mut keys = rsauth::vault::ctap::SecurityKeys::usb(prompt);
 let slot = prf::native::enroll(&mut keys, &mut OsRandom, &vault_keys, &setup, "Blue key")?;
 ```

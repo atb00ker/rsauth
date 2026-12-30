@@ -109,6 +109,7 @@ tracing = { workspace = true }
 utoipa-axum = { workspace = true, optional = true }
 
 [dev-dependencies]
+jiff = { workspace = true }
 axum = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }

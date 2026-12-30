@@ -77,7 +77,7 @@ jobs:
 
       - name: Run Biome
         if: needs.scope.outputs.web == 'true'
-        run: pnpm biome ci .
+        run: pnpm biome ci --error-on-warnings .
 
       - name: Run markdownlint
         if: needs.scope.outputs.markdown == 'true'
@@ -132,7 +132,7 @@ jobs:
 
       # rustup ships with the runner, so no third-party action sets up Rust.
       - name: Setup Rust
-        run: rustup toolchain install stable --profile minimal --no-self-update --component clippy,rustfmt
+        run: rustup toolchain install stable --profile minimal --no-self-update --component clippy,rustfmt --target wasm32-unknown-unknown
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -183,8 +183,15 @@ jobs:
       - name: Test the facade with its default features alone
         run: cargo test -p rsauth --locked
 
+      # With every feature, since some examples of the guide use more than the unit tests turn on.
+      - name: Test the examples of the guide and the reference
+        run: cargo test -p rsauth --all-features --doc --locked
+
+      - name: Test the SMTP mailer alone
+        run: cargo test -p rsauth-smtp --locked
+
       - name: Run database tests
-        run: cargo test --workspace --all-features --locked -- --ignored
+        run: cargo test --workspace --all-features --all-targets --locked -- --include-ignored --skip real_browser_device_approval
 
       - name: Check contract bindings are current
         run: |

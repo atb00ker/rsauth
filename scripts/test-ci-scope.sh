@@ -58,6 +58,12 @@ expect push "$(git rev-parse HEAD^)" 'true false true'
 touch docs/server-data.md
 commit
 expect push "$(git rev-parse HEAD^)" 'true false true'
+touch examples/server/device.mjs
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false'
+touch crates/rsauth/vectors.json
+commit
+expect push "$(git rev-parse HEAD^)" 'true true false'
 touch Cargo.lock
 commit
 expect push "$(git rev-parse HEAD^)" 'true false false'
