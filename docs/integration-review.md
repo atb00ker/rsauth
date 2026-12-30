@@ -12,13 +12,13 @@ From a checkout of RSAuth, with the path to the application's checkout:
 bash scripts/check-integration.sh ../my-app
 ```
 
-It reads tracked files, changes nothing, and runs none of the application's code. `FAIL` is a mistake, and the script then exits with 1. `REVIEW` names the files to read for a question in the list below. A clean run says nothing about those questions.
+It needs `cargo` and `node`. It reads tracked files, changes nothing, and runs none of the application's code. `FAIL` is a mistake, and the script then exits with 1. `REVIEW` names the files to read for a question in the list below. A clean run says nothing about those questions.
 
 | The script fails when | Because |
 | --- | --- |
 | `rsauth` has no `rev` or `tag`, or one this checkout does not know | Nobody can tell which security fixes the application has |
 | An inner crate is a dependency | Only the facade keeps its contract |
-| The `testing` feature is on outside `dev-dependencies` | Its fakes accept made-up credentials |
+| The `testing` feature is on outside `dev-dependencies`, also through a default feature of the application | Its fakes accept made-up credentials |
 | SQL uses more of `auth` than the [database contract](./adr/025-what-applications-may-rely-on.md) | It goes around RSAuth's checks and breaks on an upgrade |
 | Nothing calls `purge` | Ended sessions and old records stay in the database |
 | Nothing passes the peer address on | The limits per address do not work |
