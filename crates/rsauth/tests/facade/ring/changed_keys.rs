@@ -1,0 +1,152 @@
+//! A changed key of somebody the account shares with: a notice by default, and nothing more for
+//! them while "Stop Sharing When a Key Changes" is on.
+use rsauth::vault::{Access, KeyChange, People, VaultError, sharing_of};
+
+use crate::ring::device::{Device, Team};
+use crate::ring::{OTHER, ROOT, kid, make_shared, renew};
+
+fn notices(device: &Device) -> Vec<(String, KeyChange, String)> {
+    device
+        .trust
+        .notices()
+        .map(|(account, notice)| (account.to_owned(), notice.change, notice.code().unwrap()))
+        .collect()
+}
+
+fn listed_signing(device: &Device, group: &str, account: &str) -> String {
+    let group = device.ring.group(group).unwrap();
+    group
+        .header()
+        .unwrap()
+        .member(account)
+        .unwrap()
+        .signing
+        .clone()
+}
+
+async fn chores(auth: &rsauth::RsAuth, device: &mut Device) {
+    let chores = device.ring.chores(device.caller(), &device.trust).unwrap();
+    if !chores.is_empty() {
+        device.act(auth, &chores).await;
+    }
+}
+
+#[tokio::test]
+async fn a_changed_key_gives_a_notice_and_sharing_goes_on() {
+    let Team {
+        auth, mut a, mut b, ..
+    } = Team::new(Access::EndToEnd).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    assert!(b.read(&auth).await.is_empty());
+    let before = kid(&a, ROOT);
+    let new_key = b.replace_sharing_key(&auth).await;
+
+    assert!(a.read(&auth).await.is_empty());
+    chores(&auth, &mut a).await;
+    assert_ne!(kid(&a, ROOT), before);
+    assert_eq!(listed_signing(&a, ROOT, &b.id()), new_key.signing);
+    assert_eq!(
+        notices(&a),
+        [(
+            b.id(),
+            KeyChange::NotConfirmed,
+            new_key.code(&b.id()).unwrap()
+        )]
+    );
+    assert_eq!(a.trust.uncompared(), [b.id()]);
+    assert!(a.ring.writing(&a.keys, &a.trust, ROOT).is_some());
+
+    assert!(b.read(&auth).await.is_empty());
+    assert_eq!(kid(&b, ROOT), kid(&a, ROOT));
+
+    a.trust.dismiss(&b.id());
+    assert!(notices(&a).is_empty());
+}
+
+#[tokio::test]
+async fn a_list_signed_with_the_new_key_opens_with_a_notice() {
+    let Team {
+        auth, mut a, mut b, ..
+    } = Team::new(Access::EndToEnd).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    assert!(b.read(&auth).await.is_empty());
+    a.replace_sharing_key(&auth).await;
+    assert!(a.read(&auth).await.is_empty());
+    chores(&auth, &mut a).await;
+
+    assert!(b.read(&auth).await.is_empty());
+    assert_eq!(kid(&b, ROOT), kid(&a, ROOT));
+    assert_eq!(notices(&b).len(), 1);
+    assert_eq!(notices(&b)[0].1, KeyChange::NotConfirmed);
+}
+
+#[tokio::test]
+async fn with_the_switch_on_nothing_more_goes_to_them() {
+    let Team {
+        auth,
+        mut a,
+        mut b,
+        mut c,
+        ..
+    } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
+    a.save(&auth).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    make_shared(&auth, &mut c, OTHER, vec![a.id(), b.id()]).await;
+    a.accept(&auth, OTHER).await;
+    b.accept(&auth, OTHER).await;
+    assert!(a.read(&auth).await.is_empty());
+    let mut second = a.clone();
+    let before = kid(&a, ROOT);
+    let new_key = b.replace_sharing_key(&auth).await;
+
+    // The list the account manages is not renewed, and nothing is written to either list.
+    assert!(a.read(&auth).await.is_empty());
+    assert!(a.ring.chores(a.caller(), &a.trust).unwrap().is_empty());
+    assert!(a.ring.writing(&a.keys, &a.trust, ROOT).is_none());
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_none());
+    let plan = a.prepare(&auth, &[renew(ROOT)], &mut People::new()).await;
+    assert!(matches!(plan, Err(VaultError::KeyChanged(id)) if id == b.id()));
+    assert_eq!(kid(&a, ROOT), before);
+
+    // Another device of the account knows the switch from the saved trust.
+    second.reload_trust(&auth).await;
+    assert!(second.trust.stops_on_change());
+    assert!(second.read(&auth).await.is_empty());
+    assert!(
+        second
+            .ring
+            .writing(&second.keys, &second.trust, OTHER)
+            .is_none()
+    );
+
+    // The manager of the other list takes the key; this account still holds back.
+    c.read(&auth).await;
+    chores(&auth, &mut c).await;
+    assert_eq!(listed_signing(&c, OTHER, &b.id()), new_key.signing);
+    assert!(a.read(&auth).await.is_empty());
+    assert_eq!(notices(&a).len(), 1);
+    assert!(a.trust.held(&b.id()));
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_none());
+
+    // After comparing the codes.
+    a.trust.accept(&b.id(), &new_key, true).unwrap();
+    assert!(notices(&a).is_empty());
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_some());
+    chores(&auth, &mut a).await;
+    assert_ne!(kid(&a, ROOT), before);
+    assert!(a.ring.writing(&a.keys, &a.trust, ROOT).is_some());
+}
+
+#[tokio::test]
+async fn an_older_copy_cannot_turn_the_switch_off() {
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
+    let older = auth.sharing().get(&a.principal).await.unwrap();
+    a.trust.stop_on_change(true);
+    a.save(&auth).await;
+    let opened = sharing_of(&older).open(&a.keys, &a.id(), a.revision, Access::EndToEnd);
+    assert!(matches!(opened, Err(VaultError::Rollback)));
+}

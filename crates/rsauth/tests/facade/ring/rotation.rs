@@ -88,12 +88,12 @@ async fn a_rotation_makes_all_private_groups_due_and_chores_renew_them() {
     rotate(&auth, &mut a, false).await.unwrap();
     for group in [ROOT, CHILD] {
         assert!(a.ring.due(a.caller(), &a.trust, group).unwrap());
-        assert!(a.ring.writing(&a.keys, group).is_none());
+        assert!(a.ring.writing(&a.keys, &a.trust, group).is_none());
     }
     finish_chores(&auth, &mut a).await;
     for (group, old) in [ROOT, CHILD].into_iter().zip(previous) {
         assert_ne!(kid(&a, group), old);
-        assert!(a.ring.writing(&a.keys, group).is_some());
+        assert!(a.ring.writing(&a.keys, &a.trust, group).is_some());
     }
     assert!(a.ring.chores(a.caller(), &a.trust).unwrap().is_empty());
 }

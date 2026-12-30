@@ -71,11 +71,7 @@ impl PublicKey {
     /// The fingerprint as six groups of five digits, for two people to compare over a call or in
     /// person.
     pub fn code(&self, account: &str) -> Result<String, VaultError> {
-        let digest = self.digest(account)?;
-        let (half, _) = digest.split_first_chunk().ok_or(VaultError::Damaged)?;
-        let digits = format!("{:030}", u128::from_be_bytes(*half) % 10_u128.pow(30));
-        let groups: Vec<_> = (0..6).map(|group| &digits[group * 5..][..5]).collect();
-        Ok(groups.join(" "))
+        code_of(&self.digest(account)?)
     }
 
     /// Encrypts `message` so that only `account`, whose key this is, can open it
@@ -343,4 +339,17 @@ impl Sharing {
 /// Compares a group key's published check with the one of an opened key, in constant time.
 pub(crate) fn same_check(expected: &str, actual: &[u8; KEY_BYTES]) -> bool {
     decode(expected, "check").is_ok_and(|expected| bool::from(expected.ct_eq(actual.as_slice())))
+}
+
+/// Six groups of five digits from a key's digest.
+fn code_of(digest: &[u8; KEY_BYTES]) -> Result<String, VaultError> {
+    let (half, _) = digest.split_first_chunk().ok_or(VaultError::Damaged)?;
+    let digits = format!("{:030}", u128::from_be_bytes(*half) % 10_u128.pow(30));
+    let groups: Vec<_> = (0..6).map(|group| &digits[group * 5..][..5]).collect();
+    Ok(groups.join(" "))
+}
+
+/// The code ([`PublicKey::code`]) of the key with `fingerprint`.
+pub(crate) fn fingerprint_code(fingerprint: &str) -> Result<String, VaultError> {
+    code_of(&decode_exact(fingerprint, "fingerprint")?)
 }

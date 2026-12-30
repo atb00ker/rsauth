@@ -54,7 +54,7 @@ A person who lost every way to unlock confirms the key id they saw, after a rece
 
 ### Sharing
 
-While the account is open to the server, keys of other people and their changes are accepted without a question, since the server could open the content anyway. Once it is closed, the person sees which keys nobody compared and every change. Applications learn which group members the server can open, from the stored slots (`members[].open` in the group response), and show it only to members whose own account is closed. It is not signed: a server that lies can hide it.
+While the account is open to the server, keys of other people and their changes are accepted without a question, since the server could open the content anyway. Once it is closed, the person sees which keys nobody compared and a notice for every change ([ADR-024](./024-sharing-between-encrypted-accounts.md)). Turning on end-to-end encryption gives the account a new sharing key, so the people it shares with get such a notice. Applications learn which group members the server can open, from the stored slots (`members[].open` in the group response), and show it only to members whose own account is closed. It is not signed: a server that lies can hide it.
 
 ## Consequences
 

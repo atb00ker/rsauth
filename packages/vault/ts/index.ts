@@ -985,11 +985,28 @@ export type PublicKey = { scheme: string; encryption: string; signing: string };
  * whenever a function here returns a new one.
  */
 export type Trust = {
-  readonly people: Record<string, { fingerprint: string; signing: string; verified: boolean }>;
+  readonly people: Record<
+    string,
+    { fingerprint: string; signing: string; verified: boolean; open?: boolean }
+  >;
   readonly groups: Record<string, { epoch: number; digest: string }>;
   readonly earlier: string[];
   readonly position: number;
+  /** "Stop Sharing When a Key Changes", off when absent. Set it with `stopOnChange`. */
+  readonly stop_on_change?: boolean;
+  /** Read them with `keyNotices`. */
+  readonly notices?: Record<string, unknown>;
 };
+
+/**
+ * Why somebody's key needs a notice. `not_confirmed`: another key, which the old one did not
+ * confirm. `server_can_open`: the same key, but they turned off end-to-end encryption, so the
+ * server can open what is shared with them.
+ */
+export type KeyChange = "not_confirmed" | "server_can_open";
+
+/** A changed key to show until the person dismisses it. `held`: nothing more goes to them. */
+export type KeyNotice = { account: string; change: KeyChange; code: string; held: boolean };
 
 /** `new`: ask the person to accept the key. `changed`: warn that it is not the accepted one. */
 export type Familiarity = "new" | "accepted" | "verified" | "changed";
@@ -1093,6 +1110,38 @@ export function familiarity(trust: Trust, account: string, key: PublicKey): Fami
  */
 export function acceptKey(trust: Trust, account: string, key: PublicKey, verified: boolean): Trust {
   return wasm.acceptKey(trust, account, key, verified);
+}
+
+/**
+ * Takes `key`, which the server reports for `account`, in place of the accepted one. With "Stop
+ * Sharing When a Key Changes" off it counts as accepted without comparing; either way the person
+ * gets a notice. `taken` says whether the key now counts. Save the trust.
+ */
+export function takeKey(
+  trust: Trust,
+  account: string,
+  key: PublicKey
+): { trust: Trust; taken: boolean } {
+  return wasm.takeKey(trust, account, key);
+}
+
+/** The changed keys to show. */
+export function keyNotices(trust: Trust): KeyNotice[] {
+  return wasm.keyNotices(trust);
+}
+
+/** `trust` without the notice about `account`, once the person has seen it. Save the trust. */
+export function dismissNotice(trust: Trust, account: string): Trust {
+  return wasm.dismissNotice(trust, account);
+}
+
+/**
+ * `trust` with "Stop Sharing When a Key Changes" on or off, for every device of the account. With
+ * it on, nothing more goes to a person whose key changed until the codes are compared and the key
+ * accepted (`acceptKey` with `verified`). Save the trust.
+ */
+export function stopOnChange(trust: Trust, on: boolean): Trust {
+  return wasm.stopOnChange(trust, on);
 }
 
 /** Replaces an account's sharing key after a stolen device. Save the new identity and trust. */

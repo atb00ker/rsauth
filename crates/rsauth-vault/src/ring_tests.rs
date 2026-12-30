@@ -462,7 +462,24 @@ fn an_unknown_manager_is_untrusted() {
 }
 
 #[test]
-fn another_key_of_a_known_manager_is_key_changed() {
+fn another_key_of_a_known_manager_is_key_changed_when_the_switch_is_on() {
+    let mut shared = Shared::new();
+    shared.bob.accept(&person(ALICE, 49));
+    shared.bob.trust.stop_on_change(true);
+    let state = shared.state();
+    let mut ring = KeyRing::new();
+    ring.begin(shared.bob.access, &shared.bob.trust);
+    let problems = retry(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        vec![(GROUP, Some(state))],
+    );
+    assert_eq!(problems[GROUP], VaultError::KeyChanged(ALICE.to_owned()));
+}
+
+#[test]
+fn another_key_of_a_known_manager_opens_with_a_notice() {
     let mut shared = Shared::new();
     shared.bob.accept(&person(ALICE, 49));
     let state = shared.state();
@@ -474,7 +491,16 @@ fn another_key_of_a_known_manager_is_key_changed() {
         &shared.account,
         vec![(GROUP, Some(state))],
     );
-    assert_eq!(problems[GROUP], VaultError::KeyChanged(ALICE.to_owned()));
+    assert!(problems.is_empty());
+    assert!(ring.group(GROUP).is_some());
+    let notices: Vec<_> = shared.bob.trust.notices().collect();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].0, ALICE);
+    assert_eq!(notices[0].1.change, crate::KeyChange::NotConfirmed);
+    assert_eq!(
+        notices[0].1.code().unwrap(),
+        shared.alice.public().code(ALICE).unwrap()
+    );
 }
 
 #[test]
@@ -793,16 +819,19 @@ fn writing_needs_a_current_key() {
     let old = private(&account, GROUP, &keys, &origin, None);
     let current = private(&account, OTHER, &keys, &account, None);
     let mut ring = KeyRing::new();
-    assert!(ring.writing(&account, GROUP).is_none());
+    assert!(ring.writing(&account, &alice.trust, GROUP).is_none());
     read(&mut ring, &mut alice, &account, 1, vec![old, current]);
-    assert!(ring.writing(&account, GROUP).is_none());
+    assert!(ring.writing(&account, &alice.trust, GROUP).is_none());
     assert_eq!(ring.group(GROUP).unwrap().keys().kid(), keys.kid());
-    assert_eq!(ring.writing(&account, OTHER).unwrap().kid(), keys.kid());
+    assert_eq!(
+        ring.writing(&account, &alice.trust, OTHER).unwrap().kid(),
+        keys.kid()
+    );
 
     let mut invalid = private(&account, OTHER, &keys, &account, None);
     invalid.own.as_mut().unwrap().sealed = "AA".to_owned();
     read(&mut ring, &mut alice, &account, 2, vec![invalid]);
-    assert!(ring.writing(&account, OTHER).is_none());
+    assert!(ring.writing(&account, &alice.trust, OTHER).is_none());
     assert!(ring.group(OTHER).is_some());
 }
 

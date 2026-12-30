@@ -173,16 +173,23 @@ fn key_is_due(
     }
     if caller.access == Access::EndToEnd {
         return Ok(trust.pin(account).is_some_and(|pin| {
-            pin.signing != member.signing || pin.fingerprint != member.fingerprint
+            pin.signing != member.signing
+                || pin.fingerprint != member.fingerprint
+                || (!trust.stops_on_change() && reported(group, parent, account, &pin.signing))
         }));
     }
     if let Some(Some(key)) = asked {
         return Ok(key.signing != member.signing || key.fingerprint(account)? != member.fingerprint);
     }
-    Ok(group
+    Ok(reported(group, parent, account, &member.signing))
+}
+
+/// Whether the server reports another signing key for `account` than `signing`.
+fn reported(group: &HeldGroup, parent: Option<&HeldGroup>, account: &str, signing: &str) -> bool {
+    group
         .members()
         .iter()
         .chain(parent.into_iter().flat_map(HeldGroup::members))
-        .find(|person| &person.account == account)
-        .is_some_and(|person| person.signing != member.signing))
+        .find(|person| person.account == account)
+        .is_some_and(|person| person.signing != signing)
 }

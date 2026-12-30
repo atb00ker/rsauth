@@ -13,8 +13,8 @@ use js_sys::Error;
 use rsauth_vault::prf::{self, Attachment, Credential, Setup, Target};
 use rsauth_vault::{
     Access, Current, DeviceKey, Envelope, FILE_HEADER_BYTES, Familiarity, FileOpener, FileSealer,
-    Header, Identity, Keys, Memory, PublicKey, RecoveryKey, RetiredKey, Secret, Sharing, Slot,
-    Standing, State, Trust, VaultError, new_id, new_prf_salt, unlock,
+    Header, Identity, KeyChange, Keys, Memory, PublicKey, RecoveryKey, RetiredKey, Secret, Sharing,
+    Slot, Standing, State, Trust, VaultError, new_id, new_prf_salt, unlock,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -970,6 +970,65 @@ pub fn accept_key(
     let mut trust: Trust = read(trust)?;
     let key: PublicKey = read(key)?;
     trust.accept(account, &key, verified).map_err(thrown)?;
+    write(&trust)
+}
+
+#[derive(Serialize)]
+struct Taken {
+    trust: Trust,
+    taken: bool,
+}
+
+/// `trust` after `key`, which the server reports for `account`, was taken in place of the accepted
+/// one ([`Trust::take`]), and whether it now counts.
+#[wasm_bindgen(js_name = takeKey)]
+pub fn take_key(trust: JsValue, account: &str, key: JsValue) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    let key: PublicKey = read(key)?;
+    let taken = trust.take(account, &key).map_err(thrown)?;
+    write(&Taken { trust, taken })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShownNotice {
+    account: String,
+    change: KeyChange,
+    code: String,
+    held: bool,
+}
+
+/// The notices about changed keys to show.
+#[wasm_bindgen(js_name = keyNotices)]
+pub fn key_notices(trust: JsValue) -> Result<JsValue, JsValue> {
+    let trust: Trust = read(trust)?;
+    let notices = trust
+        .notices()
+        .map(|(account, notice)| {
+            Ok(ShownNotice {
+                account: account.to_owned(),
+                change: notice.change,
+                code: notice.code().map_err(thrown)?,
+                held: trust.held(account),
+            })
+        })
+        .collect::<Result<Vec<_>, JsValue>>()?;
+    write(&notices)
+}
+
+/// `trust` without the notice about `account`.
+#[wasm_bindgen(js_name = dismissNotice)]
+pub fn dismiss_notice(trust: JsValue, account: &str) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    trust.dismiss(account);
+    write(&trust)
+}
+
+/// `trust` with "Stop Sharing When a Key Changes" on or off.
+#[wasm_bindgen(js_name = stopOnChange)]
+pub fn stop_on_change(trust: JsValue, on: bool) -> Result<JsValue, JsValue> {
+    let mut trust: Trust = read(trust)?;
+    trust.stop_on_change(on);
     write(&trust)
 }
 
