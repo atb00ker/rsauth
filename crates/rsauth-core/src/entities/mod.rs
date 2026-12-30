@@ -47,12 +47,14 @@ pub use crate::entities::principal::{Access, Caller, Principal};
 pub use crate::entities::session::{MAX_SESSIONS, Session};
 pub use crate::entities::sharing::{
     Changed, GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupAccess, GroupItem, GroupPage, GroupPerson,
-    MANAGERS_PAGE, MAX_CHANGES, MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_MEMBERS,
+    Leaving, MANAGERS_PAGE, MAX_CHANGES, MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_MEMBERS,
     MAX_PRIVATE_GROUPS, Membership, OwnSlot, PageEntry, PastKey, PublicKey, SHARING_SCHEME,
     SharingKey, SignedHeader, Since,
 };
 pub use crate::entities::signup::{MAX_NOTE_CHARS, SignupRequest, Verdict};
-pub use crate::entities::user::{Admission, NewUser, RegisterPolicy, User, UserPatch};
+pub use crate::entities::user::{
+    Admission, NewUser, RegisterPolicy, User, UserPatch, check_setup_open,
+};
 pub use crate::entities::vault::{
     KeySlot, MAX_SLOTS, RETIRED_KEYS_PAGE, Refusal, RetiredKey, STARTED_OVER_PAGE, ServerCopy,
     StartedOver, Successor, Vault, VaultStatus, admit,

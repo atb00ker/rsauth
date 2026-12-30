@@ -4,10 +4,11 @@
 
 mod transfer;
 
-pub(crate) use crate::ports::vaults::transfer::{VAULT_TRANSFER, transfer_id};
 pub use crate::ports::vaults::transfer::{
+    HeldSession, StoredTransfer, TRANSFER_ATTEMPTS, TRANSFER_POLL, TransferVault,
     VaultTransferOffer, VaultTransferOp, VaultTransferReply, VaultTransferSession,
 };
+pub(crate) use crate::ports::vaults::transfer::{VAULT_TRANSFER, transfer_id};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
@@ -15,7 +16,7 @@ use jiff::Timestamp;
 use crate::entities::{
     OwnSlot, RetiredKey, ServerCopy, SharingKey, StartedOver, Vault, VaultStatus,
 };
-use crate::error::{AuthError, AuthResult};
+use crate::error::AuthResult;
 use crate::values::{GroupId, Kid, SlotId, UserId};
 use crate::vault_keys::AccountKey;
 
@@ -37,16 +38,16 @@ pub struct Replaced<'a> {
 /// nothing changed in between.
 #[async_trait]
 pub trait VaultRepository: Send + Sync {
-    /// Relays one operation after atomically rechecking the vault and both participating sessions.
+    /// Relays one operation of a vault transfer in one transaction: lock the caller's vault
+    /// ([`TransferVault`]), the transfer ([`StoredTransfer`]) and the sessions it names
+    /// ([`HeldSession`]), apply the rules of [`VaultTransferSession`] and [`StoredTransfer`], and
+    /// save the changed transfer. `Begin` stores a new transfer (`VaultConflict` when its id is
+    /// taken) after removing the account's expired ones.
     async fn relay_transfer(
         &self,
-        _session: VaultTransferSession<'_>,
-        _operation: VaultTransferOp<'_>,
-    ) -> AuthResult<VaultTransferReply> {
-        Err(AuthError::MethodDisabled {
-            method: VAULT_TRANSFER,
-        })
-    }
+        session: VaultTransferSession<'_>,
+        operation: VaultTransferOp<'_>,
+    ) -> AuthResult<VaultTransferReply>;
 
     /// The user's vault with its slots, sorted by id.
     async fn find(&self, user: UserId) -> AuthResult<Option<Vault>>;

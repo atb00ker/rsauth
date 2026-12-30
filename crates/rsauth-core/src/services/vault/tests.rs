@@ -1992,3 +1992,118 @@ async fn new_accounts_can_start_with_end_to_end_encryption() {
     let vault = setup.vault.create(&setup.caller, again).await;
     assert!(vault.expect("the client decides").server_can_open());
 }
+
+/// A new device's offer for the vault of the account.
+fn transfer_offer(setup: &Setup, id: &str) -> crate::ports::VaultTransferOffer {
+    let expires = setup.harness.fakes.clock.now() + SignedDuration::from_secs(240);
+    crate::ports::VaultTransferOffer::parse(
+        id,
+        crate::entities::SHARING_SCHEME,
+        &encode(&[3; 1216]),
+        &encode(&[3; 32]),
+        &setup.caller.user_id.to_string(),
+        SERVER.to_owned(),
+        &kid(1),
+        1,
+        expires.as_second(),
+    )
+    .expect("valid offer")
+}
+
+/// The rules of a transfer hold in the in-memory store: only another session reads the offer,
+/// at most five times before an approval, the new device polls at most every three seconds,
+/// and the response arrives once.
+#[tokio::test]
+async fn a_transfer_runs_on_the_memory_store() {
+    let setup = created().await;
+    let clock = setup.harness.fakes.clock.clone();
+    let signed = setup
+        .harness
+        .login("root", crate::services::fixture::PASSWORD)
+        .await
+        .expect("second device");
+    let device = setup.harness.principal(&signed).await;
+    let open = &setup.caller;
+    let sealed = "A".repeat(1644);
+
+    // Five reads to approve, then the offer is gone.
+    let worn = "0195a2b4-7c1d-4e3f-8a9b-0000000000f1";
+    setup
+        .vault
+        .begin_transfer(&device, &transfer_offer(&setup, worn))
+        .await
+        .expect("offered");
+    for _ in 0..5 {
+        let error = setup
+            .vault
+            .approve_transfer(open, worn, &proof(9), &sealed)
+            .await;
+        assert!(matches!(error, Err(AuthError::ProofInvalid)), "{error:?}");
+    }
+    let error = setup.vault.transfer_offer(open, worn).await;
+    assert!(
+        matches!(error, Err(AuthError::NotFound { .. })),
+        "{error:?}"
+    );
+
+    let id = "0195a2b4-7c1d-4e3f-8a9b-0000000000f2";
+    setup
+        .vault
+        .begin_transfer(&device, &transfer_offer(&setup, id))
+        .await
+        .expect("offered");
+    let again = setup
+        .vault
+        .begin_transfer(&device, &transfer_offer(&setup, id))
+        .await;
+    assert!(matches!(again, Err(AuthError::VaultConflict)), "{again:?}");
+    let own = setup.vault.transfer_offer(&device, id).await;
+    assert!(matches!(own, Err(AuthError::NotFound { .. })), "{own:?}");
+    let read = setup.vault.transfer_offer(open, id).await.expect("read");
+    assert_eq!(
+        (read.status.kid.as_str(), read.status.epoch),
+        (kid(1).as_str(), 1)
+    );
+
+    let pending = setup.vault.collect_transfer(&device, id).await;
+    assert_eq!(pending.expect("pending"), None);
+    let early = setup.vault.collect_transfer(&device, id).await;
+    assert!(
+        matches!(
+            early,
+            Err(AuthError::RateLimited {
+                retry_after_secs: 3
+            })
+        ),
+        "{early:?}"
+    );
+    let stranger = setup.vault.collect_transfer(open, id).await;
+    assert!(
+        matches!(stranger, Err(AuthError::NotFound { .. })),
+        "{stranger:?}"
+    );
+
+    setup
+        .vault
+        .approve_transfer(open, id, &proof(1), &sealed)
+        .await
+        .expect("approved");
+    let twice = setup
+        .vault
+        .approve_transfer(open, id, &proof(1), &sealed)
+        .await;
+    assert!(
+        matches!(twice, Err(AuthError::NotFound { .. })),
+        "{twice:?}"
+    );
+
+    clock.advance(SignedDuration::from_secs(3));
+    let collected = setup.vault.collect_transfer(&device, id).await;
+    assert_eq!(collected.expect("collected"), Some(sealed));
+    clock.advance(SignedDuration::from_secs(3));
+    let spent = setup.vault.collect_transfer(&device, id).await;
+    assert!(
+        matches!(spent, Err(AuthError::NotFound { .. })),
+        "{spent:?}"
+    );
+}
