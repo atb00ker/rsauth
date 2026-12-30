@@ -742,13 +742,11 @@ impl MfaService {
         Ok(removed)
     }
 
-    /// Deletes expired challenges, unconfirmed authenticators older than a day, and failure
-    /// records that never locked and no longer count; returns how many rows.
+    /// Deletes expired challenges and unconfirmed authenticators older than a day; returns how
+    /// many rows. Wrong factors count until a right one, so their records stay.
     pub async fn purge(&self) -> AuthResult<u64> {
         let now = self.clock.now();
-        self.repo
-            .purge(now, now - UNCONFIRMED.max(self.window))
-            .await
+        self.repo.purge(now, now - UNCONFIRMED).await
     }
 
     /// The session of a caller who may change their factors: a session of a covered method

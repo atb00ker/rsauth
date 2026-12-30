@@ -447,12 +447,19 @@ async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
     assert_eq!(repo.purge(at(100), at(100)).await.expect("purged"), 0);
     let kept = repo.clear(user.id, at(16)).await.expect("cleared");
     assert_eq!(kept, None);
-    // A record that never locked goes once its failures are stale.
-    repo.reserve(user.id, at(17), at(17) - SignedDuration::from_mins(15), 2)
-        .await
-        .expect("reserved");
-    assert_eq!(repo.purge(at(17), at(17)).await.expect("too recent"), 0);
-    assert_eq!(repo.purge(at(18), at(18)).await.expect("purged"), 1);
+    // Neither a quiet window nor the purge starts the count of wrong factors again.
+    for (minute, count) in [(17, 1), (60, 2), (120, 3)] {
+        let since = at(minute) - SignedDuration::from_mins(15);
+        let Reservation::Granted(seen) = repo
+            .reserve(user.id, at(minute), since, 2)
+            .await
+            .expect("reserved")
+        else {
+            panic!("minute {minute} refused");
+        };
+        assert_eq!(seen.failed_count, count);
+        assert_eq!(repo.purge(at(200), at(200)).await.expect("purged"), 0);
+    }
     // The password lockout is untouched.
     let stored = SqlxUserRepository::new(pool.clone(), crate::support::names())
         .get(user.id)
@@ -472,8 +479,8 @@ async fn the_second_step_locks_like_the_password_lockout(pool: PgPool) {
 async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
     let repo = SqlxMfaRepository::new(pool.clone());
     let user = account(&pool, "alice").await;
-    // Twice: with no record yet, and with a record whose failures are no longer in the window.
-    for minute in [0, 30] {
+    // Twice: with no record yet, and with a full one after a quiet window, which allows one more.
+    for (minute, granted) in [(0, vec![1, 2, 3, 4, 5]), (30, vec![6])] {
         let (now, since) = (at(minute), at(minute) - SignedDuration::from_mins(15));
         let mut tasks = JoinSet::new();
         for _ in 0..12 {
@@ -490,7 +497,7 @@ async fn concurrent_reservations_never_pass_the_threshold(pool: PgPool) {
             })
             .collect();
         counts.sort_unstable();
-        assert_eq!(counts, [1, 2, 3, 4, 5], "at minute {minute}");
+        assert_eq!(counts, granted, "at minute {minute}");
     }
 }
 

@@ -108,7 +108,8 @@ pub trait MfaRepository: Send + Sync {
     /// before cannot finish afterwards.
     async fn revoke_challenges(&self, user: UserId) -> AuthResult<u64>;
 
-    /// Reserves a code check of the account as [`Lockout::reserve`] does, in one atomic step.
+    /// Reserves a code check of the account as [`Lockout::reserve_factor`] does, in one
+    /// atomic step.
     async fn reserve(
         &self,
         user: UserId,
@@ -135,11 +136,9 @@ pub trait MfaRepository: Send + Sync {
         at: Timestamp,
     ) -> AuthResult<bool>;
 
-    /// Deletes challenges and security key ceremonies that expired at or before `expired`,
-    /// unconfirmed authenticators created
-    /// at or before `stale`, and failure records that never locked and whose last failure is
-    /// before `stale` ([`Lockout::is_stale`]); returns how many rows. A record that locked keeps
-    /// its lockout count, which doubles the next lock, until a correct factor clears it.
+    /// Deletes challenges and security key ceremonies that expired at or before `expired`, and
+    /// unconfirmed authenticators created at or before `stale`; returns how many rows. Failure
+    /// records stay: only a correct factor or a reset clears what they count.
     async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64>;
 
     /// An administrator's reset of the second factors of `user`, in one transaction: checks

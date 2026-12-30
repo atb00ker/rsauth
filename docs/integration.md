@@ -2452,7 +2452,7 @@ Every failure answers `PASSKEY_REJECTED` (never `MFA_LOCKED`) and counts against
 
 ### Clean Up and Test
 
-`auth.service().purge()` also deletes expired challenges, unconfirmed authenticators older than a day, and second-step failures that never locked and no longer count. With the `testing` feature, `Fakes::new()` wires an in-memory MFA store and a deterministic cipher, and `fakes.tokens` implements `MfaCrypto` with real HMAC-SHA1, so tests compute current codes from the secret `begin` returns (or use `rsauth::ports::MfaCipher` against a real database).
+`auth.service().purge()` also deletes expired challenges and unconfirmed authenticators older than a day. With the `testing` feature, `Fakes::new()` wires an in-memory MFA store and a deterministic cipher, and `fakes.tokens` implements `MfaCrypto` with real HMAC-SHA1, so tests compute current codes from the secret `begin` returns (or use `rsauth::ports::MfaCipher` against a real database).
 
 ## 16. OPAQUE Password Authentication
 

@@ -9,14 +9,15 @@ use crate::values::{TokenHash, UserId, Username};
 /// the same state in the same storage (see [`Subject`]), so both behave the same. See
 /// "Brute-Force Protection" in the design.
 ///
-/// The transitions ([`Lockout::forget`], [`Lockout::reserve`], [`Lockout::fail`], [`Lockout::lock`]) and the
-/// conditions the repositories apply ([`Lockout::holds`], [`Lockout::is_stale`]) are defined
+/// The transitions ([`Lockout::forget`], [`Lockout::reserve`], [`Lockout::reserve_factor`],
+/// [`Lockout::fail`], [`Lockout::lock`]) and the conditions the repositories apply ([`Lockout::holds`], [`Lockout::is_stale`]) are defined
 /// here so every store applies the same rules; the Postgres adapter performs each step
 /// atomically in SQL.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Lockout {
     /// Failures in the current window, password checks still running included (a check counts
-    /// as a failure from the moment it is reserved until its password proves right).
+    /// as a failure from the moment it is reserved until its password proves right). For second
+    /// factors: failures since the last right one or the last lock.
     pub failed_count: u32,
     /// Consecutive lockouts since the last successful sign-in or quiet [`Lockout::MEMORY`]; each
     /// one doubles the next duration.
@@ -72,11 +73,34 @@ impl Lockout {
     /// is what keeps concurrent attempts from getting around the threshold.
     #[must_use]
     pub fn reserve(self, at: Timestamp, since: Timestamp, threshold: u32) -> Reservation {
-        if self.locked(at).is_some() || self.failures(since) >= threshold {
+        if self.refuses(at, since, threshold) {
             Reservation::Refused(self)
         } else {
             Reservation::Granted(self.fail(at, since))
         }
+    }
+
+    /// Starts a check of a second factor at `at`: refused like [`Lockout::reserve`], but the
+    /// count goes on from the last right factor, however far apart the wrong ones are, so
+    /// waiting never earns more guesses. A full count is refused only inside the window: after
+    /// it one more check runs, and locks when it fails, so checks that never finished cannot
+    /// close the second step for good.
+    #[must_use]
+    pub fn reserve_factor(self, at: Timestamp, since: Timestamp, threshold: u32) -> Reservation {
+        if self.refuses(at, since, threshold) {
+            Reservation::Refused(self)
+        } else {
+            Reservation::Granted(Self {
+                failed_count: self.failed_count.saturating_add(1),
+                last_failed_at: Some(at),
+                ..self
+            })
+        }
+    }
+
+    /// Whether no check may start at `at`: locked, or `threshold` failures in the window.
+    fn refuses(&self, at: Timestamp, since: Timestamp, threshold: u32) -> bool {
+        self.locked(at).is_some() || self.failures(since) >= threshold
     }
 
     /// Records one wrong password at `at`. A previous failure before `since` (the start of the
@@ -236,6 +260,31 @@ mod tests {
             lockout.reserve(at(16), at(1), 3),
             Reservation::Granted(Lockout {
                 failed_count: 1,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn second_factors_count_on_after_the_window() {
+        let checked = |state: Lockout, minute| state.reserve_factor(at(minute), at(minute - 15), 3);
+        let mut state = Lockout::default();
+        for count in 1..=4 {
+            // Each check comes after a quiet window; a full count still allows one.
+            let Reservation::Granted(next) = checked(state, i64::from(count) * 20) else {
+                panic!("check {count} refused");
+            };
+            assert_eq!(next.failed_count, count);
+            state = next;
+        }
+        assert_eq!(checked(state, 81), Reservation::Refused(state), "full");
+        let locked = state.lock(at(100));
+        assert_eq!(checked(locked, 99), Reservation::Refused(locked));
+        assert!(matches!(
+            checked(locked, 100),
+            Reservation::Granted(Lockout {
+                failed_count: 1,
+                lockouts: 1,
                 ..
             })
         ));
