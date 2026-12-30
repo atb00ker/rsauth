@@ -669,7 +669,7 @@ fn a_ring_from_before_the_switch_is_emptied() {
         4,
         vec![shared.state()],
     );
-    let round = ring.begin(Access::OnlyMyDevices, &reader.trust);
+    let round = ring.begin(Access::EndToEnd, &reader.trust);
     assert!(ring.group(GROUP).is_none());
     assert_eq!(round.query(), "since=0&seen=0");
 }
@@ -776,10 +776,7 @@ fn a_loaded_trust_learns_what_the_ring_saw() {
     let saved = crate::Trust::new();
     shared.bob.trust = saved.clone();
     read(&mut ring, &mut shared.bob, &shared.account, 2, Vec::new());
-    assert_eq!(
-        shared.bob.trust.epoch(GROUP, Access::OnlyMyDevices),
-        Some(1)
-    );
+    assert_eq!(shared.bob.trust.epoch(GROUP, Access::EndToEnd), Some(1));
     assert_eq!(shared.bob.trust.position(), 2);
     assert!(shared.bob.trust.worth_saving(&saved));
     let saved = shared.bob.trust.clone();
@@ -1012,14 +1009,8 @@ fn closing_the_account_remembers_every_shared_group() {
     shared.bob.trust.see(GROUP, 10, "newer".into());
     let closed = ring.close(BOB, &mut shared.bob.trust).unwrap();
     assert_eq!(shared.bob.trust.position(), 3);
-    assert_eq!(
-        shared.bob.trust.epoch(GROUP, Access::OnlyMyDevices),
-        Some(2)
-    );
-    assert_eq!(
-        shared.bob.trust.epoch(OTHER, Access::OnlyMyDevices),
-        Some(1)
-    );
+    assert_eq!(shared.bob.trust.epoch(GROUP, Access::EndToEnd), Some(2));
+    assert_eq!(shared.bob.trust.epoch(OTHER, Access::EndToEnd), Some(1));
     assert_eq!(closed.group(OTHER).unwrap().parent(), Some(GROUP));
     assert!(closed.group(GROUP).is_some());
     let manager = closed
@@ -1033,7 +1024,7 @@ fn closing_the_account_remembers_every_shared_group() {
     assert_eq!(pin.signing, manager.signing);
     assert_eq!(pin.fingerprint, manager.fingerprint);
 
-    shared.bob.access = Access::OnlyMyDevices;
+    shared.bob.access = Access::EndToEnd;
     let mut other_device = KeyRing::new();
     other_device.begin(shared.bob.access, &shared.bob.trust);
     let problems = retry(
@@ -1076,7 +1067,7 @@ fn the_other_device_reads_again_after_the_account_was_closed() {
     );
     let mut other = ring.clone();
     let closed = ring.close(BOB, &mut shared.bob.trust).unwrap();
-    shared.bob.access = Access::OnlyMyDevices;
+    shared.bob.access = Access::EndToEnd;
     let round = other.begin(shared.bob.access, &shared.bob.trust);
     assert_eq!(round.query(), "since=0&seen=8");
     assert!(other.group(GROUP).is_none());

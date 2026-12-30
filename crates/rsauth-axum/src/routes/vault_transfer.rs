@@ -1,4 +1,4 @@
-//! Signed-in relay endpoints for an Only My Devices vault transfer.
+//! Signed-in relay endpoints for a vault with end-to-end encryption transfer.
 
 use axum::Json;
 use axum::extract::State;

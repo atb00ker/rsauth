@@ -10,7 +10,7 @@ The server slot, device memory, and access setting still apply. [ADR-031](./031-
 
 End-to-end encryption was a switch: `AUTH_VAULT` on the server, and per person a vault they had to make, a passphrase or recovery key they had to keep, codes they had to compare, and warnings they had to understand. Most people never turn such a thing on, and every application had two engines for its records, one readable and one encrypted. Lost keys meant lost data, also for people who never chose that risk.
 
-The owner's requirement is that encryption is invisible and optional: every account is encrypted in one format, nobody is asked anything to get it, and each person decides whether the server can open their account. The settings are "The server can open my data" (the default) and "Only my devices can open it".
+The owner's requirement is that encryption is invisible and optional: every account is encrypted in one format, nobody is asked anything to get it, and each person decides whether the server can open their account. The setting is one switch, "Enable End-to-End Encryption", off by default.
 
 The server must be able to open an account for its own jobs (search, exports, reminders, an assistant), for a new device that has no key, and after a password reset, while the account is open to it. Once a person closes it, a server that lies must get nothing new, and a device that saw the account closed must not be talked back into trusting the server.
 
@@ -38,11 +38,11 @@ Who can open an account is a fact of the sealed header, never a field the server
 A device keeps, for each server address and username as the person typed them, the last header it checked and who could open the account then (`Memory`). It holds no secret and outlives a sign-out. `standing` reads it before anything is written:
 
 - While the memory says that the server can open the account, or is empty, the device follows the server. Nothing asks, warns, or compares.
-- Once the device saw the account closed, every check of ADR-007, 023, and 024 applies: an older header is a rollback, a missing vault or a key that no holder of the remembered one put in its place is unproven, and a server slot is accepted only in a header that a key the device holds sealed. `DeviceKey::open` refuses a key that the server offers for such an account (`OnlyMyDevices`).
+- Once the device saw the account closed, every check of ADR-007, 023, and 024 applies: an older header is a rollback, a missing vault or a key that no holder of the remembered one put in its place is unproven, and a server slot is accepted only in a header that a key the device holds sealed. `DeviceKey::open` refuses a key that the server offers for such an account (`EndToEnd`).
 
-### Switching to "Only My Devices"
+### Turning On End-to-End Encryption
 
-The switch is one rotation (`onlyMyDevices`): a new data key and a new sharing key, since the server had both, and slots that the person can unlock without the server, in place of the server slot. The server refuses a closing rotation that keeps the old sharing key. It deletes its copy in the same transaction. Then the device renews every group the account manages, and encrypts the account's records again under the new key; until that is done, the setting says so. The application says that the setting protects what is written from then on.
+The switch is one rotation (`enableEndToEnd`): a new data key and a new sharing key, since the server had both, and slots that the person can unlock without the server, in place of the server slot. The server refuses a closing rotation that keeps the old sharing key. It deletes its copy in the same transaction. Then the device renews every group the account manages, and encrypts the account's records again under the new key; until that is done, the setting says so. The application says that the setting protects what is written from then on.
 
 ### Switching Back
 
@@ -60,7 +60,7 @@ While the account is open to the server, keys of other people and their changes 
 
 ### Positive
 
-- Nobody sees a passphrase, recovery key, or code unless they choose "Only my devices".
+- Nobody sees a passphrase, recovery key, or code unless they enable end-to-end encryption.
 - One record format and one engine per application.
 - A password reset keeps the data while the server can open the account, and says plainly when it cannot (`contentNeedsKey`).
 - Replacing the server's secret keeps every account open, and no device reports a changed vault.
@@ -86,7 +86,7 @@ While the account is open to the server, keys of other people and their changes 
 | Alternative | Why rejected |
 | --- | --- |
 | Keep the switch, readable accounts by default | Two engines per application, and encryption only for the few who turn it on |
-| Always "Only my devices" | Every person keeps a recovery secret or loses data; the owner wants encryption invisible |
+| End-to-end encryption always on | Every person keeps a recovery secret or loses data; the owner wants encryption invisible |
 | The server slot's copy inside the seal | Replacing the server's secret would break every seal, and every device would report a changed vault |
 | The setting as a server field | A server that lies could say the account is open; the sealed header cannot lie to a key holder |
 | A signed statement of who can open an account | A server that can open an account can sign for it, so it proves nothing for the accounts that matter |

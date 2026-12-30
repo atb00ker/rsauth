@@ -25,7 +25,7 @@ Every shareable collection has a group with the same identity and a separate key
 
 The owner manages a private group. Accepted managers who still belong to a standalone shared group manage it under its latest signed header. For an inner shared group, the parent supplies the managers. The group can also have members of its own.
 
-A shared group stays shared in its history. Stopping sharing or deleting its collection leaves only the caller and gives the group a fresh key. Only My Devices accounts retain their last known header for each shared group, even after they lose access. A trusted server may remove a group whose collection cannot return.
+A shared group stays shared in its history. Stopping sharing or deleting its collection leaves only the caller and gives the group a fresh key. Accounts with end-to-end encryption retain their last known header for each shared group, even after they lose access. A trusted server may remove a group whose collection cannot return.
 
 ### Slots
 
@@ -45,7 +45,7 @@ A client sends the related group changes in one request. The server applies the 
 
 ### What a Device Checks
 
-The key ring reads a complete round of changes, keeps the newest version of each group and opens parents first. An account whose server can open its data relies on the newest signed header and retains no shared header history. An Only My Devices account reconciles its remembered headers with the ring before opening the round. Equal versions must agree, because two different headers at the same version indicate inconsistent state.
+The key ring reads a complete round of changes, keeps the newest version of each group and opens parents first. An account whose server can open its data relies on the newest signed header and retains no shared header history. An account with end-to-end encryption reconciles its remembered headers with the ring before opening the round. Equal versions must agree, because two different headers at the same version indicate inconsistent state.
 
 For a private group, the own slot must open under the current account key and match the group and key identities. A group already seen as shared cannot be presented again as private. On first sight of a shared group, the device starts at the newest header signed by a manager whose key it accepted. Starting at the newest such header lets a new reader open the group after a manager replaces their key. A header the account signed itself must use its current sharing key. An unknown or changed signer is shown for review. A formerly private group instead starts with its first shared header at epoch 1, signed by the account's current key.
 
@@ -63,7 +63,7 @@ After a device already holding the current group key finishes reading the group'
 
 Rotating the account key rewraps every own slot in the same change and retains each origin so private groups can renew. A sharing-key change or a change to server access makes affected groups visible in the next update. Before closing an account to the server, the device records the shared headers it already holds and their position in its trust. Only what the person agreed to counts. The keys in the headers of groups the account accepted are accepted during the switch without a separate comparison. Of two keys that groups list for one person, only the one the server reports as current counts, which the device already holds from its last read. An open invitation counts for nothing: its keys are not accepted, it stays open, and it is read again under the account's own trust, where the person can still accept it. An accepted group still waiting stops the switch. A waiting invitation does not. Other devices discard the ring they obtained under server access and read again using the saved trust.
 
-Starting over or deleting the account makes its departures visible. Private groups follow the account, and shared groups nobody else can reach are removed. A restored backup changes the database history identity. A device also detects a restore when its marker exceeds the server position. A server-readable account starts reading again from the beginning. An Only My Devices account asks the person before discarding the device's remembered state.
+Starting over or deleting the account makes its departures visible. Private groups follow the account, and shared groups nobody else can reach are removed. A restored backup changes the database history identity. A device also detects a restore when its marker exceeds the server position. A server-readable account starts reading again from the beginning. An account with end-to-end encryption asks the person before discarding the device's remembered state.
 
 ## Consequences
 

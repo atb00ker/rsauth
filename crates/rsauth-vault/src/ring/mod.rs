@@ -240,18 +240,18 @@ impl KeyRing {
             }
         }
         trust.closed_at(self.position);
-        closed.access = Access::OnlyMyDevices;
+        closed.access = Access::EndToEnd;
         Ok(closed)
     }
 
     /// Starts reading from the last complete position. Closing the account to the server requires
     /// checking all groups again under the account's sealed trust.
     pub fn begin(&mut self, access: Access, trust: &Trust) -> Round {
-        if self.access == Access::Server && access == Access::OnlyMyDevices {
+        if self.access == Access::Server && access == Access::EndToEnd {
             *self = Self::new();
         }
         self.access = access;
-        let seen = (access == Access::OnlyMyDevices).then(|| {
+        let seen = (access == Access::EndToEnd).then(|| {
             if self.position == 0 {
                 trust.position()
             } else {
@@ -282,7 +282,7 @@ impl KeyRing {
         self.refresh_groups(caller, trust, round.groups.into_values(), false);
         self.history = round.history;
         self.position = round.after.unwrap_or(self.position);
-        if caller.access == Access::OnlyMyDevices {
+        if caller.access == Access::EndToEnd {
             trust.reached(self.position);
         }
         Ok(self

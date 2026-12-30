@@ -60,7 +60,7 @@ before(async () => {
 
 test("the vectors of the Rust crate open", () => {
   const { account, sharing } = vectors;
-  const { identity, trust } = openSharing(sharing, vectors.keys, account, 1, "only_my_devices");
+  const { identity, trust } = openSharing(sharing, vectors.keys, account, 1, "end_to_end");
   assert.equal(identity, vectors.identity);
   assert.equal(newTrust().position, 0);
   assert.equal(trust.position, 0);
@@ -99,16 +99,16 @@ test("the sharing key and trust survive a round trip", () => {
   const { proof, ...sharing } = saveSharing(ann.identity, keys, ann.trust, 0);
   assert.ok(proof);
   const stored = { ...sharing, revision: 1 };
-  assert.deepEqual(openSharing(stored, keys, ann.account, 0, "only_my_devices"), {
+  assert.deepEqual(openSharing(stored, keys, ann.account, 0, "end_to_end"), {
     identity: ann.identity,
     trust: ann.trust,
   });
   assert.throws(
-    () => openSharing(stored, keys, ann.account, 2, "only_my_devices"),
+    () => openSharing(stored, keys, ann.account, 2, "end_to_end"),
     (error) => isVaultError(error, "Rollback")
   );
   assert.throws(
-    () => openSharing(stored, generateKeys(), ann.account, 0, "only_my_devices"),
+    () => openSharing(stored, generateKeys(), ann.account, 0, "end_to_end"),
     (error) => isVaultError(error, "OtherKey")
   );
 });

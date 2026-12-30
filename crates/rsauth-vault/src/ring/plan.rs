@@ -66,7 +66,7 @@ impl KeyRing {
         changed.sort_by_key(|(_, want)| want.shared && want.parent.is_some());
         let mut after = BTreeMap::new();
         let mut edits = Vec::with_capacity(changed.len());
-        let mut saved = (caller.access == Access::OnlyMyDevices).then(|| trust.clone());
+        let mut saved = (caller.access == Access::EndToEnd).then(|| trust.clone());
         let emitter = emit::Emitter::new(self, caller, trust, people);
         for (id, want) in changed {
             let (edit, group) = emitter.emit(source, id, want, &after)?;
@@ -129,7 +129,7 @@ impl KeyRing {
             && self.position.checked_add(1) == Some(answer.position)
         {
             self.position = answer.position;
-            if self.access == Access::OnlyMyDevices {
+            if self.access == Access::EndToEnd {
                 trust.reached(answer.position);
             }
         }

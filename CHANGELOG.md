@@ -18,7 +18,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 - Native Linux clients can use USB security keys as vault slots, with a PIN or the key's fingerprint reader, through `rsauth::vault::ctap::SecurityKeys` (feature `vault-ctap`, [#55](https://github.com/atb00ker/rsauth/issues/55)). See [Security Keys and Passkeys](./docs/integration.md#security-keys-and-passkeys).
 
-- Open an Only My Devices vault on a newly signed-in device by scanning its QR code from an already unlocked device ([#197](https://github.com/atb00ker/rsauth/issues/197)). Run `rsauth::migrate` before starting the application. The [integration guide](./docs/integration.md#open-a-new-device-from-an-unlocked-device) covers the confirmation and recovery-key fallback.
+- Open a vault with end-to-end encryption on a newly signed-in device by scanning its QR code from an already unlocked device ([#197](https://github.com/atb00ker/rsauth/issues/197)). Run `rsauth::migrate` before starting the application. The [integration guide](./docs/integration.md#open-a-new-device-from-an-unlocked-device) covers the confirmation and recovery-key fallback.
 
 - Use `RsAuth::check_job_on` to hold an authorized vault job’s account and key checks through a caller-owned PostgreSQL transaction ([#215](https://github.com/atb00ker/rsauth/issues/215)). It returns the checked status and retired envelopes in the current key lineage.
 
@@ -75,7 +75,7 @@ Group changes now go through the native key ring and the batch API ([#235](https
   - Recreate the database (`auth.vault_server_keys`, server slots, retired keys without a seal).
   - Remove `AUTH_VAULT`: the vault and sharing are always on. Set `AUTH_ENCRYPTION_KEY` on every server, and back it up apart from the database: losing it loses the accounts that only the server opens.
   - Create the vault at the first sign-in with `createVault(keys, identity, [], serverKey, epoch)` (`Keys::create`); `POST /auth/vault` carries the first sharing key, and `rotate` always carries `sharing`.
-  - Replace `standing(..., turningOff)` with `standing(held, memory, header, retired)` and keep a `Memory` per `memoryPlace(server, username)`; handle `create`, `ask_server`, `locked`, and `ready`, and the errors `StartedOver` and `OnlyMyDevices`.
+  - Replace `standing(..., turningOff)` with `standing(held, memory, header, retired)` and keep a `Memory` per `memoryPlace(server, username)`; handle `create`, `ask_server`, `locked`, and `ready`, and the errors `StartedOver` and `EndToEnd`.
   - `GET` and `POST /auth/vault/disable` and `SHARING_ACTIVE` are gone; new are `GET` and `PUT /auth/vault/server`, `POST /auth/vault/open`, `POST /auth/vault/start-over`, and the codes `VAULT_CLOSED` and `SERVER_KEY_LOST`. Password changes and resets answer `contentNeedsKey`.
   - Sharing calls take the account's `access`: `openSharing`, `createGroup`, `openGroup`, and `changeGroup`; renew managed groups when `needsRenewal` says so.
   - Records that reference `auth.vaults (user_id)` add `ON DELETE CASCADE`, and content kept elsewhere is deleted from `VaultService::started_over`.

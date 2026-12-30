@@ -6,7 +6,7 @@ Accepted for [#197](https://github.com/atb00ker/rsauth/issues/197). Extends [ADR
 
 ## Context
 
-Signing in with an identity provider, an email code or a proxy proves who may use an account. For Only My Devices, it gives a new device no secret with which to open that account. The person may already have the vault open on another device. That device knows a checked key and the highest vault epoch it has seen.
+Signing in with an identity provider, an email code or a proxy proves who may use an account. With end-to-end encryption, it gives a new device no secret with which to open that account. The person may already have the vault open on another device. That device knows a checked key and the highest vault epoch it has seen.
 
 ## Decision
 
@@ -31,7 +31,7 @@ The client format uses the existing public key and sealed box of [ADR-024](./024
 
 ### What each device remembers
 
-The open device verifies the header against its held key and local memory. The request must match the verified vault and epoch. If either device has seen a newer epoch, stop and read the vault again. The receiving device verifies the sealed response, the current header, the Only My Devices setting and any earlier local memory before using the key. It saves the checked epoch under the usual server and username with the rest of its vault memory. [ADR-030](./030-browser-stays-unlocked.md) governs browser key storage and sign-out.
+The open device verifies the header against its held key and local memory. The request must match the verified vault and epoch. If either device has seen a newer epoch, stop and read the vault again. The receiving device verifies the sealed response, the current header, the end-to-end encryption setting and any earlier local memory before using the key. It saves the checked epoch under the usual server and username with the rest of its vault memory. [ADR-030](./030-browser-stays-unlocked.md) governs browser key storage and sign-out.
 
 ## Consequences
 
@@ -43,6 +43,6 @@ The person must trust the devices and the application code rendering and scannin
 
 | Alternative | Why rejected |
 | --- | --- |
-| Use the server slot to open the new device | Only My Devices excludes the server from key custody. |
+| Use the server slot to open the new device | End-to-end encryption excludes the server from key custody. |
 | Confirm a public request ID alone | An ID establishes neither the intended recipient nor who approved the reply. |
 | Send the secret to the relay as a typed code | The relay would learn the value the receiving device uses to recognize a genuine approval. |

@@ -106,7 +106,7 @@ async fn nested(auth: &RsAuth, owner: &mut Device, audience: Vec<String>) {
 
 #[tokio::test]
 async fn a_private_group_and_a_group_inside_it() {
-    let Team { auth, mut a, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None), create(CHILD, Some(ROOT))])
         .await;
     a.ring = rsauth::vault::KeyRing::new();
@@ -120,7 +120,7 @@ async fn a_private_group_and_a_group_inside_it() {
 async fn a_first_share_keeps_the_keys() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None), create(CHILD, Some(ROOT))])
         .await;
     let root = kid(&a, ROOT);
@@ -155,7 +155,7 @@ async fn a_first_share_keeps_the_keys() {
 
 #[tokio::test]
 async fn a_share_that_does_not_know_what_is_inside_is_refused() {
-    let Team { auth, mut a, b, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, b, .. } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None), create(CHILD, Some(ROOT))])
         .await;
     let failed = a
@@ -173,7 +173,7 @@ async fn adding_keeps_the_key() {
         b,
         mut c,
         ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     let before = kid(&a, ROOT);
     a.act(&auth, &[add(ROOT, vec![c.id()])]).await;
@@ -186,7 +186,7 @@ async fn adding_keeps_the_key() {
 async fn removing_renews_everything_inside() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id()]).await;
     b.accept(&auth, ROOT).await;
     b.read(&auth).await;
@@ -204,7 +204,7 @@ async fn removing_renews_everything_inside() {
 async fn new_managers_change_what_is_inside() {
     let Team {
         auth, mut a, b, d, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id(), d.id()]).await;
     b.accept(&auth, ROOT).await;
     let key = kid(&a, CHILD);
@@ -235,7 +235,7 @@ async fn new_managers_change_what_is_inside() {
 async fn moving_into_a_shared_group_shares_it() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     a.act(&auth, &[create(CHILD, None)]).await;
     let before = kid(&a, CHILD);
@@ -254,7 +254,7 @@ async fn moving_between_two_shared_groups_renews_only_what_moves() {
         b,
         mut c,
         ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id()]).await;
     make_shared(&auth, &mut a, OTHER, vec![c.id()]).await;
     c.accept(&auth, OTHER).await;
@@ -273,7 +273,7 @@ async fn moving_between_two_shared_groups_renews_only_what_moves() {
 async fn moving_out_leaves_the_caller_as_the_manager() {
     let Team {
         auth, mut a, b, c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id()]).await;
     a.act(&auth, &[add(CHILD, vec![c.id()])]).await;
     let original = kid(&a, CHILD);
@@ -294,7 +294,7 @@ async fn moving_out_leaves_the_caller_as_the_manager() {
 
 #[tokio::test]
 async fn stopping_and_deleting_keep_only_the_caller() {
-    let Team { auth, mut a, b, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, b, .. } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     let original = kid(&a, ROOT);
     a.act(
@@ -314,7 +314,7 @@ async fn stopping_and_deleting_keep_only_the_caller() {
 
 #[tokio::test]
 async fn a_private_group_is_deleted() {
-    let Team { auth, mut a, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None)]).await;
     a.act(&auth, &[delete(ROOT)]).await;
     assert!(a.ring.group(ROOT).is_none());
@@ -328,7 +328,7 @@ async fn a_private_group_is_deleted() {
 
 #[tokio::test]
 async fn somebody_left_and_the_next_device_renews() {
-    let Team { auth, mut a, b, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, b, .. } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     let original = kid(&a, ROOT);
     auth.sharing()
@@ -348,7 +348,7 @@ async fn somebody_left_and_the_next_device_renews() {
 async fn a_replaced_sharing_key_signs_two_headers() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     b.read(&auth).await;
     a.replace_sharing_key(&auth).await;
@@ -367,7 +367,7 @@ async fn a_replaced_sharing_key_signs_two_headers() {
 async fn a_parent_that_somebody_left_is_renewed_with_a_change_inside() {
     let Team {
         auth, mut a, b, c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id()]).await;
     let root = kid(&a, ROOT);
     let child = kid(&a, CHILD);
@@ -385,7 +385,7 @@ async fn a_parent_that_somebody_left_is_renewed_with_a_change_inside() {
 async fn a_disabled_account_goes_out_with_the_next_key() {
     let Team {
         auth, mut a, b, c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id(), c.id()]).await;
     let original = kid(&a, ROOT);
     auth.admin()
@@ -406,7 +406,7 @@ async fn a_disabled_account_goes_out_with_the_next_key() {
 async fn a_changed_key_stops_the_plan() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     b.replace_sharing_key(&auth).await;
     a.read(&auth).await;
@@ -453,7 +453,7 @@ async fn a_removal_leaves_out_somebody_with_a_changed_key() {
         mut b,
         mut c,
         ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id(), c.id()]).await;
     b.read(&auth).await;
     c.read(&auth).await;
@@ -483,7 +483,7 @@ async fn a_removal_leaves_out_somebody_with_a_changed_key() {
 async fn two_devices_at_once_settle_after_a_conflict() {
     let Team {
         auth, mut a, b, c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, Vec::new()).await;
     let mut other = a.clone();
     let ops = [add(ROOT, vec![c.id()])];
@@ -505,7 +505,7 @@ async fn two_devices_at_once_settle_after_a_conflict() {
 
 #[tokio::test]
 async fn a_lost_answer_is_found_by_the_next_round() {
-    let Team { auth, mut a, b, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, b, .. } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None)]).await;
     let plan = a
         .prepare(&auth, &[share(ROOT, vec![b.id()], &[])], &mut People::new())
@@ -548,7 +548,7 @@ async fn chores_stop_at_the_limit() {
 async fn a_manager_edit_checks_an_explicit_fetched_key_even_without_a_grant() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     b.accept(&auth, ROOT).await;
     let new_key = b.replace_sharing_key(&auth).await;
@@ -592,7 +592,7 @@ async fn a_new_member_gets_its_server_access_flag_from_the_next_read() {
 
 #[tokio::test]
 async fn a_waiting_child_blocks_related_chores_but_leaves_unrelated_renewals() {
-    let Team { auth, mut a, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
     let independent = "0198c3d2-7890-7000-8000-000000000004";
     a.act(
         &auth,

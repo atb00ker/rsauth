@@ -32,7 +32,7 @@ async fn a_first_read_uses_the_header_signed_with_the_current_accepted_key() {
         b,
         mut c,
         ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     let new = a.replace_sharing_key(&auth).await;
     c.trust.accept(&a.id(), &new, true).unwrap();
@@ -63,8 +63,8 @@ async fn a_first_read_uses_the_header_signed_with_the_current_accepted_key() {
 
 #[tokio::test]
 async fn a_waiting_invitation_opens_only_after_the_individual_read() {
-    let Team { auth, mut a, .. } = Team::new(Access::OnlyMyDevices).await;
-    let mut guest = Device::new(&auth, "guest", Access::OnlyMyDevices, &mut OsRandom).await;
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
+    let mut guest = Device::new(&auth, "guest", Access::EndToEnd, &mut OsRandom).await;
     a.trust
         .accept(&guest.id(), &guest.identity.public(), true)
         .unwrap();
@@ -95,7 +95,7 @@ async fn moving_an_inner_group_replaces_its_key_for_the_new_readers() {
         mut b,
         mut c,
         ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id()]).await;
     make_shared(&auth, &mut a, OTHER, vec![c.id()]).await;
     b.accept(&auth, ROOT).await;
@@ -118,7 +118,7 @@ async fn moving_an_inner_group_replaces_its_key_for_the_new_readers() {
 async fn a_direct_grant_does_not_bypass_a_held_parents_key_check() {
     let Team {
         auth, mut a, mut c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![c.id()]).await;
     c.accept(&auth, ROOT).await;
     a.act(&auth, &[add(CHILD, vec![c.id()])]).await;
@@ -168,7 +168,7 @@ async fn a_direct_grant_does_not_bypass_a_held_parents_key_check() {
 async fn a_receipt_does_not_skip_an_intervening_visible_change() {
     let Team {
         auth, mut a, mut b, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     assert!(a.read(&auth).await.is_empty());
     let before = a.ring.begin(a.access, &a.trust).query();
     let planned = a

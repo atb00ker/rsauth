@@ -99,7 +99,7 @@ async fn header(auth: &RsAuth, owner: &Device, group: &str) -> GroupHeader {
 }
 
 const ACCESS: [Access; 4] = [
-    Access::OnlyMyDevices,
+    Access::EndToEnd,
     Access::Server,
     Access::Server,
     Access::Server,

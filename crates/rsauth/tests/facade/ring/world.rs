@@ -22,9 +22,9 @@ const GROUPS: [&str; 6] = [
 ];
 
 const ACCESS: [Access; 4] = [
-    Access::OnlyMyDevices,
+    Access::EndToEnd,
     Access::Server,
-    Access::OnlyMyDevices,
+    Access::EndToEnd,
     Access::Server,
 ];
 
@@ -467,7 +467,7 @@ impl World {
         let [primary, secondary] = &mut self.devices[3];
         let stored = self.auth.vault().get(&primary.principal).await.unwrap();
         let closed = header(&stored);
-        assert_eq!(closed.access(), Access::OnlyMyDevices, "{context}");
+        assert_eq!(closed.access(), Access::EndToEnd, "{context}");
         let (request, expected) = primary
             .keys
             .change(&closed, Some(closed.epoch))

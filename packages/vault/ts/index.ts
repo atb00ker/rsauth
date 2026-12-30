@@ -37,7 +37,7 @@ export type VaultErrorName =
   | "Untrusted"
   | "KeyChanged"
   | "StartedOver"
-  | "OnlyMyDevices";
+  | "EndToEnd";
 
 /**
  * `server`: the server keeps a copy of the data key (ADR-029). Its slot holds no wrap, and its seal
@@ -46,10 +46,10 @@ export type VaultErrorName =
 export type SlotKind = "passphrase" | "recovery_key" | "security_key" | "password" | "server";
 
 /**
- * Who can open an account: `server` ("The server can open my data", where nothing asks or warns)
- * or `only_my_devices` ("Only my devices can open it", where every check applies).
+ * Who can open an account: `server` (end-to-end encryption off, where nothing asks or warns) or
+ * `end_to_end` (end-to-end encryption on, where every check applies).
  */
-export type Access = "server" | "only_my_devices";
+export type Access = "server" | "end_to_end";
 
 export type KdfParams = { alg: string; m: number; t: number; p: number; salt: string };
 
@@ -676,14 +676,14 @@ export function rotate(
 }
 
 /**
- * The switch to "Only my devices can open it" (ADR-029). `slots` (made with `next`, at least one
+ * The switch "Enable End-to-End Encryption" (ADR-029). `slots` (made with `next`, at least one
  * the person can unlock without the server) replace the server slot; the data key and the sharing
  * key are both new, since the server had the old ones. Send `rotation`, then keep `identity` and
  * `trust` and encrypt the account's records again under `next`. Say that the setting protects what
  * is written from now on. Applications with groups use `rsauth-vault` from their own WebAssembly
  * module.
  */
-export function onlyMyDevices(
+export function enableEndToEnd(
   next: Keys,
   current: Keys,
   header: Header,
@@ -691,7 +691,7 @@ export function onlyMyDevices(
   seen: number | null,
   state: SharingState
 ): { rotation: Rotation; header: Header; identity: Identity; trust: Trust } {
-  return wasm.onlyMyDevices(next, current, header, slots, seen ?? undefined, state);
+  return wasm.enableEndToEnd(next, current, header, slots, seen ?? undefined, state);
 }
 
 /** The data key sealed to the server's public key `server`, for `account`. */
@@ -742,7 +742,7 @@ export type TransferRequest = {
   expiresAt: number;
 };
 
-/** A four-minute request for an Only My Devices account. Keep it in memory on the new device. */
+/** A four-minute request for an account with end-to-end encryption. Keep it in memory on the new device. */
 export class VaultTransfer {
   readonly #inner: InstanceType<typeof wasm.VaultTransfer>;
 
@@ -801,7 +801,7 @@ export class DeviceKey {
   }
 
   /**
-   * The keys in the server's answer, checked against `header`. Throws `OnlyMyDevices` when
+   * The keys in the server's answer, checked against `header`. Throws `EndToEnd` when
    * `memory` says that this device saw the account closed to the server: a server never gets the
    * account back on its own word.
    */
@@ -1059,7 +1059,7 @@ export function saveSharing(
 
 /**
  * The sharing key and trust of `account`, who can be opened as `access` says (the header's). With
- * `only_my_devices`, `seen` is the highest revision this device stored, 0 for none: an older answer
+ * `end_to_end`, `seen` is the highest revision this device stored, 0 for none: an older answer
  * throws `Rollback`. Throws `OtherKey` when `sharing.kid` is not the id of `keys`. Pass the vault's
  * current keys only: whoever holds a replaced key can seal a state under it, so never open one with
  * a retired key.

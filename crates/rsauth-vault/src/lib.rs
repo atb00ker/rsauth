@@ -10,7 +10,7 @@
 //!
 //! Every account has a vault, made at the first sign-in without a question. By default it has a
 //! server slot: the server holds the data key too, a new device gets it from there ([`DeviceKey`]),
-//! and nothing asks or warns. [`Keys::only_my_devices`] takes that access away, and from then on
+//! and nothing asks or warns. [`Keys::enable_end_to_end`] takes that access away, and from then on
 //! every check applies on each device that saw it ([`Memory`], ADR-029).
 //!
 //! Applications encrypt their records with

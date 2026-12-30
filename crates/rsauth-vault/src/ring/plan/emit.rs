@@ -253,8 +253,7 @@ impl<'a> Emitter<'a> {
                 });
                 member
             } else {
-                if self.caller.access == Access::OnlyMyDevices && self.people.contains_key(account)
-                {
+                if self.caller.access == Access::EndToEnd && self.people.contains_key(account) {
                     self.public_key(account, listed.or(parent_manager))?;
                 }
                 listed.or(parent_manager).cloned().ok_or(VaultError::Seal)?
@@ -293,7 +292,7 @@ impl<'a> Emitter<'a> {
             .get(account)
             .and_then(Option::as_ref)
             .ok_or_else(|| VaultError::invalid("somebody has no active sharing account"))?;
-        if self.caller.access == Access::OnlyMyDevices {
+        if self.caller.access == Access::EndToEnd {
             let known = self
                 .trust
                 .pin(account)

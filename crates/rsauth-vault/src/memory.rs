@@ -25,7 +25,7 @@ pub enum Access {
     /// check protects anything.
     Server,
     /// The person's devices. Every check applies.
-    OnlyMyDevices,
+    EndToEnd,
 }
 
 impl Header {
@@ -35,7 +35,7 @@ impl Header {
         if self.slots.iter().any(|slot| slot.kind == SlotKind::Server) {
             Access::Server
         } else {
-            Access::OnlyMyDevices
+            Access::EndToEnd
         }
     }
 }
@@ -95,7 +95,7 @@ impl Memory {
     fn closed(&self) -> Option<&Seen> {
         self.0
             .as_ref()
-            .filter(|seen| seen.access == Access::OnlyMyDevices)
+            .filter(|seen| seen.access == Access::EndToEnd)
     }
 
     pub(crate) fn of(header: &Header) -> Self {
@@ -179,7 +179,7 @@ pub fn standing(
     let Some(seen) = closed else {
         return Ok(match header.access() {
             Access::Server => Standing::AskServer,
-            Access::OnlyMyDevices => Standing::Locked,
+            Access::EndToEnd => Standing::Locked,
         });
     };
     if header.kid != seen.kid {

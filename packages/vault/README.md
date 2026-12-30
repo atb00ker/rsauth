@@ -16,7 +16,7 @@ The module lands in `packages/vault/pkg` (git-ignored).
 
 ## Use
 
-Every account has a vault ([ADR-029](../../docs/adr/029-server-vault-slot.md)). By default the server can open it ("The server can open my data") and nothing asks the person anything; a person can switch to "Only my devices can open it".
+Every account has a vault ([ADR-029](../../docs/adr/029-server-vault-slot.md)). By default the server can open it and nothing asks the person anything; a person can turn on "Enable End-to-End Encryption".
 
 ```ts
 import {
@@ -59,18 +59,18 @@ switch (state.standing) {
   case "ready": // store state.memory at `place`, then send envelopes only
     break;
 }
-// Errors (`Rollback`, `Unproven`, `Seal`, `MissingSlot`, `OnlyMyDevices`): the server changed,
+// Errors (`Rollback`, `Unproven`, `Seal`, `MissingSlot`, `EndToEnd`): the server changed,
 // withheld, or rolled back the vault. Send nothing and show it. `StartedOver`: the person started
 // over, say so and forget the key.
 ```
 
-For an account that only the person's devices open, `open(header, slotId, secret, seenEpoch)` unlocks a slot and `check(keys, header, seenEpoch)` checks each later read. `change` and `rotate` return the `PATCH /auth/vault` and `POST /auth/vault/rotate` bodies beside the header the server will store; `onlyMyDevices` makes the switch (a new data key and sharing key, then renew the groups and encrypt the records again), and `change` with `{ openToServer: { server, account } }` switches back, without encrypting again. `repair` gives the server its copy again when it lost it (`SERVER_KEY_LOST`). `encrypt` and `decrypt` handle bytes: `encrypt` returns one `Uint8Array` to store whole (an algorithm id byte, the nonce, and the ciphertext), and `decrypt` throws `UnknownAlgorithm` for an id it does not know and `Damaged` for anything else that does not open. Headers carry their `scheme` (`rsauth/v1`); `open` and `check` throw `UnknownVaultScheme` for another. Failures throw an `Error` whose `name` is a `VaultErrorName` (`isVaultError(error, "WrongSecret")`). The steps are in the [integration guide](../../docs/integration.md#14-encrypting-application-data).
+For an account that only the person's devices open, `open(header, slotId, secret, seenEpoch)` unlocks a slot and `check(keys, header, seenEpoch)` checks each later read. `change` and `rotate` return the `PATCH /auth/vault` and `POST /auth/vault/rotate` bodies beside the header the server will store; `enableEndToEnd` makes the switch (a new data key and sharing key, then renew the groups and encrypt the records again), and `change` with `{ openToServer: { server, account } }` switches back, without encrypting again. `repair` gives the server its copy again when it lost it (`SERVER_KEY_LOST`). `encrypt` and `decrypt` handle bytes: `encrypt` returns one `Uint8Array` to store whole (an algorithm id byte, the nonce, and the ciphertext), and `decrypt` throws `UnknownAlgorithm` for an id it does not know and `Damaged` for anything else that does not open. Headers carry their `scheme` (`rsauth/v1`); `open` and `check` throw `UnknownVaultScheme` for another. Failures throw an `Error` whose `name` is a `VaultErrorName` (`isVaultError(error, "WrongSecret")`). The steps are in the [integration guide](../../docs/integration.md#14-encrypting-application-data).
 
 A passphrase slot runs Argon2id with the library's defaults (64 MiB, 10 passes), about half a second in Node and longer on phones. It blocks the thread, so run `passphraseSlot` and `open` with a passphrase in a worker or after the input handler returns. Passphrases are NFC-normalized before use, so the same words typed on another platform still unlock.
 
 ## Confirm a New Device
 
-For Only My Devices, a person can confirm a new device on one that is already open. Both must be signed in to the same account at the same server. Use a separate `TransferContext` on each device with the actual server origin, the signed-in account ID, the latest header and retired keys, and this device's own memory. Use `null` for the memory on a first visit.
+With end-to-end encryption on, a person can confirm a new device on one that is already open. Both must be signed in to the same account at the same server. Use a separate `TransferContext` on each device with the actual server origin, the signed-in account ID, the latest header and retired keys, and this device's own memory. Use `null` for the memory on a first visit.
 
 1. On the new device, create `const transfer = new VaultTransfer(context)`. Send `transfer.request()` to the server. Display `transfer.qr()` as a QR code using a local renderer. The text is secret. Never put it in a URL, a log, storage or a network request.
 2. On the open device, scan the new device's display locally. Use only `transferRequestId(scanned)` to fetch the request from the current server. After the person confirms, send `approveTransfer(context, keys, request, scanned)` to the server. This body includes the vault proof.

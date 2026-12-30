@@ -93,7 +93,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] A web client calls `forgetKept(server, account)` of `@rsauth/vault/kept` at sign-out, at every `401` that ends the session, and at a start without a session for that account, and drops the key from memory in the `onEnd` of `keepUnlocked`. It keeps the key nowhere else, such as `localStorage`, and sends a strict Content Security Policy.
 - [ ] The server opens an account through `VaultService::open_for` or `VaultService::open_for_job`, with a fixed reason that holds no content, and keeps no copy of the key. An account that only its devices open is left out of server jobs.
 - [ ] Sharing jobs check application authorization and user confirmation, use the borrowed `for_job` view, and save sharing changes and application rows through one caller-owned transaction.
-- [ ] The switch to "Only my devices" renews every group the account manages and encrypts every record again; the settings page says so until it is done, and says that the switch protects what is written from then on.
+- [ ] Turning on end-to-end encryption renews every group the account manages and encrypts every record again; the settings page says so until it is done, and says that the switch protects what is written from then on.
 - [ ] `AUTH_ENCRYPTION_KEY` is backed up apart from the database: losing it loses the accounts that only the server opens.
 - [ ] No feature quietly stores or logs the plaintext of an encrypted account, such as search, previews, notifications, and exports.
 

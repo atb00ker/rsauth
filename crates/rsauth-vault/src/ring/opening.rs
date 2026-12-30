@@ -49,7 +49,7 @@ impl KeyRing {
             });
             match result {
                 Ok(held) => {
-                    if caller.access == Access::OnlyMyDevices
+                    if caller.access == Access::EndToEnd
                         && let Place::Shared { header, digest, .. } = &held.place
                     {
                         trust.see(&state.id, header.epoch, digest.clone());
@@ -83,7 +83,7 @@ impl KeyRing {
             if !state.headers.is_empty() || state.grant.is_some() || state.slot.is_some() {
                 return Err(VaultError::Seal.into());
             }
-            if caller.access == Access::OnlyMyDevices
+            if caller.access == Access::EndToEnd
                 && (trust.seen(&state.id).is_some()
                     || old.is_some_and(|group| group.header().is_some()))
             {

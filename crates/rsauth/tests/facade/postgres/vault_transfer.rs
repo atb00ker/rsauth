@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn a_new_session_opens_an_only_my_devices_vault_with_a_scan(pool: PgPool) {
+async fn a_new_session_opens_an_end_to_end_vault_with_a_scan(pool: PgPool) {
     rsauth::migrate(&pool).await.expect("migrated");
     let auth = RsAuth::builder()
         .pool(pool)

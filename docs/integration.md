@@ -1437,12 +1437,17 @@ With the `testing` feature, `Fakes::new().mailer` is a `FakeMailer`: `fakes.port
 
 Every account is encrypted ([ADR-029](./adr/029-server-vault-slot.md)). At its first sign-in, the account's client makes a key vault and a sharing key without asking anything, and the application's clients encrypt every record before upload. RSAuth stores keys, never records: the application keeps its encrypted records in its own tables (here `widgets`, referencing `auth.users (id)`) and asks RSAuth which key is current. The design, byte formats, and limits are in [ADR-007](./adr/007-e2ee-vault.md), [ADR-023](./adr/023-shared-record-encryption.md), and ADR-029.
 
-Each person picks one of two settings, and the application picks the one for new accounts:
+Each person has one switch, **Enable End-to-End Encryption**, off by default. Every application shows it with the same words:
 
-| Setting | Header | What the person sees |
+| Switch | Line below it |
+| --- | --- |
+| Off, the default | Your data is encrypted and the server can open it, so signing in is all you need on a new device. |
+| On | Only your devices can open your data. The server cannot help you get it back. |
+
+| Switch | Header | What the person sees |
 | --- | --- | --- |
-| "The server can open my data" (default) | Has a `server` slot; the server keeps a copy of the key | Nothing: no passphrase, recovery key, code comparison, or warning. A new device and a password reset keep the data |
-| "Only my devices can open it" | No `server` slot | Slots they keep (passphrase, recovery key, security key, password), key comparison in sharing, and every warning of a server that lies |
+| Off | Has a `server` slot; the server keeps a copy of the key | Nothing: no passphrase, recovery key, code comparison, or warning. A new device and a password reset keep the data |
+| On | No `server` slot | Slots they keep (passphrase, recovery key, security key, password), key comparison in sharing, and every warning of a server that lies |
 
 ### Set It Up
 
@@ -1506,7 +1511,7 @@ let body = serde_json::to_string(&request)?; // POST /auth/vault, with the first
 let exported = keys.export(); // Keys::import(&text) reads it back
 ```
 
-For an application whose new accounts are "Only my devices", pass slots and `None`:
+For an application whose new accounts start with end-to-end encryption, pass slots and `None`:
 
 ```rust
 let id = new_id(&mut random);
@@ -1516,7 +1521,7 @@ let slot = keys.recovery(&mut random, &id, "Recovery key", &recovery)?;
 let request = keys.create(&mut random, &identity, vec![slot], None, start)?;
 ```
 
-A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. For "Only my devices", encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
+A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. With end-to-end encryption, encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
 
 ### Open It on a New Device
 
@@ -1530,7 +1535,7 @@ let device = DeviceKey::generate(&mut random);
 let keys = device.open(&memory, &header, account, &sealed)?; // checked against the header
 ```
 
-Only a full sign-in gets the key: a personal access token (`401`), a pending account (`403 ACCOUNT_PENDING`), and a session that owes a second factor (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`) do not. `409 VAULT_CLOSED` means that only the person's devices open it; `409 SERVER_KEY_LOST` that the server lost its copy (its secret was lost or replaced without the previous one): an unlocked device sends `keys.repair(&mut random, &header, &server, account)?` to `PUT /auth/vault/server`, which changes nothing that other devices check. Command-line clients and plugins use the same call. `DeviceKey::open` refuses (`OnlyMyDevices`) when the memory says that this device saw the account closed to the server.
+Only a full sign-in gets the key: a personal access token (`401`), a pending account (`403 ACCOUNT_PENDING`), and a session that owes a second factor (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`) do not. `409 VAULT_CLOSED` means that only the person's devices open it; `409 SERVER_KEY_LOST` that the server lost its copy (its secret was lost or replaced without the previous one): an unlocked device sends `keys.repair(&mut random, &header, &server, account)?` to `PUT /auth/vault/server`, which changes nothing that other devices check. Command-line clients and plugins use the same call. `DeviceKey::open` refuses (`EndToEnd`) when the memory says that this device saw the account closed to the server.
 
 ### Unlock It
 
@@ -1576,7 +1581,7 @@ let body = serde_json::to_string(&change)?;
 
 ### Switch the Setting
 
-**To "Only my devices can open it".** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry:
+**Turning on end-to-end encryption.** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry:
 
 ```rust
 use rsauth::vault::{Current, State};
@@ -1584,7 +1589,7 @@ use rsauth::vault::{Current, State};
 let fresh = Keys::generate(&mut random);
 let slot = fresh.recovery(&mut random, &new_id(&mut random), "Recovery key", &recovery)?;
 let (identity, trust) = sharing.open(&keys, account, seen_revision, header.access())?;
-let closing = fresh.only_my_devices(
+let closing = fresh.enable_end_to_end(
     &mut random,
     Current { keys: &keys, header: &header, seen },
     vec![slot],
@@ -1597,7 +1602,7 @@ let closing = fresh.only_my_devices(
 
 The server deletes its copy in the same transaction and requires a new sharing key for closing. The closing device records the checked shared headers and lists the other members as uncompared. Other devices receive `OtherKey` in the next group read. After unlocking and reloading sharing, they start a full group read against the saved trust. Until every record is encrypted again, the settings page says so. Say what the switch protects: what is written from then on. The server had the old keys, so it keeps what it read and can forge records under the old key until they are encrypted again; refuse records under a retired key after that.
 
-**Back to "The server can open my data".** A change adds a server slot with the server's copy, proven with the data key. Nothing is encrypted again:
+**Turning off end-to-end encryption.** A change adds a server slot with the server's copy, proven with the data key. Nothing is encrypted again:
 
 ```rust
 let (change, next) = keys.change(&header, seen).open_to_server(&mut random, &server, account)?.finish()?;
@@ -1794,7 +1799,7 @@ Read a fresh round, then describe the change with an `Operation`. Here `collecti
 
 Only managers of both places approve a move. A shared parent supplies the managers of a nested collection. When a collection is moved out, the caller becomes its standalone manager. A shared collection placed inside a private collection stays standalone in RSAuth. If the application supports that layout, store the placement on its own row and enforce both places’ permissions.
 
-Plan with `KeyRing::plan`. `Planned::Nothing` means the state already fits. For `Planned::People`, query `POST /auth/sharing/people` with at most 100 IDs at a time. Put every requested account in `People`, with `None` for accounts absent from a successful lookup. Repeat until `Planned::Ready`. An Only My Devices account compares both people's sharing codes to verify a key. Show unfamiliar keys and save the person's decision with `trust.accept`. A server-readable account uses the fetched keys. On a change that grants access, warn about a changed key and ask whether to accept it. On a removal or renewal, leave people with changed keys out of the plan by recording `None` for them. They can come back after their new keys are accepted.
+Plan with `KeyRing::plan`. `Planned::Nothing` means the state already fits. For `Planned::People`, query `POST /auth/sharing/people` with at most 100 IDs at a time. Put every requested account in `People`, with `None` for accounts absent from a successful lookup. Repeat until `Planned::Ready`. An account with end-to-end encryption compares both people's sharing codes to verify a key. Show unfamiliar keys and save the person's decision with `trust.accept`. A server-readable account uses the fetched keys. On a change that grants access, warn about a changed key and ask whether to accept it. On a removal or renewal, leave people with changed keys out of the plan by recording `None` for them. They can come back after their new keys are accepted.
 
 Send `plan.request()` as the batch and keep the successful receipt. Native clients can turn the request into a core input with `rsauth::vault::changes_of`. Use `ring.done` only after commit and keep the returned trust revision, when present. Keep the vault proof out of logs. On `SHARING_CONFLICT`, discard the plan and public-key lookup results, read again, and rebuild. If the reply is lost, the next read shows what committed. Use `ring.chores(caller, &trust)` to find pending renewals, with a read between batches. [Planner and conflict tests](../crates/rsauth/tests/facade/ring.rs)
 
@@ -1843,7 +1848,7 @@ In a handler, treat an absent membership as no access. Return the refusal code f
 
 Keep one native `KeyRing` per signed-in account. Begin with the checked vault's access setting and current trust. Read every page of `GET /auth/sharing/groups` using `round.query()` and `round.add()`. If the last page reports a new trust revision, reload the sealed trust with the current vault key. Call `ring.apply` once for the complete round. Retry each waiting group by reading `GET /auth/sharing/groups/{id}?from={from}`. Pass every answer to `ring.retry`, using `None` for HTTP 404. Save updated trust and keep its revision. The device fixture implements the full round. [Device read fixture](../crates/rsauth/tests/facade/ring/device.rs)
 
-On `OtherKey` from the group round, unlock with the current account key before starting again. On `Untrusted(account)`, show the manager's key and ask whether to accept it. On `KeyChanged(account)`, show that the previously accepted key changed and require a new decision. `Seal`, `Rollback`, and `Unproven` mean the device could not verify the state it received. Show the problem and keep writes disabled while the group is waiting. Display the members from the checked signed header. For an Only My Devices account, also show members whose accounts the server can open. The server reports that access flag outside the signed header.
+On `OtherKey` from the group round, unlock with the current account key before starting again. On `Untrusted(account)`, show the manager's key and ask whether to accept it. On `KeyChanged(account)`, show that the previously accepted key changed and require a new decision. `Seal`, `Rollback`, and `Unproven` mean the device could not verify the state it received. Show the problem and keep writes disabled while the group is waiting. Display the members from the checked signed header. For an account with end-to-end encryption, also show members whose accounts the server can open. The server reports that access flag outside the signed header.
 
 Offer **Accept** only after the ring opens the invited group. An invitation appears with `accepted: false`. Until acceptance, that invitation gives no access of its own. An accepted place through the parent still gives access. Send `POST /auth/sharing/groups/{id}/accept` after confirmation. Use `leave` to decline or leave and `rejoin` to become eligible for a later invitation. The last accepted manager of a standalone group must transfer that role before leaving.
 
@@ -1853,9 +1858,9 @@ Offer **Accept** only after the ring opens the invited group. An invitation appe
 
 **Start on a second device.** Load the sealed sharing state and use a local stored ring if this device has one. Try `KeyRing::unseal` under the current account key and any earlier keys recovered with `open_retired`. If none opens it, start with an empty ring and a full read. When rotating the account key on a device with an open ring, seal that ring under the new key after commit. [Ring storage tests](../crates/rsauth-vault/src/ring_tests.rs)
 
-**After a device was stolen.** End its session. Read all groups and finish the individual retries. For Only My Devices, use `trust.replace` and rotate with a new passphrase, recovery key, and sharing key. Run the group chores and re-encrypt records under the renewed keys. Other managers need to accept the replacement sharing key. For a server-readable account, rotate the account key and finish the private group chores. Ask people to compare sharing codes again when the stolen device could have changed the accepted keys. [Rotate the Key](#rotate-the-key)
+**After a device was stolen.** End its session. Read all groups and finish the individual retries. With end-to-end encryption, use `trust.replace` and rotate with a new passphrase, recovery key, and sharing key. Run the group chores and re-encrypt records under the renewed keys. Other managers need to accept the replacement sharing key. For a server-readable account, rotate the account key and finish the private group chores. Ask people to compare sharing codes again when the stolen device could have changed the accepted keys. [Rotate the Key](#rotate-the-key)
 
-**Close the account to the server.** Run a complete group round and pass the ring to `Keys::only_my_devices`. Keep the returned ring, trust, and sharing identity once the rotation succeeds. The closing device records the checked headers. Other devices unlock again and read their groups from the start against that trust. Run the group chores and record migration, and say whether it has finished. The change protects what is written from then on. [Switch the Setting](#switch-the-setting)
+**Close the account to the server.** Run a complete group round and pass the ring to `Keys::enable_end_to_end`. Keep the returned ring, trust, and sharing identity once the rotation succeeds. The closing device records the checked headers. Other devices unlock again and read their groups from the start against that trust. Run the group chores and record migration, and say whether it has finished. The change protects what is written from then on. [Switch the Setting](#switch-the-setting)
 
 ##### After Restoring a Backup
 
@@ -1865,7 +1870,7 @@ Before restarting the restored app, [end restored access](#after-restoring-a-dat
 UPDATE auth.sharing_clock SET history = gen_random_uuid() RETURNING history
 ```
 
-For a server-readable account that receives `Restored`, discard the ring, begin again, and resend records still on the device that the server lacks. For Only My Devices, stop and ask the person before continuing: “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After confirmation, discard the ring and use `seen = 0` when opening the server's sealed trust in `Sharing::open`. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
+For a server-readable account that receives `Restored`, discard the ring, begin again, and resend records still on the device that the server lacks. With end-to-end encryption, stop and ask the person before continuing: “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After confirmation, discard the ring and use `seen = 0` when opening the server's sealed trust in `Sharing::open`. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
 
 #### Limits
 
@@ -1877,13 +1882,13 @@ The server sees the collections that records belong to, their nesting and member
 
 ### Web Clients
 
-`@rsauth/contracts` has the vault types and Zod schemas (`vaultBodySchema`, `createVaultRequestSchema`, `changeVaultRequestSchema`, `rotateVaultRequestSchema`, `vaultServerBodySchema`, `openVaultRequestSchema`, `openVaultBodySchema`, `restoreServerKeyRequestSchema`, `startOverRequestSchema`), the routes (`authRoutes.vault`, `rotateVault`, `vaultServer`, `openVault`, `startOver`, `vaultSlotUsed`), and the error codes `VAULT_EXISTS`, `VAULT_MISSING`, `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `LAST_SLOT`. The cryptography is the package `@rsauth/vault` ([packages/vault](../packages/vault/README.md)): `rsauth-vault` compiled to WebAssembly with a typed wrapper (`generateKeys`, `passphraseSlot`, `recoverySlot`, `securityKeySlot`, `createVault`, `standing`, `memoryPlace`, `DeviceKey`, `deposit`, `repair`, `open`, `check`, `change`, `rotate`, `onlyMyDevices`, `encrypt`, `decrypt`, and the security key helpers below), taking randomness from `crypto.getRandomValues`. It installs from git like `@rsauth/contracts` and needs `make vault` (the wasm32 target and the matching `wasm-bindgen` CLI) to build its module. An application that already ships its own WebAssembly module can call `rsauth-vault` from it instead. Request bodies refuse unknown fields, so a body that carries a passphrase or recovery key fails validation instead of reaching storage.
+`@rsauth/contracts` has the vault types and Zod schemas (`vaultBodySchema`, `createVaultRequestSchema`, `changeVaultRequestSchema`, `rotateVaultRequestSchema`, `vaultServerBodySchema`, `openVaultRequestSchema`, `openVaultBodySchema`, `restoreServerKeyRequestSchema`, `startOverRequestSchema`), the routes (`authRoutes.vault`, `rotateVault`, `vaultServer`, `openVault`, `startOver`, `vaultSlotUsed`), and the error codes `VAULT_EXISTS`, `VAULT_MISSING`, `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `LAST_SLOT`. The cryptography is the package `@rsauth/vault` ([packages/vault](../packages/vault/README.md)): `rsauth-vault` compiled to WebAssembly with a typed wrapper (`generateKeys`, `passphraseSlot`, `recoverySlot`, `securityKeySlot`, `createVault`, `standing`, `memoryPlace`, `DeviceKey`, `deposit`, `repair`, `open`, `check`, `change`, `rotate`, `enableEndToEnd`, `encrypt`, `decrypt`, and the security key helpers below), taking randomness from `crypto.getRandomValues`. It installs from git like `@rsauth/contracts` and needs `make vault` (the wasm32 target and the matching `wasm-bindgen` CLI) to build its module. An application that already ships its own WebAssembly module can call `rsauth-vault` from it instead. Request bodies refuse unknown fields, so a body that carries a passphrase or recovery key fails validation instead of reaching storage.
 
 Handle `VAULT_CONFLICT` (read the vault again and retry), `PROOF_INVALID` (the client's key does not match: unlock again), and `REAUTH_REQUIRED` on starting over (ask the person to sign in again).
 
 ### Open a New Device From an Unlocked Device
 
-For an **Only My Devices** vault, two different full sessions of the same account can transfer the key after a QR scan. Set `AUTH_PUBLIC_URL` to the origin both devices use and run the PostgreSQL migrations. A session issued to a device client or a provider token without an RSAuth session cannot use this flow. Keep the vault's recovery key as the way to open when no trusted device remains.
+For a vault with **end-to-end encryption**, two different full sessions of the same account can transfer the key after a QR scan. Set `AUTH_PUBLIC_URL` to the origin both devices use and run the PostgreSQL migrations. A session issued to a device client or a provider token without an RSAuth session cannot use this flow. Keep the vault's recovery key as the way to open when no trusted device remains.
 
 1. On the new device, read the current vault, retired keys, and local memory. Give the client the configured origin and signed-in account ID. In the browser, create a `VaultTransfer` from `@rsauth/vault`. In Rust, call `VaultTransfer::begin`. Send its public request to `authRoutes.vaultTransfer`, then show the QR code locally.
 2. On an already unlocked device, scan the code locally and use `transferRequestId` (`transfer_request_id` in Rust) to find the public offer with `authRoutes.vaultTransferOffer`. Ask the person to confirm that they are opening the device in front of them. Pass the scanned value and the offer to `approveTransfer` (`approve_transfer` in Rust). Send the request ID, vault proof and sealed response to `authRoutes.approveVaultTransfer`. Keep the QR value out of requests, logs, and analytics.
@@ -1910,7 +1915,7 @@ if (state.standing === "ask_server") {
   state = await kept.standing(memory, header, retired, keys);
 }
 // After unlocking with a slot: `kept.standing(memory, header, retired, unlocked)`.
-// After the server took a rotation or `onlyMyDevices`: `await kept.save(fresh)`.
+// After the server took a rotation or `enableEndToEnd`: `await kept.save(fresh)`.
 
 // At sign-out, at a `401` that ends this session, or at a start without this session.
 await forgetKept(server, account);
@@ -2423,7 +2428,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With password recovery (`AUTH_PASSWORD_RECOVERY_URL`): OPAQUE on, a recovery page that reads the token from the fragment, removes it from the address bar, and registers the new password with the enrollment; a way back for vault users (a recovery key or another slot).
 - [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state` and `iss`, sends the random value of the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
 - [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
-- [ ] Encryption ([ADR-029](./adr/029-server-vault-slot.md)): clients make the vault and the sharing key at the first sign-in without a question, keep a `Memory` per server address and typed username, and ask `standing` before they send anything; nothing asks or warns while the server can open the account; for "Only my devices" they urge two slots of different kinds; the application's server refuses plaintext and other key ids (`admit`), opens accounts only through `open_for` with a fixed reason, and deletes content kept outside cascading tables after a start over (`started_over`); `AUTH_ENCRYPTION_KEY` is backed up apart from the database; `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
+- [ ] Encryption ([ADR-029](./adr/029-server-vault-slot.md)): clients make the vault and the sharing key at the first sign-in without a question, keep a `Memory` per server address and typed username, and ask `standing` before they send anything; nothing asks or warns while the server can open the account; with end-to-end encryption they urge two slots of different kinds; the application's server refuses plaintext and other key ids (`admit`), opens accounts only through `open_for` with a fixed reason, and deletes content kept outside cascading tables after a start over (`started_over`); `AUTH_ENCRYPTION_KEY` is backed up apart from the database; `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
 - [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_SETUP` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema`); invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.
 - [ ] With security keys (`AUTH_MFA_WEBAUTHN=true`): the facade's `webauthn` feature; `AUTH_WEBAUTHN_RP_ID` set to the domain you will keep and `AUTH_WEBAUTHN_ORIGINS` to the web app's exact origins; the web app offers `webauthn` when the challenge lists it and sends `credential.toJSON()` back.

@@ -148,7 +148,7 @@ impl Trust {
     /// the server can open the account: a restored database may only have older ones.
     pub(crate) fn epoch(&self, group: &str, access: Access) -> Option<i64> {
         self.seen(group)
-            .filter(|_| access == Access::OnlyMyDevices)
+            .filter(|_| access == Access::EndToEnd)
             .map(|seen| seen.epoch)
     }
 

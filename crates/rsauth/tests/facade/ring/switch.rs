@@ -125,7 +125,7 @@ async fn a_waiting_invitation_does_not_stop_the_switch() {
     rotate_with(&auth, &mut b, true, &mut OsRandom)
         .await
         .unwrap();
-    assert_eq!(b.access, Access::OnlyMyDevices);
+    assert_eq!(b.access, Access::EndToEnd);
     assert_eq!(familiarity(&b, &d), Familiarity::New);
 }
 

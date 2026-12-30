@@ -140,7 +140,7 @@ impl DeviceKey {
     }
 
     /// The keys from the server's answer `sealed`, after they checked `header`.
-    /// [`VaultError::OnlyMyDevices`] when `memory` says that this device saw the account closed to
+    /// [`VaultError::EndToEnd`] when `memory` says that this device saw the account closed to
     /// the server: it never opens again on the server's word, only with the person's own slot.
     pub fn open(
         &self,
@@ -149,8 +149,8 @@ impl DeviceKey {
         account: &str,
         sealed: &str,
     ) -> Result<Keys, VaultError> {
-        if memory.access() == Some(Access::OnlyMyDevices) {
-            return Err(VaultError::OnlyMyDevices);
+        if memory.access() == Some(Access::EndToEnd) {
+            return Err(VaultError::EndToEnd);
         }
         if header.access() != Access::Server {
             return Err(VaultError::MissingSlot);
