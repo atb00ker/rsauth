@@ -221,7 +221,7 @@ Applications that share collections use the native `rsauth-vault` key ring in th
 
 ## The Sign-In Password
 
-With OPAQUE password sign-in, the password a person signs in with can unlock the vault ([ADR-016](../../docs/adr/016-vault-password-slots.md)). `@serenity-kit/opaque` returns a 64-byte `exportKey` from `finishLogin` and `finishRegistration` that the server never sees; a `password` slot wraps the data key under `HKDF-SHA256(exportKey, salt, "rsauth/vault/kek/password/v1")`, with a random salt per slot.
+With OPAQUE password sign-in, the password a person signs in with can unlock the vault ([ADR-016](../../docs/adr/016-vault-password-slots.md)). `@serenity-kit/opaque` returns a 64-byte `exportKey` from `finishLogin` and `finishRegistration` that the server never sees, as the base64url string these functions take; a `password` slot wraps the data key under `HKDF-SHA256(exportKey, salt, "rsauth/vault/kek/password/v1")`, with a random salt per slot.
 
 ```ts
 import { change, findPasswordSlot, isVaultError, newSlotId, open, passwordSlot } from "@rsauth/vault";

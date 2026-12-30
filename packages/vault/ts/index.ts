@@ -59,8 +59,8 @@ export type Slot = {
   kind: SlotKind;
   scheme: string;
   label: string;
-  /** Empty for a server slot. */
-  wrap: string;
+  /** Absent for a server slot. */
+  wrap?: string;
   kdf?: KdfParams;
   prfSalt?: string;
   credentialId?: string;
@@ -162,13 +162,19 @@ export type Standing =
 /** An encrypted record, stored in place of its JSON (ADR-023). */
 export type Envelope = { kid: string; sealed: string };
 
+/**
+ * The 64-byte OPAQUE export key, base64url as `@serenity-kit/opaque` returns it from
+ * `finishRegistration` and `finishLogin`.
+ */
+export type ExportKey = string;
+
 /** What unlocks a slot. */
 export type Secret =
   | { kind: "passphrase"; passphrase: string }
   | { kind: "recovery_key"; recovery: string }
   | { kind: "security_key"; output: Uint8Array }
-  /** The 64-byte OPAQUE export key of the sign-in, registration, change, or enrollment. */
-  | { kind: "password"; exportKey: Uint8Array };
+  /** Of the sign-in, registration, change, or enrollment. */
+  | { kind: "password"; exportKey: ExportKey };
 
 /** What a change does to the slots. */
 export type Edit = {
@@ -322,10 +328,20 @@ function toSecret(secret: Secret): unknown {
     case "security_key":
       return { ...secret, output: Array.from(secret.output) };
     case "password":
-      return { ...secret, exportKey: Array.from(secret.exportKey) };
+      return { ...secret, exportKey: Array.from(exportKeyBytes(secret.exportKey)) };
     default:
       return secret;
   }
+}
+
+function exportKeyBytes(exportKey: ExportKey): Uint8Array {
+  let text: string;
+  try {
+    text = atob(exportKey.replace(/-/g, "+").replace(/_/g, "/"));
+  } catch {
+    throw failure("Invalid", "The export key is not base64url.");
+  }
+  return Uint8Array.from(text, (character) => character.charCodeAt(0));
 }
 
 /** A new data key and key id. */
@@ -383,15 +399,14 @@ export function securityKeySlot(
 }
 
 /**
- * A password slot (ADR-016): the data key wrapped under a key derived from `exportKey`, the 64-byte
- * OPAQUE export key of the registration, password change, enrollment, or sign-in that just
- * finished (`exportKey` of `@serenity-kit/opaque`'s `finishRegistration` and `finishLogin`). After a
+ * A password slot (ADR-016): the data key wrapped under a key derived from `exportKey`, the OPAQUE
+ * export key of the registration, password change, enrollment, or sign-in that just finished. After a
  * password change, make it with the old slot's `id` and `label` and send it as a replacement at
  * once: the old slot opens only with the old password's export key. A vault never holds a
  * password slot alone.
  */
-export function passwordSlot(keys: Keys, id: string, label: string, exportKey: Uint8Array): Slot {
-  return wasm.passwordSlot(keys, id, label, exportKey);
+export function passwordSlot(keys: Keys, id: string, label: string, exportKey: ExportKey): Slot {
+  return wasm.passwordSlot(keys, id, label, exportKeyBytes(exportKey));
 }
 
 /** The vault's password slot, if it has one. */

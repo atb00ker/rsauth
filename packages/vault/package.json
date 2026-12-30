@@ -31,9 +31,11 @@
     "test:browser": "node --test browser/*.test.ts"
   },
   "devDependencies": {
+    "@rsauth/contracts": "workspace:*",
     "@tsconfig/node22": "catalog:",
     "@types/node": "catalog:",
     "playwright-core": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "zod": "catalog:"
   }
 }
