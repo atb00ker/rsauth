@@ -14,7 +14,7 @@
 //! the axum router (whose public routes are rate limited per client IP) must limit them
 //! themselves, for example with [`crate::RateLimiter`].
 //!
-//! During a rotation of the server setup (ADR-017), `AUTH_OPAQUE_SETUP_PREVIOUS` answers the
+//! During a rotation of the server setup (ADR-017), `AUTH_OPAQUE_KEY_PREVIOUS` answers the
 //! records made under it. A sign-in that proves such a record hands the client a rekey token
 //! ([`OpaqueSignIn::rekey`]), with which the signed-in client registers the same password under
 //! the current setup ([`OpaqueService::rekey_start`], [`OpaqueService::rekey_finish`]).
@@ -60,7 +60,7 @@ pub struct OpaqueService {
     ports: Ports,
     records: Arc<dyn OpaqueRepository>,
     server: Arc<dyn OpaqueServer>,
-    /// The OPAQUE server setups (`AUTH_OPAQUE_SETUP`, and `AUTH_OPAQUE_SETUP_PREVIOUS` during a
+    /// The OPAQUE server setups (`AUTH_OPAQUE_KEY`, and `AUTH_OPAQUE_KEY_PREVIOUS` during a
     /// rotation) with their public keys, which the records made under them carry.
     setups: Setups,
     config: AuthConfig,
@@ -100,7 +100,7 @@ impl OpaqueService {
         let Some(setups) = Setups::load(server.as_ref(), &config)? else {
             return Err(AuthError::internal(
                 "rsauth.opaque.setup-missing",
-                "OPAQUE needs AUTH_OPAQUE_SETUP",
+                "OPAQUE needs AUTH_OPAQUE_KEY",
             ));
         };
         let step = StepUp::new(&ports, &config);
@@ -126,7 +126,7 @@ impl OpaqueService {
         self.setups.current().key()
     }
 
-    /// The public key (base64url) of the previous setup (`AUTH_OPAQUE_SETUP_PREVIOUS`) during a
+    /// The public key (base64url) of the previous setup (`AUTH_OPAQUE_KEY_PREVIOUS`) during a
     /// rotation: records that carry it still sign in, and their clients are asked to register
     /// again (ADR-017).
     pub fn previous_key(&self) -> Option<&str> {

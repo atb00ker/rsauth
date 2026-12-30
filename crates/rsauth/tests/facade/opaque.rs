@@ -581,7 +581,7 @@ async fn a_previous_setup_must_be_a_readable_other_one() {
         .opaque_previous(&setup)
         .build()
         .expect_err("the same setup");
-    assert_eq!(same.fields, ["AUTH_OPAQUE_SETUP_PREVIOUS"]);
+    assert_eq!(same.fields, ["AUTH_OPAQUE_KEY_PREVIOUS"]);
     // Bytes the server cannot read as a setup fail at startup.
     let unreadable = format!(
         "{}:{}",
@@ -631,7 +631,7 @@ async fn a_setup_of_another_suite_is_refused_at_startup() {
             .build()
             .expect_err("no suite")
             .fields,
-        ["AUTH_OPAQUE_SETUP"]
+        ["AUTH_OPAQUE_KEY"]
     );
     assert!(restart(&fakes, &setup, None).await.is_ok());
 }

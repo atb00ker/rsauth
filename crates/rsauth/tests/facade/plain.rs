@@ -527,7 +527,7 @@ async fn every_account_has_a_vault() {
 async fn end_to_end_by_default_needs_the_clients_step() {
     let env: std::collections::HashMap<&str, &str> = [
         ("AUTH_PUBLIC_URL", SERVER),
-        ("AUTH_OPAQUE_SETUP", Fakes::SETUP),
+        ("AUTH_OPAQUE_KEY", Fakes::SETUP),
         ("AUTH_END_TO_END_BY_DEFAULT", "true"),
     ]
     .into();

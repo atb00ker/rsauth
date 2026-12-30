@@ -3,14 +3,14 @@
 /**
  * `GET /admin/opaque/records`: how many OPAQUE password records each server setup answers
  * (ADR-017). During a rotation `previous` falls as people sign in; at `0` the operator removes
- * `AUTH_OPAQUE_SETUP_PREVIOUS`.
+ * `AUTH_OPAQUE_KEY_PREVIOUS`.
  */
 export type OpaqueRecordsResponse = { 
 /**
- * Records under `AUTH_OPAQUE_SETUP`.
+ * Records under `AUTH_OPAQUE_KEY`.
  */
 current: number, 
 /**
- * Records under `AUTH_OPAQUE_SETUP_PREVIOUS`; absent while none is set.
+ * Records under `AUTH_OPAQUE_KEY_PREVIOUS`; absent while none is set.
  */
 previous?: number, };

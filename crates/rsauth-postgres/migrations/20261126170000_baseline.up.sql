@@ -473,7 +473,7 @@ CREATE INDEX passkey_challenges_expires_at_idx ON auth.passkey_challenges (expir
 -- envelope); the server cannot open it. identifier is the random credential identifier the
 -- server's OPRF key derives from; suite names the protocol version and cipher suite; server_key
 -- is the server's public key (base64url) when the record was made, so a change of
--- AUTH_OPAQUE_SETUP shows. Administrators count the records under each server key (ADR-017).
+-- AUTH_OPAQUE_KEY shows. Administrators count the records under each server key (ADR-017).
 CREATE TABLE auth.opaque_credentials (
   created_at timestamptz NOT NULL,
   changed_at timestamptz NOT NULL,
@@ -491,7 +491,7 @@ CREATE INDEX opaque_credentials_server_key_idx ON auth.opaque_credentials (serve
 -- lockout counters, and the client IP key and window it counted a failure against), a
 -- registration, or an enrollment (with the hash of the enrollment token it spends at the
 -- finish). A sign-in that proves a record made under the previous setup
--- (`AUTH_OPAQUE_SETUP_PREVIOUS`) stores a `rekey-grant`, and the grant starts a `rekey`, the
+-- (`AUTH_OPAQUE_KEY_PREVIOUS`) stores a `rekey-grant`, and the grant starts a `rekey`, the
 -- registration of the same password under the current setup (ADR-017); both keep the credential
 -- identifier of the record the sign-in proved (`proved`). Taken (deleted) once;
 -- `AuthService::purge` deletes expired ones.

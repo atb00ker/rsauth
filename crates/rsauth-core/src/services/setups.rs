@@ -1,6 +1,6 @@
 //! [`Setups`]: the OPAQUE server setups sign-in answers with (ADR-011, ADR-017): the current
-//! one (`AUTH_OPAQUE_SETUP`), under which every new record is made, and during a rotation the
-//! previous one (`AUTH_OPAQUE_SETUP_PREVIOUS`), which answers only the records made under it.
+//! one (`AUTH_OPAQUE_KEY`), under which every new record is made, and during a rotation the
+//! previous one (`AUTH_OPAQUE_KEY_PREVIOUS`), which answers only the records made under it.
 
 use crate::config::{AuthConfig, OpaqueSetup};
 #[cfg(feature = "password")]
@@ -58,7 +58,7 @@ impl Setups {
         };
         if current.suite() != server.suite() {
             return Err(AuthError::internal(
-                "rsauth.opaque.suite-mismatch AUTH_OPAQUE_SETUP",
+                "rsauth.opaque.suite-mismatch AUTH_OPAQUE_KEY",
                 format!(
                     "the OPAQUE setup is for suite {}, the server runs {}",
                     current.suite(),
@@ -71,7 +71,7 @@ impl Setups {
             && previous.suite() != server.suite()
         {
             return Err(AuthError::internal(
-                "rsauth.opaque.suite-mismatch AUTH_OPAQUE_SETUP_PREVIOUS",
+                "rsauth.opaque.suite-mismatch AUTH_OPAQUE_KEY_PREVIOUS",
                 format!(
                     "the previous OPAQUE setup is for suite {}, the server runs {}",
                     previous.suite(),
@@ -82,7 +82,7 @@ impl Setups {
         let previous = match config.opaque_previous() {
             Some(previous) => Some(Keyed::load(server, previous).map_err(|_| {
                 AuthError::internal(
-                    "rsauth.opaque.setup-invalid AUTH_OPAQUE_SETUP_PREVIOUS",
+                    "rsauth.opaque.setup-invalid AUTH_OPAQUE_KEY_PREVIOUS",
                     "the previous OPAQUE setup does not parse",
                 )
             })?),
@@ -93,7 +93,7 @@ impl Setups {
             .is_some_and(|previous| previous.key == current.key)
         {
             return Err(AuthError::internal(
-                "rsauth.opaque.setup-repeated AUTH_OPAQUE_SETUP_PREVIOUS",
+                "rsauth.opaque.setup-repeated AUTH_OPAQUE_KEY_PREVIOUS",
                 "the previous OPAQUE setup has the current one's server key",
             ));
         }

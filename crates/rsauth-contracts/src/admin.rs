@@ -99,15 +99,15 @@ pub struct PasswordSetResponse {
 
 /// `GET /admin/opaque/records`: how many OPAQUE password records each server setup answers
 /// (ADR-017). During a rotation `previous` falls as people sign in; at `0` the operator removes
-/// `AUTH_OPAQUE_SETUP_PREVIOUS`.
+/// `AUTH_OPAQUE_KEY_PREVIOUS`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
 #[schema(as = rsauth::OpaqueRecordsResponse)]
 pub struct OpaqueRecordsResponse {
-    /// Records under `AUTH_OPAQUE_SETUP`.
+    /// Records under `AUTH_OPAQUE_KEY`.
     pub current: u64,
-    /// Records under `AUTH_OPAQUE_SETUP_PREVIOUS`; absent while none is set.
+    /// Records under `AUTH_OPAQUE_KEY_PREVIOUS`; absent while none is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous: Option<u64>,
 }

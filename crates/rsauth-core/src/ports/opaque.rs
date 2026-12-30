@@ -14,7 +14,7 @@ use crate::error::AuthResult;
 use crate::values::{Email, TokenHash, UserId, Username};
 
 /// The OPAQUE protocol on the server (`rsauth-opaque` implements it with opaque-ke). Stateless:
-/// every call receives the server setup (`AUTH_OPAQUE_SETUP`), and the core stores the states
+/// every call receives the server setup (`AUTH_OPAQUE_KEY`), and the core stores the states
 /// a call returns. The work is a few group operations: the key stretching (Argon2id) runs on
 /// the client only.
 ///

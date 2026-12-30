@@ -8,7 +8,7 @@ Accepted (issue #12, "the password as an E2EE key"). Amends [ADR-007](./007-e2ee
 
 A vault slot unlocked by the sign-in password must not depend on anything the server sees. Password sign-in is OPAQUE ([ADR-011](./011-opaque-password-authentication.md)): every registration and sign-in gives the client a 64-byte **export key** that the server never sees and cannot compute, and that stays the same for every sign-in with the same registration. Unlocking the vault with the password a person already types saves them a second secret.
 
-The export key is bound to one registration of the password, not to the password itself. A password change, an administrator's enrollment, a recovery by email ([ADR-013](./013-smtp-mailer.md)), or a new `AUTH_OPAQUE_SETUP` gives another export key, and only the change is made by a client that still holds the old one. Constraints:
+The export key is bound to one registration of the password, not to the password itself. A password change, an administrator's enrollment, a recovery by email ([ADR-013](./013-smtp-mailer.md)), or a new `AUTH_OPAQUE_KEY` gives another export key, and only the change is made by a client that still holds the old one. Constraints:
 
 - The server must never see the export key or the key derived from it.
 - Sign-in methods stay isolated ([ADR-003](./003-sign-in-methods.md)): the vault must not call into the OPAQUE service, and a vault without password sign-in must not touch OPAQUE storage.
@@ -29,7 +29,7 @@ The vault service gets OPAQUE storage only when password sign-in is enabled (`AU
 
 ### Stale Detection
 
-The server binds every new or rewrapped password slot to the account's current record: it stores `password_record`, the SHA-256 of the record's random credential identifier, which ADR-011 makes fresh on every registration (sign-up, change, enrollment). Only a record this server's sign-in accepts counts: `OpaqueRepository::identifier` takes the suite and the server keys of `AUTH_OPAQUE_SETUP` and, during a rotation, of `AUTH_OPAQUE_SETUP_PREVIOUS` ([ADR-017](./017-opaque-setup-rotation.md)), and answers `None` for a record of another, as sign-in treats it as missing. On every read of the vault (`GET /auth/vault`, and the answers of create, change, and rotate), a password slot reads `stale: true` when its binding no longer matches the account's record, when the account has no record, or when password sign-in is off. A replace that keeps the same wrap (a relabel) keeps the binding; a new wrap takes the current one.
+The server binds every new or rewrapped password slot to the account's current record: it stores `password_record`, the SHA-256 of the record's random credential identifier, which ADR-011 makes fresh on every registration (sign-up, change, enrollment). Only a record this server's sign-in accepts counts: `OpaqueRepository::identifier` takes the suite and the server keys of `AUTH_OPAQUE_KEY` and, during a rotation, of `AUTH_OPAQUE_KEY_PREVIOUS` ([ADR-017](./017-opaque-setup-rotation.md)), and answers `None` for a record of another, as sign-in treats it as missing. On every read of the vault (`GET /auth/vault`, and the answers of create, change, and rotate), a password slot reads `stale: true` when its binding no longer matches the account's record, when the account has no record, or when password sign-in is off. A replace that keeps the same wrap (a relabel) keeps the binding; a new wrap takes the current one.
 
 So after a recovery reset or an administrator's enrollment the next `GET /auth/vault` shows the slot as stale, and the client offers the other slots instead of a password that no longer opens anything. The flag is a hint the server computes and does not seal; the client's unwrap is the proof: a password slot that fails to open reports `VaultError::StalePassword` ("StalePassword" in the npm package) rather than `WrongSecret`, since an export key from a finished OPAQUE exchange is right by construction.
 
@@ -52,7 +52,7 @@ The schema adds `password` to `auth.vault_slots.kind`, the columns `salt text` a
 ### Threat Model
 
 - A reader of the database alone gets the wrap, the salt, and the binding digest, none of which helps without the export key, which needs the password and an OPAQUE exchange with the server's setup.
-- Against a compromised server, a password slot is only as strong as the sign-in password. Whoever holds the database and `AUTH_OPAQUE_SETUP` (a hostile server, or a thief of both) can run the OPAQUE exchange of the account's record alone and test password guesses offline, each at the cost of the client's Argon2id stretching; a guess that opens the record also gives the export key that unwraps the slot. During a rotation ([ADR-017](./017-opaque-setup-rotation.md)) the previous setup counts as well. People who need more than their password's strength against such an attacker keep the data behind a passphrase, a recovery key, or a security key instead.
+- Against a compromised server, a password slot is only as strong as the sign-in password. Whoever holds the database and `AUTH_OPAQUE_KEY` (a hostile server, or a thief of both) can run the OPAQUE exchange of the account's record alone and test password guesses offline, each at the cost of the client's Argon2id stretching; a guess that opens the record also gives the export key that unwraps the slot. During a rotation ([ADR-017](./017-opaque-setup-rotation.md)) the previous setup counts as well. People who need more than their password's strength against such an attacker keep the data behind a passphrase, a recovery key, or a security key instead.
 - A hostile server can lie about `stale`; at worst a client tries the unwrap and gets `StalePassword`, or skips a slot that would have opened.
 - The binding is set when the server stores the wrap, from a read of the record just before the vault's save, not in its transaction. A session that kept an old export key could rewrap after another device changed the password; the change and reset revoke the other sessions and challenges, which narrows this to a request already in flight, and the slot then reads fresh but fails to open (`StalePassword`), with other slots still working. Reading the record inside the save would not close this: the client made the wrap before the request, so the server cannot tell which registration it came from.
 
@@ -73,7 +73,7 @@ The schema adds `password` to `auth.vault_slots.kind`, the columns `salt text` a
 ### Neutral
 
 - `stale` is in every slot answer (always `false` for other kinds) and is not sealed.
-- A new `AUTH_OPAQUE_SETUP` without the old one as `AUTH_OPAQUE_SETUP_PREVIOUS` makes every record answer as missing, so every password slot reads stale until its owner registers again; with it ([ADR-017](./017-opaque-setup-rotation.md)) slots stay fresh until each rekey.
+- A new `AUTH_OPAQUE_KEY` without the old one as `AUTH_OPAQUE_KEY_PREVIOUS` makes every record answer as missing, so every password slot reads stale until its owner registers again; with it ([ADR-017](./017-opaque-setup-rotation.md)) slots stay fresh until each rekey.
 
 ## Alternatives Considered
 

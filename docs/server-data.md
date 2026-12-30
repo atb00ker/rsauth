@@ -29,7 +29,7 @@ The [vault](adr/007-e2ee-vault.md) is the part that is end to end. It holds the 
 | `sessions` | IP address, user agent, methods, assurance, times | Readable | People recognize and end their own sessions |
 | `access_tokens` | Token | Hashed | |
 | `access_tokens` | Name, scopes, times | Readable | People recognize and end their own tokens |
-| `opaque_credentials` | OPAQUE record, identifier, server key, suite | The password never reaches the server | With the database and `AUTH_OPAQUE_SETUP` together, somebody can still guess weak passwords |
+| `opaque_credentials` | OPAQUE record, identifier, server key, suite | The password never reaches the server | With the database and `AUTH_OPAQUE_KEY` together, somebody can still guess weak passwords |
 | `opaque_states` | Username, IP address and state of a sign-in under way | Readable, short-lived | Two steps of one exchange |
 | `opaque_enrollments` | Token | Hashed | |
 | `email_challenges` | Email address, purpose, attempts | Readable, short-lived | Sends and checks a code |
@@ -74,7 +74,7 @@ Application rows reveal which records belong to a collection even when the colle
 
 ## Limits
 
-- **A password slot can be guessed.** Whoever has the database and `AUTH_OPAQUE_SETUP` can try passwords without the server noticing. A recovery key, a long passphrase or a security key does not have this weakness.
+- **A password slot can be guessed.** Whoever has the database and `AUTH_OPAQUE_KEY` can try passwords without the server noticing. A recovery key, a long passphrase or a security key does not have this weakness.
 - **First contact is trust on first use.** A server can hand out a wrong sharing key until two people compare their codes.
 - **Deletion and withholding** cannot be prevented by encryption. Devices notice some of it ([ADR-023](adr/023-shared-record-encryption.md), [ADR-024](adr/024-sharing-between-encrypted-accounts.md)).
 - **`AUTH_ENCRYPTION_KEY` protects copies, not the running server.** Whoever has it and the database reads display names and what applications sealed with it. Losing it makes them unreadable. It can be replaced ([ADR-028](adr/028-server-side-encryption.md)).

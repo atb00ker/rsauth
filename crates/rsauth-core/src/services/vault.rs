@@ -512,8 +512,8 @@ impl std::fmt::Debug for Rotation {
 }
 
 /// The OPAQUE records password slots are bound to (ADR-016), and what a record this server's
-/// sign-in accepts carries: the suite and the server key of `AUTH_OPAQUE_SETUP`, or during a
-/// rotation of `AUTH_OPAQUE_SETUP_PREVIOUS` (ADR-017). A record of another suite or setup counts
+/// sign-in accepts carries: the suite and the server key of `AUTH_OPAQUE_KEY`, or during a
+/// rotation of `AUTH_OPAQUE_KEY_PREVIOUS` (ADR-017). A record of another suite or setup counts
 /// as missing, as it does for sign-in.
 struct Passwords {
     records: Arc<dyn OpaqueRepository>,

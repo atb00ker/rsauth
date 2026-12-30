@@ -135,7 +135,7 @@ impl SignIn {
 
 /// The outcome of a proven OPAQUE password ([`crate::OpaqueService::login_finish`]): the
 /// [`SignIn`] every method answers, and while the account's record was made under the previous
-/// server setup (`AUTH_OPAQUE_SETUP_PREVIOUS`, ADR-017), a rekey token. With it, the client
+/// server setup (`AUTH_OPAQUE_KEY_PREVIOUS`, ADR-017), a rekey token. With it, the client
 /// registers the same password under the current setup once it holds the session
 /// ([`crate::OpaqueService::rekey_start`]), and then wraps a vault password slot again with
 /// the new export key. Shown to the client once; only its hash is stored. `Debug` hides it.
@@ -158,8 +158,8 @@ impl OpaqueSignIn {
 }
 
 /// How many OPAQUE records each server setup answers ([`crate::AdminService::opaque_records`],
-/// ADR-017): `current` under `AUTH_OPAQUE_SETUP`, and `previous` under
-/// `AUTH_OPAQUE_SETUP_PREVIOUS` (`None` while none is set).
+/// ADR-017): `current` under `AUTH_OPAQUE_KEY`, and `previous` under
+/// `AUTH_OPAQUE_KEY_PREVIOUS` (`None` while none is set).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct RecordCounts {

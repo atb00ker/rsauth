@@ -70,8 +70,8 @@ const TOUCH_INTERVAL: &str = "touch_interval";
 const ORDER: &[&str] = &[
     METHODS,
     PUBLIC_URL,
-    opaque::SETUP,
-    opaque::SETUP_PREVIOUS,
+    opaque::KEY,
+    opaque::KEY_PREVIOUS,
     opaque::ENROLL_HOURS,
     REGISTRATION,
     ACCESS_TOKENS,
@@ -295,11 +295,11 @@ impl ConfigError {
 pub struct AuthConfig {
     methods: Vec<AuthMethod>,
     opaque_setup: Option<OpaqueSetup>,
-    /// `AUTH_OPAQUE_SETUP` was given but does not decode (reported by `build`).
+    /// `AUTH_OPAQUE_KEY` was given but does not decode (reported by `build`).
     invalid_setup: bool,
-    /// The setup before a rotation (`AUTH_OPAQUE_SETUP_PREVIOUS`, ADR-017).
+    /// The setup before a rotation (`AUTH_OPAQUE_KEY_PREVIOUS`, ADR-017).
     opaque_previous: Option<OpaqueSetup>,
-    /// `AUTH_OPAQUE_SETUP_PREVIOUS` was given but does not decode (reported by `build`).
+    /// `AUTH_OPAQUE_KEY_PREVIOUS` was given but does not decode (reported by `build`).
     invalid_previous: bool,
     opaque_enrollment: SignedDuration,
     password_min_length: u32,
@@ -426,9 +426,9 @@ impl AuthConfig {
         let signup = SignupConfig::parse(&mut reader);
         // The OPAQUE setup is read only while password sign-in is enabled (ADR-011).
         let (opaque_setup, enroll_hours) = if methods.contains(&AuthMethod::Password) {
-            let setup = reader.text(opaque::SETUP);
+            let setup = reader.text(opaque::KEY);
             if setup.as_deref().and_then(OpaqueSetup::parse).is_none() {
-                reader.reject(opaque::SETUP);
+                reader.reject(opaque::KEY);
             }
             let hours = reader.number(
                 opaque::ENROLL_HOURS,
@@ -441,7 +441,7 @@ impl AuthConfig {
         };
         // Read whatever the methods: `build` refuses a previous setup without password sign-in,
         // since it would silently answer nothing.
-        let opaque_previous = reader.text(opaque::SETUP_PREVIOUS);
+        let opaque_previous = reader.text(opaque::KEY_PREVIOUS);
         // Only password sign-in registers accounts and locks them.
         let password = methods.contains(&AuthMethod::Password);
         let registration = if password {
@@ -601,7 +601,7 @@ impl AuthConfig {
                 email::SECRET,
                 forward::PROVIDER,
                 forward::PROXIES,
-                opaque::SETUP,
+                opaque::KEY,
             ];
             for field in &error.fields {
                 if !fields.contains(field) && !registrations.contains(field) {
@@ -644,7 +644,7 @@ impl AuthConfig {
         self.password_min_length
     }
 
-    /// The OPAQUE server setup (`AUTH_OPAQUE_SETUP`) while password sign-in is enabled: a root
+    /// The OPAQUE server setup (`AUTH_OPAQUE_KEY`) while password sign-in is enabled: a root
     /// secret that only the OPAQUE port reads.
     pub(crate) fn opaque_setup(&self) -> Option<&OpaqueSetup> {
         self.opaque_setup
@@ -652,7 +652,7 @@ impl AuthConfig {
             .filter(|_| self.enabled(AuthMethod::Password))
     }
 
-    /// The previous OPAQUE server setup (`AUTH_OPAQUE_SETUP_PREVIOUS`) during a rotation
+    /// The previous OPAQUE server setup (`AUTH_OPAQUE_KEY_PREVIOUS`) during a rotation
     /// (ADR-017): it answers only the records made under it. A root secret like the current one.
     pub(crate) fn opaque_previous(&self) -> Option<&OpaqueSetup> {
         self.opaque_previous
@@ -941,7 +941,7 @@ impl AuthConfigBuilder {
         self
     }
 
-    /// The OPAQUE server setup (`AUTH_OPAQUE_SETUP`): base64url, with or without padding, as
+    /// The OPAQUE server setup (`AUTH_OPAQUE_KEY`): base64url, with or without padding, as
     /// `rsauth::opaque::generate_setup` writes it. A root secret: the same on every instance,
     /// kept out of the database, and backed up.
     pub fn opaque_setup(mut self, setup: impl AsRef<str>) -> Self {
@@ -951,7 +951,7 @@ impl AuthConfigBuilder {
         self
     }
 
-    /// The OPAQUE server setup before a rotation (`AUTH_OPAQUE_SETUP_PREVIOUS`, ADR-017), in the
+    /// The OPAQUE server setup before a rotation (`AUTH_OPAQUE_KEY_PREVIOUS`, ADR-017), in the
     /// form of [`AuthConfigBuilder::opaque_setup`]. Sign-in answers the records made under it
     /// with it and asks their clients to register again under the current setup; new records
     /// always use the current one. Must differ from the current setup and needs password
@@ -1214,12 +1214,12 @@ impl AuthConfigBuilder {
                     && config.methods.iter().all(AuthMethod::compiled),
             ),
             (
-                opaque::SETUP,
+                opaque::KEY,
                 !config.enabled(AuthMethod::Password)
                     || (config.opaque_setup.is_some() && !config.invalid_setup),
             ),
             (
-                opaque::SETUP_PREVIOUS,
+                opaque::KEY_PREVIOUS,
                 !config.invalid_previous
                     && config.opaque_previous.as_ref().is_none_or(|previous| {
                         config.enabled(AuthMethod::Password)
@@ -1511,7 +1511,7 @@ impl Reader<'_> {
 mod tests {
     use super::*;
 
-    /// A valid `AUTH_OPAQUE_SETUP` (required while password sign-in is on), which `env` adds
+    /// A valid `AUTH_OPAQUE_KEY` (required while password sign-in is on), which `env` adds
     /// unless `pairs` set the variable themselves.
     fn setup() -> String {
         format!("opaque-v1:{}", crate::values::base64::encode(&[7; 128]))
@@ -1529,7 +1529,7 @@ mod tests {
                 || !value.contains(char::is_alphabetic)
         });
         if password {
-            env.insert("AUTH_OPAQUE_SETUP".to_owned(), setup());
+            env.insert("AUTH_OPAQUE_KEY".to_owned(), setup());
         }
         env.insert("AUTH_PUBLIC_URL".to_owned(), SERVER.to_owned());
         env.extend(
@@ -1672,7 +1672,7 @@ mod tests {
     #[test]
     fn reads_the_opaque_setup_while_password_sign_in_is_on() {
         let setup = format!("opaque-v1:{}", crate::values::base64::encode(&[9; 128]));
-        let config = AuthConfig::parse(&env(&[("AUTH_OPAQUE_SETUP", &setup)])).expect("valid");
+        let config = AuthConfig::parse(&env(&[("AUTH_OPAQUE_KEY", &setup)])).expect("valid");
         assert_eq!(
             config.opaque_setup().map(|setup| setup.bytes().len()),
             Some(128)
@@ -1681,17 +1681,11 @@ mod tests {
             !format!("{config:?}").contains(&setup),
             "the setup is redacted"
         );
-        assert_eq!(fields(&[("AUTH_OPAQUE_SETUP", "")]), ["AUTH_OPAQUE_SETUP"]);
-        assert_eq!(
-            fields(&[("AUTH_OPAQUE_SETUP", "short")]),
-            ["AUTH_OPAQUE_SETUP"]
-        );
+        assert_eq!(fields(&[("AUTH_OPAQUE_KEY", "")]), ["AUTH_OPAQUE_KEY"]);
+        assert_eq!(fields(&[("AUTH_OPAQUE_KEY", "short")]), ["AUTH_OPAQUE_KEY"]);
         // A setup that names no suite is refused.
         let bare = crate::values::base64::encode(&[9; 128]);
-        assert_eq!(
-            fields(&[("AUTH_OPAQUE_SETUP", &bare)]),
-            ["AUTH_OPAQUE_SETUP"]
-        );
+        assert_eq!(fields(&[("AUTH_OPAQUE_KEY", &bare)]), ["AUTH_OPAQUE_KEY"]);
         assert_eq!(config.opaque_enrollment(), SignedDuration::from_hours(72));
         let short = AuthConfig::parse(&env(&[("AUTH_OPAQUE_ENROLL_HOURS", "24")])).expect("valid");
         assert_eq!(short.opaque_enrollment(), SignedDuration::from_hours(24));
@@ -1717,20 +1711,20 @@ mod tests {
                 ("AUTH_METHODS", "email"),
                 ("AUTH_EMAIL_LINK_URL", "https://app.example/auth/email"),
                 ("AUTH_EMAIL_SECRET", "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya"), // gitleaks:allow (made up for this test)
-                ("AUTH_OPAQUE_SETUP", "not read"),
+                ("AUTH_OPAQUE_KEY", "not read"),
                 ("AUTH_OPAQUE_ENROLL_HOURS", "0"),
             ]),
-            ["AUTH_OPAQUE_ENROLL_HOURS", "AUTH_OPAQUE_SETUP"]
+            ["AUTH_OPAQUE_ENROLL_HOURS", "AUTH_OPAQUE_KEY"]
         );
         let built = AuthConfig::builder().public_url(SERVER).build();
-        assert_eq!(built.expect_err("no setup").fields, ["AUTH_OPAQUE_SETUP"]);
+        assert_eq!(built.expect_err("no setup").fields, ["AUTH_OPAQUE_KEY"]);
     }
 
     #[test]
     fn reads_a_previous_opaque_setup_and_refuses_a_misconfigured_one() {
         let previous = format!("opaque-v1:{}", crate::values::base64::encode(&[8; 128]));
         let config =
-            AuthConfig::parse(&env(&[("AUTH_OPAQUE_SETUP_PREVIOUS", &previous)])).expect("valid");
+            AuthConfig::parse(&env(&[("AUTH_OPAQUE_KEY_PREVIOUS", &previous)])).expect("valid");
         assert_eq!(
             config.opaque_previous().map(|setup| setup.bytes().to_vec()),
             Some(vec![8; 128])
@@ -1748,8 +1742,8 @@ mod tests {
         // Unreadable, or the current setup again.
         for value in ["short", "not base64!", setup().as_str()] {
             assert_eq!(
-                fields(&[("AUTH_OPAQUE_SETUP_PREVIOUS", value)]),
-                ["AUTH_OPAQUE_SETUP_PREVIOUS"],
+                fields(&[("AUTH_OPAQUE_KEY_PREVIOUS", value)]),
+                ["AUTH_OPAQUE_KEY_PREVIOUS"],
                 "{value}"
             );
         }
@@ -1759,7 +1753,7 @@ mod tests {
                 .build()
                 .expect_err("the same setup")
                 .fields,
-            ["AUTH_OPAQUE_SETUP_PREVIOUS"]
+            ["AUTH_OPAQUE_KEY_PREVIOUS"]
         );
         // Without password sign-in it would answer nothing: refused, unlike the current setup.
         assert_eq!(
@@ -1767,9 +1761,9 @@ mod tests {
                 ("AUTH_METHODS", "email"),
                 ("AUTH_EMAIL_LINK_URL", "https://app.example/auth/email"),
                 ("AUTH_EMAIL_SECRET", "q7Zt3vLx9Rk2Wm8Pn4Hd6Fj1Bc5Gs0Ya"), // gitleaks:allow (made up for this test)
-                ("AUTH_OPAQUE_SETUP_PREVIOUS", &previous),
+                ("AUTH_OPAQUE_KEY_PREVIOUS", &previous),
             ]),
-            ["AUTH_OPAQUE_SETUP_PREVIOUS"]
+            ["AUTH_OPAQUE_KEY_PREVIOUS"]
         );
     }
 
@@ -2295,7 +2289,7 @@ mod tests {
                 "AUTH_PASSWORD_RECOVERY_URL",
                 "https://app.example/auth/reset",
             ),
-            ("AUTH_OPAQUE_SETUP", setup.as_str()),
+            ("AUTH_OPAQUE_KEY", setup.as_str()),
         ];
         let read = |extra: &[(&str, &str)]| {
             let pairs: Vec<(&str, &str)> = base.iter().chain(extra).copied().collect();
@@ -2707,7 +2701,7 @@ mod tests {
         let env: HashMap<&str, &str> = HashMap::from([
             ("AUTH_PUBLIC_URL", SERVER),
             ("AUTH_REGISTRATION", "open"),
-            ("AUTH_OPAQUE_SETUP", setup.as_str()),
+            ("AUTH_OPAQUE_KEY", setup.as_str()),
         ]);
         assert_eq!(
             AuthConfig::parse(&env).expect("valid").registration(),
