@@ -516,9 +516,13 @@ export function retryAfterSecs(error: ErrorResponse): number | undefined {
 }
 
 const utf8 = new TextEncoder();
-// The characters `DisplayName` refuses in `rsauth-core`.
+// The characters `DisplayName` refuses in `rsauth-core`: the selectors U+E0100 to U+E01EF only
+// where they do not follow a Han character.
 const hidden =
-  /[\p{Cc}\u00AD\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]|\u034F|\u17B4|\u17B5/u;
+  /[\p{Cc}\u00AD\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E00FF}\u{E01F0}-\u{E0FFF}]|\u034F|\u17B4|\u17B5|(?<![\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\u{20000}-\u{2FA1F}\u{30000}-\u{323AF}])[\u{E0100}-\u{E01EF}]/u;
+// A name of only these shows nothing: white space, joiners, variation selectors, format marks.
+const blank =
+  /^(?:\s|\u200C|\u200D|[\u180B-\u180D]|\u180F|[\uFE00-\uFE0F]|[\u{1D173}-\u{1D17A}]|[\u{E0100}-\u{E01EF}])*$/u;
 
 /** Length in UTF-8 bytes, as the server measures passwords. */
 function bytes(value: string): number {
@@ -547,6 +551,7 @@ const displayName = z
   .string()
   .trim()
   .min(1, "Display name is required.")
+  .refine((value) => !blank.test(value), "Display name is required.")
   .refine((value) => chars(value) <= 80, "Display name must be at most 80 characters long.")
   .refine(
     (value) => !hidden.test(value),

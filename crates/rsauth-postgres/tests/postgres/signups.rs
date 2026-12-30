@@ -177,3 +177,28 @@ async fn first_run_setup_deletes_the_request(pool: PgPool) {
         .expect("claimed");
     assert!(signups.get(jane.id).await.expect("reads").is_none());
 }
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_request_during_the_approval_leaves_none_behind(pool: PgPool) {
+    let signups = SqlxSignupRepository::new(pool.clone());
+    create(&pool, "root", Role::Administrator).await;
+    let jane = pending(&pool).await;
+    let mut approval = pool.begin().await.expect("begins");
+    sqlx::query("UPDATE auth.users SET pending_since = NULL WHERE id = $1")
+        .bind(jane.id.as_uuid())
+        .execute(&mut *approval)
+        .await
+        .expect("approves");
+    let request = request(&jane, 1);
+    let saving = tokio::spawn({
+        let signups = signups.clone();
+        async move { signups.save(&request).await }
+    });
+    // The request waits for the approval.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!saving.is_finished());
+    approval.commit().await.expect("commits");
+    assert!(!saving.await.expect("joins").expect("saves"));
+    assert!(signups.get(jane.id).await.expect("reads").is_none());
+}

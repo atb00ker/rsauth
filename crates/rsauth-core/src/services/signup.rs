@@ -30,13 +30,23 @@ use crate::services::stepup::StepUp;
 use crate::values::{ClientInfo, Email, Role, UserId};
 
 /// What a pending account tells the administrators ([`SignupService::request`]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct SignupInput {
     /// Where to tell the person about the decision. Ignored when the account has a verified
     /// address, which is used instead.
     pub email: Option<String>,
     /// Who the person is and why they want an account, at most 1000 characters.
     pub note: Option<String>,
+}
+
+impl std::fmt::Debug for SignupInput {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SignupInput")
+            .field("email", &self.email.as_ref().map(|_| "***"))
+            .field("note", &self.note.as_ref().map(|_| "***"))
+            .finish()
+    }
 }
 
 /// What the decision page shows ([`SignupService::review`]): the account, its request, and what
@@ -389,6 +399,8 @@ impl SignupService {
         let to = request
             .and_then(|request| request.email)
             .or_else(|| user.verified_email().cloned());
+        // A disabled account cannot sign in: telling it that it can would be wrong.
+        let to = to.filter(|_| verdict == Verdict::Reject || !user.is_disabled());
         let mails = to.map(|to| self.tell(to, verdict)).into_iter().collect();
         Ok(Some(Decided {
             user,

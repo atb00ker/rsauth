@@ -3,6 +3,7 @@ use crate::testing::SERVER;
 
 use crate::config::{AuthConfig, Signups};
 use crate::services::fixture::{Harness, client, client_at};
+use crate::services::{AdminService, UserChanges};
 use crate::testing::FakeMailer;
 use crate::values::AuthMethod;
 
@@ -338,4 +339,29 @@ async fn every_approval_deletes_the_request() {
         let left = SignupRepository::get(left, id).await.expect("reads");
         assert!(left.is_none(), "{username}");
     }
+}
+
+#[tokio::test]
+async fn an_approved_account_that_is_disabled_gets_no_mail() {
+    let harness = harness(settings()).await;
+    let root = harness.root().await;
+    let (principal, approve, _) = requested(&harness, "jane").await;
+    AdminService::new(harness.fakes.ports(), harness.auth.config())
+        .update(&root, principal.user_id, UserChanges::new().disabled(true))
+        .await
+        .expect("disabled");
+    let decided = service(&harness)
+        .decide(&approve, Some(&root))
+        .await
+        .expect("approving stays allowed");
+    assert!(decided.notice.mails().is_empty());
+}
+
+#[test]
+fn a_signup_input_prints_no_address() {
+    let printed = format!("{:?}", input("jane@example.com", "Jane from accounting"));
+    assert!(
+        !printed.contains("jane") && printed.contains("***"),
+        "{printed}"
+    );
 }

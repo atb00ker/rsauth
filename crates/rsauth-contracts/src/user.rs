@@ -1,5 +1,7 @@
 //! The account as clients see it, shared by the `/auth/*` and `/admin/users` routes.
 
+use std::fmt;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -39,8 +41,8 @@ impl UserRole {
     }
 }
 
-/// An account.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+/// An account. `Debug` prints `***` for the address.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
 #[schema(as = rsauth::UserResponse)]
@@ -72,6 +74,25 @@ pub struct UserResponse {
     pub mfa: Option<MfaSummaryResponse>,
 }
 
+impl fmt::Debug for UserResponse {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("UserResponse")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("display_name", &self.display_name)
+            .field("role", &self.role)
+            .field("disabled", &self.disabled)
+            .field("pending", &self.pending)
+            .field("locked_until", &self.locked_until)
+            .field("email", &self.email.as_ref().map(|_| "***"))
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .field("mfa", &self.mfa)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +118,29 @@ mod tests {
             assert_eq!(UserRole::parse(role.as_str()), Some(role));
         }
         assert_eq!(UserRole::parse("Administrator"), None);
+    }
+
+    #[test]
+    fn users_print_no_address() {
+        let at = Timestamp::UNIX_EPOCH;
+        let user = UserResponse {
+            id: Uuid::nil(),
+            username: "alice".to_owned(),
+            display_name: "Alice".to_owned(),
+            role: UserRole::User,
+            disabled: false,
+            pending: false,
+            locked_until: None,
+            email: Some("alice@example.com".to_owned()),
+            created_at: at,
+            updated_at: at,
+            mfa: None,
+        };
+        let printed = format!("{user:?}");
+        assert!(
+            !printed.contains("example.com") && printed.contains("***"),
+            "{printed}"
+        );
     }
 
     #[test]

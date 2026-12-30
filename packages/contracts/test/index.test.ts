@@ -431,6 +431,16 @@ describe("requests", () => {
     }
   });
 
+  test("display names need something to see, and take Han variation selectors", () => {
+    const parse = (displayName: string) =>
+      issue(opaqueRegisterFinishRequestSchema.safeParse({ ...finish, displayName }));
+    assert.equal(parse("\uFE0F \uFE00"), "Display name is required.");
+    assert.equal(parse("\u845B\u{E0100}\u57CE"), undefined);
+    for (const name of ["A\u{E0100}", "\u845B\u{E0100}\u{E0100}"]) {
+      assert.equal(parse(name), "Display name must not contain control or invisible characters.");
+    }
+  });
+
   test("passwords are measured in characters and capped in UTF-8 bytes", () => {
     const parse = (password: string, min = 15) => issue(newPasswordSchema(min).safeParse(password));
     assert.equal(parse("a".repeat(14)), "Password must be at least 15 characters long.");
