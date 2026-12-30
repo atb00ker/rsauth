@@ -2,6 +2,7 @@
 # Checks how an application uses RSAuth: `bash scripts/check-integration.sh ../my-app`.
 # Finds the mistakes that a search can prove, and lists the code a person reviews by hand with
 # docs/integration-review.md. Reads the application's tracked files and runs nothing of it.
+# Needs cargo and node.
 set -euo pipefail
 
 if [ $# -ne 1 ] || ! app=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null); then
@@ -27,29 +28,82 @@ outside_tests() {
   done
 }
 
-manifests=$(search 'git *= *"[^"]*/rsauth"' -- '*Cargo.toml')
-if [ -z "$manifests" ]; then
+# Cargo reads the manifests, so that every way of writing a dependency counts. `--no-deps` runs and
+# fetches nothing, and it starts here so that the application's `.cargo` settings are not read.
+# One line for each finding: a kind, a tab, then the text.
+dependencies=$(git -C "$app" ls-files -z -- 'Cargo.toml' '*/Cargo.toml' \
+  | APP="$app" HERE="$here" node -e '
+const { execFileSync } = require("node:child_process");
+const { readFileSync } = require("node:fs");
+const { join, relative } = require("node:path");
+const { APP, HERE } = process.env;
+const seen = new Set();
+for (const manifest of readFileSync(0, "utf8").split("\0").filter(Boolean)) {
+  const path = join(APP, manifest);
+  if (seen.has(path)) continue;
+  let metadata;
+  try {
+    metadata = JSON.parse(execFileSync("cargo",
+      ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", path],
+      { cwd: HERE, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }));
+  } catch (error) {
+    const reason = String(error.stderr || error.message).trim().split("\n")[0];
+    console.log(`unread\t${manifest}: ${reason}`);
+    continue;
+  }
+  for (const pkg of metadata.packages) {
+    if (seen.has(pkg.manifest_path)) continue;
+    seen.add(pkg.manifest_path);
+    const file = relative(APP, pkg.manifest_path);
+    const ours = pkg.dependencies.filter((dep) =>
+      /^rsauth(-|$)/.test(dep.name) && /^git\+[^?#]*\/rsauth(\.git)?\/?([?#]|$)/.test(dep.source));
+    for (const dep of ours) {
+      const pin = /[?&](?:rev|tag)=([^&#]+)/.exec(dep.source);
+      console.log(pin ? `pin\t${decodeURIComponent(pin[1])}` : `unpinned\t${file}: ${dep.name}`);
+      if (dep.name !== "rsauth") console.log(`inner\t${file}: ${dep.name}`);
+      if (dep.kind !== "dev" && dep.features.includes("testing"))
+        console.log(`testing\t${file}: ${dep.name}`);
+    }
+    // A feature of the application can turn it on too: follow those that are on by default.
+    const names = new Set(ours.map((dep) => dep.rename || dep.name));
+    const on = ["default"];
+    for (let i = 0; i < on.length; i++) {
+      for (const value of pkg.features[on[i]] || []) {
+        const [name, feature] = value.split("/");
+        if (feature === "testing" && names.has(name.replace("?", "")))
+          console.log(`testing\t${file}: the default features turn on ${value}`);
+        else if (feature === undefined && !on.includes(value)) on.push(value);
+      }
+    }
+  }
+}
+')
+found() { awk -F'\t' -v kind="$1" '$1 == kind { print $2 }' <<<"$dependencies" | sort -u; }
+
+unread=$(found unread)
+[ -z "$unread" ] || fail "cargo cannot read a manifest, so its dependencies are unchecked" "$unread"
+if [ -z "$(found pin)$(found unpinned)" ]; then
+  [ -z "$unread" ] || exit 1
   echo "check-integration: $app does not depend on rsauth" >&2
   exit 2
 fi
 
-rev=$(sed -nE 's/.*(rev|tag) *= *"([^"]+)".*/\2/p' <<<"$manifests" | head -n 1)
-if [ -z "$rev" ]; then
-  fail "rsauth is not pinned by rev or tag" "$manifests"
-elif ! git -C "$here" merge-base --is-ancestor "$rev" HEAD 2>/dev/null; then
-  fail "the pinned rsauth ($rev) is not in this checkout's history: fetch it, or pin a released commit"
-else
-  echo "NOTE    pinned rsauth $rev is $(git -C "$here" rev-list --count "$rev..HEAD") commits behind; read the changelog for security entries"
-fi
+unpinned=$(found unpinned)
+[ -z "$unpinned" ] || fail "rsauth is not pinned by rev or tag" "$unpinned"
+while IFS= read -r rev; do
+  [ -n "$rev" ] || continue
+  if ! git -C "$here" merge-base --is-ancestor "$rev" HEAD 2>/dev/null; then
+    fail "the pinned rsauth ($rev) is not in this checkout's history: fetch it, or pin a released commit"
+  else
+    echo "NOTE    pinned rsauth $rev is $(git -C "$here" rev-list --count "$rev..HEAD") commits behind; read the changelog for security entries"
+  fi
+done <<<"$(found pin)"
 
-inner=$(search '^ *rsauth-(core|contracts|crypto|postgres|https|microsoft|oidc|opaque|smtp|axum|vault|webauthn) *[.=]' -- '*Cargo.toml')
+inner=$(found inner)
 [ -z "$inner" ] || fail "depends on an inner crate, not only on the rsauth facade" "$inner"
 
 # The in-memory fakes accept every password, so no build that serves people may have them.
-fakes=$(git -C "$app" ls-files -z -- '*Cargo.toml' | while IFS= read -r -d '' file; do
-  awk -v file="$file" '/^\[/ { section = $0 }
-    /^ *rsauth\b.*"testing"/ && section !~ /dev-dependencies/ { print file ": " $0 }' "$app/$file"
-done)
+fakes=$(found testing)
 [ -z "$fakes" ] || fail "the testing feature is on outside dev-dependencies" "$fakes"
 
 # The database contract (ADR-025). Every other column and table is RSAuth's own.
@@ -74,7 +128,7 @@ if [ -n "$(search 'RsAuth::builder' -- "${source[@]}")" ]; then
   # A secret in a tracked file outside the source is public: env samples, compose files, scripts,
   # documentation. The server has to know it to refuse it. References and placeholders are no
   # secret.
-  assignment='(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_SETUP|EMAIL_SECRET|MFA_KEY)(_PREVIOUS)?)(=|: +)["'"'"']?([^"'"'"'`[:space:]]+)'
+  assignment='(AUTH_(SETUP_TOKEN|ENCRYPTION_KEY|OPAQUE_KEY|EMAIL_SECRET|MFA_KEY)(_PREVIOUS)?)(=|: +)["'"'"']?([^"'"'"'`[:space:]]+)'
   while IFS=: read -r file _ line; do
     [[ $line =~ $assignment ]] || continue
     name=${BASH_REMATCH[1]}

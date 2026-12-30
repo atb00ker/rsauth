@@ -171,6 +171,9 @@ jobs:
           pnpm boundaries
           bash scripts/check-defaults.sh
 
+      - name: Test the integration check
+        run: bash scripts/test-check-integration.sh
+
       - name: Build each sign-in method alone
         run: bash scripts/check-methods.sh
 
