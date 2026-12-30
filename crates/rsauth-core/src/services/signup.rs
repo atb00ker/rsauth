@@ -19,9 +19,7 @@ use std::sync::Arc;
 use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, SignupConfig};
-use crate::entities::{
-    MAX_NOTE_CHARS, Principal, Purpose, SignupRequest, User, UserPatch, Verdict,
-};
+use crate::entities::{MAX_NOTE_CHARS, Principal, Purpose, SignupRequest, User, Verdict};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Mail, Mailer, Ports, SignupRepository, TokenIssuer, UserRepository};
@@ -295,11 +293,9 @@ impl SignupService {
         let actor = Self::authorize(caller)?;
         self.step.check(actor).await?;
         let (user, request, verdict) = self.open(token).await?;
-        let caller = actor.caller(Role::Administrator);
-        if !self.signups.delete(&caller, user.id).await? {
-            return Err(AuthError::InvalidCode);
-        }
-        self.carry(actor, user, Some(request), verdict).await
+        self.carry(actor, user, Some(request), verdict)
+            .await?
+            .ok_or(AuthError::InvalidCode)
     }
 
     /// Approves a pending account and tells the person, for the administration API: as
@@ -309,18 +305,17 @@ impl SignupService {
     pub async fn approve(&self, actor: &Principal, id: UserId) -> AuthResult<Decided> {
         self.admit(actor).await?;
         let user = self.pending(id).await?;
-        if !user.is_pending() {
-            return Ok(Decided {
-                user,
-                verdict: Verdict::Approve,
-                notice: Notice::none(),
-            });
+        if user.is_pending() {
+            let request = self.signups.get(id).await?;
+            if let Some(decided) = self.carry(actor, user, request, Verdict::Approve).await? {
+                return Ok(decided);
+            }
         }
-        let request = self.signups.get(id).await?;
-        self.signups
-            .delete(&actor.caller(Role::Administrator), id)
-            .await?;
-        self.carry(actor, user, request, Verdict::Approve).await
+        Ok(Decided {
+            user: self.pending(id).await?,
+            verdict: Verdict::Approve,
+            notice: Notice::none(),
+        })
     }
 
     /// Rejects a pending account, as `AdminService::reject` for the same callers: deletes it and
@@ -334,7 +329,9 @@ impl SignupService {
             return Err(not_pending());
         }
         let request = self.signups.get(id).await?;
-        self.carry(actor, user, request, Verdict::Reject).await
+        self.carry(actor, user, request, Verdict::Reject)
+            .await?
+            .ok_or_else(not_pending)
     }
 
     /// The caller check of `AdminService` writes.
@@ -351,31 +348,31 @@ impl SignupService {
             .ok_or(AuthError::not_found("User"))
     }
 
-    /// Applies `verdict` to `user` and builds the mail to the person.
+    /// Applies `verdict` to `user`, ending its request in the same step, and builds the mail to
+    /// the person. `None` when the account is no longer pending; after a failure the request and
+    /// its links are as before.
     async fn carry(
         &self,
         actor: &Principal,
         user: User,
         request: Option<SignupRequest>,
         verdict: Verdict,
-    ) -> AuthResult<Decided> {
+    ) -> AuthResult<Option<Decided>> {
+        let caller = actor.caller(Role::Administrator);
         let user = if verdict == Verdict::Reject {
-            let caller = actor.caller(Role::Administrator);
             if !self.users.reject(Some(&caller), user.id).await? {
-                return Err(not_pending());
+                return Ok(None);
             }
             tracing::info!(actor_id = %actor.user_id, user_id = %user.id, "rsauth.user.rejected");
             user
         } else {
-            let patch = UserPatch {
-                approve: true,
-                ..UserPatch::default()
-            };
-            let caller = actor.caller(Role::Administrator);
-            let user = self
+            let approved = self
                 .users
-                .update(Some(&caller), user.id, &patch, self.clock.now())
+                .approve(Some(&caller), user.id, self.clock.now())
                 .await?;
+            let Some(user) = approved else {
+                return Ok(None);
+            };
             tracing::info!(actor_id = %actor.user_id, user_id = %user.id, "rsauth.user.approved");
             user
         };
@@ -383,14 +380,14 @@ impl SignupService {
             .and_then(|request| request.email)
             .or_else(|| user.verified_email().cloned());
         let mails = to.map(|to| self.tell(to, verdict)).into_iter().collect();
-        Ok(Decided {
+        Ok(Some(Decided {
             user,
             verdict,
             notice: Notice {
                 mailer: Some(self.mailer.clone()),
                 mails,
             },
-        })
+        }))
     }
 
     /// The signed-in administrator behind `caller`.

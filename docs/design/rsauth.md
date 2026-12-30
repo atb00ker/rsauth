@@ -765,7 +765,7 @@ An administrator's enrollment token for an account without a usable password ([A
 
 ### `auth.signup_requests`
 
-A pending account's request for approval ([ADR-014](../adr/014-self-signup.md)); one per account (a new request replaces it and its tokens), deleted with the account and once it is decided.
+A pending account's request for approval ([ADR-014](../adr/014-self-signup.md)); one per account (a new request replaces it and its tokens), deleted with the account, and in the transaction that approves or rejects it.
 
 | Column | Type | Notes |
 | --- | --- | --- |

@@ -544,6 +544,27 @@ impl UserRepository for MemoryStore {
         state.delete_user(id, true)
     }
 
+    async fn approve(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        at: Timestamp,
+    ) -> AuthResult<Option<User>> {
+        let mut state = self.open()?;
+        state.admit(caller)?;
+        let Some(user) = state.users.get_mut(&id).filter(|user| user.is_pending()) else {
+            return Ok(None);
+        };
+        let patch = UserPatch {
+            approve: true,
+            ..UserPatch::default()
+        };
+        *user = user.patched(&patch, at);
+        let approved = user.clone();
+        state.signups.remove(&id);
+        Ok(Some(approved))
+    }
+
     async fn count(&self) -> AuthResult<u64> {
         Ok(self.open()?.users.len() as u64)
     }
@@ -691,12 +712,6 @@ impl SignupRepository for MemoryStore {
                     None
                 }
             }))
-    }
-
-    async fn delete(&self, caller: &Caller, user: UserId) -> AuthResult<bool> {
-        let mut state = self.open()?;
-        state.admit(caller)?;
-        Ok(state.signups.remove(&user).is_some())
     }
 
     async fn administrators(&self) -> AuthResult<Vec<Email>> {

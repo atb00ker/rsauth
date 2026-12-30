@@ -432,6 +432,41 @@ impl UserRepository for SqlxUserRepository {
         self.remove(caller, id, true).await
     }
 
+    async fn approve(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        at: Timestamp,
+    ) -> AuthResult<Option<User>> {
+        const KEY: &str = "rsauth.users.approve.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        advisory_lock(&mut tx, KEY).await?;
+        let user = Self::locked(&mut tx, &self.names, id, KEY).await?;
+        if let Some(caller) = caller {
+            admit(&mut tx, caller, KEY).await?;
+        }
+        if !user.is_some_and(|user| user.is_pending()) {
+            return Ok(None);
+        }
+        let row: UserRow = sqlx::query_as(concat!(
+            "UPDATE auth.users AS u SET pending_since = NULL, updated_at = $2 ",
+            "WHERE u.id = $1 RETURNING ",
+            user_columns!()
+        ))
+        .bind(id.as_uuid())
+        .bind(at.sql())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        sqlx::query("DELETE FROM auth.signup_requests WHERE user_id = $1")
+            .bind(id.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(internal(KEY))?;
+        tx.commit().await.map_err(internal(KEY))?;
+        row.decode(&self.names).map(Some)
+    }
+
     async fn count(&self) -> AuthResult<u64> {
         let total: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.users")
             .fetch_one(&self.pool)
