@@ -24,7 +24,7 @@ Accounts have roles, lockout state and linked provider identities. Sessions and 
 
 ## Apps and Packages
 
-This is a library workspace, so there is no `apps/` folder. Rust crates are in `crates/`, npm packages in `packages/`, and one example application in `examples/server`. Roles are described in the [package map](./dev.md#package-map), and the forbidden dependencies in [`boundaries.config.mjs`](../boundaries.config.mjs).
+This is a library workspace, so there is no `apps/` folder. Rust crates are in `crates/`, npm packages in `packages/`, and one example application in `examples/server`. Roles are described in the [package map](./dev.md#package-map), and what each crate may depend on in [`boundaries.config.mjs`](../boundaries.config.mjs).
 
 | Part | Reason to Exist | RSAuth Parts It Depends On |
 | --- | --- | --- |
