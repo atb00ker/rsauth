@@ -26,6 +26,7 @@ RSAuth is one shared authentication and authorization foundation for the owner's
 8. An application must be able to encrypt records and share collections without rewriting their contents on first share. The application stores its own collection and record rows, and RSAuth manages the group keys and access.
 9. A terminal or other device client must be able to sign in through an approval in the browser.
 10. An administrator must be able to manage accounts without ever removing the last administrator.
+11. A person must be able to give a script or service a personal access token with limited scopes and an end date.
 
 ## Rules
 
@@ -55,9 +56,8 @@ RSAuth is one shared authentication and authorization foundation for the owner's
 
 ## Later
 
-- Hardware authenticators for vault security key slots outside the browser ([#54](https://github.com/atb00ker/rsauth/issues/54), [#55](https://github.com/atb00ker/rsauth/issues/55), [#56](https://github.com/atb00ker/rsauth/issues/56), [#57](https://github.com/atb00ker/rsauth/issues/57)).
-- Post-quantum and stronger options as standards and libraries allow ([#58](https://github.com/atb00ker/rsauth/issues/58), [#59](https://github.com/atb00ker/rsauth/issues/59), [#60](https://github.com/atb00ker/rsauth/issues/60), [#62](https://github.com/atb00ker/rsauth/issues/62)).
-- A security analysis before the first stable release ([#135](https://github.com/atb00ker/rsauth/issues/135)).
+- A Windows authenticator for vault security key slots and a manual hardware test matrix ([#54](https://github.com/atb00ker/rsauth/issues/54), [#57](https://github.com/atb00ker/rsauth/issues/57)).
+- Post-quantum and stronger options as standards and libraries allow ([#58](https://github.com/atb00ker/rsauth/issues/58), [#59](https://github.com/atb00ker/rsauth/issues/59), [#60](https://github.com/atb00ker/rsauth/issues/60)).
 - The upgrade policy for 1.0.0 and after ([ADR-002](./adr/002-lockout-and-upgrades.md#decided-for-100)).
 - Fine-grained permissions, several OpenID Connect providers at once, and tokens that other services can verify ([design](./design/rsauth.md#later-designed-for-not-built)).
 
@@ -65,11 +65,6 @@ RSAuth is one shared authentication and authorization foundation for the owner's
 
 - Because the repository is public and generic, developers other than the owner may use the library. The sources design for the owner's apps first.
 - The library has no screens of its own, so accessibility and translation belong to each application. Messages from the library are in English.
-
-## Open Questions
-
-- Should a person be able to open a new device by confirming on one that is already open ([#197](https://github.com/atb00ker/rsauth/issues/197))? It waits for the owner's go-ahead.
-- Should a server job be able to hold its vault check until the application's own transaction commits ([#215](https://github.com/atb00ker/rsauth/issues/215))?
 
 ## Words
 

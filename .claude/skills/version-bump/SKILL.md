@@ -17,6 +17,7 @@ One version covers the whole repository. Change all of these together, in one co
 | --- | --- |
 | `Cargo.toml` | `[workspace.package] version` (every crate inherits it) |
 | `Cargo.lock` | Refreshed by `cargo check --workspace` after the change above; commit it |
+| `interop/soft-key/Cargo.lock` | A workspace of its own that records the versions of `rsauth-vault` and `rsauth-vault-ctap`; refreshed in step 3 |
 | `packages/contracts/package.json` | `"version"` of `@rsauth/contracts` (same version as the crates) |
 | `packages/vault/package.json` | `"version"` of `@rsauth/vault` (same version) |
 | `package.json` | `"version"` of the root workspace package |
@@ -34,7 +35,7 @@ At `1.0.0`, also turn the release wait for dependencies back on in the same chan
 
 1. Confirm the target version is the one the owner named, and that the repository is on the branch the owner wants released.
 2. Edit the files in the table. Write the release's upgrade notes under its new heading if the Unreleased section lacks them (schema changes, breaking changes, whether it may be skipped).
-3. Run `cargo check --workspace` (refreshes `Cargo.lock`), then `make check`. `rsauth::VERSION` comes from `Cargo.toml`, so nothing else needs editing.
+3. Run `cargo check --workspace` (refreshes `Cargo.lock`) and `cargo metadata --format-version 1 --manifest-path interop/soft-key/Cargo.toml > /dev/null` (refreshes its lock file), then `make check`. `rsauth::VERSION` comes from `Cargo.toml`, so nothing else needs editing.
 4. Commit as `chore(release): vX.Y.Z` and follow [the shipping procedure](../ship-change/SKILL.md).
 5. When the owner explicitly authorizes a tag, tag the verified merged commit `vX.Y.Z`.
 6. Tell the owner that applications still pin the earlier commit or tag; moving their pins is a separate step the owner asks for.
