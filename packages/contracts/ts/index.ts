@@ -420,6 +420,7 @@ export const AUTH_ERROR_CODES = [
   "INTERNAL_ERROR",
   "PAYLOAD_TOO_LARGE",
   "UNSUPPORTED_MEDIA_TYPE",
+  "REQUEST_TIMEOUT",
 ] as const;
 
 /** A code from {@link AUTH_ERROR_CODES}. `ErrorResponse.code` stays a `string`, since codes may grow. */

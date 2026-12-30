@@ -143,8 +143,8 @@ pub(crate) async fn get(
     responses(
         (status = 200, description = "Stored", body = DetailsResponse<SharingResponse>),
         (status = 400, description = "Invalid value (`VALIDATION_ERROR`)", body = ErrorResponse),
-        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 403, description = "Wrong proof (`PROOF_INVALID`), or a new public key needs a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or a new public key needs a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "Wrong proof (`PROOF_INVALID`)", body = ErrorResponse),
         (status = 404, description = "The caller has no vault (`VAULT_MISSING`)", body = ErrorResponse),
         (status = 409, description = "Another device saved in between (`SHARING_CONFLICT`), or replaced the data key (`VAULT_CONFLICT`)", body = ErrorResponse),
     )

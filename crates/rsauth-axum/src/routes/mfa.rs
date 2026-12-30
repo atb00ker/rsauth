@@ -45,6 +45,7 @@ fn to_setup(setup: TotpSetup) -> TotpSetupResponse {
     request_body = MfaVerifyRequest,
     responses(
         (status = 200, description = "Signed in with two factors", body = DetailsResponse<SignInResponse>),
+        (status = 400, description = "A malformed body (`VALIDATION_ERROR` on `body`)", body = ErrorResponse),
         (status = 401, description = "Wrong, replayed, or expired code, or an unknown, expired, or spent challenge (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "The account is disabled (`FORBIDDEN`)", body = ErrorResponse),
         (status = 429, description = "Too many wrong codes for the account (`MFA_LOCKED`), or too many requests or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
@@ -106,6 +107,7 @@ pub(crate) async fn step_up(
     request_body = TotpBeginRequest,
     responses(
         (status = 200, description = "The new secret", body = DetailsResponse<TotpSetupResponse>),
+        (status = 400, description = "A malformed body (`VALIDATION_ERROR` on `body`)", body = ErrorResponse),
         (status = 401, description = "No valid token and no challenge (`UNAUTHORIZED`; the token of a pending account counts as none here), no recent step-up while the account has a security key (`STEP_UP_REQUIRED`), otherwise a sign-in older than `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), or an unknown, expired, or spent challenge (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 409, description = "An authenticator is set up already (`FACTOR_EXISTS`)", body = ErrorResponse),
@@ -141,6 +143,7 @@ pub(crate) async fn begin(
     responses(
         (status = 200, description = "Enrolled through a challenge and signed in", body = DetailsResponse<SignInResponse>),
         (status = 204, description = "Enrolled; the current session is now `aal2`"),
+        (status = 400, description = "A malformed body (`VALIDATION_ERROR` on `body`)", body = ErrorResponse),
         (status = 401, description = "No token and no challenge (`UNAUTHORIZED`), or a wrong code or an unknown, expired, or spent challenge (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No authenticator waits for confirmation (`ENTITY_NOT_FOUND`)", body = ErrorResponse),

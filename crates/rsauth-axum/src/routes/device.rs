@@ -70,8 +70,8 @@ pub(crate) async fn issue(
     responses(
         (status = 204, description = "Decision recorded"),
         (status = 400, description = "No such open request", body = ErrorResponse),
-        (status = 401, description = "A recent session is required", body = ErrorResponse),
-        (status = 403, description = "A second factor is required", body = ErrorResponse),
+        (status = 401, description = "No valid token (`UNAUTHORIZED`), the sign-in is too old (`REAUTH_REQUIRED`), or a second factor is required (`STEP_UP_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn decision(
