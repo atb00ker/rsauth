@@ -10,6 +10,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Security
 
+- `AUTH_TRUSTED_PROXIES` refuses a range with the prefix 0. A refused role (`rsauth.access.role-refused`) and a refused ID token (`rsauth.oidc.token-rejected`, also from the verifier, except a token that is only too old) are logged at info ([#342](https://github.com/atb00ker/rsauth/issues/342)). Upgrade note: name the proxy's own addresses in place of `0.0.0.0/0` or `::/0`.
 - Starting over, and every vault created after it, needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` from every caller ([#279](https://github.com/atb00ker/rsauth/issues/279)). Upgrade note: with Microsoft sign-in, add the optional claim `auth_time` to the access token in the app registration, or these callers get `401 REAUTH_REQUIRED`.
 - A second-step challenge stays bound to the password record or address its first factor proved: after a password change, a reset, or a changed or removed address, nothing started with the old one finishes a sign-in or enrolls an authenticator ([#275](https://github.com/atb00ker/rsauth/issues/275)). Upgrade note: `auth.mfa_challenges` has a new `proof` column in the baseline migration; recreate the database.
 - A new authenticator always ends the account's other sessions and sends the notice, also when the second step locks at the same moment ([#319](https://github.com/atb00ker/rsauth/issues/319)).

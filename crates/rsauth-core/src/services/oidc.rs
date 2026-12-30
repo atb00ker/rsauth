@@ -12,6 +12,7 @@
 //! fetched, and the sessions it issued no longer verify.
 
 use std::sync::Arc;
+use tracing::Instrument;
 
 use jiff::{SignedDuration, Timestamp};
 
@@ -135,9 +136,17 @@ impl OidcService {
             ));
         }
         let now = self.clock.now();
-        let identity = self.verifier.verify(id_token, now).await?;
+        // The verifier's refusals carry the method and the address through this span.
+        let span =
+            tracing::info_span!("rsauth.oidc.sign-in", method = %self.method, ip = ?client.ip());
+        let identity = self.verifier.verify(id_token, now).instrument(span).await?;
         if let Err(reason) = self.admit(&identity, nonce) {
-            tracing::debug!(reason, method = %self.method, "rsauth.oidc.token-rejected");
+            tracing::info!(
+                reason,
+                method = %self.method,
+                ip = ?client.ip(),
+                "rsauth.oidc.token-rejected"
+            );
             return Err(AuthError::Unauthorized);
         }
         let signed = self.exchange(id_token, &identity, now, client).await?;
@@ -175,9 +184,10 @@ impl OidcService {
             .take(&hash, now + self.retention(), now)
             .await?
         {
-            tracing::debug!(
+            tracing::info!(
                 reason = "already exchanged",
                 method = %self.method,
+                ip = ?client.ip(),
                 "rsauth.oidc.token-rejected"
             );
             return Err(AuthError::Unauthorized);

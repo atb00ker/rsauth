@@ -2,6 +2,9 @@
 //! discovery document and key set: every claim rule, the pinned algorithms, the signature, and
 //! the fetch rules (refresh on an unknown key id, size limit, issuer and origin checks).
 
+use std::io;
+use std::sync::Mutex;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -670,4 +673,50 @@ async fn auth0_tokens_link_under_the_domain() {
         wrong["iss"] = other.into();
         refused(&verifier, &rs256("rsa-1", &wrong), now).await;
     }
+}
+
+/// The log of one test's refusals.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().expect("log lock").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn logs_a_forged_token_at_info_and_an_old_one_at_debug() {
+    // Without a global subscriber, another test's thread can leave a log call cached as off.
+    let silent = tracing_subscriber::fmt().with_writer(io::sink).finish();
+    tracing::subscriber::set_global_default(silent).expect("the only global subscriber");
+    let provider = provider().await;
+    let verifier = verifier(&provider);
+    let now = now();
+    let mut old = claims(&provider.issuer, now);
+    old["exp"] = json!(now - 3600);
+    let forged = rs256("rsa-1", &claims(&provider.issuer, now));
+    let (signed, _) = forged.rsplit_once('.').expect("three parts");
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    refused(&verifier, &format!("{signed}.AAAA"), now).await;
+    refused(&verifier, &rs256("rsa-1", &old), now).await;
+    let text = String::from_utf8(log.0.lock().expect("log lock").clone()).expect("utf-8");
+    let level = |reason: &str| {
+        let line = text.lines().find(|line| line.contains(reason));
+        line.and_then(|line| line.split_whitespace().nth(1).map(str::to_owned))
+    };
+    assert_eq!(level("bad signature").as_deref(), Some("INFO"), "{text}");
+    assert_eq!(level("expired").as_deref(), Some("DEBUG"), "{text}");
 }

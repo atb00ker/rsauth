@@ -4,7 +4,7 @@
 use axum::http::StatusCode;
 use serde_json::json;
 
-use crate::support::{App, PASSWORD, delete, get, patch, post};
+use crate::support::{App, CLIENT, Capture, PASSWORD, delete, get, patch, post};
 
 #[tokio::test]
 async fn administrators_create_list_get_update_unlock_and_delete_accounts() {
@@ -130,6 +130,12 @@ async fn non_administrators_get_403_on_every_admin_route() {
         // The role check comes before the body is read.
         post("/admin/users/invite").raw("application/json", "{ not json"),
     ];
+    let capture = Capture::start();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
     for call in calls {
         let reply = app.send(call.token(&manager)).await;
         reply.assert_error(StatusCode::FORBIDDEN, "FORBIDDEN");
@@ -138,8 +144,18 @@ async fn non_administrators_get_403_on_every_admin_route() {
             "You do not have permission to do this."
         );
     }
+    drop(guard);
+    let logs = capture.text();
+    let refusal = logs
+        .lines()
+        .find(|line| line.contains("rsauth.access.role-refused"))
+        .expect("logged");
     let profile = app.send(get("/auth/me").token(&manager)).await;
     assert_eq!(profile.body["data"]["role"], "manager");
+    let caller = profile.body["data"]["id"].as_str().expect("id");
+    for part in ["INFO", caller, CLIENT] {
+        assert!(refusal.contains(part), "{part}: {refusal}");
+    }
 }
 
 #[tokio::test]
