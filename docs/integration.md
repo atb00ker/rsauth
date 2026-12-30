@@ -1956,6 +1956,15 @@ A collection is anything people can share, such as a list or folder. When the ap
 
 Use the collection's primary key as its group ID. The collection row holds application state. It has neither a key column nor a foreign key to `auth.sharing_groups`. A record holds its own ID, its collection ID, and the encrypted envelope with its key ID. The record's foreign key refers to the application's collection row. The example uses those two tables and puts the collection's last sharing position on its row. [Example schema](../examples/server/sql/collections.sql)
 
+**One ID, one collection.** RSAuth keeps nothing of a deleted group and does not tell the application about every deletion. The application is the one that keeps an ID taken:
+
+- Create groups only through the application's own route, which saves the group and the collection row in one transaction ([Changing Groups](#changing-groups)).
+- Refuse a new group whose ID already has a collection row, whatever the state of that row. Insert the row with a plain `INSERT` on the primary key, never with `ON CONFLICT`, and answer a duplicate with a sharing conflict.
+- Block `POST /auth/sharing/changes`, which creates groups without the application.
+- A row that you delete frees its ID, so delete its records in the same transaction, or keep the row and mark it as deleted.
+
+The example does this, and its test covers a new group with a taken ID. [Collection handlers](../examples/server/src/collections.rs)
+
 On account deletion or start-over, an application that needs to reclaim rows for groups nobody can access again applies its own retention policy. The groups and the associated keys are governed by RSAuth's account cleanup. [Start Over](#start-over)
 
 #### Creating a Collection
