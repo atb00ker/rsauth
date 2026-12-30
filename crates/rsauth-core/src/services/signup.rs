@@ -167,6 +167,16 @@ impl SignupService {
         &self.config
     }
 
+    /// Warns at the start when no approval mail would reach anybody: `AUTH_SIGNUP_NOTIFY` is
+    /// empty and no active administrator has a verified address. Only a warning, since an
+    /// administrator can add an address while the server runs.
+    pub(crate) async fn warn_without_recipients(&self) -> AuthResult<()> {
+        if self.config.notify().is_empty() && self.signups.administrators().await?.is_empty() {
+            tracing::warn!("rsauth.signup.nobody-to-notify");
+        }
+        Ok(())
+    }
+
     /// Stores the caller's request for approval and returns the [`Notice`] that mails it to the
     /// administrators (or the `AUTH_SIGNUP_NOTIFY` addresses) with fresh Approve and Reject links.
     /// A new request replaces the account's earlier one, whose links stop working.

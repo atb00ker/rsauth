@@ -222,6 +222,9 @@ impl AuthService {
             Some(settings) => Some(Arc::new(SignupService::new(&ports, &config, settings)?)),
             None => None,
         };
+        if let Some(signup) = &signup {
+            signup.warn_without_recipients().await?;
+        }
         Ok(Self {
             accepted: Setups::accepted(&ports, &config)?,
             users: ports.users,

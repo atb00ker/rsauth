@@ -169,7 +169,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | While `AUTH_ACCESS_TOKENS` is on: longest lifetime a new access token may ask for (1 to 3650 days) |
 | `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` | `true` | While `AUTH_ACCESS_TOKENS` is on: every added or removed second factor ends the account's access tokens. `false` lets the person choose with each change ([Personal Access Tokens](#personal-access-tokens)) |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
-| `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address |
+| `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address. Set it unless an administrator has one: only email sign-in verifies addresses, and with nobody to mail the start logs `rsauth.signup.nobody-to-notify` |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
 | `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Approval mails per hour in all; requests per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (a vault after starting over, starting over, a new vault key while the server can open the account, an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
@@ -938,7 +938,7 @@ The first request of someone without an account creates one (role `user`), linke
 
 With `AUTH_SIGNUP_LINK_URL` set and a mailer ([ADR-014](./adr/014-self-signup.md)), pending accounts of every method (password registration with `AUTH_REGISTRATION=pending`, OpenID Connect, Microsoft, and email sign-in that create pending accounts) can ask the administrators themselves:
 
-1. After a pending sign-up, show a "waiting for approval" form. `POST authRoutes.signup` with the pending session and `{ email?, note? }` answers `202` and mails the administrators (or `AUTH_SIGNUP_NOTIFY`) the request with Approve and Reject links. Nothing is mailed until the account asks.
+1. After a pending sign-up, show a "waiting for approval" form. `POST authRoutes.signup` with the pending session and `{ email?, note? }` answers `202` and mails the administrators (or `AUTH_SIGNUP_NOTIFY`) the request with Approve and Reject links. Nothing is mailed until the account asks. Without `AUTH_SIGNUP_NOTIFY` the mails go to the administrators with a verified address, which only email sign-in gives: with passwords or a provider alone, set it. The start logs `rsauth.signup.nobody-to-notify` while the mails would reach nobody.
 2. Host the decision page at `AUTH_SIGNUP_LINK_URL`. Read the token from `location.hash`, remove it from the address bar, and `POST authRoutes.signupReview` with `{ token }` to show the request and what the link does. Only when the administrator presses the button, `POST authRoutes.signupDecide` with `{ token }`. Send the administrator's session with both (the link alone is never enough); while `AUTH_MFA` is on, let them step up when `signupDecide` answers `401 STEP_UP_REQUIRED`, then send it again. The link works once and expires after `AUTH_SIGNUP_TTL_DAYS`.
 3. The person is told the decision by mail. Approved accounts sign in as usual; rejected ones are deleted.
 

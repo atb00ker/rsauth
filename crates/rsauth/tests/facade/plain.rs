@@ -7,10 +7,12 @@ use std::net::IpAddr;
 
 use rsauth_core::testing::Fakes;
 
-#[cfg(feature = "email")]
+#[cfg(feature = "password")]
 use crate::fixture::capture_logs;
 use crate::fixture::{PASSWORD, SETUP, confirm, login, register, sign_in};
 use rsauth::{AuthConfig, AuthError, ClientInfo, IpRange, Role, RsAuth, bearer, client_ip};
+#[cfg(feature = "password")]
+use rsauth::{Email, SignupConfig};
 
 #[cfg(feature = "email")]
 use {
@@ -1729,4 +1731,36 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
         .expect("logged");
     let user = format!("user_id={}", caller.user_id);
     assert!(failed.contains(&user), "{failed}");
+}
+
+#[cfg(feature = "password")]
+#[tokio::test]
+async fn a_start_that_could_mail_no_administrator_warns() {
+    let build = |notify: Vec<Email>| async {
+        let signup = SignupConfig::builder("https://app.example/admin/signup")
+            .notify(notify)
+            .build()
+            .expect("valid");
+        let config = AuthConfig::builder()
+            .public_url(SERVER)
+            .setup_token(SETUP)
+            .opaque_setup(Fakes::SETUP)
+            .signup(signup)
+            .build()
+            .expect("valid config");
+        let builder = RsAuth::builder()
+            .ports(Fakes::new().ports())
+            .mailer(std::sync::Arc::new(FakeMailer::new()))
+            .config(config);
+        capture_logs(async { builder.build().await.expect("built") })
+            .await
+            .1
+    };
+    assert!(
+        build(Vec::new())
+            .await
+            .contains("rsauth.signup.nobody-to-notify")
+    );
+    let admin = Email::new("admin@example.com").expect("valid");
+    assert!(!build(vec![admin]).await.contains("nobody-to-notify"));
 }
