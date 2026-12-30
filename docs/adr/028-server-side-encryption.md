@@ -29,7 +29,17 @@ The core offers a `Sealer` on the `MfaCrypto` port (XChaCha20-Poly1305 and HMAC-
 
 ### What Operators Keep
 
-The key is kept apart from the database and its backups: a backup that holds both protects nothing. Losing the key loses every value sealed under it. Keep a replaced key as long as a backup written under it.
+The key is kept apart from the database and its backups: a backup that holds both protects nothing. Losing the key loses every value sealed under it, except a data key that a device still has and can send again. Keep a replaced key as long as a backup written under it.
+
+### A Lost Key
+
+Accounts keep working without the key, on purpose: a display name that does not open would otherwise fail every read of its account and stop every sign-in. The owner chose on 29 December 2026 to avoid that complete outage.
+
+- A display name that does not open shows as the username and is logged (`rsauth.sealed.key-unknown`). A change of the name seals it under the current key.
+- A server copy of a data key that does not open makes the server slot stale. `server_can_open` and `contentNeedsKey` test the copy, and an unlocked device gives the server a new one.
+- What else was sealed with the key stays lost.
+
+This covers `AUTH_ENCRYPTION_KEY` alone. Without `AUTH_OPAQUE_SETUP` every password fails, so that value needs a backup of its own.
 
 ## Consequences
 

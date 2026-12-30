@@ -1084,14 +1084,81 @@ async fn seals_display_names_on_postgres(pool: PgPool) {
         .expect("answered");
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["data"]["user"]["displayName"], "root");
+}
 
-    // Another key cannot open them.
+/// Losing `AUTH_ENCRYPTION_KEY` stops no sign-in: the username stands in for the name, and an
+/// unlocked device gives the server its copy of the data key again (ADR-028).
+#[cfg(feature = "vault-os")]
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_lost_encryption_key_stops_no_sign_in(pool: PgPool) {
+    use rsauth::vault::{Header, OsRandom, Repair};
+
+    rsauth::migrate(&pool).await.expect("migrated");
+    let setup = generate_setup();
+    let start = |encryption: EncryptionConfig| {
+        let config = AuthConfig::builder()
+            .public_url(SERVER)
+            .setup_token(SETUP)
+            .opaque_setup(setup.clone())
+            .encryption(encryption)
+            .build()
+            .expect("valid config");
+        RsAuth::builder().pool(pool.clone()).config(config).build()
+    };
+    let auth = start(encryption()).await.expect("built");
+    let router = app(&auth);
+    let (status, registered) = register(&router, "ann", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let account = registered["data"]["user"]["id"].as_str().expect("account");
+    let person = sharing_person(&router, account, "ann", Some(auth.vault().server_key())).await;
+    let renamed = json!({ "displayName": "Ann Example" });
+    let (status, body) = send(
+        &router,
+        "PATCH",
+        "/api/auth/me",
+        Some(&person.token),
+        Some(renamed),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
     let other = EncryptionConfig::new(OTHER_ENCRYPTION_KEY).expect("valid key");
-    let auth = start(Some(other)).await.expect("built");
-    let (status, _) = login(&app(&auth), "root", PASSWORD)
+    let auth = start(other).await.expect("built");
+    let router = app(&auth);
+    let (status, body) = login(&router, "ann", PASSWORD).await.expect("answered");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["user"]["displayName"], "ann");
+    let token = body["data"]["token"].as_str().expect("token");
+    let user = auth
+        .service()
+        .verify(token)
         .await
-        .expect("answered");
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        .expect("verified")
+        .user_id;
+    assert!(!auth.vault().server_can_open(user).await.expect("read"));
+
+    let (status, body) = send(&router, "GET", "/api/auth/vault", Some(token), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let header: Header = sharing_data(&body);
+    assert!(header.slots.iter().any(|slot| slot.stale));
+    let (status, body) = send(&router, "GET", "/api/auth/vault/server", Some(token), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let server = body["data"]["publicKey"].as_str().expect("key");
+    let repair: Repair = person
+        .keys
+        .repair(&mut OsRandom, &header, server, account)
+        .expect("repair");
+    let (status, body) = send(
+        &router,
+        "PUT",
+        "/api/auth/vault/server",
+        Some(token),
+        sharing_json(repair),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(auth.vault().server_can_open(user).await.expect("read"));
 }
 
 /// Two people whose accounts only their devices open share a record the server cannot read, with

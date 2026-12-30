@@ -62,8 +62,8 @@ pub struct EnrollmentResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sign_in_email: Option<String>,
-    /// Only the person's devices can open what they stored (ADR-029): the new password does not
-    /// open it, a key of theirs does. Say so plainly; `false` when the server can open it.
+    /// The server cannot open what the person stored (ADR-029): the new password does not open
+    /// it, a key of theirs does. Say so plainly; `false` when the server can open it.
     pub content_needs_key: bool,
 }
 
@@ -92,8 +92,8 @@ pub struct PasswordSetResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub sign_in_email: Option<String>,
-    /// Only the person's devices can open what they stored (ADR-029): the new password does not
-    /// open it, a key of theirs does. Say so plainly; `false` when the server can open it.
+    /// The server cannot open what the person stored (ADR-029): the new password does not open
+    /// it, a key of theirs does. Say so plainly; `false` when the server can open it.
     pub content_needs_key: bool,
 }
 

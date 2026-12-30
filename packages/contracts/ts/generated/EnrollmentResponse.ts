@@ -27,7 +27,7 @@ passkeysEnded: number,
  */
 signInEmail?: string, 
 /**
- * Only the person's devices can open what they stored (ADR-029): the new password does not
- * open it, a key of theirs does. Say so plainly; `false` when the server can open it.
+ * The server cannot open what the person stored (ADR-029): the new password does not open
+ * it, a key of theirs does. Say so plainly; `false` when the server can open it.
  */
 contentNeedsKey: boolean, };

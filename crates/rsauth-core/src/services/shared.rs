@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use crate::error::AuthError;
 use crate::ports::{Clock, TokenIssuer, UserRepository, VaultRepository};
 use crate::values::{TokenHash, UserId};
+use crate::vault_keys::VaultKeys;
 
 /// Whole seconds from `now` until `until`, rounded up and at least one (for `Retry-After`).
 pub(crate) fn seconds_until(now: Timestamp, until: Timestamp) -> u64 {
@@ -50,18 +51,23 @@ pub(crate) fn not_pending() -> AuthError {
     AuthError::forbidden("This account is not waiting for approval.")
 }
 
-/// Whether what `user` stored opens only with a key of their own ([`crate::AccessLeft`]). Asked after
+/// Whether what `user` stored opens only with a key of their own ([`crate::AccessLeft`]): the
+/// account is closed to the server, or the server's copy of its key is lost. Asked after
 /// a password was changed or reset, which stands also when this cannot be read.
 pub(crate) async fn content_needs_key(
     vaults: Option<&Arc<dyn VaultRepository>>,
+    keys: Option<&VaultKeys>,
     user: UserId,
 ) -> bool {
     let read = async {
-        let Some(vaults) = vaults else {
+        let (Some(vaults), Some(keys)) = (vaults, keys) else {
             return Ok(false);
         };
-        let exists = vaults.status(user).await?.is_some();
-        Ok::<_, AuthError>(exists && vaults.server_copy(user).await?.is_none())
+        if vaults.status(user).await?.is_none() {
+            return Ok(false);
+        }
+        let copy = vaults.server_copy(user).await?;
+        Ok::<_, AuthError>(!copy.is_some_and(|copy| keys.open(user, &copy).is_ok()))
     };
     read.await.unwrap_or_else(|error| {
         tracing::warn!(user_id = %user, error = %error, "rsauth.access.vault-read.failed");

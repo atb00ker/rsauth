@@ -32,7 +32,7 @@ Usernames stay in plain text: the server finds the account by username at every 
 
 ### Negative
 
-- A new required setting for every application on Postgres storage, and losing it loses every value encrypted under it, today every name (accounts still work; names fail to open, and requests that read the account answer `500` until the key is back).
+- A new required setting for every application on Postgres storage, and losing it loses every value encrypted under it, today every name. Accounts still work, and a name that does not open shows as the username ([ADR-028](./028-server-side-encryption.md#a-lost-key)).
 - It does not protect against an attacker who holds the running server or its key: the server opens names to serve them. End-to-end encryption would not fully fix that either, since provider sign-in hands the server the name.
 - Usernames and email addresses still identify people in a dump when applications use real names or addresses as usernames; applications that care can ask people for a handle.
 - The key cannot be rotated yet; a leaked key means sealing every name again by hand.

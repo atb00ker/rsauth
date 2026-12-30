@@ -934,9 +934,11 @@ impl VaultService {
         self.keys.public()
     }
 
-    /// Whether the server can open the account; `false` also when it has no vault.
+    /// Whether the server can open the account; `false` also when it has no vault, or the server
+    /// lost its copy of the key.
     pub async fn server_can_open(&self, user: UserId) -> AuthResult<bool> {
-        Ok(self.vaults.server_copy(user).await?.is_some())
+        let copy = self.vaults.server_copy(user).await?;
+        Ok(copy.is_some_and(|copy| self.keys.open(user, &copy).is_ok()))
     }
 
     /// Gives the caller's device the data key, sealed to `device_key`, which the device made for

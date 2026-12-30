@@ -10,8 +10,8 @@ use std::net::IpAddr;
 
 use crate::repositories::shared::FromSql;
 use rsauth_core::{
-    Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, Email, Lockout, Names,
-    Purpose, Role, Session, TokenHash, User, UserId, Username,
+    Assurance, AuthError, AuthMethod, AuthResult, BoxError, Challenge, DisplayName, Email, Lockout,
+    Names, Purpose, Role, Session, TokenHash, User, UserId, Username,
 };
 use uuid::Uuid;
 
@@ -77,6 +77,7 @@ impl TryFrom<LockoutRow> for Lockout {
 }
 
 /// One `auth.users` row ([`user_columns`]). The display name is sealed ([`Names`], ADR-020).
+/// One that does not open shows as the username, so that a lost key stops no sign-in (ADR-028).
 #[derive(sqlx::FromRow)]
 pub(crate) struct UserRow {
     id: Uuid,
@@ -95,13 +96,17 @@ pub(crate) struct UserRow {
 }
 
 impl UserRow {
-    /// The user, with its display name opened by `names`.
+    /// The user, with its display name opened by `names`, which logs a name it cannot open.
     pub(crate) fn decode(self, names: &Names) -> AuthResult<User> {
         let id = UserId::from(self.id);
+        let username = Username::stored(self.username);
+        let display_name = names
+            .open(id, &self.display_name)
+            .unwrap_or_else(|_| DisplayName::stored(username.as_str().to_owned()));
         Ok(User {
             id,
-            username: Username::stored(self.username),
-            display_name: names.open(id, &self.display_name)?,
+            username,
+            display_name,
             role: self.role.parse::<Role>().map_err(user_error)?,
             disabled_at: self.disabled_at.jiff(),
             created_at: self.created_at.jiff(),
