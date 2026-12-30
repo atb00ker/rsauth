@@ -96,36 +96,36 @@ async fn change(
         .sharing_on(&mut tx)
         .change_groups(user.principal(), &changes_of(changes))
         .await?;
-    for (id, new) in edited {
-        if new {
-            sqlx::query("INSERT INTO example.collections (id, sharing_position) VALUES ($1, $2)")
-                .bind(id.as_uuid())
-                .bind(changed.position)
-                .execute(&mut *tx)
-                .await
-                .map_err(database_error)?;
-        } else {
-            let written =
-                sqlx::query("UPDATE example.collections SET sharing_position = $2 WHERE id = $1")
-                    .bind(id.as_uuid())
-                    .bind(changed.position)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(database_error)?;
-            if written.rows_affected() != 1 {
-                return Err(AuthError::not_found("Collection").into());
-            }
-        }
-    }
-    for id in deleted {
-        let written = sqlx::query("DELETE FROM example.collections WHERE id = $1")
-            .bind(id.as_uuid())
+    // The group change holds a row that every group change needs until the commit, so write each
+    // kind of change with one statement.
+    let (added, updated): (Vec<_>, Vec<_>) = edited.into_iter().partition(|(_, new)| *new);
+    let added: Vec<_> = added.into_iter().map(|(id, _)| id.as_uuid()).collect();
+    let updated: Vec<_> = updated.into_iter().map(|(id, _)| id.as_uuid()).collect();
+    let deleted: Vec<_> = deleted.into_iter().map(|id| id.as_uuid()).collect();
+    sqlx::query(
+        "INSERT INTO example.collections (id, sharing_position) SELECT unnest($1::uuid[]), $2",
+    )
+    .bind(&added)
+    .bind(changed.position)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    let written =
+        sqlx::query("UPDATE example.collections SET sharing_position = $2 WHERE id = ANY($1)")
+            .bind(&updated)
+            .bind(changed.position)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        if written.rows_affected() != 1 {
-            return Err(AuthError::not_found("Collection").into());
-        }
+    let removed = sqlx::query("DELETE FROM example.collections WHERE id = ANY($1)")
+        .bind(&deleted)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    if written.rows_affected() != updated.len() as u64
+        || removed.rows_affected() != deleted.len() as u64
+    {
+        return Err(AuthError::not_found("Collection").into());
     }
     tx.commit().await.map_err(database_error)?;
     Ok(Json(DetailsResponse {
