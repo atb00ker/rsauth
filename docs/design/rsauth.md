@@ -640,6 +640,7 @@ One authenticator per account ([ADR-008](../adr/008-two-factor-authentication.md
 | `expires_at` | `timestamptz` | not null; index for purging |
 | `user_id` | `uuid` | not null, references `auth.users` on delete cascade |
 | `token_hash` | `bytea` | primary key; SHA-256 of the challenge token |
+| `proof` | `bytea` | not null, 32 bytes; keyed hash of what the first factor proved: the password record's credential identifier or the mailed address |
 | `purpose` | `text` | not null, `CHECK (purpose IN ('verify','enroll'))` |
 | `method` | `text` | not null; the first factor (`password`, `email`) |
 

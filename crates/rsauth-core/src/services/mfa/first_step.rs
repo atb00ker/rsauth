@@ -1,0 +1,396 @@
+//! The first step racing a change of the account: a password change or a removed address that
+//! lands after the first factor was checked but before its second-step challenge is stored. The
+//! challenge is bound to what the first factor proved, so it never outlives the change.
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use jiff::{SignedDuration, Timestamp};
+
+use crate::config::{AuthConfig, EmailConfig, MfaConfig, Signups};
+use crate::entities::*;
+use crate::error::{AuthError, AuthResult};
+use crate::ports::*;
+use crate::services::fixture::{PASSWORD, SETUP, client, enroll, register};
+use crate::services::{AdminService, AuthService, Invitee, OpaqueService, SignIn};
+use crate::testing::{FakeClock, FakeOpaque, Fakes, MemoryStore, SERVER};
+use crate::totp;
+use crate::values::*;
+
+const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const SECRET: &str = "Zq4Hk1Vb9zR7mT2xW8pL3nC6yF0dJ5sGa";
+
+type Hook = Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+/// The fake MFA store; `on_factors` runs once inside the next read of the factors, `on_clear`
+/// once inside the next `clear`.
+struct Racing {
+    store: Arc<MemoryStore>,
+    clock: Arc<FakeClock>,
+    on_factors: Mutex<Option<Hook>>,
+    lock_on_clear: Mutex<bool>,
+}
+
+#[async_trait]
+impl MfaRepository for Racing {
+    async fn factors(&self, user: UserId) -> AuthResult<Factors> {
+        let hook = self.on_factors.lock().unwrap().take();
+        let found = self.store.factors(user).await;
+        if let Some(hook) = hook {
+            hook().await;
+        }
+        found
+    }
+    async fn totp(&self, user: UserId) -> AuthResult<Option<TotpFactor>> {
+        self.store.totp(user).await
+    }
+    async fn begin(&self, caller: Option<&Caller>, factor: &TotpFactor) -> AuthResult<bool> {
+        self.store.begin(caller, factor).await
+    }
+    async fn confirm(
+        &self,
+        caller: Option<&Caller>,
+        seen: &TotpFactor,
+        step: i64,
+        secret: Option<&[u8]>,
+        at: Timestamp,
+        challenge: Option<&TokenHash>,
+    ) -> AuthResult<bool> {
+        MfaRepository::confirm(
+            self.store.as_ref(),
+            caller,
+            seen,
+            step,
+            secret,
+            at,
+            challenge,
+        )
+        .await
+    }
+    async fn advance(
+        &self,
+        seen: &TotpFactor,
+        step: i64,
+        secret: Option<&[u8]>,
+    ) -> AuthResult<bool> {
+        self.store.advance(seen, step, secret).await
+    }
+    async fn remove(&self, user: UserId, keep: bool, keys: bool) -> AuthResult<Removal> {
+        MfaRepository::remove(self.store.as_ref(), user, keep, keys).await
+    }
+    async fn replace_codes(
+        &self,
+        caller: &Caller,
+        hashes: &[TokenHash],
+        at: Timestamp,
+    ) -> AuthResult<bool> {
+        self.store.replace_codes(caller, hashes, at).await
+    }
+    async fn redeem_code(
+        &self,
+        user: UserId,
+        hashes: &[TokenHash],
+        at: Timestamp,
+    ) -> AuthResult<bool> {
+        self.store.redeem_code(user, hashes, at).await
+    }
+    async fn delete_codes(&self, user: UserId) -> AuthResult<u64> {
+        self.store.delete_codes(user).await
+    }
+    async fn issue(&self, challenge: &MfaChallenge) -> AuthResult<()> {
+        MfaRepository::issue(self.store.as_ref(), challenge).await
+    }
+    async fn challenge(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<Option<MfaChallenge>> {
+        self.store.challenge(hash, at).await
+    }
+    async fn consume(&self, hash: &TokenHash, at: Timestamp) -> AuthResult<bool> {
+        self.store.consume(hash, at).await
+    }
+    async fn revoke_challenges(&self, user: UserId) -> AuthResult<u64> {
+        self.store.revoke_challenges(user).await
+    }
+    async fn reserve(
+        &self,
+        user: UserId,
+        at: Timestamp,
+        since: Timestamp,
+        threshold: u32,
+    ) -> AuthResult<Reservation> {
+        MfaRepository::reserve(self.store.as_ref(), user, at, since, threshold).await
+    }
+    async fn lock(&self, user: UserId, seen: Lockout, until: Timestamp) -> AuthResult<bool> {
+        MfaRepository::lock(self.store.as_ref(), user, seen, until).await
+    }
+    async fn clear(&self, user: UserId, at: Timestamp) -> AuthResult<Option<Lockout>> {
+        if std::mem::take(&mut *self.lock_on_clear.lock().unwrap()) {
+            // Other wrong codes of the same moment reach the limit.
+            let mut seen = None;
+            while let Reservation::Granted(lockout) = MfaRepository::reserve(
+                self.store.as_ref(),
+                user,
+                at,
+                at - SignedDuration::from_mins(15),
+                5,
+            )
+            .await?
+            {
+                seen = Some(lockout);
+            }
+            let seen = seen.expect("counted");
+            assert!(
+                MfaRepository::lock(
+                    self.store.as_ref(),
+                    user,
+                    seen,
+                    at + SignedDuration::from_mins(15)
+                )
+                .await?
+            );
+        }
+        MfaRepository::clear(self.store.as_ref(), user, at).await
+    }
+    async fn step_up(
+        &self,
+        user: UserId,
+        session: SessionId,
+        method: AuthMethod,
+        at: Timestamp,
+    ) -> AuthResult<bool> {
+        self.store.step_up(user, session, method, at).await
+    }
+    async fn purge(&self, expired: Timestamp, stale: Timestamp) -> AuthResult<u64> {
+        MfaRepository::purge(self.store.as_ref(), expired, stale).await
+    }
+    async fn reset(&self, caller: &Caller, user: UserId, at: Timestamp) -> AuthResult<(u64, u64)> {
+        MfaRepository::reset(self.store.as_ref(), caller, user, at).await
+    }
+}
+
+fn decode(text: &str) -> Vec<u8> {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let (mut bits, mut count, mut bytes) = (0u32, 0, Vec::new());
+    for char in text.bytes() {
+        let value = ALPHABET.iter().position(|symbol| *symbol == char).unwrap();
+        bits = (bits << 5) | value as u32;
+        count += 5;
+        if count >= 8 {
+            count -= 8;
+            bytes.push(((bits >> count) & 0xff) as u8);
+        }
+    }
+    bytes
+}
+
+fn code(fakes: &Fakes, secret: &[u8]) -> String {
+    totp::format(totp::code(
+        fakes.tokens.as_ref(),
+        secret,
+        totp::step(fakes.clock.now()),
+    ))
+}
+
+async fn setup() -> (
+    Fakes,
+    Arc<AuthService>,
+    Arc<OpaqueService>,
+    AdminService,
+    Arc<Racing>,
+) {
+    let fakes = Fakes::new();
+    let racing = Arc::new(Racing {
+        store: fakes.store.clone(),
+        clock: fakes.clock.clone(),
+        on_factors: Mutex::new(None),
+        lock_on_clear: Mutex::new(false),
+    });
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .methods(vec![AuthMethod::Password, AuthMethod::Email])
+        .email(
+            EmailConfig::builder("https://app.example/auth/email", SECRET)
+                .new_accounts(Signups::Open)
+                .build()
+                .unwrap(),
+        )
+        .mfa(
+            MfaConfig::builder(KEY)
+                .required_roles(vec![Role::Manager])
+                .build()
+                .unwrap(),
+        )
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .build()
+        .unwrap();
+    let ports = fakes.ports().mfa(racing.clone());
+    let admin = AdminService::new(ports.clone(), &config);
+    let auth = Arc::new(AuthService::new(ports, config).await.unwrap());
+    let opaque = auth.opaque().unwrap().clone();
+    (fakes, auth, opaque, admin, racing)
+}
+
+/// A manager who must enroll: a recovery finishes (the new password is stored) between the last
+/// check of the old password and the storing of the second-step challenge. The challenge does
+/// not enroll an authenticator.
+#[tokio::test]
+async fn a_password_change_during_the_sign_in_voids_its_challenge() {
+    let (fakes, auth, opaque, admin, racing) = setup().await;
+    let root = register(&opaque, "root", PASSWORD).await.unwrap();
+    let root = auth.verify(root.token.expose()).await.unwrap();
+    let invited = admin
+        .invite(&root, Invitee::new("mgr", "mgr", Role::Manager).unwrap())
+        .await
+        .unwrap();
+    enroll(&opaque, invited.token.expose(), PASSWORD)
+        .await
+        .unwrap();
+    let mgr = invited.user.id;
+    // A recovery by mail is under way: the old password works until it is finished.
+    let address = Email::new("mgr@example.com").unwrap();
+    let caller = Caller {
+        user_id: mgr,
+        session_id: None,
+        role: Role::User,
+    };
+    EmailRepository::verify(fakes.store.as_ref(), &caller, &address, fakes.clock.now())
+        .await
+        .unwrap();
+    let hash = TokenHash::new([9; 32]);
+    let offer = OpaqueEnrollment {
+        user_id: mgr,
+        token_hash: hash,
+        created_at: fakes.clock.now(),
+        expires_at: fakes.clock.now() + SignedDuration::from_mins(15),
+    };
+    OpaqueRepository::offer(fakes.store.as_ref(), &offer, &address)
+        .await
+        .unwrap();
+    fakes.clock.advance(SignedDuration::from_secs(60));
+
+    let step = opaque
+        .login_start("mgr", &FakeOpaque::request(), &client())
+        .await
+        .unwrap();
+    // What `enroll_finish` of the recovery stores, landing right after the old password was
+    // checked.
+    let (store, clock) = (racing.store.clone(), racing.clock.clone());
+    *racing.on_factors.lock().unwrap() = Some(Box::new(move || {
+        let (store, clock) = (store.clone(), clock.clone());
+        Box::pin(async move {
+            let hash = TokenHash::new([9; 32]);
+            let record = NewRecord {
+                suite: FakeOpaque::SUITE.to_owned(),
+                server_key: store.record(mgr).unwrap().server_key,
+                identifier: b"new".to_vec(),
+                record: FakeOpaque::upload("the new password"),
+                at: clock.now(),
+            };
+            OpaqueRepository::enroll(store.as_ref(), mgr, &hash, record)
+                .await
+                .unwrap()
+                .expect("enrolled");
+            clock.advance(SignedDuration::from_millis(1));
+        })
+    }));
+    let outcome = opaque
+        .login_finish(
+            step.token.expose(),
+            &FakeOpaque::finalization(PASSWORD),
+            &FakeOpaque::proof(SERVER, PASSWORD),
+            &client(),
+        )
+        .await
+        .map(|signed| signed.outcome);
+    assert!(
+        racing.on_factors.lock().unwrap().is_none(),
+        "the change landed"
+    );
+    let Ok(SignIn::EnrollmentRequired(step)) = outcome else {
+        panic!("the challenge of the old password: {outcome:?}");
+    };
+    let mfa = auth.mfa().unwrap();
+    let enrolled = mfa.enroll(step.challenge.expose(), &client()).await;
+    assert!(
+        matches!(enrolled, Err(AuthError::InvalidCode)),
+        "{enrolled:?}"
+    );
+    let finished = mfa
+        .finish(step.challenge.expose(), "000000", &client())
+        .await;
+    assert!(
+        matches!(finished, Err(AuthError::InvalidCode)),
+        "{finished:?}"
+    );
+    assert!(
+        MfaRepository::totp(fakes.store.as_ref(), mgr)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// Email sign-in with a second step: the account's address is removed right after it was looked
+/// up. The challenge does not sign in.
+#[tokio::test]
+async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
+    let (fakes, auth, _opaque, _admin, racing) = setup().await;
+    let email = auth.email().unwrap().clone();
+    let first =
+        |fakes: &Fakes| fakes.mailer.last("jane@example.com").unwrap().code()[..9].to_owned();
+    email
+        .start("jane@example.com", &client())
+        .unwrap()
+        .send()
+        .await
+        .unwrap();
+    let signed = email
+        .verify_code("jane@example.com", &first(&fakes), &client())
+        .await
+        .unwrap();
+    let jane = auth.verify(signed.token.expose()).await.unwrap();
+    auth.session_service().unwrap().vouch(&jane).await.unwrap();
+    let mfa = auth.mfa().unwrap();
+    let setup = mfa.begin(&jane).await.unwrap();
+    let secret = decode(&setup.secret);
+    mfa.confirm(&jane, &code(&fakes, &secret), &client())
+        .await
+        .unwrap();
+    fakes.clock.advance(SignedDuration::from_secs(90));
+
+    email
+        .start("jane@example.com", &client())
+        .unwrap()
+        .send()
+        .await
+        .unwrap();
+    let mailed = first(&fakes);
+    let (store, clock) = (racing.store.clone(), racing.clock.clone());
+    let caller = Caller {
+        user_id: jane.user_id,
+        session_id: jane.session_id,
+        role: Role::User,
+    };
+    *racing.on_factors.lock().unwrap() = Some(Box::new(move || {
+        let (store, clock) = (store.clone(), clock.clone());
+        Box::pin(async move {
+            EmailRepository::remove(store.as_ref(), &caller, clock.now())
+                .await
+                .expect("removed");
+            clock.advance(SignedDuration::from_millis(1));
+        })
+    }));
+    let outcome = email
+        .redeem_code("jane@example.com", &mailed, &client())
+        .await;
+    let Ok(SignIn::MfaRequired(step)) = outcome else {
+        panic!("the challenge of the mailed code: {outcome:?}");
+    };
+    let user = UserRepository::get(fakes.store.as_ref(), jane.user_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(user.verified_email().is_none(), "the address is gone");
+    let signed = mfa
+        .verify(step.challenge.expose(), &code(&fakes, &secret), &client())
+        .await;
+    assert!(matches!(signed, Err(AuthError::InvalidCode)), "{signed:?}");
+}

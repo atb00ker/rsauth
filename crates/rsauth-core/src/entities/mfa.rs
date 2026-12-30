@@ -90,6 +90,10 @@ pub struct MfaChallenge {
     pub purpose: MfaPurpose,
     /// The first factor the sign-in used (`password` or `email`).
     pub method: AuthMethod,
+    /// A keyed hash of what the first factor proved: the password record's credential
+    /// identifier, or the address a code was mailed to. The challenge works only while the
+    /// account still has that record or address.
+    pub proof: TokenHash,
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
 }

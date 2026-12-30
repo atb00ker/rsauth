@@ -42,7 +42,7 @@ use crate::services::email::message::compose;
 use crate::services::guard::LoginGuard;
 use crate::services::inputs::{SignIn, SignedIn};
 use crate::services::limiter::RateLimiter;
-use crate::services::mfa::MfaService;
+use crate::services::mfa::{MfaService, Proved};
 use crate::services::notices::Notices;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
@@ -533,7 +533,9 @@ impl EmailService {
             return Err(AuthError::forbidden("This account is disabled."));
         }
         if let Some(mfa) = &self.mfa
-            && let Some(step) = mfa.screen(&user, AuthMethod::Email, issue).await?
+            && let Some(step) = mfa
+                .screen(&user, Proved::Email(&challenge.email), issue)
+                .await?
         {
             return Ok(step);
         }

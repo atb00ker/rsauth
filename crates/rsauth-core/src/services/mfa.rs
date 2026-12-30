@@ -8,6 +8,8 @@
 //! Security keys add their own switch (`AUTH_MFA_WEBAUTHN`): while it is off, their ports are
 //! never called either.
 
+#[cfg(test)]
+mod first_step;
 mod keys;
 #[cfg(test)]
 mod races;
@@ -41,7 +43,7 @@ use crate::services::shared::{seconds_until, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::totp;
 use crate::values::{
-    Assurance, AuthMethod, ClientInfo, FactorKind, Role, SessionId, TokenHash, UserId,
+    Assurance, AuthMethod, ClientInfo, Email, FactorKind, Role, SessionId, TokenHash, UserId,
 };
 
 /// How long an unconfirmed authenticator secret stays usable.
@@ -50,6 +52,28 @@ const UNCONFIRMED: SignedDuration = SignedDuration::from_hours(24);
 const MAX_TOKEN_CHARS: usize = 128;
 /// The label the recovery code key is derived from (HMAC-SHA256 under `AUTH_MFA_KEY`).
 const RECOVERY_LABEL: &[u8] = b"rsauth.mfa.recovery";
+/// The key a second-step challenge's proof is hashed under (HMAC-SHA256).
+const PROOF_LABEL: &[u8] = b"rsauth.mfa.proof";
+
+/// What a correct first factor proved, which its second-step challenge stays bound to.
+#[derive(Clone, Copy)]
+pub(crate) enum Proved<'a> {
+    /// The password of the OPAQUE record with this credential identifier.
+    Password(&'a [u8]),
+    /// A code mailed to this address.
+    Email(&'a Email),
+}
+
+impl Proved<'_> {
+    #[cfg(any(feature = "email", feature = "password"))]
+    /// The sign-in method of the first factor.
+    fn method(self) -> AuthMethod {
+        match self {
+            Self::Password(_) => AuthMethod::Password,
+            Self::Email(_) => AuthMethod::Email,
+        }
+    }
+}
 
 /// What started the ceremony a security key answers.
 #[derive(Clone, Copy)]
@@ -238,16 +262,18 @@ impl MfaService {
     }
 
     #[cfg(any(feature = "email", feature = "password"))]
-    /// The second step a correct first factor of `user` with `method` needs: `None` when it
+    /// The second step a correct first factor of `user` needs, which `proved`: `None` when it
     /// needs none (MFA does not cover the method, or the account has no factor and its role
-    /// does not require one). Otherwise a challenge when `issue` is set, else `MfaRequired` or
-    /// `MfaEnrollmentRequired` for the calls that predate the second step.
+    /// does not require one). Otherwise a challenge bound to what the first factor proved when
+    /// `issue` is set, else `MfaRequired` or `MfaEnrollmentRequired` for the calls that predate
+    /// the second step.
     pub(crate) async fn screen(
         &self,
         user: &User,
-        method: AuthMethod,
+        proved: Proved<'_>,
         issue: bool,
     ) -> AuthResult<Option<SignIn>> {
+        let method = proved.method();
         if !self.config.covers(method) {
             return Ok(None);
         }
@@ -272,6 +298,7 @@ impl MfaService {
             user_id: user.id,
             purpose,
             method,
+            proof: self.proof(proved),
             created_at: now,
             expires_at: now + self.config.challenge_ttl(),
         };
@@ -299,8 +326,9 @@ impl MfaService {
     /// the first method and the factor (`{password, totp}`, for example). An unknown, expired,
     /// or spent challenge and a wrong or replayed code are `InvalidCode` and count against the
     /// client's IP; wrong codes also count toward the account's second-step lockout
-    /// (`MfaLocked`). A disabled account fails with `Forbidden`, and a password challenge whose
-    /// password changed after it was issued with `InvalidCode`; both are checked before the
+    /// (`MfaLocked`). A disabled account fails with `Forbidden`, and a challenge whose account no
+    /// longer has the password or address its first factor proved with `InvalidCode`; both are
+    /// checked before the
     /// code, again after it, and once more after the session is stored, which withdraws it
     /// (see `MfaService::establish`).
     pub async fn verify<'a>(
@@ -335,18 +363,15 @@ impl MfaService {
 
     /// Starts the enrollment an enrollment challenge allows: stores a new unconfirmed secret
     /// (replacing an earlier one) and returns it. `InvalidCode` for an unknown, expired, or
-    /// spent challenge (counted against the client's IP).
+    /// spent challenge (counted against the client's IP), and the errors of the sign-in checks
+    /// of [`MfaService::verify`].
     pub async fn enroll(&self, challenge: &str, client: &ClientInfo) -> AuthResult<TotpSetup> {
         let slot = self.guard.admit(client)?;
         let Some((_, challenge)) = self.open(challenge, MfaPurpose::Enroll).await? else {
             return Err(reject(slot, client));
         };
         drop(slot);
-        let user = self
-            .users
-            .get(challenge.user_id)
-            .await?
-            .ok_or(AuthError::InvalidCode)?;
+        let user = self.vet(&challenge).await?;
         self.create(None, &user).await
     }
 
@@ -354,11 +379,11 @@ impl MfaService {
     /// returned: the authenticator becomes a factor, every session of the account is revoked,
     /// and the answer is an `aal2` session. Errors as for [`MfaService::verify`].
     ///
-    /// The sign-in checks (a disabled account, a password changed since the challenge) run
-    /// before the code, and the confirmation consumes the challenge in the same atomic step, so
-    /// a challenge that is spent, expired, or revoked (a password change revokes it) never
-    /// confirms a factor. They run again after the code and once more after the session is
-    /// stored, so a change that lands meanwhile leaves no session.
+    /// The sign-in checks (a disabled account, a password or address changed since the first
+    /// factor) run before the code, and the confirmation consumes the challenge in the same
+    /// atomic step, so a challenge that is spent, expired, or revoked (a password change revokes
+    /// it) never confirms a factor. The checks run again after the code and once more after the
+    /// session is stored, so a change that lands meanwhile leaves no session.
     pub async fn finish(
         &self,
         challenge: &str,
@@ -834,7 +859,9 @@ impl MfaService {
     }
 
     /// The account of a challenge, while its sign-in still stands: `Forbidden` for a disabled
-    /// account, `InvalidCode` for a deleted one or a password changed since the challenge.
+    /// account, `InvalidCode` for a deleted one, or one that no longer has the password record
+    /// or the address the challenge's first factor proved (a password change or reset, a
+    /// changed or removed address).
     async fn vet(&self, challenge: &MfaChallenge) -> AuthResult<User> {
         let user = self
             .users
@@ -844,25 +871,44 @@ impl MfaService {
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
         }
-        if challenge.method == AuthMethod::Password {
-            // The account's OPAQUE record (ADR-011): its change time tells whether the password
-            // changed since the challenge.
-            let changed_at = match &self.records {
-                Some(records) => records
-                    .find(&user.username)
-                    .await?
-                    .and_then(|(found, record)| (found.id == user.id).then_some(record))
-                    .flatten()
-                    .map(|record| record.changed_at),
-                None => None,
-            };
-            let changed = changed_at.is_none_or(|at| at > challenge.created_at);
-            if changed {
-                tracing::info!(user_id = %user.id, "rsauth.login.superseded");
-                return Err(AuthError::InvalidCode);
-            }
+        let current = match challenge.method {
+            AuthMethod::Password => self
+                .credential(&user)
+                .await?
+                .map(|identifier| self.proof(Proved::Password(&identifier))),
+            AuthMethod::Email => user
+                .verified_email()
+                .map(|email| self.proof(Proved::Email(email))),
+            _ => None,
+        };
+        if current != Some(challenge.proof) {
+            tracing::info!(user_id = %user.id, method = %challenge.method, "rsauth.login.superseded");
+            return Err(AuthError::InvalidCode);
         }
         Ok(user)
+    }
+
+    /// The credential identifier of the account's OPAQUE record (ADR-011), while password
+    /// sign-in is enabled and the account has one.
+    async fn credential(&self, user: &User) -> AuthResult<Option<Vec<u8>>> {
+        let Some(records) = &self.records else {
+            return Ok(None);
+        };
+        Ok(records
+            .find(&user.username)
+            .await?
+            .and_then(|(found, record)| (found.id == user.id).then_some(record))
+            .flatten()
+            .map(|record| record.identifier))
+    }
+
+    /// The keyed hash a challenge keeps of what its first factor proved.
+    fn proof(&self, proved: Proved<'_>) -> TokenHash {
+        let message = match proved {
+            Proved::Password(identifier) => [b"password\n".as_slice(), identifier].concat(),
+            Proved::Email(email) => [b"email\n".as_slice(), email.as_str().as_bytes()].concat(),
+        };
+        TokenHash::new(self.crypto.hmac_sha256(PROOF_LABEL, &message))
     }
 
     /// Checks a code under the account's second-step lockout: prepares the check (an

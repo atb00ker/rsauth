@@ -59,6 +59,7 @@ fn enrollment(user: UserId, seed: u8) -> MfaChallenge {
         user_id: user,
         purpose: MfaPurpose::Enroll,
         method: AuthMethod::Password,
+        proof: hash(0x0a),
         created_at: at(0),
         expires_at: at(5),
     }
@@ -252,6 +253,7 @@ async fn revoking_challenges_takes_only_the_accounts_own(pool: PgPool) {
     );
     let unknown = MfaChallenge {
         method: AuthMethod::Oidc,
+        proof: hash(0x0a),
         ..enrollment(bob.id, 4)
     };
     assert!(
@@ -345,6 +347,7 @@ async fn challenges_are_consumed_once_and_purged_after_expiry(pool: PgPool) {
         user_id: user.id,
         purpose: MfaPurpose::Enroll,
         method: AuthMethod::Email,
+        proof: hash(0x0a),
         created_at: at(0),
         expires_at: at(5),
     };
@@ -522,6 +525,7 @@ async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool
         user_id: user.id,
         purpose: MfaPurpose::Verify,
         method: AuthMethod::Password,
+        proof: hash(0x0a),
         created_at: at(3),
         expires_at: at(8),
     })
