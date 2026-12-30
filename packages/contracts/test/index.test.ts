@@ -74,6 +74,7 @@ import {
   setupStatusResponseSchema,
   sharingChangedBodySchema,
   sharingChangesRequestSchema,
+  sharingGroupsQuerySchema,
   sharingPageBodySchema,
   sharingPeopleRequestSchema,
   sharingPersonListBodySchema,
@@ -91,9 +92,11 @@ import {
   userBodySchema,
   userListBodySchema,
   vaultBodySchema,
+  vaultOwnSlotSchema,
   vaultRetiredListBodySchema,
   vaultServerBodySchema,
   vaultSlotRequestSchema,
+  vaultSlotResponseSchema,
   webauthnCreationBodySchema,
   webauthnRegisterBeginRequestSchema,
   webauthnRegisterRequestSchema,
@@ -1440,5 +1443,78 @@ test("a sharing batch parses private and shared changes and its receipt", () => 
   for (const revision of [{ revision: 2 }, {}]) {
     const answer = { data: { history: parent, position: 11, ...revision } };
     assert.deepEqual(sharingChangedBodySchema.parse(answer), answer);
+  }
+});
+
+test("the id of a slot or a group is any UUID that the server accepts", () => {
+  const account = "0198c3d2-7890-4000-8000-000000000001";
+  const slot = (id: string) => ({
+    id,
+    kind: "recovery_key",
+    scheme: "rsauth/v1",
+    label: "Paper",
+    wrap: "AAAA.BBBB",
+  });
+  const own = (parent: string) => ({ kid: "AAAA", sealed: "AAAA", parent });
+  const group = (id: string, parent: string) => ({
+    id,
+    own: own(parent),
+    headers: [],
+    past: [],
+    members: [{ account, accepted: true, open: false, signing: "AAAA" }],
+    accepted: true,
+  });
+  const page = (ids: { group?: string; parent?: string; gone?: string; after?: string }) => ({
+    data: {
+      history: account,
+      kid: "AAAA",
+      position: 1,
+      revision: 1,
+      more: false,
+      groups: [group(ids.group ?? account, ids.parent ?? account)],
+      gone: [ids.gone ?? account],
+      afterGroup: ids.after ?? account,
+    },
+  });
+  const change = (id: string, parent: string) => ({
+    proof: "AAAA",
+    groups: [{ id, new: true, own: own(parent) }],
+  });
+  const vault = (remove: string) => ({ epoch: 1, proof: "AAAA", seal: "AAAA", remove: [remove] });
+  const stored = (id: string) => ({
+    ...slot(id),
+    stale: false,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  });
+  type Schema = {
+    safeParse(value: unknown): { success: boolean; error?: { message: string } | undefined };
+  };
+  const places: [string, Schema, (id: string) => unknown][] = [
+    ["a group on a page", sharingPageBodySchema, (id) => page({ group: id })],
+    ["its parent", sharingPageBodySchema, (id) => page({ parent: id })],
+    ["a lost group", sharingPageBodySchema, (id) => page({ gone: id })],
+    ["where the next page starts", sharingPageBodySchema, (id) => page({ after: id })],
+    ["the query for it", sharingGroupsQuerySchema, (id) => ({ afterGroup: id })],
+    ["a changed group", sharingChangesRequestSchema, (id) => change(id, account)],
+    ["its new parent", sharingChangesRequestSchema, (id) => change(account, id)],
+    ["a deleted group", sharingChangesRequestSchema, (id) => ({ proof: "AAAA", delete: [id] })],
+    ["a private slot", vaultOwnSlotSchema, (id) => ({ id, kid: "AAAA", sealed: "AAAA" })],
+    ["its parent", vaultOwnSlotSchema, (id) => ({ id: account, ...own(id) })],
+    ["a new vault slot", vaultSlotRequestSchema, slot],
+    ["a stored vault slot", vaultSlotResponseSchema, stored],
+    ["a removed vault slot", changeVaultRequestSchema, vault],
+  ];
+  const ids = [
+    "00000000-0000-0000-0000-000000000001",
+    "0198c3d2-7890-f000-0000-000000000001",
+    "ffffffff-ffff-ffff-ffff-fffffffffffe",
+  ];
+  for (const [place, schema, body] of places) {
+    for (const id of ids) {
+      const parsed = schema.safeParse(body(id));
+      assert.equal(parsed.success, true, `${place}: ${parsed.error?.message}`);
+    }
+    assert.equal(schema.safeParse(body("not-an-id")).success, false, place);
   }
 });
