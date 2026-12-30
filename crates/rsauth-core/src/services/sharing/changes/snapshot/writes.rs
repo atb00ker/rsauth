@@ -1,10 +1,8 @@
 use std::collections::BTreeSet;
 
-use crate::entities::PastKey;
+use crate::entities::{GroupChange, Next, PastKey, SharedChange};
 use crate::services::sharing::changes::snapshot::Snapshot;
-use crate::services::sharing::changes::{
-    GroupChange, GroupRow, GroupWrites, MemberRow, Next, SharedChange,
-};
+use crate::services::sharing::changes::{GroupRow, GroupWrites, MemberRow};
 use crate::values::{GroupId, SealedTrust};
 
 impl Snapshot<'_> {

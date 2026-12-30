@@ -1125,11 +1125,11 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
     // The vault's writes run past the step-up check to their own validation.
     let vault = auth.vault().clone();
     let input = || {
-        let key = crate::services::SharingInput::new(
+        let key = crate::entities::SharingInput::new(
             0,
             "",
             "",
-            crate::services::PublicKeyInput::default(),
+            crate::entities::PublicKeyInput::default(),
             "",
             "",
         );
@@ -1714,11 +1714,11 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
         "address change",
     );
     let input = || {
-        let key = crate::services::SharingInput::new(
+        let key = crate::entities::SharingInput::new(
             0,
             "",
             "",
-            crate::services::PublicKeyInput::default(),
+            crate::entities::PublicKeyInput::default(),
             "",
             "",
         );

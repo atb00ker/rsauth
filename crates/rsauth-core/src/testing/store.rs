@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::entities::GroupChanges;
 use crate::entities::{
     AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
     Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving,
@@ -31,7 +32,6 @@ use crate::ports::{
     SignupRepository, StoredTransfer, TransferVault, UserRepository, VaultRepository,
     VaultTransferOp, VaultTransferReply, VaultTransferSession,
 };
-use crate::services::GroupChanges;
 use crate::values::{
     AccessTokenId, Assurance, AuthMethod, ChallengeId, Email, GroupId, Kid, Page, PasskeyId, Role,
     SealedGrant, SealedOwnSlot, SealedParentSlot, SessionId, SlotId, TokenHash, UserId, Username,

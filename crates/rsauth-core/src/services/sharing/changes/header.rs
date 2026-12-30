@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::entities::{MAX_MEMBERS, SignedHeader};
+use crate::entities::{Head, Listed, MAX_MEMBERS, ParsedHeader, SignedHeader};
 use crate::error::{AuthError, AuthResult};
 use crate::services::sharing::changes::HeaderInput;
 use crate::values::{GroupId, Kid, Signature, SlotId, UserId, base64};
@@ -12,28 +12,6 @@ pub(in crate::services::sharing) const GROUP_SCHEME: &str = "rsauth/group/v1";
 const HEADER_BYTES: usize = 64 * 1024;
 /// The size of a header's check, the previous header's hash, a fingerprint and a signing key.
 const VALUE_BYTES: usize = 32;
-
-pub(super) struct ParsedHeader {
-    pub(super) signed: SignedHeader,
-    pub(super) head: Head,
-}
-
-pub(super) struct Head {
-    pub(super) id: GroupId,
-    pub(super) epoch: i64,
-    pub(super) kid: Kid,
-    pub(super) parent: Option<(GroupId, Kid)>,
-    pub(super) signer: UserId,
-    pub(super) members: BTreeMap<UserId, Listed>,
-}
-
-#[derive(Eq, PartialEq)]
-pub(super) struct Listed {
-    pub(super) manager: bool,
-    pub(super) inherited: bool,
-    fingerprint: String,
-    signing: String,
-}
 
 impl Head {
     pub(super) fn managers(&self) -> impl Iterator<Item = (UserId, &str, &str)> {

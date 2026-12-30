@@ -6,9 +6,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::AuthConfig;
+use crate::entities::{OwnSlotInput, PublicKeyInput};
 use crate::services::AuthService;
 use crate::services::fixture::Harness;
-use crate::services::{OwnSlotInput, PublicKeyInput};
 use crate::testing::{FakeTokens, Fakes};
 use crate::values::VaultScheme;
 use crate::values::base64::encode;

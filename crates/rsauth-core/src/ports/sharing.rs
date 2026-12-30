@@ -3,9 +3,9 @@
 
 use async_trait::async_trait;
 
+use crate::entities::GroupChanges;
 use crate::entities::{Changed, GroupItem, GroupPage, Membership, PublicKey, SharingKey, Since};
 use crate::error::AuthResult;
-use crate::services::GroupChanges;
 use crate::values::{GroupId, UserId};
 
 /// Storage for sharing keys (`auth.sharing_keys`) and groups (`auth.sharing_groups` with their

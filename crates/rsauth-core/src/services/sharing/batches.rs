@@ -1,8 +1,9 @@
+use crate::entities::GroupChanges;
 use crate::entities::{Changed, Principal};
 use crate::error::AuthResult;
-use crate::services::sharing::changes::{ChangesInput, GroupChanges};
+use crate::services::shared::approved;
+use crate::services::sharing::changes::ChangesInput;
 use crate::services::sharing::{JobSharing, SharingService};
-use crate::services::vault::approved;
 
 impl SharingService {
     /// Validates the parts of a batch that do not depend on stored group state.

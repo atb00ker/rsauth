@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
-use crate::entities::{MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS};
-use crate::error::{AuthError, AuthResult};
-use crate::services::sharing::changes::header::{Head, header_error};
-use crate::services::sharing::changes::snapshot::Snapshot;
-use crate::services::sharing::changes::{
-    GroupChange, GroupChanges, GroupWrites, Next, SharedChange, StoredGroup, StoredGroups,
-    StoredVault,
+use crate::entities::{
+    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS,
+    Next, SharedChange,
 };
+use crate::error::{AuthError, AuthResult};
+use crate::services::sharing::changes::header::header_error;
+use crate::services::sharing::changes::snapshot::Snapshot;
+use crate::services::sharing::changes::{GroupWrites, StoredGroup, StoredGroups, StoredVault};
 use crate::values::{GroupId, Kid, SealedTrust, UserId, same};
 
 impl Snapshot<'_> {

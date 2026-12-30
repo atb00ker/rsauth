@@ -64,6 +64,7 @@ pub use crate::entities::{
     Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, Leaving, MAX_MEMBERS, Membership,
     OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, check_setup_open,
 };
+pub use crate::entities::{GroupChanges, OwnSlotInput, PublicKeyInput, SharingInput};
 pub use crate::entities::{code_tag, read_tagged_code};
 pub use crate::error::{AuthError, AuthResult, BoxError};
 pub use crate::names::Names;
@@ -92,14 +93,14 @@ pub use crate::services::PasskeyService;
 pub use crate::services::RecoveryService;
 pub use crate::services::{
     AccessLeft, AccessTokenService, AdminService, AuthService, ChangesInput, CreatedAccessToken,
-    DEVICE_CODE_SECS, DEVICE_POLL_SECS, Decided, DeviceCode, DeviceService, Enrollment, GrantInput,
-    GroupChangeInput, GroupChanges, GroupRow, GroupWrites, HeaderInput, Invitee, JobSharing,
-    JobVault, KdfInput, LoginGuard, MemberAction, MemberRow, MfaProof, MfaService, MfaStep,
-    MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider, OpaqueChange, OpaqueSignIn,
-    OpaqueStep, OwnSlotInput, PasskeyStart, PastInput, PublicKeyInput, RateLimiter, RecordCounts,
-    RekeyedSlot, Review, Rotation, SessionService, SetupStatus, SharingInput, SharingService,
-    SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput, StoredGroup, StoredGroups,
-    StoredVault, TotpSetup, TrustInput, UserChanges, VaultChange, VaultService,
+    DEVICE_CODE_SECS, DEVICE_POLL_SECS, Decided, DeviceCode, DeviceExchange, DeviceGrant,
+    DeviceOffer, DeviceService, Enrollment, GrantInput, GroupChangeInput, GroupRow, GroupWrites,
+    HeaderInput, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MemberAction, MemberRow,
+    MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider,
+    OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, PastInput, RateLimiter, RecordCounts,
+    RekeyedSlot, Review, Rotation, SessionService, SetupStatus, SharingService, SignIn, SignedIn,
+    SignupInput, SignupService, Slot, SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup,
+    TrustInput, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{Delivery, EmailService};

@@ -960,8 +960,9 @@ async fn the_application_approves_pending_accounts() {
 #[tokio::test]
 async fn password_vault_slots_need_password_sign_in() {
     use crate::entities::KeySlot;
+    use crate::entities::{PublicKeyInput, SharingInput};
     use crate::ports::{Digest, VaultRepository};
-    use crate::services::{NewVault, PublicKeyInput, SharingInput, SlotInput};
+    use crate::services::{NewVault, SlotInput};
     use crate::values::{Label, Salt, Scheme, SlotId, SlotKind, Wrap};
 
     let fakes = Fakes::new();

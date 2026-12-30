@@ -17,6 +17,7 @@
 mod access_tokens;
 mod admin;
 mod auth;
+mod device_exchange;
 mod devices;
 #[cfg(feature = "email")]
 mod email;
@@ -66,6 +67,7 @@ mod vault;
 pub use crate::services::access_tokens::{AccessTokenService, CreatedAccessToken, NewAccessToken};
 pub use crate::services::admin::AdminService;
 pub use crate::services::auth::AuthService;
+pub use crate::services::device_exchange::{DeviceExchange, DeviceGrant, DeviceOffer};
 pub use crate::services::devices::{DEVICE_CODE_SECS, DEVICE_POLL_SECS, DeviceCode, DeviceService};
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::email::RecoveryService;
@@ -91,9 +93,9 @@ pub use crate::services::opaque::OpaqueService;
 pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
 pub use crate::services::sharing::{
-    ChangesInput, GrantInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, HeaderInput,
-    JobSharing, MemberAction, MemberRow, OwnSlotInput, PastInput, PublicKeyInput, SharingInput,
-    SharingService, StoredGroup, StoredGroups, StoredVault, TrustInput,
+    ChangesInput, GrantInput, GroupChangeInput, GroupRow, GroupWrites, HeaderInput, JobSharing,
+    MemberAction, MemberRow, PastInput, SharingService, StoredGroup, StoredGroups, StoredVault,
+    TrustInput,
 };
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};
 pub use crate::services::vault::{

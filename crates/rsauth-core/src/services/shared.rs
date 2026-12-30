@@ -4,10 +4,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
-use crate::error::AuthError;
+use crate::entities::Principal;
+use crate::error::{AuthError, AuthResult};
 use crate::ports::{Clock, TokenIssuer, UserRepository, VaultRepository};
 use crate::values::{TokenHash, UserId};
 use crate::vault_keys::VaultKeys;
+
+/// Refuses pending accounts, which may not set up anything yet.
+pub(crate) fn approved(principal: &Principal) -> AuthResult<()> {
+    if principal.pending {
+        Err(AuthError::AccountPending)
+    } else {
+        Ok(())
+    }
+}
 
 /// Whole seconds from `now` until `until`, rounded up and at least one (for `Retry-After`).
 pub(crate) fn seconds_until(now: Timestamp, until: Timestamp) -> u64 {

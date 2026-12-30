@@ -5,14 +5,16 @@ use serde_json::json;
 
 use super::*;
 use crate::entities::Changed;
+use crate::entities::PublicKeyInput;
+use crate::entities::SHARING_SCHEME;
 use crate::ports::Digest;
 use crate::services::UserChanges;
 use crate::services::fixture::{Harness, PASSWORD};
 use crate::services::sharing::changes::header::GROUP_SCHEME;
-use crate::services::{NewVault, PublicKeyInput, Rotation, SlotInput};
+use crate::services::{NewVault, Rotation, SlotInput};
 use crate::testing::Fakes;
-use crate::values::Role;
 use crate::values::base64::encode;
+use crate::values::{Role, SigningKey};
 
 const GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000a1";
 const OTHER_GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000a2";
