@@ -171,13 +171,14 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address. Set it unless an administrator has one: only email sign-in verifies addresses, and with nobody to mail the start logs `rsauth.signup.nobody-to-notify` |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
-| `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Approval mails per hour in all; requests per client IP per hour |
+| `AUTH_SIGNUP_PER_HOUR` / `AUTH_SIGNUP_IP_PER_HOUR` | `20` / `3` | Requests per hour in all that are mailed, each to every recipient; requests per client IP per hour |
 | `AUTH_RECENT_SIGNIN_MINUTES` | `10` | How recent a sign-in must be for sensitive changes (a vault after starting over, starting over, a new vault key while the server can open the account, an access token, an address change of an account without a password, and how long a confirmed password counts; `REAUTH_REQUIRED` otherwise), 1 to 1440 |
 | `AUTH_END_TO_END_BY_DEFAULT` | `false` | New accounts start with end-to-end encryption: their first vault has no server slot. `build()` refuses it until the application calls `clients_show_recovery_key()` ([Start New Accounts With End-to-End Encryption](#start-new-accounts-with-end-to-end-encryption)) |
 
 - The `AUTH_MICROSOFT_*` variables of [Microsoft sign-in](#11-microsoft-sign-in) are read only while `microsoft` is in `AUTH_METHODS`, and the `AUTH_OIDC_*` variables of [OpenID Connect sign-in](#12-openid-connect-sign-in) only while `oidc` is.
 - While no active administrator exists and `AUTH_SETUP_TOKEN` is unset, `build()` generates a token and logs it once (`rsauth.setup.token-issued`); the operator copies it into the first registration (or the Microsoft or OpenID Connect setup route). Set `AUTH_SETUP_TOKEN` when several instances run, since each would generate its own.
 - Behind a reverse proxy, list the proxy in `AUTH_TRUSTED_PROXIES`, or every client shares the proxy's address in the per-IP limits.
+- When several instances run, have the load balancer route by client address. The per-IP counts live in each instance, and a finished sign-in gives back the slot of its start only at the instance that took it.
 - Applications that keep configuration elsewhere build it with `AuthConfig::builder()` (for example `.registration(Signups::Pending).setup_token(token).build()?`). Two settings exist only there: `failure_window` (15 minutes) and `touch_interval` (1 hour).
 - Document the `AUTH_*` variables with the application's own environment variables.
 
@@ -1138,7 +1139,7 @@ const status = setupStatusBodySchema.parse(await (await fetch(`/api${authRoutes.
 // status.oidc: { name, issuer, clientId } while the server enables "oidc".
 if (!status.oidc) throw new Error("OpenID Connect sign-in is off.");
 const provider = status.oidc;
-const discovery = await (await fetch(`${provider.issuer}/.well-known/openid-configuration`)).json();
+const discovery = await (await fetch(`${provider.issuer.replace(/\/$/, "")}/.well-known/openid-configuration`)).json();
 const redirectUri = `${window.location.origin}/auth/callback`;
 
 function random(): string {
@@ -1586,9 +1587,10 @@ Each person has one switch, **Enable End-to-End Encryption**, off by default. Ev
 4. In clients, depend on the facade with the `vault` feature:
 
 ```toml
-# crates/client/Cargo.toml: a native, Tauri, or WebAssembly client. No HTTP, database, or async crates.
-rsauth = { workspace = true, default-features = false, features = ["vault"] }
-getrandom = "0.4.3" # or any source of secure randomness
+# crates/client/Cargo.toml of a native or Tauri client. No HTTP, database, or async crates.
+# `vault-os` adds `rsauth::vault::OsRandom`, which the examples below use. A WebAssembly client
+# turns on `vault` alone and brings its own source of secure randomness.
+rsauth = { workspace = true, default-features = false, features = ["vault-os"] }
 ```
 
 The first vault needs only a sign-in, for every method. Every later write needs the proof of key possession. While only the person's devices open the account, a stolen session token therefore cannot remove slots, add its own, open the account to the server, or rotate. While the server can open the account, any full sign-in gets the key and with it the proof. The server slot then stays with every slot change, so the person keeps a way in, and replacing the key needs a sign-in within `AUTH_RECENT_SIGNIN_MINUTES` (`401 REAUTH_REQUIRED`).
@@ -2110,7 +2112,7 @@ Offer **Accept** only after the ring opens the invited group. An invitation appe
 
 Before restarting the restored app, [end restored access](#after-restoring-a-database-backup). It gives the sharing state a new history, so devices get `Restored` at their next read. A device that knows a later position than the server's, also one that starts without a list of groups, gets it too. [PostgreSQL restore test](../crates/rsauth-postgres/tests/postgres/sharing/restore.rs)
 
-For a server-readable account that receives `Restored`, discard the ring, begin again, and resend records still on the device that the server lacks. With end-to-end encryption, stop and ask the person before continuing: “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” After confirmation, discard the ring, use `seen = 0` when opening the server's sealed trust in `Sharing::open`, call `Trust::accept_restore`, save the trust, and read again from the start. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
+For a server-readable account that receives `Restored`, discard the ring, begin again, and resend records still on the device that the server lacks. With end-to-end encryption, stop and ask the person before continuing: “The server has an older copy of your data. If you did not restore a backup, somebody may be trying to undo changes.” When the vault itself changed after the backup, `standing` answers `Rollback` or `Unproven` first: ask the same question. After a yes to it, forget the stored memory of the vault (in a browser, also call `forgetKept`), ask `standing` again, unlock if it asks, and store the memory it returns. Then discard the ring, use `seen = 0` when opening the server's sealed trust in `Sharing::open`, call `Trust::accept_restore`, save the trust, and read again from the start. Show the member list of each shared group once after reopening it. The restored membership may include people removed after the backup.
 
 #### Limits
 
@@ -2378,7 +2380,9 @@ let json = serde_json::to_value(WebAuthnCreationOptions::from(&options))?;
 let body: WebAuthnRegisterRequest = serde_json::from_slice(&request_body)?;
 let response = Attestation::try_from(&body.credential)?;
 let passkey = body.passkey.unwrap_or(false);
-let key = mfa.register(&principal, &response, body.label.as_deref(), passkey).await?;
+// The choice about access tokens, needed while people may choose (Personal Access Tokens).
+let tokens = body.access_tokens.map(rsauth::AccessTokenChoice::from);
+let key = mfa.register(&principal, &response, body.label.as_deref(), passkey, tokens).await?;
 let listed = PasskeyResponse::from(&key);
 
 // Second step of sign-in.
@@ -2403,7 +2407,7 @@ AUTH_MFA=true
 AUTH_MFA_WEBAUTHN=true
 ```
 
-1. **Register.** While signed in, register a key with `passkey: true` (`mfa().register_options(&principal, true)` and `mfa().register(&principal, &attestation, label, true)`, or `{ "passkey": true }` in both register bodies). The options then require a discoverable credential and user verification. The key is also a second factor for password sign-in. Keys registered without the flag stay second factors; to sign in with one, remove it and register it again with the flag.
+1. **Register.** While signed in, register a key with `passkey: true` (`mfa().register_options(&principal, true)` and `mfa().register(&principal, &attestation, label, true, body.access_tokens.map(rsauth::AccessTokenChoice::from))`, or `{ "passkey": true }` in both register bodies). The options then require a discoverable credential and user verification. The key is also a second factor for password sign-in. Keys registered without the flag stay second factors; to sign in with one, remove it and register it again with the flag.
 2. **Sign in.** `passkey().begin(&client)` (`POST /auth/passkey/begin`) returns a token and request options without `allowCredentials`; pass them to `navigator.credentials.get` with `mediation: "conditional"` for autofill. `passkey().finish(&token, &assertion, &client)` (`POST /auth/passkey/finish` with `{ token, credential }`) answers like a sign-in, or `401 PASSKEY_REJECTED`. A ceremony lasts 5 minutes and is used once.
 
 ```ts

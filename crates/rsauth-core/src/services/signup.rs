@@ -140,7 +140,7 @@ pub struct SignupService {
     step: StepUp,
     /// Requests per client IP (`AUTH_SIGNUP_IP_PER_HOUR`).
     per_ip: RateLimiter,
-    /// Approval mails in all (`AUTH_SIGNUP_PER_HOUR`), counted under one key.
+    /// Requests that are mailed (`AUTH_SIGNUP_PER_HOUR`), counted under one key.
     total: RateLimiter,
 }
 
@@ -195,7 +195,7 @@ impl SignupService {
     /// 1000 characters (`Validation` on `note`); a typed address must be valid (`Validation` on
     /// `email`) and is used only while the account has no verified address. Counts against the
     /// client's IP (`RateLimited` over `AUTH_SIGNUP_IP_PER_HOUR`). Over `AUTH_SIGNUP_PER_HOUR`
-    /// approval mails in all, the request is still stored but no mail goes out
+    /// requests that are mailed, the request is still stored but no mail goes out
     /// (`rsauth.signup.notify-limited`); the account shows in the administrators' list as before.
     pub async fn request(
         &self,
@@ -260,7 +260,7 @@ impl SignupService {
         self.notify(&user, &request, &links).await
     }
 
-    /// The approval mails of a stored request, within `AUTH_SIGNUP_PER_HOUR`.
+    /// The approval mails of a stored request, while `AUTH_SIGNUP_PER_HOUR` permits.
     async fn notify(
         &self,
         user: &User,

@@ -77,7 +77,8 @@ impl SignupConfig {
         self.ttl
     }
 
-    /// How many approval mails go out per hour in all (`AUTH_SIGNUP_PER_HOUR`). Default 20.
+    /// How many requests per hour are mailed in all (`AUTH_SIGNUP_PER_HOUR`), each to every
+    /// recipient. Default 20.
     pub fn per_hour(&self) -> u32 {
         self.per_hour
     }
@@ -145,7 +146,7 @@ impl SignupBuilder {
         self
     }
 
-    /// Approval mails per hour in all, at least 1.
+    /// Requests that are mailed per hour in all, at least 1.
     #[must_use]
     pub fn per_hour(mut self, per_hour: u32) -> Self {
         self.config.per_hour = per_hour;
