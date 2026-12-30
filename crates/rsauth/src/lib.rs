@@ -145,6 +145,8 @@ mod sharing_transaction;
 pub use crate::sharing_transaction::SharingTransaction;
 
 pub use crate::builder::{BuildError, RsAuth, RsAuthBuilder};
+/// The tasks that run on after an answer, such as notices, and the wait for them at shutdown.
+pub use rsauth_core::Background;
 /// Forward-auth sign-in behind a trusted reverse proxy (ADR-021): [`ForwardService`] at
 /// `auth.forward()` while `forward` is enabled (feature `forward`).
 #[cfg(feature = "forward")]
@@ -327,7 +329,8 @@ pub mod ports {
         ChallengeKey, Clock, DeviceClient, DeviceRepository, DeviceTiming, EmailRepository,
         Identity, IdentityKey, IdentityRepository, IdentityVerifier, KeyedHasher, NewUser, Ports,
         Provider, RegisterPolicy, ReplayRepository, Reservation, SessionRepository, SignInWays,
-        SignupRepository, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch, UserRepository,
+        SignupRepository, Spawner, Subject, SystemClock, TokenHash, TokenIssuer, UserPatch,
+        UserRepository, Work,
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,

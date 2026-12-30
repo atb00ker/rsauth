@@ -287,7 +287,7 @@ pub(crate) async fn approve(
     let account = match state.auth().signup() {
         Some(signup) => {
             let decided = signup.approve(&user, id).await?;
-            tokio::spawn(decided.notice.send());
+            state.detach(decided.notice.send());
             decided.user
         }
         None => state.admin().approve(&user, id).await?,
@@ -321,7 +321,7 @@ pub(crate) async fn reject(
     match state.auth().signup() {
         Some(signup) => {
             let decided = signup.reject(&user, id).await?;
-            tokio::spawn(decided.notice.send());
+            state.detach(decided.notice.send());
         }
         None => state.admin().reject(&user, id).await?,
     }

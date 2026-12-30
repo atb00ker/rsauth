@@ -1,6 +1,7 @@
 //! `AuthState`: the services the auth routes and the guard run on.
 
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 
 #[cfg(feature = "email")]
@@ -24,7 +25,7 @@ use rsauth_core::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AccessTokenService, AdminService, AuthError, AuthMethod, AuthResult, AuthService,
+    AccessTokenService, AdminService, AuthError, AuthMethod, AuthResult, AuthService, Background,
     DeviceService, IpRange, MfaService, RateLimiter, SessionService, SharingService, SignupService,
     VaultService,
 };
@@ -40,6 +41,7 @@ pub struct AuthState {
     devices: Option<Arc<DeviceService>>,
     limiter: Arc<RateLimiter>,
     proxies: Arc<[IpRange]>,
+    background: Background,
 }
 
 impl fmt::Debug for AuthState {
@@ -62,7 +64,28 @@ impl AuthState {
             limiter,
             devices: None,
             proxies,
+            background: Background::default(),
         }
+    }
+
+    /// Counts the requests and mails of these routes in `background`, so that the application
+    /// can wait for them before it stops.
+    #[must_use]
+    pub fn with_background(mut self, background: Background) -> Self {
+        self.background = background;
+        self
+    }
+
+    pub(crate) fn background(&self) -> &Background {
+        &self.background
+    }
+
+    /// Runs `work` on a counted task of its own, which no answer waits for.
+    pub(crate) fn detach<F>(&self, work: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        drop(tokio::spawn(self.background.track(work)));
     }
 
     /// Mount device authorization only on explicit opt-in from the application.

@@ -47,7 +47,7 @@ pub(crate) async fn forgot(
     Ok((
         StatusCode::ACCEPTED,
         Json(DetailsResponse {
-            data: spawn(delivery),
+            data: spawn(&state, delivery),
         }),
     ))
 }

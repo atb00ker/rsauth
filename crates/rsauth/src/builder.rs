@@ -4,8 +4,9 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
-use crate::notices::Detached;
+use crate::notices::Tasks;
 
 #[cfg(feature = "email")]
 use rsauth_core::EmailService;
@@ -28,7 +29,7 @@ use rsauth_core::PasskeyService;
 #[cfg(all(feature = "email", feature = "password"))]
 use rsauth_core::RecoveryService;
 use rsauth_core::{
-    AccessTokenService, AdminService, AuthConfig, AuthError, AuthMethod, AuthService,
+    AccessTokenService, AdminService, AuthConfig, AuthError, AuthMethod, AuthService, Background,
     DeviceService, Mailer, MfaService, Ports, RateLimiter, SessionService, SharingService,
     SignupService, VaultService,
 };
@@ -155,6 +156,7 @@ pub enum BuildError {
 /// ```
 #[derive(Clone)]
 pub struct RsAuth {
+    background: Background,
     auth: Arc<AuthService>,
     admin: Arc<AdminService>,
     devices: Option<Arc<DeviceService>>,
@@ -169,6 +171,27 @@ impl RsAuth {
     /// Starts with nothing set: [`RsAuthBuilder::build`] needs storage and a configuration.
     pub fn builder() -> RsAuthBuilder {
         RsAuthBuilder::default()
+    }
+
+    /// The mails that no request waits for: notices, and with axum the sign-in and decision
+    /// mails of its routes. An application that sends a `Notice` or a `Delivery` on a task of
+    /// its own wraps it with [`Background::track`], so that [`RsAuth::drain`] waits for it.
+    pub fn background(&self) -> &Background {
+        &self.background
+    }
+
+    /// Waits up to `limit` for the mails that are still on their way. Call it when the server
+    /// has stopped taking requests, before the program ends. `false` when some were not done
+    /// in time (`rsauth.background.unfinished`); they are not tried again.
+    pub async fn drain(&self, limit: Duration) -> bool {
+        let done = tokio::time::timeout(limit, self.background.drained())
+            .await
+            .is_ok();
+        if !done {
+            let count = self.background.pending();
+            tracing::warn!(count, "rsauth.background.unfinished");
+        }
+        done
     }
 
     /// What every sign-in method shares: token verification, setup status, the caller's
@@ -367,6 +390,7 @@ impl RsAuth {
     fn state(&self) -> rsauth_axum::AuthState {
         rsauth_axum::AuthState::new(self.auth.clone(), self.admin.clone(), self.limiter.clone())
             .with_devices(self.devices.clone())
+            .with_background(self.background.clone())
     }
 }
 
@@ -654,12 +678,10 @@ impl RsAuthBuilder {
             }
             _ => ports,
         };
-        let ports = match (&ports.mailer, &ports.notices) {
-            (Some(mailer), None) => {
-                let detached = Arc::new(Detached(mailer.clone()));
-                ports.notices(detached)
-            }
-            _ => ports,
+        let background = Background::default();
+        let ports = match ports.spawner {
+            None => ports.spawner(Arc::new(Tasks(background.clone()))),
+            Some(_) => ports,
         };
         let ports = defaults(ports, &config);
         #[cfg(feature = "microsoft")]
@@ -695,6 +717,7 @@ impl RsAuthBuilder {
             None => None,
         };
         Ok(RsAuth {
+            background,
             auth: Arc::new(auth),
             devices,
             admin: Arc::new(admin),

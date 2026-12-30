@@ -7,6 +7,8 @@ use std::net::IpAddr;
 
 use rsauth_core::testing::Fakes;
 
+#[cfg(feature = "email")]
+use crate::fixture::capture_logs;
 use crate::fixture::{PASSWORD, SETUP, confirm, login, register, sign_in};
 use rsauth::{AuthConfig, AuthError, ClientInfo, IpRange, Role, RsAuth, bearer, client_ip};
 
@@ -1547,7 +1549,6 @@ struct Slow {
     mailer: std::sync::Arc<FakeMailer>,
     started: Notify,
     release: Notify,
-    sent: Notify,
 }
 
 #[cfg(feature = "email")]
@@ -1559,9 +1560,7 @@ impl Mailer for Slow {
         }
         self.started.notify_one();
         self.release.notified().await;
-        let result = self.mailer.send(mail).await;
-        self.sent.notify_one();
-        result
+        self.mailer.send(mail).await
     }
 }
 
@@ -1576,7 +1575,6 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
         mailer: fakes.mailer.clone(),
         started: Notify::new(),
         release: Notify::new(),
-        sent: Notify::new(),
     });
     let config = AuthConfig::builder()
         .public_url(SERVER)
@@ -1648,10 +1646,15 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
     // The client hangs up while the notice is on its way.
     request.abort();
     let _ = request.await;
+    assert!(
+        !auth.drain(Duration::from_millis(20)).await,
+        "still sending"
+    );
     slow.release.notify_one();
-    tokio::time::timeout(Duration::from_secs(5), slow.sent.notified())
-        .await
-        .expect("the notice goes out");
+    assert!(
+        auth.drain(Duration::from_secs(5)).await,
+        "the notice goes out"
+    );
     let notice = fakes.mailer.last(OLD).expect("told");
     assert_eq!(notice.purpose(), Purpose::Changed);
 
@@ -1663,4 +1666,24 @@ async fn a_changed_address_is_told_and_ends_the_other_access() {
         .verify(signed.token.expose())
         .await
         .expect("the caller stays signed in");
+
+    // A notice the mail server refuses is tried once, and the log says that it failed.
+    let code = change("third@example.com").await;
+    fakes.mailer.set_failing(true);
+    slow.release.notify_one();
+    let ((), logs) = capture_logs(async {
+        email
+            .confirm(&caller, &code, &client)
+            .await
+            .expect("changed");
+        assert!(auth.drain(Duration::from_secs(5)).await);
+    })
+    .await;
+    assert!(!logs.contains("rsauth.notice.sent"), "{logs}");
+    let failed = logs
+        .lines()
+        .find(|line| line.contains("rsauth.notice.failed"))
+        .expect("logged");
+    let user = format!("user_id={}", caller.user_id);
+    assert!(failed.contains(&user), "{failed}");
 }

@@ -1,28 +1,25 @@
-//! `Detached`: the mailer of notices. A notice tells a person that their account changed, so it
-//! must go out also when the request that made the change is dropped (a client that hangs up),
-//! and no request should wait for the mail server: each send runs on a task of its own.
-
-use std::sync::Arc;
+//! `Tasks`: how notices are sent. A notice tells a person that their account changed, so it must
+//! go out also when the request that made the change is dropped (a client that hangs up), and no
+//! request should wait for the mail server: each send runs on a task of its own, counted so that
+//! `RsAuth::drain` waits for it.
 
 use async_trait::async_trait;
-use rsauth_core::{AuthResult, Mail, Mailer};
+use rsauth_core::{Background, Spawner, Work};
+use tracing::Instrument;
+use tracing::instrument::WithSubscriber;
 
-pub(crate) struct Detached(pub(crate) Arc<dyn Mailer>);
+pub(crate) struct Tasks(pub(crate) Background);
 
 #[async_trait]
-impl Mailer for Detached {
-    /// Queues `mail` and returns; a failure is logged (`rsauth.notice.failed`). Outside a Tokio
-    /// runtime there is no task to run it on, so it is sent in place.
-    async fn send(&self, mail: &Mail) -> AuthResult<()> {
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return self.0.send(mail).await;
-        };
-        let (mailer, mail) = (self.0.clone(), mail.clone());
-        runtime.spawn(async move {
-            if let Err(error) = mailer.send(&mail).await {
-                tracing::warn!(email = %mail.recipient(), error = %error, "rsauth.notice.failed");
-            }
-        });
-        Ok(())
+impl Spawner for Tasks {
+    /// Outside a Tokio runtime there is no task to run `work` on, so it runs in place.
+    async fn spawn(&self, work: Work) {
+        let work = self
+            .0
+            .track(work.in_current_span().with_current_subscriber());
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => drop(runtime.spawn(work)),
+            Err(_) => work.await,
+        }
     }
 }

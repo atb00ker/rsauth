@@ -2131,7 +2131,7 @@ async fn device_decisions_and_sessions_are_logged(pool: PgPool) {
     let browser = body["data"]["token"].as_str().expect("session").to_owned();
     let form = "client_id=example";
     let path = "/api/auth/device/decision";
-    let ((codes, device_code, token), logs) = crate::builder::capture_logs(async {
+    let ((codes, device_code, token), logs) = crate::fixture::capture_logs(async {
         let (_, body) = device_form(&router, "code", form.to_owned()).await;
         let grant: DeviceCodeResponse = serde_json::from_value(body).expect("codes");
         let mut client = DeviceAuthorization::new(SERVER, "example", "/app/device", grant.clone())

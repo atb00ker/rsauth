@@ -2,22 +2,26 @@
 //! and guard it hands out.
 
 use rsauth_core::testing::SERVER;
-use std::io::{self, Write};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::Arc;
+use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use rsauth_core::Signups;
+use rsauth_core::testing::FakeMailer;
 use rsauth_core::testing::{FakeOpaque, Fakes};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 use tower::ServiceExt;
-use tracing_subscriber::fmt::MakeWriter;
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::fixture::SETUP;
-use rsauth::{AuthConfig, AuthUser, BuildError, ClientInfo, RsAuth};
+use crate::fixture::{SETUP, capture_logs, register as sign_up};
+use rsauth::{
+    AuthConfig, AuthResult, AuthUser, BuildError, ClientInfo, Email, Mail, Mailer, RsAuth,
+    SignupConfig, Signups,
+};
 
 /// The defaults with the OPAQUE setup that password sign-in needs.
 fn defaults() -> AuthConfig {
@@ -26,63 +30,6 @@ fn defaults() -> AuthConfig {
         .opaque_setup(Fakes::SETUP)
         .build()
         .expect("valid config")
-}
-
-/// Log output captured by a test subscriber.
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl Capture {
-    /// An empty capture. The first one also installs a silent global subscriber. Without that, a test
-    /// on another thread that reaches a log call first makes `tracing` cache the call as disabled, and
-    /// the capturing subscriber never sees it.
-    fn start() -> Self {
-        static SILENT: Once = Once::new();
-        SILENT.call_once(|| {
-            let subscriber = tracing_subscriber::fmt().with_writer(io::sink).finish();
-            tracing::subscriber::set_global_default(subscriber)
-                .expect("the only global subscriber");
-        });
-        Self::default()
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().expect("capture lock").clone()).expect("utf-8 logs")
-    }
-}
-
-impl Write for Capture {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0
-            .lock()
-            .expect("capture lock")
-            .extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for Capture {
-    type Writer = Self;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        self.clone()
-    }
-}
-
-pub(crate) async fn capture_logs<T>(work: impl Future<Output = T>) -> (T, String) {
-    use tracing::instrument::WithSubscriber;
-
-    let capture = Capture::start();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(capture.clone())
-        .with_ansi(false)
-        .finish();
-    let result = work.with_subscriber(subscriber).await;
-    (result, capture.text())
 }
 
 /// Builds on `fakes` with `config` while capturing the logs.
@@ -349,4 +296,64 @@ async fn role_and_state_changes_name_both_values() {
     assert!(states[0].contains("from=active") && states[0].contains("to=disabled"));
     assert!(!logs.contains(signed.token.expose()));
     assert!(!logs.contains(invited.token.expose()));
+}
+
+/// A mail server that takes its time: it sends when the test releases it.
+#[derive(Default)]
+struct Held {
+    mailer: FakeMailer,
+    release: Notify,
+}
+
+#[async_trait]
+impl Mailer for Held {
+    async fn send(&self, mail: &Mail) -> AuthResult<()> {
+        self.release.notified().await;
+        self.mailer.send(mail).await
+    }
+}
+
+#[tokio::test]
+async fn draining_waits_for_the_mails_of_the_routes() {
+    let held = Arc::new(Held::default());
+    let signup = SignupConfig::builder("https://app.example/admin/signup")
+        .notify(vec![Email::new("admin@example.com").expect("valid")])
+        .build()
+        .expect("valid");
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP)
+        .opaque_setup(Fakes::SETUP)
+        .registration(Signups::Pending)
+        .signup(signup)
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .ports(Fakes::new().ports())
+        .mailer(held.clone())
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let client = ClientInfo::default();
+    sign_up(&auth, "root", &client).await;
+    let jane = sign_up(&auth, "jane", &client).await;
+    let router: Router = OpenApiRouter::<()>::new().merge(auth.router()).into();
+    let request = Request::post("/auth/signup")
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {}", jane.token.expose()))
+        .body(Body::from(
+            json!({ "email": "jane@example.com" }).to_string(),
+        ))
+        .expect("request");
+    let response = router.oneshot(request).await.expect("infallible");
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    assert!(
+        !auth.drain(Duration::from_millis(20)).await,
+        "still sending"
+    );
+    held.release.notify_one();
+    assert!(auth.drain(Duration::from_secs(5)).await);
+    assert!(held.mailer.last("admin@example.com").is_some());
 }

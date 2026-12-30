@@ -49,7 +49,7 @@ pub(crate) async fn submit(
         note: body.note,
     };
     let notice = state.signup()?.request(&user, input, &client).await?;
-    tokio::spawn(notice.send());
+    state.detach(notice.send());
     Ok(StatusCode::ACCEPTED)
 }
 
@@ -109,7 +109,7 @@ pub(crate) async fn decide(
         user: to_user(&decided.user),
         verdict: decided.verdict.into(),
     };
-    tokio::spawn(decided.notice.send());
+    state.detach(decided.notice.send());
     Ok(Json(DetailsResponse { data: response }))
 }
 

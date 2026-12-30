@@ -4,7 +4,7 @@ use rsauth::vault::{Identity, OsRandom, People, to_changes};
 use rsauth::{AuthError, ChangesInput, GrantInput, RsAuth, SharingRenewal, UserId};
 use sqlx::PgPool;
 
-use crate::builder::capture_logs;
+use crate::fixture::capture_logs;
 use crate::postgres::{PASSWORD, SETUP, app, config, create, login, register};
 use crate::ring::device::{Device, group_id};
 use crate::ring::renewal::{
