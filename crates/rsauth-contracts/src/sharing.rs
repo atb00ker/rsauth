@@ -12,7 +12,7 @@ const REDACTED: &str = "***";
 
 /// An account's public sharing key.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[schema(as = rsauth::SharingPublicKey)]
 pub struct SharingPublicKey {
@@ -22,6 +22,10 @@ pub struct SharingPublicKey {
     pub encryption: String,
     /// Ed25519 public key, 32 bytes.
     pub signing: String,
+    /// The earlier signing key's Ed25519 signature over this key, made by the device that turned on
+    /// end-to-end encryption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<String>,
 }
 
 /// `POST /auth/sharing/people`: one to 100 canonical lowercase, non-nil account UUIDs.
@@ -303,7 +307,7 @@ pub struct SharingOwnSlot {
 
 /// A group's own member and their current signing key.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase")]
 #[schema(as = rsauth::SharingMember)]
 pub struct SharingMember {
@@ -312,6 +316,10 @@ pub struct SharingMember {
     /// Whether the server can open this member's account vault.
     pub open: bool,
     pub signing: String,
+    /// The member's earlier signing key's signature over their current key, when they turned on
+    /// end-to-end encryption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<String>,
 }
 
 #[cfg(test)]

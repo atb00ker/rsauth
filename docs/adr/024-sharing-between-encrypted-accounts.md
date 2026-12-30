@@ -108,7 +108,7 @@ From the rotation on, the old data key writes no state that a device with the ne
 - Every change of a group stores a header, without a limit on their number. Applications limit requests as for their own routes.
 - An account that loses every vault slot loses its groups too, until a manager adds it again with its new key.
 - By default a dishonest server can pass off a key of its own for somebody, and the notice is the only sign of it. Nobody can tell a false key from a real one before two people compare their codes.
-- The old key does not confirm the new one yet, so every notice of a changed key says that it was not confirmed, also after somebody turned on end-to-end encryption.
+- When somebody turns on end-to-end encryption, their device signs the new key with the old one, and the server stores that signature beside it. A friend's device checks it against the key it had accepted and gives the notice `KeyChange::EndToEnd`. A key replaced after a theft, or after starting over, has no such signature and stays not confirmed. The server cannot make the signature for an account it could not open, but for one it could open it had the old key and can.
 - In a list that somebody else manages, their device decides who gets the key of the list. The switch only holds back what this account writes.
 - A new device can be shown an older copy of the switch, as of everything else it has not seen yet.
 

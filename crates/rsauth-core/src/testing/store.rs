@@ -20,7 +20,7 @@ use crate::entities::{
     Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving,
     Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, MustRemain,
     NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot,
-    PageEntry, Passkey, PasskeyChallenge, PastKey, PublicKey, Purpose, RETIRED_KEYS_PAGE,
+    PageEntry, Passkey, PasskeyChallenge, PastKey, PersonKey, Purpose, RETIRED_KEYS_PAGE,
     RegisterPolicy, Removal, Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session,
     SharingKey, SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User,
     UserPatch, Vault, VaultStatus, Verdict, check_setup_open,
@@ -1666,6 +1666,7 @@ impl State {
                             .get(&account)
                             .is_some_and(Vault::server_can_open),
                         signing: key.public_key.signing.clone(),
+                        vouch: key.vouch.clone(),
                     })
                 })
                 .collect();
@@ -1800,12 +1801,16 @@ impl SharingRepository for MemoryStore {
         Ok(true)
     }
 
-    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
+    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<PersonKey>> {
         let state = self.open()?;
         let active = |user: &&UserId| state.users.get(user).is_some_and(User::is_active);
         let keys = users.iter().filter(active).filter_map(|user| {
             let key = state.sharing.get(user)?;
-            Some((*user, key.public_key.clone()))
+            Some(PersonKey {
+                account: *user,
+                public_key: key.public_key.clone(),
+                vouch: key.vouch.clone(),
+            })
         });
         Ok(keys.collect())
     }

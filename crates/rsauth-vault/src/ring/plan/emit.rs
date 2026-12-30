@@ -163,6 +163,20 @@ impl<'a> Emitter<'a> {
                         .iter()
                         .find(|person| person.account == member.account)
                 });
+                let signing = if member.account == actor
+                    || grants
+                        .iter()
+                        .any(|recipient| recipient.account == member.account)
+                {
+                    member.signing.clone()
+                } else {
+                    before
+                        .map_or(&member.signing, |person| &person.signing)
+                        .clone()
+                };
+                let vouch = before
+                    .filter(|person| person.signing == signing)
+                    .and_then(|person| person.vouch.clone());
                 Person {
                     account: member.account.clone(),
                     accepted: member.account == actor
@@ -172,17 +186,8 @@ impl<'a> Emitter<'a> {
                     } else {
                         before.is_none_or(|person| person.open)
                     },
-                    signing: if member.account == actor
-                        || grants
-                            .iter()
-                            .any(|recipient| recipient.account == member.account)
-                    {
-                        member.signing.clone()
-                    } else {
-                        before
-                            .map_or(&member.signing, |person| &person.signing)
-                            .clone()
-                    },
+                    signing,
+                    vouch,
                 }
             })
             .collect();

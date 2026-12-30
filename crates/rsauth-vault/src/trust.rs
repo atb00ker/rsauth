@@ -11,7 +11,7 @@ use crate::Random;
 use crate::encoding::{decode_exact, encode};
 use crate::error::VaultError;
 use crate::group::Member;
-use crate::identity::{Identity, PublicKey, fingerprint_code};
+use crate::identity::{Identity, PublicKey, fingerprint_code, vouched};
 use crate::keys::Keys;
 use crate::memory::Access;
 
@@ -49,6 +49,9 @@ pub(crate) struct Pin {
 pub enum KeyChange {
     /// Another key, which the old one did not confirm. Show the new code ([`Notice::code`]).
     NotConfirmed,
+    /// Another key, which the accepted one signed when they turned on end-to-end encryption.
+    /// The server cannot make this signature for an account it could not open before.
+    EndToEnd,
     /// The same key, but the server can now open their account: they turned off end-to-end
     /// encryption, so the server can open what is shared with them.
     ServerCanOpen,
@@ -206,26 +209,39 @@ impl Trust {
     /// "Stop Sharing When a Key Changes" off it counts as accepted without comparing; either way
     /// the person gets a notice. Returns whether the key now counts. A new person's key is not
     /// taken: accept it with [`Trust::accept`].
+    /// With the earlier key's signature in `key.vouch`, the notice says [`KeyChange::EndToEnd`].
     pub fn take(&mut self, account: &str, key: &PublicKey) -> Result<bool, VaultError> {
         let fingerprint = key.fingerprint(account)?;
-        Ok(self.take_key(account, &fingerprint, &key.signing))
+        Ok(self.take_key(account, &fingerprint, &key.signing, key.vouch.as_deref()))
     }
 
-    pub(crate) fn take_listed(&mut self, member: &Member) -> bool {
-        self.take_key(&member.account, &member.fingerprint, &member.signing)
+    pub(crate) fn take_listed(&mut self, member: &Member, vouch: Option<&str>) -> bool {
+        self.take_key(&member.account, &member.fingerprint, &member.signing, vouch)
     }
 
-    fn take_key(&mut self, account: &str, fingerprint: &str, signing: &str) -> bool {
+    fn take_key(
+        &mut self,
+        account: &str,
+        fingerprint: &str,
+        signing: &str,
+        vouch: Option<&str>,
+    ) -> bool {
         let Some(pin) = self.people.get_mut(account) else {
             return false;
         };
         if pin.fingerprint == fingerprint && pin.signing == signing {
             return true;
         }
+        let confirmed =
+            vouch.is_some_and(|vouch| vouched(account, &pin.signing, fingerprint, vouch));
         self.notices.insert(
             account.to_owned(),
             Notice {
-                change: KeyChange::NotConfirmed,
+                change: if confirmed {
+                    KeyChange::EndToEnd
+                } else {
+                    KeyChange::NotConfirmed
+                },
                 fingerprint: fingerprint.to_owned(),
                 signing: signing.to_owned(),
             },
@@ -274,7 +290,7 @@ impl Trust {
     /// Changes" was on, and the new key is not accepted yet.
     pub fn held(&self, account: &str) -> bool {
         self.notices.get(account).is_some_and(|notice| {
-            notice.change == KeyChange::NotConfirmed
+            matches!(notice.change, KeyChange::NotConfirmed | KeyChange::EndToEnd)
                 && self
                     .people
                     .get(account)

@@ -217,7 +217,7 @@ Polling advances the next allowed time under a row lock. The browser can make on
 
 ### Keys and Retired Keys
 
-A password slot and a passphrase slot are unique per account, a security key credential has one slot, and a slot id is unique per vault only. `auth.vault_retired_keys` is written in the transaction that replaces or deletes a vault, so a new vault starts above the earlier epochs ([ADR-023](../adr/023-shared-record-encryption.md)). `auth.sharing_keys` references the vault and `auth.sharing_members` the sharing key, both with `ON DELETE CASCADE`, so memberships and invitations go with the key.
+A password slot and a passphrase slot are unique per account, a security key credential has one slot, and a slot id is unique per vault only. `auth.vault_retired_keys` is written in the transaction that replaces or deletes a vault, so a new vault starts above the earlier epochs ([ADR-023](../adr/023-shared-record-encryption.md)). `auth.sharing_keys` references the vault and `auth.sharing_members` the sharing key, both with `ON DELETE CASCADE`, so memberships and invitations go with the key. `auth.sharing_keys.vouch` holds the earlier key's signature over the current one, from turning on end-to-end encryption; saving the same key keeps it and another key drops it.
 
 ### Sharing Positions
 

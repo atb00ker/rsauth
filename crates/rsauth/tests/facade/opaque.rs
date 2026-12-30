@@ -351,6 +351,7 @@ async fn a_password_vault_slot_follows_the_password() {
             scheme: save.public_key.scheme.clone(),
             encryption: save.public_key.encryption.clone(),
             signing: save.public_key.signing.clone(),
+            vouch: None,
         },
         save.sealed.clone(),
         save.trust.clone(),

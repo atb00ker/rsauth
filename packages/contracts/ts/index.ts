@@ -1502,6 +1502,7 @@ export const sharingPublicKeySchema = z.strictObject({
   scheme: z.string().min(1),
   encryption: binary,
   signing: binary,
+  vouch: base64url.optional(),
 }) satisfies z.ZodType<SharingPublicKey>;
 
 /** `PUT /auth/sharing`, and the first sharing key in `POST /auth/vault` (revision 0) */
@@ -1745,6 +1746,7 @@ export const sharingMemberSchema = z.object({
   accepted: z.boolean(),
   open: z.boolean(),
   signing: base64url,
+  vouch: base64url.optional(),
 }) satisfies z.ZodType<SharingMember>;
 
 export const sharingGroupSchema = z.object({

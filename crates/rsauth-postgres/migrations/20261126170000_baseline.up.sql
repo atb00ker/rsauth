@@ -270,7 +270,10 @@ CREATE TABLE auth.sharing_keys (
   encryption text        NOT NULL,
   signing    text        NOT NULL,
   sealed     text        NOT NULL,
-  trust      text        NOT NULL
+  trust      text        NOT NULL,
+  -- The earlier signing key's Ed25519 signature over this key, base64url, made by the device that
+  -- turned on end-to-end encryption. NULL after a fresh start or a replacement.
+  vouch      text        CONSTRAINT sharing_keys_vouch_check CHECK (length(vouch) = 86)
 );
 
 -- The number of the last change of any group, and a random id for the past of this database.

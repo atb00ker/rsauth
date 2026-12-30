@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 
 use crate::entities::GroupChanges;
-use crate::entities::{Changed, GroupItem, GroupPage, Membership, PublicKey, SharingKey, Since};
+use crate::entities::{Changed, GroupItem, GroupPage, Membership, PersonKey, SharingKey, Since};
 use crate::error::AuthResult;
 use crate::values::{GroupId, UserId};
 
@@ -20,7 +20,7 @@ pub trait SharingRepository: Send + Sync {
     async fn save(&self, key: &SharingKey) -> AuthResult<bool>;
 
     /// The public keys of those of `users` who have one and whose account is active.
-    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>>;
+    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<PersonKey>>;
 
     /// Checks and saves a whole batch under the repository's write lock.
     async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed>;

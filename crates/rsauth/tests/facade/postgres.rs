@@ -1719,8 +1719,8 @@ async fn group_from_job(
                 .unwrap();
             let recipient_keys = sharing.people(&[recipient]).await?;
             assert_eq!(recipient_keys.len(), 1);
-            assert_eq!(recipient_keys[0].0, recipient);
-            let recipient_key = to_public_key(&recipient_keys[0].1);
+            assert_eq!(recipient_keys[0].account, recipient);
+            let recipient_key = to_public_key(&recipient_keys[0].public_key, None);
             assert_eq!(recipient_key, bob.identity.public());
             let people = People::from([(recipient.to_string(), Some(recipient_key))]);
             let caller = Caller {

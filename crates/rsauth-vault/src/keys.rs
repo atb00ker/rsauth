@@ -587,13 +587,15 @@ impl Keys {
         let mut trust = state.trust.clone();
         trust.doubt();
         let ring = ring.close(state.identity.account(), &mut trust)?;
-        let identity = trust.replace(source, state.identity)?;
+        let earlier = state.identity;
+        let identity = trust.replace(source, earlier)?;
         let state = State {
             identity: &identity,
             trust: &trust,
             revision: state.revision,
         };
-        let (rotation, header) = self.succeed(source, current, slots, state, &ring, None)?;
+        let (mut rotation, header) = self.succeed(source, current, slots, state, &ring, None)?;
+        rotation.sharing.public_key.vouch = Some(earlier.vouch_for(&identity.public())?);
         Ok(Closing {
             rotation,
             header,

@@ -257,7 +257,7 @@ impl VaultService {
         if !self.proves(&vault.verifier, &proof) {
             return Err(AuthError::ProofInvalid);
         }
-        let sharing = sealed_under(&input.sharing, &vault, 0, now, now)?;
+        let sharing = sealed_under(&input.sharing, &vault, None, 0, now, now)?;
         let copy = self.copy(&vault, input.server_key.as_deref(), true)?;
         if !self
             .vaults
@@ -389,6 +389,7 @@ impl VaultService {
         let sharing = sealed_under(
             &rotation.vault.sharing,
             &built,
+            Some(&stored),
             stored.revision,
             stored.created_at,
             now,
@@ -760,6 +761,7 @@ fn last(retired: &[RetiredKey]) -> i64 {
 fn sealed_under(
     input: &SharingInput,
     vault: &Vault,
+    earlier: Option<&SharingKey>,
     revision: i64,
     created_at: Timestamp,
     now: Timestamp,
@@ -773,7 +775,7 @@ fn sealed_under(
     if input.revision != revision {
         return Err(AuthError::SharingConflict);
     }
-    input.stored(vault.user_id, vault.kid.clone(), created_at, now)
+    input.stored(vault.user_id, vault.kid.clone(), earlier, created_at, now)
 }
 
 /// Refuses a key id the account used before: its retired entry would speak for the new key.

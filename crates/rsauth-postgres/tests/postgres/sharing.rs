@@ -48,6 +48,7 @@ fn key(user_id: UserId, revision: i64, byte: u8) -> SharingKey {
             encryption: EncryptionKey::parse(&encode(&[byte; 1216]), "key").expect("key"),
             signing: SigningKey::parse(&encode(&[byte; 32]), "key").expect("key"),
         },
+        vouch: None,
         sealed: SealedIdentity::parse(&encode(&[byte; 73]), "sealed").expect("sealed"),
         trust: SealedTrust::parse(&encode(&[byte; 90]), "trust").expect("trust"),
         created_at: at(0),
@@ -213,7 +214,9 @@ async fn sharing_keys_are_guarded_by_their_revision(pool: PgPool) {
         .await
         .expect("disabled");
     let found = sharing.public_keys(&[bob, ann]).await.expect("read");
-    assert_eq!(found, [(ann, key(ann, 2, 3).public_key)]);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].account, ann);
+    assert_eq!(found[0].public_key, key(ann, 2, 3).public_key);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
