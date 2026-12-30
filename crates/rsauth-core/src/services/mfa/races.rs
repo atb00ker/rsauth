@@ -12,7 +12,9 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
-use crate::entities::{Caller, MustRemain, NewRecord, Removal, Session, User, UserPatch};
+use crate::entities::{
+    AccessTokenChoice, Caller, MustRemain, NewRecord, Removal, Session, User, UserPatch,
+};
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
     Clock, MfaRepository, OpaqueRepository, Ports, SessionRepository, UserRepository,
@@ -100,10 +102,14 @@ impl Racing {
                     session_id: None,
                     role: Role::User,
                 };
-                let removed =
-                    MfaRepository::remove(self.store.as_ref(), &caller, MustRemain::Nothing)
-                        .await
-                        .expect("removed");
+                let removed = MfaRepository::remove(
+                    self.store.as_ref(),
+                    &caller,
+                    MustRemain::Nothing,
+                    AccessTokenChoice::End,
+                )
+                .await
+                .expect("removed");
                 assert!(matches!(removed, Removal::Removed { .. }), "{removed:?}");
             }
             Change::Reset => {
@@ -282,7 +288,7 @@ async fn alice(harness: &Harness, mfa: &MfaService) -> (UserId, Vec<u8>, String)
     let principal = harness.principal(&signed).await;
     let setup = mfa.begin(&principal).await.expect("begins");
     let secret = decode(&setup.secret);
-    mfa.confirm(&principal, &code(harness, &secret), &client())
+    mfa.confirm(&principal, &code(harness, &secret), &client(), None)
         .await
         .expect("confirms");
     harness.fakes.clock.advance(SignedDuration::from_secs(30));
@@ -379,7 +385,7 @@ async fn finish_withdraws_the_session_of_a_password_changed_before_it_was_stored
     let (mgr, token, secret) = manager(&harness, &mfa).await;
     racing.arm(mgr, Change::Password);
     let raced = mfa
-        .finish(&token, &code(&harness, &secret), &client())
+        .finish(&token, &code(&harness, &secret), &client(), None)
         .await;
     assert!(!racing.armed(), "the change landed before the insert");
     assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");
@@ -392,7 +398,7 @@ async fn finish_withdraws_the_session_of_an_account_disabled_before_it_was_store
     let (mgr, token, secret) = manager(&harness, &mfa).await;
     racing.arm(mgr, Change::Disable);
     let raced = mfa
-        .finish(&token, &code(&harness, &secret), &client())
+        .finish(&token, &code(&harness, &secret), &client(), None)
         .await;
     assert!(!racing.armed(), "the change landed before the insert");
     assert!(
@@ -408,7 +414,7 @@ async fn finish_withdraws_the_session_of_a_factor_reset_before_it_was_stored() {
     let (mgr, token, secret) = manager(&harness, &mfa).await;
     racing.arm(mgr, Change::Reset);
     let raced = mfa
-        .finish(&token, &code(&harness, &secret), &client())
+        .finish(&token, &code(&harness, &secret), &client(), None)
         .await;
     assert!(!racing.armed(), "the change landed before the insert");
     assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");
@@ -443,7 +449,9 @@ async fn key_enrollment_withdraws(change: Change) {
         &bind_challenge(SERVER, &options.challenge),
     );
     racing.arm(mgr.id, change);
-    let raced = mfa.enroll_key(&token, &attestation, None, &client()).await;
+    let raced = mfa
+        .enroll_key(&token, &attestation, None, &client(), None)
+        .await;
     assert!(!racing.armed(), "the change landed before the insert");
     assert!(matches!(raced, Err(AuthError::InvalidCode)), "{raced:?}");
     assert_eq!(sessions(&harness, mgr.id), 0, "no session survives");

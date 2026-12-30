@@ -468,7 +468,7 @@ async fn a_challenge_works_only_with_the_current_password(pool: PgPool) {
             step,
         ))
     };
-    mfa.confirm(&principal, &code(now), &client())
+    mfa.confirm(&principal, &code(now), &client(), None)
         .await
         .expect("enrolled");
     let principal = auth.verify(signed.token.expose()).await.expect("principal");

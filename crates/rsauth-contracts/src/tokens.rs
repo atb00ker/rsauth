@@ -39,6 +39,27 @@ impl AccessTokenScope {
     }
 }
 
+/// What a change of a second factor does with the account's personal access tokens.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "lowercase")]
+#[schema(as = rsauth::AccessTokenChoice)]
+pub enum AccessTokenChoice {
+    /// They end with the account's other sessions.
+    End,
+    /// They keep working.
+    Keep,
+}
+
+impl From<AccessTokenChoice> for rsauth_core::AccessTokenChoice {
+    fn from(choice: AccessTokenChoice) -> Self {
+        match choice {
+            AccessTokenChoice::End => Self::End,
+            AccessTokenChoice::Keep => Self::Keep,
+        }
+    }
+}
+
 /// `POST /auth/tokens`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

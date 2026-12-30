@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    Caller, Factors, Lockout, MfaChallenge, MustRemain, Removal, Reservation, TotpFactor,
+    AccessTokenChoice, Caller, Enrolling, Factors, Lockout, MfaChallenge, MustRemain, Removal,
+    Reservation, TotpFactor,
 };
 use crate::error::AuthResult;
 use crate::values::{AuthMethod, SessionId, TokenHash, UserId};
@@ -16,8 +17,9 @@ use crate::values::{AuthMethod, SessionId, TokenHash, UserId};
 /// with the same code or challenge cannot both pass.
 /// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]).
 ///
-/// Adding or removing a factor ends the account's sessions but the caller's, and its open
-/// challenges and ceremonies, in the transaction of the change. That transaction holds the
+/// Adding or removing a factor ends the account's sessions but the caller's, its open challenges
+/// and ceremonies, and with [`AccessTokenChoice::End`] its personal access tokens, in the
+/// transaction of the change. That transaction holds the
 /// account, so a session stored at the same moment either ends too or comes after the change.
 #[async_trait]
 pub trait MfaRepository: Send + Sync {
@@ -42,12 +44,11 @@ pub trait MfaRepository: Send + Sync {
     /// security key by now.
     async fn confirm(
         &self,
-        caller: Option<&Caller>,
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
         at: Timestamp,
-        challenge: Option<&TokenHash>,
+        enrolling: &Enrolling<'_>,
     ) -> AuthResult<Option<u64>>;
 
     /// Moves the confirmed authenticator `seen` (still the same sealed secret) to time step
@@ -62,7 +63,12 @@ pub trait MfaRepository: Send + Sync {
 
     /// Deletes the caller's authenticator, and the recovery codes when no security key remains, in one
     /// transaction. Refuses ([`Removal::Last`]) when what `required` names does not remain.
-    async fn remove(&self, caller: &Caller, required: MustRemain) -> AuthResult<Removal>;
+    async fn remove(
+        &self,
+        caller: &Caller,
+        required: MustRemain,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal>;
 
     /// Replaces every recovery code of the account with `hashes`; `false` (and nothing changes)
     /// without a primary factor (a confirmed authenticator or a security key).

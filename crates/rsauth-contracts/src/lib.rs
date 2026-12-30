@@ -47,9 +47,9 @@ pub use crate::email::{
 pub use crate::envelopes::{DetailsResponse, ListResponse};
 pub use crate::error::ErrorResponse;
 pub use crate::mfa::{
-    MfaChallengeResponse, MfaCodeRequest, MfaFactor, MfaStatus, MfaSummaryResponse,
-    MfaVerifyRequest, RecoveryCodesResponse, TotpBeginRequest, TotpConfirmRequest,
-    TotpSetupResponse,
+    FactorRemovalRequest, MfaChallengeResponse, MfaCodeRequest, MfaFactor, MfaStatus,
+    MfaSummaryResponse, MfaVerifyRequest, RecoveryCodesResponse, TotpBeginRequest,
+    TotpConfirmRequest, TotpSetupResponse,
 };
 pub use crate::opaque::{
     OpaqueConfirmRequest, OpaqueEnrollFinishRequest, OpaqueEnrollStartRequest,
@@ -69,7 +69,8 @@ pub use crate::signup::{
     SignupVerdict,
 };
 pub use crate::tokens::{
-    AccessTokenResponse, AccessTokenScope, CreateAccessTokenRequest, CreatedAccessTokenResponse,
+    AccessTokenChoice, AccessTokenResponse, AccessTokenScope, CreateAccessTokenRequest,
+    CreatedAccessTokenResponse,
 };
 pub use crate::user::{UserResponse, UserRole};
 pub use crate::vault::{

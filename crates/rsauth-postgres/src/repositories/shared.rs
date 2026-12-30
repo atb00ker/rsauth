@@ -11,7 +11,9 @@
 //! A cleanup that spans accounts takes no account's row and skips rows that are locked.
 
 use jiff::Timestamp;
-use rsauth_core::{AuthError, AuthResult, Caller, Ended, Role, SessionId, UserId};
+use rsauth_core::{
+    AccessTokenChoice, AuthError, AuthResult, Caller, Ended, Role, SessionId, UserId,
+};
 use sqlx::PgConnection;
 
 /// Key of the transaction-scoped advisory lock that serializes self-registration and every
@@ -157,14 +159,16 @@ pub(crate) async fn admit(
     caller.admit(role, signed_in)
 }
 
-/// Ends the sessions of `user` but `keep` on `conn`, and its open second-step challenges and
-/// ceremonies; returns how many sessions. Call it while the transaction holds the account
+/// Ends the sessions of `user` but `keep` on `conn`, its open second-step challenges and
+/// ceremonies, and with [`AccessTokenChoice::End`] its access tokens; returns how many sessions.
+/// Call it while the transaction holds the account
 /// ([`SqlxUserRepository::hold`](crate::SqlxUserRepository)): a session stored meanwhile would
 /// be missed otherwise.
 pub(crate) async fn end_sessions(
     conn: &mut PgConnection,
     user: UserId,
     keep: Option<SessionId>,
+    tokens: AccessTokenChoice,
     key: &'static str,
 ) -> AuthResult<u64> {
     let ended = sqlx::query(
@@ -186,11 +190,18 @@ pub(crate) async fn end_sessions(
             .await
             .map_err(internal(key))?;
     }
+    if tokens == AccessTokenChoice::End {
+        sqlx::query("DELETE FROM auth.access_tokens WHERE user_id = $1")
+            .bind(user.as_uuid())
+            .execute(&mut *conn)
+            .await
+            .map_err(internal(key))?;
+    }
     Ok(ended)
 }
 
-/// Ends the access of `user` at `at` on `conn`: what [`end_sessions`] ends, and its access
-/// tokens, and stores the time for the application's own credentials. Returns how many sessions
+/// Ends the access of `user` at `at` on `conn`: what [`end_sessions`] ends, access tokens
+/// included, and stores the time for the application's own credentials. Returns how many sessions
 /// ended.
 pub(crate) async fn end_access(
     conn: &mut PgConnection,
@@ -199,12 +210,7 @@ pub(crate) async fn end_access(
     at: Timestamp,
     key: &'static str,
 ) -> AuthResult<u64> {
-    let ended = end_sessions(conn, user, keep, key).await?;
-    sqlx::query("DELETE FROM auth.access_tokens WHERE user_id = $1")
-        .bind(user.as_uuid())
-        .execute(&mut *conn)
-        .await
-        .map_err(internal(key))?;
+    let ended = end_sessions(conn, user, keep, AccessTokenChoice::End, key).await?;
     sqlx::query(
         "UPDATE auth.users SET access_ended_at = GREATEST(access_ended_at, $2) WHERE id = $1",
     )

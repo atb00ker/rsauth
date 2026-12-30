@@ -16,14 +16,15 @@ use uuid::Uuid;
 
 use crate::entities::GroupChanges;
 use crate::entities::{
-    AccessToken, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge, ChallengeKey,
-    Changed, Ended, Factors, GroupAccess, GroupItem, GroupPage, GroupPerson, IdentityKey, Leaving,
-    Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS, Membership, MfaChallenge, MustRemain,
-    NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueState, OwnSlot,
-    PageEntry, Passkey, PasskeyChallenge, PastKey, PersonKey, Purpose, RETIRED_KEYS_PAGE,
-    RegisterPolicy, Removal, Reservation, RetiredKey, STARTED_OVER_PAGE, ServerCopy, Session,
-    SharingKey, SignedHeader, SignupRequest, Since, StartedOver, Subject, TotpFactor, User,
-    UserPatch, Vault, VaultStatus, Verdict, check_setup_open,
+    AccessToken, AccessTokenChoice, Added, Attempt, Caller, Ceremony, CeremonyPurpose, Challenge,
+    ChallengeKey, Changed, Ended, Enrolling, Factors, GroupAccess, GroupItem, GroupPage,
+    GroupPerson, IdentityKey, Leaving, Lockout, MANAGERS_PAGE, MAX_DEVICES, MAX_SESSIONS,
+    Membership, MfaChallenge, MustRemain, NewRecord, NewUser, OpaqueEnrollment, OpaquePurpose,
+    OpaqueRecord, OpaqueState, OwnSlot, PageEntry, Passkey, PasskeyChallenge, PastKey, PersonKey,
+    Purpose, RETIRED_KEYS_PAGE, RegisterPolicy, Removal, Reservation, RetiredKey,
+    STARTED_OVER_PAGE, ServerCopy, Session, SharingKey, SignedHeader, SignupRequest, Since,
+    StartedOver, Subject, TotpFactor, User, UserPatch, Vault, VaultStatus, Verdict,
+    check_setup_open,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -160,9 +161,17 @@ impl State {
         caller.admit(role, signed_in)
     }
 
-    /// Ends the account's sessions but `keep`, and its open second-step challenges and
-    /// ceremonies. Returns how many sessions.
-    fn end_sessions(&mut self, user: UserId, keep: Option<SessionId>) -> u64 {
+    /// Ends the account's sessions but `keep`, its open second-step challenges and ceremonies,
+    /// and with [`AccessTokenChoice::End`] its access tokens. Returns how many sessions.
+    fn end_sessions(
+        &mut self,
+        user: UserId,
+        keep: Option<SessionId>,
+        tokens: AccessTokenChoice,
+    ) -> u64 {
+        if tokens == AccessTokenChoice::End {
+            self.access_tokens.retain(|_, token| token.user_id != user);
+        }
         let before = self.sessions.len();
         self.sessions
             .retain(|id, session| session.user_id != user || Some(*id) == keep);
@@ -172,14 +181,13 @@ impl State {
         (before - self.sessions.len()) as u64
     }
 
-    /// Ends the account's access at `at`: what [`State::end_sessions`] ends, and its access
-    /// tokens. Returns how many sessions.
+    /// Ends the account's access at `at`: what [`State::end_sessions`] ends, access tokens
+    /// included. Returns how many sessions.
     fn end_access(&mut self, user: UserId, keep: Option<SessionId>, at: Timestamp) -> u64 {
-        self.access_tokens.retain(|_, token| token.user_id != user);
         if let Some(stored) = self.users.get_mut(&user) {
             stored.access_ended_at = stored.access_ended_at.max(Some(at));
         }
-        self.end_sessions(user, keep)
+        self.end_sessions(user, keep, AccessTokenChoice::End)
     }
 
     /// Deletes the account's sign-in passkeys, and its recovery codes when no primary factor
@@ -2304,15 +2312,15 @@ impl crate::ports::MfaRepository for MemoryStore {
 
     async fn confirm(
         &self,
-        caller: Option<&Caller>,
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
         at: Timestamp,
-        challenge: Option<&TokenHash>,
+        enrolling: &Enrolling<'_>,
     ) -> AuthResult<Option<u64>> {
         let mut state = self.open()?;
-        state.admit(caller)?;
+        state.admit(enrolling.caller)?;
+        let challenge = enrolling.challenge;
         let open = challenge.is_none_or(|hash| {
             state
                 .mfa_challenges
@@ -2338,8 +2346,8 @@ impl crate::ports::MfaRepository for MemoryStore {
             }
             _ => false,
         };
-        let keep = caller.and_then(|caller| caller.session_id);
-        Ok(confirmed.then(|| state.end_sessions(seen.user_id, keep)))
+        let keep = enrolling.caller.and_then(|caller| caller.session_id);
+        Ok(confirmed.then(|| state.end_sessions(seen.user_id, keep, enrolling.tokens)))
     }
 
     async fn advance(
@@ -2365,7 +2373,12 @@ impl crate::ports::MfaRepository for MemoryStore {
         }
     }
 
-    async fn remove(&self, caller: &Caller, required: MustRemain) -> AuthResult<Removal> {
+    async fn remove(
+        &self,
+        caller: &Caller,
+        required: MustRemain,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = caller.user_id;
@@ -2386,7 +2399,7 @@ impl crate::ports::MfaRepository for MemoryStore {
             state.codes.retain(|(owner, _, _)| *owner != user);
         }
         Ok(Removal::Removed {
-            sessions: state.end_sessions(user, caller.session_id),
+            sessions: state.end_sessions(user, caller.session_id, tokens),
         })
     }
 
@@ -2588,17 +2601,11 @@ impl PasskeyRepository for MemoryStore {
             .collect())
     }
 
-    async fn add(
-        &self,
-        caller: Option<&Caller>,
-        key: &Passkey,
-        max: usize,
-        enrollment: Option<&TokenHash>,
-    ) -> AuthResult<Added> {
+    async fn add(&self, key: &Passkey, max: usize, enrolling: &Enrolling<'_>) -> AuthResult<Added> {
         let mut state = self.open()?;
-        state.admit(caller)?;
+        state.admit(enrolling.caller)?;
         state.user(key.user_id)?;
-        if let Some(hash) = enrollment {
+        if let Some(hash) = enrolling.challenge {
             let open = state.mfa_challenges.get(hash).is_some_and(|challenge| {
                 challenge.user_id == key.user_id && challenge.is_open(key.created_at)
             });
@@ -2620,9 +2627,9 @@ impl PasskeyRepository for MemoryStore {
             return Ok(Added::Taken);
         }
         state.passkeys.push(key.clone());
-        let keep = caller.and_then(|caller| caller.session_id);
+        let keep = enrolling.caller.and_then(|caller| caller.session_id);
         Ok(Added::Added {
-            sessions: state.end_sessions(key.user_id, keep),
+            sessions: state.end_sessions(key.user_id, keep, enrolling.tokens),
         })
     }
 
@@ -2641,7 +2648,13 @@ impl PasskeyRepository for MemoryStore {
         }
     }
 
-    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
+    async fn remove(
+        &self,
+        caller: &Caller,
+        id: PasskeyId,
+        keep: bool,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
         let mut state = self.open()?;
         state.admit(caller)?;
         let user = caller.user_id;
@@ -2663,7 +2676,7 @@ impl PasskeyRepository for MemoryStore {
             state.codes.retain(|(owner, _, _)| *owner != user);
         }
         Ok(Removal::Removed {
-            sessions: state.end_sessions(user, caller.session_id),
+            sessions: state.end_sessions(user, caller.session_id, tokens),
         })
     }
 

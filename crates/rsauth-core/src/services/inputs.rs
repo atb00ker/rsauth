@@ -73,6 +73,9 @@ pub struct SetupStatus {
     /// New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`), so a
     /// client makes the first vault without a server slot and shows the recovery key.
     pub end_to_end_by_default: bool,
+    /// A person who adds or removes a second factor is asked whether their personal access
+    /// tokens end or keep working ([`AuthConfig::access_token_choice`](crate::AuthConfig::access_token_choice)).
+    pub access_token_choice: bool,
 }
 
 /// The provider a client signs in with an ID token at (OpenID Connect, Google, Apple, Okta, or

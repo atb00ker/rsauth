@@ -764,7 +764,7 @@ async fn a_second_factor_follows_a_proven_password() {
     let principal = harness.principal(&signed).await;
     let setup = mfa.begin(&principal).await.expect("begins");
     let secret = decode32(&setup.secret);
-    mfa.confirm(&principal, &code(&harness, &secret), &client())
+    mfa.confirm(&principal, &code(&harness, &secret), &client(), None)
         .await
         .expect("confirms");
     harness.fakes.clock.advance(SignedDuration::from_secs(30));
@@ -895,7 +895,7 @@ async fn a_record_replaced_before_the_second_step_gets_no_challenge() {
     let principal = harness.principal(&signed).await;
     let setup = mfa.begin(&principal).await.expect("begins");
     let secret = decode32(&setup.secret);
-    mfa.confirm(&principal, &code(&harness, &secret), &client())
+    mfa.confirm(&principal, &code(&harness, &secret), &client(), None)
         .await
         .expect("confirms");
     let step = opaque
@@ -1134,7 +1134,7 @@ async fn an_enrollment_reset_needs_a_fresh_step_up() {
     let actor = harness.principal(&first).await;
     let setup = mfa.begin(&actor).await.expect("begins");
     let secret = decode32(&setup.secret);
-    mfa.confirm(&actor, &code(&harness, &secret), &client())
+    mfa.confirm(&actor, &code(&harness, &secret), &client(), None)
         .await
         .expect("confirms");
     let user = harness

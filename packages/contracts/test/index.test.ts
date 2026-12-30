@@ -25,6 +25,7 @@ import {
   enrollmentBodySchema,
   enrollPassword,
   errorResponseSchema,
+  factorRemovalRequestSchema,
   forwardSetupRequestSchema,
   hasRole,
   inviteUserRequestSchema,
@@ -153,6 +154,7 @@ describe("responses", () => {
       administratorPasswordEnrollment: true,
       administratorMfaReset: false,
       endToEndByDefault: false,
+      accessTokenChoice: false,
     };
     assert.deepEqual(setupStatusBodySchema.parse({ data }).data, data);
     const unknown = { ...data, methods: ["microsoft", "saml"] };
@@ -514,6 +516,7 @@ test("password recovery takes a code with its address or the token of a link", (
   assert.equal(legacy.endToEndByDefault, false);
   const endToEnd = setupStatusResponseSchema.parse({ ...recovery, endToEndByDefault: true });
   assert.equal(endToEnd.endToEndByDefault, true);
+  assert.equal(legacy.accessTokenChoice, false);
 });
 
 test("vault requests refuse plaintext secrets and responses parse", () => {
@@ -689,7 +692,12 @@ test("two-factor sign-in answers a challenge and skips unknown factor kinds", ()
   assert.equal(authRoutes.mfaStepUp, "/auth/mfa/step-up");
   assert.equal(authRoutes.totpBegin, "/auth/mfa/totp/begin");
   assert.equal(authRoutes.recoveryCodes, "/auth/mfa/recovery-codes");
-  for (const code of ["MFA_LOCKED", "STEP_UP_REQUIRED", "LAST_FACTOR"] as const) {
+  for (const code of [
+    "MFA_LOCKED",
+    "STEP_UP_REQUIRED",
+    "LAST_FACTOR",
+    "ACCESS_TOKEN_CHOICE_REQUIRED",
+  ] as const) {
     assert.ok(AUTH_ERROR_CODES.includes(code));
   }
   assert.deepEqual(MFA_FACTORS, ["totp", "webauthn", "recovery_code"]);
@@ -810,6 +818,16 @@ test("security key routes and requests follow WebAuthn Level 3 JSON", () => {
     "Enter a code or use a security key."
   );
   assert.equal(issue(mfaCodeRequestSchema.safeParse({})), "Enter a code or use a security key.");
+  const removal = { credential: assertion, accessTokens: "keep" };
+  assert.equal(factorRemovalRequestSchema.parse(removal).accessTokens, "keep");
+  assert.equal(
+    issue(factorRemovalRequestSchema.safeParse({ accessTokens: "end" })),
+    "Enter a code or use a security key."
+  );
+  assert.equal(
+    factorRemovalRequestSchema.safeParse({ ...removal, accessTokens: "all" }).success,
+    false
+  );
   const registration = webauthnRegisterRequestSchema.parse({
     label: "  Desk key ",
     credential: {

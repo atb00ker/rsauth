@@ -7,9 +7,9 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
-    Assurance, AuthMethod, Caller, DisplayName, Email, EmailRepository, EncryptionConfig, Names,
-    NewRecord, NewUser, OpaqueEnrollment, OpaqueRepository, Role, Session, SessionId, TokenHash,
-    User, UserId, UserRepository, Username,
+    AccessTokenChoice, Assurance, AuthMethod, Caller, DisplayName, Email, EmailRepository,
+    EncryptionConfig, Enrolling, Names, NewRecord, NewUser, OpaqueEnrollment, OpaqueRepository,
+    Role, Session, SessionId, TokenHash, User, UserId, UserRepository, Username,
 };
 use rsauth_postgres::{SqlxEmailRepository, SqlxOpaqueRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
@@ -129,6 +129,16 @@ pub(crate) fn owner(user: UserId) -> Caller {
         user_id: user,
         session_id: None,
         role: Role::User,
+    }
+}
+
+/// A factor stored without a signed-in caller, through `challenge` when given; the account's
+/// access tokens stay.
+pub(crate) fn by_challenge(challenge: Option<&TokenHash>) -> Enrolling<'_> {
+    Enrolling {
+        caller: None,
+        challenge,
+        tokens: AccessTokenChoice::Keep,
     }
 }
 

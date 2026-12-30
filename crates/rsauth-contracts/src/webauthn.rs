@@ -27,6 +27,8 @@ use rsauth_core::{
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::tokens::AccessTokenChoice;
 use uuid::Uuid;
 
 /// What `Debug` prints instead of a challenge or a signed response.
@@ -445,6 +447,10 @@ pub struct WebAuthnRegisterRequest {
     /// `true` registers a sign-in passkey, as the begin request asked (ADR-015).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passkey: Option<bool>,
+    /// What happens to the account's personal access tokens: required while `accessTokenChoice`
+    /// of `GET /auth/setup` is `true`, refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_tokens: Option<AccessTokenChoice>,
 }
 
 impl fmt::Debug for WebAuthnRegisterRequest {
@@ -455,6 +461,7 @@ impl fmt::Debug for WebAuthnRegisterRequest {
             .field("label", &self.label)
             .field("challenge", &self.challenge.as_ref().map(|_| REDACTED))
             .field("passkey", &self.passkey)
+            .field("access_tokens", &self.access_tokens)
             .finish()
     }
 }

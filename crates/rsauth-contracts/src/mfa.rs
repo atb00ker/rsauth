@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::tokens::AccessTokenChoice;
 use crate::webauthn::WebAuthnAuthentication;
 
 /// What `Debug` prints instead of a secret.
@@ -127,8 +128,7 @@ impl fmt::Debug for MfaVerifyRequest {
     }
 }
 
-/// `POST /auth/mfa/step-up`, `DELETE /auth/mfa/totp`, `POST` and
-/// `DELETE /auth/mfa/recovery-codes`, and `DELETE /auth/mfa/webauthn/{id}`: a fresh second
+/// `POST /auth/mfa/step-up`, and `POST` and `DELETE /auth/mfa/recovery-codes`: a fresh second
 /// factor, exactly one of `code` and `credential`.
 #[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
@@ -149,6 +149,36 @@ impl fmt::Debug for MfaCodeRequest {
             .debug_struct("MfaCodeRequest")
             .field("code", &self.code.as_ref().map(|_| REDACTED))
             .field("credential", &self.credential)
+            .finish()
+    }
+}
+
+/// `DELETE /auth/mfa/totp` and `DELETE /auth/mfa/webauthn/{id}`: a fresh second factor, exactly
+/// one of `code` and `credential`, and what happens to the account's personal access tokens.
+#[derive(Clone, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
+#[serde(rename_all = "camelCase")]
+#[schema(as = rsauth::FactorRemovalRequest)]
+pub struct FactorRemovalRequest {
+    /// A current authenticator code or an unused recovery code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// A security key's answer to the options of `POST /auth/mfa/step-up/webauthn/begin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<WebAuthnAuthentication>,
+    /// What happens to the account's personal access tokens: required while `accessTokenChoice`
+    /// of `GET /auth/setup` is `true`, refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_tokens: Option<AccessTokenChoice>,
+}
+
+impl fmt::Debug for FactorRemovalRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FactorRemovalRequest")
+            .field("code", &self.code.as_ref().map(|_| REDACTED))
+            .field("credential", &self.credential)
+            .field("access_tokens", &self.access_tokens)
             .finish()
     }
 }
@@ -182,6 +212,10 @@ pub struct TotpConfirmRequest {
     pub code: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub challenge: Option<String>,
+    /// What happens to the account's personal access tokens: required while `accessTokenChoice`
+    /// of `GET /auth/setup` is `true`, refused otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_tokens: Option<AccessTokenChoice>,
 }
 
 impl fmt::Debug for TotpConfirmRequest {
@@ -190,6 +224,7 @@ impl fmt::Debug for TotpConfirmRequest {
             .debug_struct("TotpConfirmRequest")
             .field("code", &REDACTED)
             .field("challenge", &self.challenge.as_ref().map(|_| REDACTED))
+            .field("access_tokens", &self.access_tokens)
             .finish()
     }
 }
@@ -325,6 +360,22 @@ mod tests {
         assert!(!format!("{code:?}").contains("123456"));
         let none: MfaCodeRequest = serde_json::from_value(serde_json::json!({})).expect("valid");
         assert_eq!(none, MfaCodeRequest::default());
+    }
+
+    #[test]
+    fn a_removal_carries_the_token_choice() {
+        let removal: FactorRemovalRequest =
+            serde_json::from_value(serde_json::json!({ "code": "123456", "accessTokens": "keep" }))
+                .expect("valid body");
+        assert_eq!(removal.access_tokens, Some(AccessTokenChoice::Keep));
+        assert!(!format!("{removal:?}").contains("123456"));
+        let none: FactorRemovalRequest =
+            serde_json::from_value(serde_json::json!({ "code": "123456" })).expect("valid body");
+        assert_eq!(none.access_tokens, None);
+        serde_json::from_value::<FactorRemovalRequest>(
+            serde_json::json!({ "accessTokens": "all" }),
+        )
+        .expect_err("an unknown choice");
     }
 
     #[test]

@@ -4,6 +4,8 @@
 //! recovery codes that a key alone keeps valid, enrollment through a challenge, the lockout,
 //! and, while `AUTH_MFA_WEBAUTHN` is off, no call to the key ports.
 
+mod tokens;
+
 use crate::testing::SERVER;
 use crate::testing::bind_challenge;
 use std::pin::pin;
@@ -14,7 +16,9 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
-use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig, WebAuthnConfig};
+use crate::config::{
+    AuthConfig, AuthConfigBuilder, EmailConfig, MfaBuilder, MfaConfig, WebAuthnConfig,
+};
 use crate::entities::{Caller, NewCredential, PasskeyChallenge, Rejection, UserPatch, Verified};
 use crate::ports::{Clock, EmailRepository, PasskeyRepository, PasskeyVerifier, UserRepository};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
@@ -106,6 +110,7 @@ async fn register(mfa: &MfaService, principal: &Principal, key: &SoftKey) -> Pas
         &key.attest(&options.challenge),
         Some("Blue key"),
         false,
+        None,
     )
     .await
     .expect("registers")
@@ -159,6 +164,7 @@ async fn registration_makes_a_factor_and_sign_in_takes_the_key() {
             &blue.attest(&options.challenge),
             Some("  Blue key  "),
             false,
+            None,
         )
         .await
         .expect("registers");
@@ -172,7 +178,7 @@ async fn registration_makes_a_factor_and_sign_in_takes_the_key() {
     assert_eq!(root.assurance, Assurance::Aal2);
     // The ceremony worked once.
     let again = mfa
-        .register(&root, &blue.attest(&options.challenge), None, false)
+        .register(&root, &blue.attest(&options.challenge), None, false, None)
         .await;
     assert!(matches!(again, Err(AuthError::InvalidCode)));
     // A second key is excluded from nothing but the first.
@@ -450,6 +456,7 @@ async fn an_account_holds_at_most_ten_keys_and_a_credential_id_once() {
             &SoftKey::new("0").attest(&options.challenge),
             None,
             false,
+            None,
         )
         .await;
     assert!(matches!(taken, Err(AuthError::FactorExists)));
@@ -522,9 +529,11 @@ async fn a_key_alone_keeps_recovery_codes_valid_until_it_goes() {
     );
     // Removing the key needs a fresh proof: a recovery code here.
     let root = harness.principal(&first).await;
-    let proofless = mfa.remove_key(&root, key.id, "000000", &client()).await;
+    let proofless = mfa
+        .remove_key(&root, key.id, "000000", &client(), None)
+        .await;
     assert!(matches!(proofless, Err(AuthError::InvalidCode)));
-    mfa.remove_key(&root, key.id, &codes[1], &client())
+    mfa.remove_key(&root, key.id, &codes[1], &client(), None)
         .await
         .expect("removes");
     assert!(!harness.verifies(&other).await, "other sessions end");
@@ -540,7 +549,9 @@ async fn a_key_alone_keeps_recovery_codes_valid_until_it_goes() {
         sign_in(&harness, "root").await,
         SignIn::Session(_)
     ));
-    let missing = mfa.remove_key(&root, key.id, &codes[2], &client()).await;
+    let missing = mfa
+        .remove_key(&root, key.id, &codes[2], &client(), None)
+        .await;
     assert!(matches!(missing, Err(AuthError::NotFound { .. })));
 }
 
@@ -556,7 +567,9 @@ async fn changes_need_a_step_up_and_a_fresh_proof() {
     register(&mfa, &root, &green).await;
     harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let root = harness.principal(&first).await;
-    let stale = mfa.remove_key(&root, key.id, "000000", &client()).await;
+    let stale = mfa
+        .remove_key(&root, key.id, "000000", &client(), None)
+        .await;
     assert!(matches!(stale, Err(AuthError::StepUpRequired)));
     let rename = mfa.rename(&root, key.id, "Old key").await;
     assert!(matches!(rename, Err(AuthError::StepUpRequired)));
@@ -580,13 +593,14 @@ async fn changes_need_a_step_up_and_a_fresh_proof() {
         key.id,
         &green.assert(&options.challenge, 2),
         &client(),
+        None,
     )
     .await
     .expect("removes with the other key");
     assert_eq!(mfa.passkeys(&root).await.expect("lists").len(), 1);
     // A key the caller does not hold.
     let unknown = mfa
-        .remove_key(&root, PasskeyId::generate(), "000000", &client())
+        .remove_key(&root, PasskeyId::generate(), "000000", &client(), None)
         .await;
     assert!(matches!(unknown, Err(AuthError::NotFound { .. })));
 }
@@ -607,6 +621,7 @@ async fn the_last_primary_factor_of_a_required_role_stays() {
             key.id,
             &blue.assert(&options.challenge, 1),
             &client(),
+            None,
         )
         .await;
     assert!(matches!(last, Err(AuthError::LastFactor)));
@@ -617,11 +632,11 @@ async fn the_last_primary_factor_of_a_required_role_stays() {
         let step = totp::step(harness.fakes.clock.now()) + offset;
         totp::format(totp::code(harness.fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&root, &code(0), &client())
+    mfa.confirm(&root, &code(0), &client(), None)
         .await
         .expect("confirms");
     let options = mfa.step_up_options(&root).await.expect("options");
-    mfa.remove(&root, &blue.assert(&options.challenge, 2), &client())
+    mfa.remove(&root, &blue.assert(&options.challenge, 2), &client(), None)
         .await
         .expect("removes the authenticator with the key as proof");
     let options = mfa.step_up_options(&root).await.expect("options");
@@ -631,6 +646,7 @@ async fn the_last_primary_factor_of_a_required_role_stays() {
             key.id,
             &blue.assert(&options.challenge, 3),
             &client(),
+            None,
         )
         .await;
     assert!(matches!(last, Err(AuthError::LastFactor)));
@@ -652,7 +668,7 @@ async fn a_required_role_enrolls_a_key_through_the_challenge() {
     let blue = SoftKey::new("blue");
     // Without a ceremony, nothing is stored.
     let early = mfa
-        .enroll_key(&challenge, &blue.attest(b"guess"), None, &client())
+        .enroll_key(&challenge, &blue.attest(b"guess"), None, &client(), None)
         .await;
     assert!(matches!(early, Err(AuthError::InvalidCode)));
     let options = mfa
@@ -666,6 +682,7 @@ async fn a_required_role_enrolls_a_key_through_the_challenge() {
             &blue.attest(&options.challenge),
             None,
             &client(),
+            None,
         )
         .await
         .expect("enrolls and signs in");
@@ -716,6 +733,7 @@ async fn enrollment_plants_no_key_once_the_challenge_no_longer_stands() {
             &SoftKey::new("red").attest(&stale.challenge),
             None,
             &client(),
+            None,
         )
         .await;
     assert!(matches!(replaced, Err(AuthError::InvalidCode)));
@@ -724,6 +742,7 @@ async fn enrollment_plants_no_key_once_the_challenge_no_longer_stands() {
         &SoftKey::new("blue").attest(&one.challenge),
         None,
         &client(),
+        None,
     )
     .await
     .expect("enrolls");
@@ -751,10 +770,15 @@ async fn enrollment_plants_no_key_once_the_challenge_no_longer_stands() {
         created_at: now,
         last_used_at: None,
     };
+    let enrolling = Enrolling {
+        caller: None,
+        challenge: Some(&TokenHash::new([9; 32])),
+        tokens: AccessTokenChoice::End,
+    };
     let gone = harness
         .fakes
         .store
-        .add(None, &key, MAX_PASSKEYS, Some(&TokenHash::new([9; 32])))
+        .add(&key, MAX_PASSKEYS, &enrolling)
         .await
         .expect("checked");
     assert_eq!(gone, Added::Spent);
@@ -792,6 +816,7 @@ async fn a_disabled_account_enrolls_no_key() {
             &SoftKey::new("blue").attest(&options.challenge),
             None,
             &client(),
+            None,
         )
         .await;
     assert!(matches!(refused, Err(AuthError::Forbidden { .. })));
@@ -873,7 +898,9 @@ async fn a_key_stored_while_the_account_changes_sends_the_notice() {
         .await
         .expect("options");
     let blue = SoftKey::new("blue").attest(&options.challenge);
-    let refused = mfa.enroll_key(&challenge, &blue, None, &client()).await;
+    let refused = mfa
+        .enroll_key(&challenge, &blue, None, &client(), None)
+        .await;
     assert!(
         matches!(refused, Err(AuthError::Forbidden { .. })),
         "{refused:?}"
@@ -960,7 +987,7 @@ async fn while_keys_are_off_a_stored_key_is_not_the_last_factor() {
         let step = totp::step(harness.fakes.clock.now()) + offset;
         totp::format(totp::code(harness.fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&root, &code(0), &client())
+    mfa.confirm(&root, &code(0), &client(), None)
         .await
         .expect("confirms");
     let config = AuthConfig::builder()
@@ -987,14 +1014,14 @@ async fn while_keys_are_off_a_stored_key_is_not_the_last_factor() {
             .await
             .expect("confirmed");
     }
-    let last = off.remove(&root, &code(1), &client()).await;
+    let last = off.remove(&root, &code(1), &client(), None).await;
     assert!(matches!(last, Err(AuthError::LastFactor)));
     let factors = crate::ports::MfaRepository::factors(harness.fakes.store.as_ref(), root.user_id)
         .await
         .expect("read");
     assert!(factors.totp);
     // With keys on again, the key counts and the authenticator may go.
-    mfa.remove(&root, &code(1), &client())
+    mfa.remove(&root, &code(1), &client(), None)
         .await
         .expect("removes with a usable key left");
 }
@@ -1009,19 +1036,19 @@ impl PasskeyRepository for SealedKeys {
     async fn list(&self, _: UserId) -> AuthResult<Vec<Passkey>> {
         panic!("{SEALED}")
     }
-    async fn add(
-        &self,
-        _: Option<&Caller>,
-        _: &Passkey,
-        _: usize,
-        _: Option<&TokenHash>,
-    ) -> AuthResult<Added> {
+    async fn add(&self, _: &Passkey, _: usize, _: &Enrolling<'_>) -> AuthResult<Added> {
         panic!("{SEALED}")
     }
     async fn rename(&self, _: UserId, _: PasskeyId, _: &str) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn remove(&self, _: &Caller, _: PasskeyId, _: bool) -> AuthResult<Removal> {
+    async fn remove(
+        &self,
+        _: &Caller,
+        _: PasskeyId,
+        _: bool,
+        _: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
     async fn used(&self, _: &Passkey, _: u32, _: bool, _: Timestamp) -> AuthResult<bool> {
@@ -1101,7 +1128,7 @@ async fn while_keys_are_off_no_key_port_is_touched() {
         let step = totp::step(fakes.clock.now()) + offset;
         totp::format(totp::code(fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&root, &code(0), &client())
+    mfa.confirm(&root, &code(0), &client(), None)
         .await
         .expect("confirms");
     fakes.clock.advance(SignedDuration::from_secs(30));
@@ -1142,16 +1169,16 @@ async fn while_keys_are_off_no_key_port_is_touched() {
         mfa.sign_in_options(&challenge, &client()).await.map(|_| ()),
         mfa.step_up_options(&root).await.map(|_| ()),
         mfa.register_options(&root, false).await.map(|_| ()),
-        mfa.register(&root, &attestation, None, false)
+        mfa.register(&root, &attestation, None, false, None)
             .await
             .map(|_| ()),
         mfa.enroll_options(&challenge, &client()).await.map(|_| ()),
-        mfa.enroll_key(&challenge, &attestation, None, &client())
+        mfa.enroll_key(&challenge, &attestation, None, &client(), None)
             .await
             .map(|_| ()),
         mfa.passkeys(&root).await.map(|_| ()),
         mfa.rename(&root, PasskeyId::generate(), "Label").await,
-        mfa.remove_key(&root, PasskeyId::generate(), &assertion, &client())
+        mfa.remove_key(&root, PasskeyId::generate(), &assertion, &client(), None)
             .await,
         mfa.step_up(&root, &assertion, &client()).await,
     ] {

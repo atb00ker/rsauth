@@ -23,6 +23,7 @@ async fn setup_status_reports_the_first_run() {
             "administratorPasswordEnrollment": true,
             "administratorMfaReset": false,
             "endToEndByDefault": false,
+            "accessTokenChoice": false,
         } })
     );
     app.root().await;

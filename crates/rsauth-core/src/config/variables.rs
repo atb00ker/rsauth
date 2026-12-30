@@ -21,6 +21,7 @@ pub(super) const METHODS: &str = "AUTH_METHODS";
 pub(super) const REGISTRATION: &str = "AUTH_REGISTRATION";
 pub(super) const ACCESS_TOKENS: &str = "AUTH_ACCESS_TOKENS";
 pub(super) const ACCESS_TOKEN_MAX_DAYS: &str = "AUTH_ACCESS_TOKEN_MAX_DAYS";
+pub(super) const FACTORS_END_TOKENS: &str = "AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE";
 pub(super) const SETUP_TOKEN: &str = "AUTH_SETUP_TOKEN";
 pub(super) const PUBLIC_URL: &str = "AUTH_PUBLIC_URL";
 pub(super) const SESSION_TTL_DAYS: &str = "AUTH_SESSION_TTL_DAYS";
@@ -48,6 +49,7 @@ pub(super) const ORDER: &[&str] = &[
     REGISTRATION,
     ACCESS_TOKENS,
     ACCESS_TOKEN_MAX_DAYS,
+    FACTORS_END_TOKENS,
     SETUP_TOKEN,
     SESSION_TTL_DAYS,
     SESSION_MAX_DAYS,
@@ -323,6 +325,7 @@ impl AuthConfig {
         } else {
             DEFAULT_ACCESS_TOKEN_DAYS
         };
+        let factors_end_tokens = !access_tokens || reader.flag(FACTORS_END_TOKENS, true);
         // Two-factor settings are read only while it is on.
         let mfa = if reader.flag(mfa::MFA, false) {
             MfaConfig::parse(&mut reader)
@@ -347,6 +350,7 @@ impl AuthConfig {
             .access_token_max(SignedDuration::from_hours(
                 24 * i64::from(access_token_days),
             ))
+            .factors_end_tokens(factors_end_tokens)
             .session_ttl(SignedDuration::from_hours(24 * i64::from(session_ttl)))
             .session_max(SignedDuration::from_hours(24 * i64::from(session_max)))
             .trusted_proxies(trusted_proxies)

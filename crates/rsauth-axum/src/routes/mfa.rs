@@ -3,17 +3,17 @@
 //! `POST /auth/mfa/verify` is public and rate limited. `POST /auth/mfa/totp/begin` and
 //! `POST /auth/mfa/totp/confirm` work signed in, or public with the challenge of an enrollment
 //! step (rate limited either way). The other routes need a signed-in caller. The routes that
-//! take a fresh second factor ([`MfaCodeRequest`]) accept a code or, while security keys are on,
+//! take a fresh second factor ([`MfaCodeRequest`], [`FactorRemovalRequest`]) accept a code or, while security keys are on,
 //! a security key's assertion (`routes::webauthn`).
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rsauth_contracts::{
-    DetailsResponse, ErrorResponse, MfaCodeRequest, MfaVerifyRequest, RecoveryCodesResponse,
-    SignInResponse, TotpBeginRequest, TotpConfirmRequest, TotpSetupResponse,
+    DetailsResponse, ErrorResponse, FactorRemovalRequest, MfaCodeRequest, MfaVerifyRequest,
+    RecoveryCodesResponse, SignInResponse, TotpBeginRequest, TotpConfirmRequest, TotpSetupResponse,
 };
-use rsauth_core::{AuthError, TotpSetup};
+use rsauth_core::{AccessTokenChoice, AuthError, TotpSetup};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, JsonBody, OptionalAuthUser};
@@ -83,7 +83,7 @@ pub(crate) async fn step_up(
     Client(client): Client,
     JsonBody(body): JsonBody<MfaCodeRequest>,
 ) -> Result<StatusCode, HttpError> {
-    let fresh = Fresh::read(body)?;
+    let fresh = Fresh::try_from(body)?;
     state.mfa()?.step_up(&user, fresh.proof(), &client).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -137,11 +137,12 @@ pub(crate) async fn begin(
     responses(
         (status = 200, description = "Enrolled through a challenge and signed in", body = DetailsResponse<SignInResponse>),
         (status = 204, description = "Enrolled; the current session is now `aal2`"),
-        (status = 400, description = "A malformed body (`VALIDATION_ERROR` on `body`)", body = ErrorResponse),
+        (status = 400, description = "A malformed body (`VALIDATION_ERROR` on `body`), or an `accessTokens` choice this server does not take (`VALIDATION_ERROR` on `accessTokens`)", body = ErrorResponse),
         (status = 401, description = "No token and no challenge (`UNAUTHORIZED`), or a wrong code or an unknown, expired, or spent challenge (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No authenticator waits for confirmation (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
         (status = 409, description = "An authenticator is set up already (`FACTOR_EXISTS`)", body = ErrorResponse),
+        (status = 422, description = "The server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
         (status = 429, description = "Too many wrong codes (`MFA_LOCKED`), or too many requests or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
@@ -153,13 +154,14 @@ pub(crate) async fn confirm(
     JsonBody(body): JsonBody<TotpConfirmRequest>,
 ) -> Result<Response, HttpError> {
     let mfa = state.mfa()?;
+    let tokens = body.access_tokens.map(AccessTokenChoice::from);
     match (body.challenge, user) {
         (Some(challenge), _) => {
-            let signed = mfa.finish(&challenge, &body.code, &client).await?;
+            let signed = mfa.finish(&challenge, &body.code, &client, tokens).await?;
             Ok(details(to_sign_in(&signed)).into_response())
         }
         (None, Some(user)) => {
-            mfa.confirm(&user, &body.code, &client).await?;
+            mfa.confirm(&user, &body.code, &client, tokens).await?;
             Ok(StatusCode::NO_CONTENT.into_response())
         }
         (None, None) => Err(AuthError::Unauthorized.into()),
@@ -174,14 +176,14 @@ pub(crate) async fn confirm(
     operation_id = "rsauth_mfa_totp_remove",
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
-    request_body = MfaCodeRequest,
+    request_body = FactorRemovalRequest,
     responses(
-        (status = 400, description = "Not exactly one of `code` and `credential`, or a malformed credential (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "Not exactly one of `code` and `credential`, or a malformed credential (`VALIDATION_ERROR`), or an `accessTokens` choice this server does not take (`VALIDATION_ERROR` on `accessTokens`)", body = ErrorResponse),
         (status = 204, description = "Removed"),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), no recent step-up (`STEP_UP_REQUIRED`), or a wrong code (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No authenticator (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 422, description = "The caller's role requires two-factor authentication (`LAST_FACTOR`)", body = ErrorResponse),
+        (status = 422, description = "The caller's role requires two-factor authentication (`LAST_FACTOR`), or the server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
         (status = 429, description = "Too many wrong codes (`MFA_LOCKED`) or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
@@ -190,10 +192,14 @@ pub(crate) async fn remove(
     State(state): State<AuthState>,
     user: AuthUser,
     Client(client): Client,
-    JsonBody(body): JsonBody<MfaCodeRequest>,
+    JsonBody(body): JsonBody<FactorRemovalRequest>,
 ) -> Result<StatusCode, HttpError> {
-    let fresh = Fresh::read(body)?;
-    state.mfa()?.remove(&user, fresh.proof(), &client).await?;
+    let tokens = body.access_tokens.map(AccessTokenChoice::from);
+    let fresh = Fresh::try_from(body)?;
+    state
+        .mfa()?
+        .remove(&user, fresh.proof(), &client, tokens)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -222,7 +228,7 @@ pub(crate) async fn generate(
     Client(client): Client,
     JsonBody(body): JsonBody<MfaCodeRequest>,
 ) -> Result<Details<RecoveryCodesResponse>, HttpError> {
-    let fresh = Fresh::read(body)?;
+    let fresh = Fresh::try_from(body)?;
     let codes = state.mfa()?.generate(&user, fresh.proof(), &client).await?;
     Ok(details(RecoveryCodesResponse { codes }))
 }
@@ -251,7 +257,7 @@ pub(crate) async fn clear(
     Client(client): Client,
     JsonBody(body): JsonBody<MfaCodeRequest>,
 ) -> Result<StatusCode, HttpError> {
-    let fresh = Fresh::read(body)?;
+    let fresh = Fresh::try_from(body)?;
     state.mfa()?.clear(&user, fresh.proof(), &client).await?;
     Ok(StatusCode::NO_CONTENT)
 }

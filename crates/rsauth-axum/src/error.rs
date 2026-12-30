@@ -248,6 +248,7 @@ mod tests {
             (AuthError::StepUpRequired, 401),
             (AuthError::FactorExists, 409),
             (AuthError::LastFactor, 422),
+            (AuthError::AccessTokenChoiceRequired, 422),
             (
                 AuthError::MfaLocked {
                     retry_after_secs: 900,

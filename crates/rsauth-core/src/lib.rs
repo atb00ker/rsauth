@@ -42,14 +42,14 @@ pub use crate::config::{
     WebAuthnBuilder, WebAuthnConfig,
 };
 pub use crate::entities::{
-    ACCESS_TOKEN_PREFIX, Access, AccessToken, GROUPS_PAGE, GROUPS_PAGE_BYTES, MANAGERS_PAGE,
-    MAX_ACCESS_TOKENS, MAX_SESSIONS, MAX_TOKEN_NAME_CHARS, PageEntry, RETIRED_KEYS_PAGE,
-    STARTED_OVER_PAGE,
+    ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenChoice, GROUPS_PAGE, GROUPS_PAGE_BYTES,
+    MANAGERS_PAGE, MAX_ACCESS_TOKENS, MAX_SESSIONS, MAX_TOKEN_NAME_CHARS, PageEntry,
+    RETIRED_KEYS_PAGE, STARTED_OVER_PAGE,
 };
 pub use crate::entities::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
-    ES256, Expectation, KeyDescriptor, MAX_PASSKEYS, ML_DSA_44, ML_DSA_65, ML_DSA_87, MustRemain,
-    NewCredential, PUBLIC_KEY, Passkey, PasskeyChallenge, RS256, Rejection, Removal,
+    ES256, Enrolling, Expectation, KeyDescriptor, MAX_PASSKEYS, ML_DSA_44, ML_DSA_65, ML_DSA_87,
+    MustRemain, NewCredential, PUBLIC_KEY, Passkey, PasskeyChallenge, RS256, Rejection, Removal,
     RequestOptions, Verified, check_credential, check_prf,
 };
 pub use crate::entities::{

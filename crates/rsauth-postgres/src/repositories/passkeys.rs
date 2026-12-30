@@ -5,8 +5,8 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    Added, AuthError, AuthResult, BoxError, Caller, Ceremony, CeremonyPurpose, Passkey,
-    PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, TokenHash, UserId,
+    AccessTokenChoice, Added, AuthError, AuthResult, BoxError, Caller, Ceremony, CeremonyPurpose,
+    Enrolling, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, TokenHash, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -135,21 +135,15 @@ impl PasskeyRepository for SqlxPasskeyRepository {
     /// One transaction that holds the account: the enrollment challenge is deleted
     /// first (its row lock orders two requests with the same challenge), then the count and
     /// the insert. Fails with `NotFound` when the user no longer exists.
-    async fn add(
-        &self,
-        caller: Option<&Caller>,
-        key: &Passkey,
-        max: usize,
-        enrollment: Option<&TokenHash>,
-    ) -> AuthResult<Added> {
+    async fn add(&self, key: &Passkey, max: usize, enrolling: &Enrolling<'_>) -> AuthResult<Added> {
         const KEY: &str = "rsauth.passkeys.add.failed";
         let user = key.user_id.as_uuid();
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         SqlxUserRepository::hold(&mut tx, key.user_id, KEY).await?;
-        if let Some(caller) = caller {
+        if let Some(caller) = enrolling.caller {
             admit(&mut tx, caller, KEY).await?;
         }
-        if let Some(hash) = enrollment {
+        if let Some(hash) = enrolling.challenge {
             let consumed = sqlx::query(concat!(
                 "DELETE FROM auth.mfa_challenges WHERE token_hash = $1 AND user_id = $2 ",
                 "AND expires_at > $3"
@@ -212,8 +206,8 @@ impl PasskeyRepository for SqlxPasskeyRepository {
             Err(error) if orphaned(&error) => return Err(AuthError::not_found("User")),
             Err(error) => return Err(AuthError::internal(KEY, error)),
         }
-        let keep = caller.and_then(|caller| caller.session_id);
-        let sessions = end_sessions(&mut tx, key.user_id, keep, KEY).await?;
+        let keep = enrolling.caller.and_then(|caller| caller.session_id);
+        let sessions = end_sessions(&mut tx, key.user_id, keep, enrolling.tokens, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Added::Added { sessions })
     }
@@ -230,7 +224,13 @@ impl PasskeyRepository for SqlxPasskeyRepository {
         Ok(done.rows_affected() > 0)
     }
 
-    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
+    async fn remove(
+        &self,
+        caller: &Caller,
+        id: PasskeyId,
+        keep: bool,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
         const KEY: &str = "rsauth.passkeys.remove.failed";
         let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -262,7 +262,7 @@ impl PasskeyRepository for SqlxPasskeyRepository {
                 .await
                 .map_err(internal(KEY))?;
         }
-        let sessions = end_sessions(&mut tx, user, caller.session_id, KEY).await?;
+        let sessions = end_sessions(&mut tx, user, caller.session_id, tokens, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Removal::Removed { sessions })
     }

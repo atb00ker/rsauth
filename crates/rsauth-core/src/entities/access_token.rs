@@ -14,6 +14,15 @@ pub const MAX_TOKEN_NAME_CHARS: usize = 64;
 /// and secret scanners can recognize a leaked one.
 pub const ACCESS_TOKEN_PREFIX: &str = "rsauth_pat_";
 
+/// What an added or removed second factor does with the account's personal access tokens.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum AccessTokenChoice {
+    /// They end with the account's other sessions.
+    End,
+    /// They keep working.
+    Keep,
+}
+
 /// A personal access token: a credential a person creates for a service client (an MCP client,
 /// a script), with its own scopes and a fixed expiry. Only its hash is stored; the token is shown
 /// once, when it is created.

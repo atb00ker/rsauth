@@ -174,10 +174,10 @@ pub use rsauth_core::PasskeyStart;
 #[cfg(all(feature = "email", feature = "password"))]
 pub use rsauth_core::RecoveryService;
 /// Personal access tokens for service clients (ADR-022): [`AccessTokenService`] at
-/// `auth.access_tokens()` while `AUTH_ACCESS_TOKENS` is on, its input, what it returns, and the
-/// scopes a service route requires.
+/// `auth.access_tokens()` while `AUTH_ACCESS_TOKENS` is on, its input, what it returns, the
+/// scopes a service route requires, and what a changed second factor does with the tokens.
 pub use rsauth_core::{
-    ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenId, AccessTokenService,
+    ACCESS_TOKEN_PREFIX, Access, AccessToken, AccessTokenChoice, AccessTokenId, AccessTokenService,
     CreatedAccessToken, MAX_ACCESS_TOKENS, MAX_TOKEN_NAME_CHARS, NewAccessToken, Scope,
 };
 pub use rsauth_core::{
@@ -318,9 +318,9 @@ pub mod ports {
     /// Seals display names for storage (ADR-020), for custom storage that wants the same.
     pub use rsauth_core::Names;
     pub use rsauth_core::{
-        ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Expectation, ML_DSA_44,
-        ML_DSA_65, ML_DSA_87, MustRemain, NewCredential, PasskeyChallenge, PasskeyRepository,
-        PasskeyVerifier, RS256, Rejection, Removal, Verified,
+        ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Enrolling, Expectation,
+        ML_DSA_44, ML_DSA_65, ML_DSA_87, MustRemain, NewCredential, PasskeyChallenge,
+        PasskeyRepository, PasskeyVerifier, RS256, Rejection, Removal, Verified,
     };
     pub use rsauth_core::{
         AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock,

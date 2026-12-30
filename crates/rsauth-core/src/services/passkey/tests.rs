@@ -15,8 +15,9 @@ use super::*;
 use crate::config::EmailConfig;
 use crate::config::{AuthConfigBuilder, MfaConfig, Signups};
 use crate::entities::{
-    Added, Attestation, Caller, Ceremony, CeremonyPurpose, Expectation, Lockout, MAX_PASSKEYS,
-    NewCredential, Passkey, Principal, Rejection, Removal, Session, User, Verified,
+    AccessTokenChoice, Added, Attestation, Caller, Ceremony, CeremonyPurpose, Enrolling,
+    Expectation, Lockout, MAX_PASSKEYS, NewCredential, Passkey, Principal, Rejection, Removal,
+    Session, User, Verified,
 };
 #[cfg(all(feature = "email", feature = "password"))]
 use crate::entities::{Purpose, read_code};
@@ -110,7 +111,7 @@ async fn enroll(mfa: &MfaService, principal: &Principal, key: &mut SoftKey) -> P
         &key.public,
         &bind_challenge(SERVER, &options.challenge),
     );
-    mfa.register(principal, &attestation, None, true)
+    mfa.register(principal, &attestation, None, true, None)
         .await
         .expect("registers")
 }
@@ -213,7 +214,7 @@ async fn registration_of_a_passkey_requires_verification_and_a_resident_key() {
         &bind_challenge(SERVER, &options.challenge),
     );
     let error = mfa
-        .register(&root, &unverified, None, true)
+        .register(&root, &unverified, None, true, None)
         .await
         .expect_err("user not verified");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
@@ -225,7 +226,7 @@ async fn registration_of_a_passkey_requires_verification_and_a_resident_key() {
     );
     local.discoverable = Some(false);
     let error = mfa
-        .register(&root, &local, None, true)
+        .register(&root, &local, None, true, None)
         .await
         .expect_err("not discoverable");
     assert!(matches!(error, AuthError::InvalidCode), "{error:?}");
@@ -238,7 +239,7 @@ async fn registration_of_a_passkey_requires_verification_and_a_resident_key() {
         &bind_challenge(SERVER, &options.challenge),
     );
     let key = mfa
-        .register(&root, &unverified, None, false)
+        .register(&root, &unverified, None, false, None)
         .await
         .expect("a second factor");
     assert!(!key.sign_in);
@@ -257,7 +258,7 @@ async fn a_second_factor_key_does_not_sign_in() {
         &blue.public,
         &bind_challenge(SERVER, &options.challenge),
     );
-    mfa.register(&root, &attestation, None, false)
+    mfa.register(&root, &attestation, None, false, None)
         .await
         .expect("registers");
     let error = sign_in(&passkey, &blue, 1)
@@ -559,7 +560,12 @@ async fn plant(store: &MemoryStore, user: UserId, key: &SoftKey) {
         created_at: Timestamp::now(),
         last_used_at: None,
     };
-    let added = PasskeyRepository::add(store, None, &planted, MAX_PASSKEYS, None)
+    let enrolling = Enrolling {
+        caller: None,
+        challenge: None,
+        tokens: AccessTokenChoice::End,
+    };
+    let added = PasskeyRepository::add(store, &planted, MAX_PASSKEYS, &enrolling)
         .await
         .expect("adds");
     assert!(matches!(added, Added::Added { .. }));
@@ -633,20 +639,20 @@ impl PasskeyRepository for SealedSignIn {
     async fn list(&self, user: UserId) -> AuthResult<Vec<Passkey>> {
         PasskeyRepository::list(self.0.as_ref(), user).await
     }
-    async fn add(
-        &self,
-        caller: Option<&Caller>,
-        key: &Passkey,
-        max: usize,
-        enrollment: Option<&TokenHash>,
-    ) -> AuthResult<Added> {
-        PasskeyRepository::add(self.0.as_ref(), caller, key, max, enrollment).await
+    async fn add(&self, key: &Passkey, max: usize, enrolling: &Enrolling<'_>) -> AuthResult<Added> {
+        PasskeyRepository::add(self.0.as_ref(), key, max, enrolling).await
     }
     async fn rename(&self, user: UserId, id: PasskeyId, label: &str) -> AuthResult<bool> {
         PasskeyRepository::rename(self.0.as_ref(), user, id, label).await
     }
-    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal> {
-        PasskeyRepository::remove(self.0.as_ref(), caller, id, keep).await
+    async fn remove(
+        &self,
+        caller: &Caller,
+        id: PasskeyId,
+        keep: bool,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
+        PasskeyRepository::remove(self.0.as_ref(), caller, id, keep, tokens).await
     }
     async fn used(
         &self,
@@ -753,7 +759,7 @@ async fn while_passkey_is_off_there_is_no_service_and_no_port_is_touched() {
     ));
     let attestation = FakeKeys::attestation(b"id-red", b"public-red", b"challenge");
     let error = mfa
-        .register(&principal, &attestation, None, true)
+        .register(&principal, &attestation, None, true, None)
         .await
         .expect_err("passkey off");
     assert!(matches!(
@@ -772,16 +778,16 @@ async fn an_administrator_resets_another_accounts_factors() {
     let alice = harness.create(&root, "alice", Role::User).await;
     let other = harness.login("alice", PASSWORD).await.expect("signs in");
     let principal = harness.principal(&other).await;
+    let mut blue = SoftKey::new("blue");
+    enroll(&mfa, &principal, &mut blue).await;
     let tokens = harness.auth.access_tokens().expect("on").clone();
     let token = tokens
         .create(
-            &principal,
+            &harness.principal(&other).await,
             NewAccessToken::new("script", vec![Scope::Read], 30),
         )
         .await
         .expect("created");
-    let mut blue = SoftKey::new("blue");
-    enroll(&mfa, &principal, &mut blue).await;
     let codes = mfa
         .generate(
             &harness.principal(&other).await,
@@ -1056,7 +1062,7 @@ async fn a_session_alone_adds_no_first_factor_and_no_passkey() {
     // The confirmation ends with the window, also between `begin` and `confirm`.
     harness.fakes.clock.advance(SignedDuration::from_mins(11));
     let late = unconfirmed(&harness, &signed).await;
-    let refused = mfa.confirm(&late, "000000", &client()).await;
+    let refused = mfa.confirm(&late, "000000", &client(), None).await;
     assert!(matches!(refused, Err(AuthError::ReauthRequired)));
 
     // With a factor, a further passkey still asks for the password.

@@ -65,4 +65,10 @@ administratorMfaReset: boolean,
  * New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`): the client
  * makes the first vault without a server slot, after the person saved the recovery key.
  */
-endToEndByDefault: boolean, };
+endToEndByDefault: boolean, 
+/**
+ * A person who adds or removes a second factor is asked whether their personal access tokens
+ * end or keep working, and the request carries the answer (`accessTokens`). While `false`, a
+ * request that carries one is refused.
+ */
+accessTokenChoice: boolean, };

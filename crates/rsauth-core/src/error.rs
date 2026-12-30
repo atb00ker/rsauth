@@ -169,6 +169,12 @@ pub enum AuthError {
     #[error("Your role requires two-factor authentication, so the last factor must stay.")]
     LastFactor,
 
+    /// A second factor is added or removed while the server leaves the account's personal access
+    /// tokens to the person (`AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false`), and the request
+    /// does not say whether they end. Nothing changed. Maps to 422.
+    #[error("Choose whether your access tokens end with this change or keep working.")]
+    AccessTokenChoiceRequired,
+
     /// An authenticator app is already set up for the account; remove it first. Maps to 409.
     #[error("An authenticator app is already set up for this account.")]
     FactorExists,
@@ -275,6 +281,7 @@ impl AuthError {
             Self::MfaLocked { .. } => "MFA_LOCKED",
             Self::StepUpRequired => "STEP_UP_REQUIRED",
             Self::LastFactor => "LAST_FACTOR",
+            Self::AccessTokenChoiceRequired => "ACCESS_TOKEN_CHOICE_REQUIRED",
             Self::FactorExists => "FACTOR_EXISTS",
             Self::PasskeyRejected => "PASSKEY_REJECTED",
             Self::Internal { .. } => "INTERNAL_ERROR",
@@ -320,7 +327,11 @@ impl AuthError {
             | Self::ServerKeyLost
             | Self::VaultInUse
             | Self::FactorExists => 409,
-            Self::LastAdministrator | Self::LastSlot | Self::LastFactor | Self::LastManager => 422,
+            Self::LastAdministrator
+            | Self::LastSlot
+            | Self::LastFactor
+            | Self::AccessTokenChoiceRequired
+            | Self::LastManager => 422,
             Self::RateLimited { .. } | Self::AccountLocked { .. } | Self::MfaLocked { .. } => 429,
             Self::Internal { .. } => 500,
         }
@@ -398,6 +409,10 @@ mod tests {
             ),
             (AuthError::StepUpRequired, "STEP_UP_REQUIRED"),
             (AuthError::LastFactor, "LAST_FACTOR"),
+            (
+                AuthError::AccessTokenChoiceRequired,
+                "ACCESS_TOKEN_CHOICE_REQUIRED",
+            ),
             (AuthError::FactorExists, "FACTOR_EXISTS"),
             (AuthError::PasskeyRejected, "PASSKEY_REJECTED"),
             (
@@ -540,6 +555,7 @@ mod tests {
             ),
             (AuthError::StepUpRequired, 401),
             (AuthError::LastFactor, 422),
+            (AuthError::AccessTokenChoiceRequired, 422),
             (AuthError::FactorExists, 409),
             (
                 AuthError::RateLimited {
