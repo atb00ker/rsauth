@@ -19,6 +19,11 @@ use crate::services::shared::server_bound;
 use crate::services::stepup::StepUp;
 use crate::values::{ClientInfo, SessionId, SessionToken};
 
+/// How long a device code and its user code work, in seconds.
+pub const DEVICE_CODE_SECS: i32 = 300;
+/// The shortest wait between two polls of a device, in seconds.
+pub const DEVICE_POLL_SECS: i32 = 5;
+
 /// Return only to the initiating device. Only the user code and verification URI are displayed.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -80,8 +85,7 @@ impl DeviceService {
     pub async fn issue(&self, client: &str) -> AuthResult<DeviceCode> {
         self.registered(client)?;
         let now = self.clock.now();
-        let expires_in = 300;
-        let interval = 5;
+        let (expires_in, interval) = (DEVICE_CODE_SECS, DEVICE_POLL_SECS);
         let timing = DeviceTiming {
             expires_at: now + SignedDuration::from_secs(i64::from(expires_in)),
             next_poll: now + SignedDuration::from_secs(i64::from(interval)),

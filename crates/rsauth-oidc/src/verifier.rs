@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use rsauth_core::request::MAX_TOKEN_BYTES;
 use rsauth_core::{
     AuthError, AuthResult, Identity, IdentityKey, IdentityVerifier, OidcConfig, Provider,
 };
+use rsauth_https::jws::{self, Reason};
 
 use crate::fetch::{DocumentSource, HttpsDocuments};
 use crate::keys::{self, Keys, Timing};
-use crate::token::{self, Claims, Reason};
+use crate::token::Claims;
 
 /// Longest subject accepted (OpenID Connect Core limits `sub` to 255 ASCII characters).
 const MAX_SUBJECT_CHARS: usize = 255;
@@ -169,14 +171,14 @@ impl OidcVerifier {
 #[async_trait]
 impl IdentityVerifier for OidcVerifier {
     async fn verify(&self, token: &str, now: Timestamp) -> AuthResult<Identity> {
-        let parts = token::split(token, &self.algorithms).map_err(reject)?;
+        let parts = jws::split(token, &self.algorithms, MAX_TOKEN_BYTES).map_err(reject)?;
         let Some(key) = self.keys.get(&parts.kid).await? else {
             return Err(reject("unknown signing key"));
         };
         if !key.verify(&parts.alg, parts.signed.as_bytes(), &parts.signature) {
             return Err(reject("bad signature"));
         }
-        let claims = token::claims(parts.payload).map_err(reject)?;
+        let claims = jws::claims(parts.payload).map_err(reject)?;
         self.check(claims, now.as_second()).map_err(reject)
     }
 }

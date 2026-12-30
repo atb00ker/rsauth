@@ -1,6 +1,5 @@
 //! `/auth/*` routes every sign-in method shares: setup status and the caller's own account.
 
-use axum::Json;
 use axum::extract::State;
 use rsauth_contracts::{
     DetailsResponse, ErrorResponse, OidcProviderResponse, SetupStatusResponse, Signups,
@@ -10,14 +9,9 @@ use rsauth_core::{DisplayName, OidcProvider};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, JsonBody};
+use crate::routes::convert::{Details, details};
 use crate::routes::convert::{to_methods, to_summary, to_user};
 use crate::state::AuthState;
-
-type Details<T> = Json<DetailsResponse<T>>;
-
-fn details<T>(data: T) -> Details<T> {
-    Json(DetailsResponse { data })
-}
 
 /// Whether the first account still has to be created, and whether sign-ups are open.
 #[utoipa::path(

@@ -6,7 +6,6 @@
 //! take a fresh second factor ([`MfaCodeRequest`]) accept a code or, while security keys are on,
 //! a security key's assertion (`routes::webauthn`).
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -19,14 +18,9 @@ use rsauth_core::{AuthError, TotpSetup};
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, JsonBody, OptionalAuthUser};
 use crate::routes::convert::to_sign_in;
+use crate::routes::convert::{Details, details};
 use crate::routes::webauthn::Fresh;
 use crate::state::AuthState;
-
-type Details<T> = Json<DetailsResponse<T>>;
-
-fn details<T>(data: T) -> Details<T> {
-    Json(DetailsResponse { data })
-}
 
 fn to_setup(setup: TotpSetup) -> TotpSetupResponse {
     TotpSetupResponse {

@@ -101,8 +101,8 @@ pub(crate) fn subject_key(certificate: &[u8]) -> Option<PublicKey> {
     }
 }
 
-/// A DER integer's bytes without leading zeros.
-fn trim(bytes: &[u8]) -> &[u8] {
+/// Big-endian integer bytes without leading zeros.
+pub(crate) fn trim(bytes: &[u8]) -> &[u8] {
     let start = bytes
         .iter()
         .position(|byte| *byte != 0)

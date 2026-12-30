@@ -54,12 +54,19 @@ mod shared;
 mod sharing;
 mod signup;
 mod stepup;
+#[cfg(any(
+    feature = "email",
+    feature = "forward",
+    feature = "id-token",
+    feature = "microsoft"
+))]
+mod username;
 mod vault;
 
 pub use crate::services::access_tokens::{AccessTokenService, CreatedAccessToken, NewAccessToken};
 pub use crate::services::admin::AdminService;
 pub use crate::services::auth::AuthService;
-pub use crate::services::devices::{DeviceCode, DeviceService};
+pub use crate::services::devices::{DEVICE_CODE_SECS, DEVICE_POLL_SECS, DeviceCode, DeviceService};
 #[cfg(all(feature = "email", feature = "password"))]
 pub use crate::services::email::RecoveryService;
 #[cfg(feature = "email")]
@@ -85,8 +92,8 @@ pub use crate::services::passkey::PasskeyService;
 pub use crate::services::sessions::SessionService;
 pub use crate::services::sharing::{
     ChangesInput, GrantInput, GroupChangeInput, GroupChanges, GroupRow, GroupWrites, HeaderInput,
-    JobSharing, MemberRow, OwnSlotInput, PastInput, PublicKeyInput, SharingInput, SharingService,
-    StoredGroup, StoredGroups, StoredVault, TrustInput,
+    JobSharing, MemberAction, MemberRow, OwnSlotInput, PastInput, PublicKeyInput, SharingInput,
+    SharingService, StoredGroup, StoredGroups, StoredVault, TrustInput,
 };
 pub use crate::services::signup::{Decided, Notice, Review, SignupInput, SignupService};
 pub use crate::services::vault::{

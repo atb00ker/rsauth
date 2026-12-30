@@ -117,7 +117,7 @@ impl Notices {
 }
 
 /// "your account", with the product's name when one is configured.
-fn account(config: &EmailConfig) -> String {
+pub(crate) fn account(config: &EmailConfig) -> String {
     match config.product() {
         Some(product) => format!("your {product} account"),
         None => "your account".to_owned(),

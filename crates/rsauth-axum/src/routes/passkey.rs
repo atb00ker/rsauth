@@ -7,7 +7,6 @@
 //! the token and what `credential.toJSON()` returns, without PRF results. Passkeys are registered
 //! through `POST /auth/mfa/webauthn/register/begin` and `/finish` with `passkey: true`.
 
-use axum::Json;
 use axum::extract::State;
 use rsauth_contracts::{
     DetailsResponse, ErrorResponse, PasskeyBeginResponse, PasskeyFinishRequest, SignInResponse,
@@ -17,13 +16,8 @@ use rsauth_core::Assertion;
 use crate::error::HttpError;
 use crate::extract::{Client, JsonBody};
 use crate::routes::convert::to_sign_in;
+use crate::routes::convert::{Details, details};
 use crate::state::AuthState;
-
-type Details<T> = Json<DetailsResponse<T>>;
-
-fn details<T>(data: T) -> Details<T> {
-    Json(DetailsResponse { data })
-}
 
 /// Starts a passkey sign-in: a token and the options for `navigator.credentials.get`.
 #[utoipa::path(
