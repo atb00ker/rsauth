@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use crate::entities::{
-    Added, Assertion, Attestation, Caller, Ceremony, CeremonyPurpose, Expectation, NewCredential,
-    Passkey, PasskeyChallenge, Rejection, Removal, Verified,
+    AccessTokenChoice, Added, Assertion, Attestation, Caller, Ceremony, CeremonyPurpose, Enrolling,
+    Expectation, NewCredential, Passkey, PasskeyChallenge, Rejection, Removal, Verified,
 };
 use crate::error::AuthResult;
 use crate::values::{PasskeyId, TokenHash, UserId};
@@ -17,7 +17,7 @@ use crate::values::{PasskeyId, TokenHash, UserId};
 /// Storage of security keys and their ceremonies. Every step that decides something is one
 /// atomic statement or transaction.
 /// A write that takes a [`Caller`] checks it in its own transaction ([`Caller::admit`]). Adding
-/// or removing a key ends the account's other sessions, challenges and ceremonies as
+/// or removing a key ends the account's other sessions, challenges, ceremonies and tokens as
 /// [`MfaRepository`](crate::ports::MfaRepository) says.
 #[async_trait]
 pub trait PasskeyRepository: Send + Sync {
@@ -26,17 +26,11 @@ pub trait PasskeyRepository: Send + Sync {
 
     /// Stores a new key, in one transaction with the checks: [`Added::Full`] when the account
     /// holds `max` keys, [`Added::Taken`] when the credential id is registered already (to any
-    /// account). With `enrollment` (the hash of an enrollment challenge), also consumes that
+    /// account). With a challenge in `enrolling`, also consumes that
     /// challenge while it is open at the key's `created_at`, and refuses with [`Added::Spent`]
     /// when it is gone or [`Added::Enrolled`] when the account has a primary factor by now;
     /// either way nothing is stored.
-    async fn add(
-        &self,
-        caller: Option<&Caller>,
-        key: &Passkey,
-        max: usize,
-        enrollment: Option<&TokenHash>,
-    ) -> AuthResult<Added>;
+    async fn add(&self, key: &Passkey, max: usize, enrolling: &Enrolling<'_>) -> AuthResult<Added>;
 
     /// Renames a key of the account; `false` when it has no such key.
     async fn rename(&self, user: UserId, id: PasskeyId, label: &str) -> AuthResult<bool>;
@@ -44,7 +38,13 @@ pub trait PasskeyRepository: Send + Sync {
     /// Deletes a key of the caller, and the recovery codes when no primary factor remains, in
     /// one transaction. With `keep`, refuses ([`Removal::Last`]) to delete the account's last
     /// primary factor.
-    async fn remove(&self, caller: &Caller, id: PasskeyId, keep: bool) -> AuthResult<Removal>;
+    async fn remove(
+        &self,
+        caller: &Caller,
+        id: PasskeyId,
+        keep: bool,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal>;
 
     /// Records an accepted use of `seen`: its new signature counter and backup state, and
     /// `last_used_at`, while its stored counter is still `seen.sign_count`; `false` otherwise

@@ -21,7 +21,7 @@ The forces:
 
 ### The Feature
 
-- `AUTH_ACCESS_TOKENS=true` turns personal access tokens on (default `false`). While off there is no `AccessTokenService`, no `/auth/tokens` route, no storage access, and a presented token is refused before it is read. `AUTH_ACCESS_TOKEN_MAX_DAYS` (1 to 3650, default 365) caps the lifetime a new token may ask for.
+- `AUTH_ACCESS_TOKENS=true` turns personal access tokens on (default `false`). While off there is no `AccessTokenService`, no `/auth/tokens` route, no storage access, and a presented token is refused before it is read. `AUTH_ACCESS_TOKEN_MAX_DAYS` (1 to 3650, default 365) caps the lifetime a new token may ask for. `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` (default `true`) decides what a changed second factor does with them. Both are read only while access tokens are on.
 - Tokens are a credential, not a sign-in method: no entry in `AUTH_METHODS`, no session, no second step. A verified token's caller is a `Principal` with `method` `access_token`, no session, no sign-in time, and `access` naming the token and its scopes.
 
 ### Tokens
@@ -31,6 +31,8 @@ The forces:
 - **Scopes.** `read` and `write`, typed as `Scope` (`#[non_exhaustive]`). `write` does not include `read`; a token that needs both holds both. An application maps them to its own operations.
 - **Creation.** `POST /auth/tokens` with a name, scopes, and `expiresInDays`; the answer holds the token once. Only a signed-in session may create one, of an approved account, signed in or stepped up within `AUTH_RECENT_SIGNIN_MINUTES` (`REAUTH_REQUIRED`), past the step-up check while `AUTH_MFA` is on. An account holds at most 50 unexpired tokens, counted under a lock on its row; expired ones wait for `purge` but do not count.
 - **Revocation with the account's credentials.** A password change or recovery, an administrator's password reset or change of the account, and an administrator's reset of its second factors delete the account's tokens in the same step that revokes its sessions. Deleting the account deletes them too.
+- **A changed second factor.** Adding or removing one ends all of the account's tokens, in the transaction that changes the factor and ends the other sessions ([ADR-008](./008-two-factor-authentication.md#changes-and-sessions)). A change is a confirmed or removed authenticator and an added or removed security key or passkey ([ADR-009](./009-security-keys.md), [ADR-015](./015-passkey-sign-in.md)), signed in or through the challenge of a sign-in. New, used, and deleted recovery codes are none: they stand in for a factor and end no sessions either. The time for an application's own credentials (`User::access_ended_at`, [ADR-025](./025-what-applications-may-rely-on.md)) stays.
+- **The person's choice.** With `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false` each of these requests says whether the tokens end or keep working (`accessTokens`: `end` or `keep`, `AccessTokenChoice` in Rust). One without the choice is refused (`422 ACCESS_TOKEN_CHOICE_REQUIRED`) before anything is spent, and nothing is preselected. `GET /auth/setup` answers `accessTokenChoice`, so a client knows whether to ask. While the server decides, a request with a choice is refused (`VALIDATION_ERROR` on `accessTokens`) rather than ignored, since a person who chose to keep the tokens would lose them without a word.
 - **Listing and revocation.** `GET /auth/tokens` lists the caller's unexpired tokens without the secret; `DELETE /auth/tokens/{id}` revokes one. Both need a session, so a leaked token cannot list, extend, or replace itself. `AuthService::purge` deletes expired tokens.
 
 ### Routes That Require a Scope
@@ -49,7 +51,7 @@ The forces:
 
 ### Negative
 
-- Tokens do not inherit a second factor: a token made by an account with two-factor authentication is a single bearer secret until it expires or is revoked. Creation needs a recent sign-in and the step-up check, and the lifetime is capped.
+- Tokens do not inherit a second factor: a token made by an account with two-factor authentication is a single bearer secret until it expires or is revoked. Creation needs a recent sign-in and the step-up check, and the lifetime is capped. A changed factor ends the tokens by default, so a person with many scripts makes new tokens after each change; a deployment that finds that too costly turns the setting off and asks.
 - A reset of the account's credentials ends its tokens with its sessions: a password change or recovery, an administrator's password reset, any administrator's change of the account (display name, role, disabled state), and an administrator's reset of its second factors. A token made by someone who held the old password must not outlive the reset, and a disabled account's tokens do not come back when it is enabled again. Signing out, revoking one session, and revoking the other sessions leave tokens alone: the token list revokes those.
 
 ### Neutral
@@ -64,6 +66,7 @@ The forces:
 | Let sessions also satisfy scoped routes | A browser session would pass every service route, which the issue rules out |
 | OAuth client credentials or token exchange | A full authorization server is out of scope for a library; personal tokens cover one person's own clients |
 | Store tokens with Argon2 or HMAC | The token has 256 bits of randomness, so SHA-256 of it is enough, as for sessions; one indexed lookup per request |
+| Keep the tokens on a changed factor unless the person says otherwise | A person who adds a factor after a break-in expects everything older to end; a forgotten answer must not leave a stranger's token working |
 | `write` implies `read` | Hides what a token can do; explicit sets are easier to read in the list |
 
 ## References

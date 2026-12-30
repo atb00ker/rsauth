@@ -2,8 +2,7 @@
 import type { WebAuthnAuthentication } from "./WebAuthnAuthentication";
 
 /**
- * `POST /auth/mfa/step-up`, `DELETE /auth/mfa/totp`, `POST` and
- * `DELETE /auth/mfa/recovery-codes`, and `DELETE /auth/mfa/webauthn/{id}`: a fresh second
+ * `POST /auth/mfa/step-up`, and `POST` and `DELETE /auth/mfa/recovery-codes`: a fresh second
  * factor, exactly one of `code` and `credential`.
  */
 export type MfaCodeRequest = { 

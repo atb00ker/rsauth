@@ -23,9 +23,9 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{
-    Assertion, Caller, CeremonyPurpose, Factors, Lockout, MfaChallenge, MfaPurpose, MustRemain,
-    Passkey, Principal, RECOVERY_CODES, Removal, Reservation, TotpFactor, User, display_recovery,
-    read_recovery, recovery_code,
+    AccessTokenChoice, Assertion, Caller, CeremonyPurpose, Enrolling, Factors, Lockout,
+    MfaChallenge, MfaPurpose, MustRemain, Passkey, Principal, RECOVERY_CODES, Removal, Reservation,
+    TotpFactor, User, display_recovery, read_recovery, recovery_code,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
@@ -116,15 +116,9 @@ enum Expect<'a> {
     /// the confirmation also consumes it, atomically.
     Enroll {
         factor: &'a TotpFactor,
-        challenge: Option<&'a TokenHash>,
-        /// The signed-in caller; `None` for an enrollment through `challenge`.
-        caller: Option<&'a Caller>,
+        enrolling: Enrolling<'a>,
     },
 }
-
-/// What confirms an unconfirmed authenticator: the enrollment challenge it consumes, or the
-/// signed-in caller the repository checks again.
-type Confirming<'a> = (Option<&'a TokenHash>, Option<&'a Caller>);
 
 /// A code check prepared before it counts against the lockout: everything that can fail for
 /// reasons other than a wrong code (reading the authenticator, opening its secret, taking a
@@ -202,6 +196,9 @@ pub struct MfaService {
     /// Whether passkey sign-in is enabled (`passkey` in `AUTH_METHODS`, ADR-015): only then are
     /// keys registered as sign-in passkeys.
     passkey: bool,
+    /// Whether a changed factor needs the person's choice about their access tokens
+    /// ([`AuthConfig::access_token_choice`]).
+    token_choice: bool,
 }
 
 name_only_debug!(MfaService);
@@ -259,6 +256,7 @@ impl MfaService {
                 .then(|| ports.opaque_records.clone())
                 .flatten(),
             passkey: config.passkey().is_some(),
+            token_choice: config.access_token_choice(),
         })
     }
 
@@ -434,12 +432,17 @@ impl MfaService {
     /// answer is `MfaLocked`). The checks run again after the code and once more, with a check
     /// that a factor is still enrolled, after the session is stored, so a change that lands
     /// meanwhile leaves no session.
+    ///
+    /// `tokens` says what happens to the account's personal access tokens, as
+    /// [`MfaService::confirm`] describes.
     pub async fn finish(
         &self,
         challenge: &str,
         code: &str,
         client: &ClientInfo,
+        tokens: Option<AccessTokenChoice>,
     ) -> AuthResult<SignedIn> {
+        let tokens = self.tokens_after(tokens)?;
         let slot = self.guard.admit(client)?;
         let Some((hash, challenge)) = self.open(challenge, MfaPurpose::Enroll).await? else {
             return Err(reject(slot, client));
@@ -451,8 +454,11 @@ impl MfaService {
         self.vet(&challenge).await?;
         let expect = Expect::Enroll {
             factor: &pending,
-            challenge: Some(&hash),
-            caller: None,
+            enrolling: Enrolling {
+                caller: None,
+                challenge: Some(&hash),
+                tokens,
+            },
         };
         let passed = self
             .prove(
@@ -533,13 +539,21 @@ impl MfaService {
     /// `NotFound` (`Authenticator`) without an unconfirmed one (or after a day);
     /// `FactorExists` when one is confirmed already; `InvalidCode` and `MfaLocked` as for
     /// [`MfaService::verify`].
+    ///
+    /// `tokens` says what happens to the account's personal access tokens
+    /// ([`AuthConfig::access_token_choice`]). With `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` on,
+    /// the default, they always end with the change: pass `None`, a choice is a `Validation` on
+    /// `accessTokens`. With it off the choice is required (`AccessTokenChoiceRequired`). Checked
+    /// first, so a refused request spends no code.
     pub async fn confirm(
         &self,
         principal: &Principal,
         code: &str,
         client: &ClientInfo,
+        tokens: Option<AccessTokenChoice>,
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
+        let tokens = self.tokens_after(tokens)?;
         let session = self.own(principal)?;
         self.admit(principal, false).await?;
         let Some(pending) = self.pending(principal.user_id).await? else {
@@ -549,8 +563,11 @@ impl MfaService {
         let caller = principal.caller(Role::User);
         let expect = Expect::Enroll {
             factor: &pending,
-            challenge: None,
-            caller: Some(&caller),
+            enrolling: Enrolling {
+                caller: Some(&caller),
+                challenge: None,
+                tokens,
+            },
         };
         let passed = self
             .prove(
@@ -576,13 +593,18 @@ impl MfaService {
     /// a security key's assertion answering [`MfaService::step_up_options`]). `LastFactor` while
     /// the caller's role requires MFA and no usable security key remains (stored keys count only
     /// while `AUTH_MFA_WEBAUTHN` is on).
+    ///
+    /// `tokens` says what happens to the account's personal access tokens, as
+    /// [`MfaService::confirm`] describes.
     pub async fn remove<'a>(
         &self,
         principal: &Principal,
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
+        tokens: Option<AccessTokenChoice>,
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
+        let tokens = self.tokens_after(tokens)?;
         let (user, session) = self.change(principal).await?;
         let factors = self.repo.factors(user.id).await?;
         if !factors.totp {
@@ -603,7 +625,7 @@ impl MfaService {
             (true, false) => MustRemain::OtherFactor,
         };
         let caller = principal.caller(Role::User);
-        let revoked = match self.repo.remove(&caller, required).await? {
+        let revoked = match self.repo.remove(&caller, required, tokens).await? {
             Removal::Removed { sessions } => sessions,
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Authenticator")),
@@ -785,6 +807,20 @@ impl MfaService {
             .get(principal.user_id)
             .await?
             .ok_or(AuthError::Unauthorized)
+    }
+
+    /// What an added or removed factor does with the account's access tokens, given the choice of
+    /// the request ([`MfaService::confirm`]).
+    fn tokens_after(&self, choice: Option<AccessTokenChoice>) -> AuthResult<AccessTokenChoice> {
+        match (self.token_choice, choice) {
+            (true, Some(choice)) => Ok(choice),
+            (true, None) => Err(AuthError::AccessTokenChoiceRequired),
+            (false, None) => Ok(AccessTokenChoice::End),
+            (false, Some(_)) => Err(AuthError::validation(
+                "accessTokens",
+                "This server decides what happens to access tokens. Leave the choice out.",
+            )),
+        }
     }
 
     /// What a fresh second factor of the caller accepts: a code, or a key answering the
@@ -996,24 +1032,22 @@ impl MfaService {
             // No open ceremony: like an unknown challenge, counted against the client only.
             return Err(reject(slot, client));
         };
-        let confirming = match expect {
-            Expect::Enroll {
-                challenge, caller, ..
-            } => Some((challenge, caller)),
+        let enrolling = match expect {
+            Expect::Enroll { enrolling, .. } => Some(enrolling),
             Expect::Any { .. } => None,
         };
-        self.guarded(user, check, confirming, slot, client).await
+        self.guarded(user, check, enrolling, slot, client).await
     }
 
     /// Runs a prepared check under the account's second-step lockout: reserves it, runs it, and
-    /// clears the failures on success or settles the failure. `confirming` as for
+    /// clears the failures on success or settles the failure. `enrolling` as for
     /// [`MfaService::totp`]. A check that passed while other failures locked the second step
     /// meanwhile answers the lock with it: a confirmed authenticator is stored by then.
     async fn guarded(
         &self,
         user: UserId,
         check: Check<'_>,
-        confirming: Option<Confirming<'_>>,
+        enrolling: Option<Enrolling<'_>>,
         slot: Slot<'_>,
         client: &ClientInfo,
     ) -> AuthResult<Passed> {
@@ -1034,7 +1068,7 @@ impl MfaService {
                 });
             }
         };
-        if let Some(kind) = self.attempt(user, check, confirming).await? {
+        if let Some(kind) = self.attempt(user, check, enrolling).await? {
             drop(slot);
             let now = self.clock.now();
             let locked = self
@@ -1157,7 +1191,7 @@ impl MfaService {
         &self,
         user: UserId,
         check: Check<'_>,
-        confirming: Option<Confirming<'_>>,
+        enrolling: Option<Enrolling<'_>>,
     ) -> AuthResult<Option<FactorKind>> {
         match check {
             Check::Nothing => Ok(None),
@@ -1175,7 +1209,7 @@ impl MfaService {
                 previous,
                 code,
             } => Ok(self
-                .totp(&factor, &secret, previous, code, confirming)
+                .totp(&factor, &secret, previous, code, enrolling)
                 .await?
                 .then_some(FactorKind::Totp)),
             Check::Recovery(code) => {
@@ -1200,7 +1234,7 @@ impl MfaService {
     }
 
     /// Checks an authenticator code against the time steps within the skew that are above the
-    /// factor's last step, and stores the matching step atomically. `confirming` is `Some` for
+    /// factor's last step, and stores the matching step atomically. `enrolling` is `Some` for
     /// an unconfirmed factor, which this confirms (consuming the challenge it holds, if any). A
     /// secret opened with the previous key is stored again under the current one.
     async fn totp(
@@ -1209,7 +1243,7 @@ impl MfaService {
         secret: &[u8],
         previous: bool,
         code: u32,
-        confirming: Option<Confirming<'_>>,
+        enrolling: Option<Enrolling<'_>>,
     ) -> AuthResult<bool> {
         let now = totp::step(self.clock.now());
         let skew = i64::from(self.config.skew());
@@ -1220,17 +1254,16 @@ impl MfaService {
         };
         let resealed = previous
             .then(|| sealed::seal(self.crypto.as_ref(), &self.config, factor.user_id, secret));
-        match confirming {
-            Some((challenge, caller)) => {
+        match enrolling {
+            Some(enrolling) => {
                 let confirmed = self
                     .repo
                     .confirm(
-                        caller,
                         factor,
                         step,
                         resealed.as_deref(),
                         self.clock.now(),
-                        challenge,
+                        &enrolling,
                     )
                     .await?;
                 let Some(revoked) = confirmed else {

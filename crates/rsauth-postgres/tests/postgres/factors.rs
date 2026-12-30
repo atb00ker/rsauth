@@ -2,11 +2,14 @@
 //! the transaction of the change, also when a session is stored at the same moment.
 
 use rsauth_core::{
-    Added, AuthError, AuthMethod, AuthResult, Caller, MfaChallenge, MfaPurpose, MfaRepository,
-    MustRemain, Passkey, PasskeyId, PasskeyRepository, Removal, Role, Session, SessionRepository,
+    AccessToken, AccessTokenChoice, AccessTokenId, AccessTokenRepository, Added, AuthError,
+    AuthMethod, AuthResult, Caller, Enrolling, MfaChallenge, MfaPurpose, MfaRepository, MustRemain,
+    Passkey, PasskeyId, PasskeyRepository, Removal, Role, Scope, Session, SessionRepository,
     TokenHash, TotpFactor, UserId,
 };
-use rsauth_postgres::{SqlxMfaRepository, SqlxPasskeyRepository, SqlxSessionRepository};
+use rsauth_postgres::{
+    SqlxAccessTokenRepository, SqlxMfaRepository, SqlxPasskeyRepository, SqlxSessionRepository,
+};
 use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::oneshot;
 
@@ -27,6 +30,7 @@ struct Account {
     mfa: SqlxMfaRepository,
     keys: SqlxPasskeyRepository,
     sessions: SqlxSessionRepository,
+    tokens: SqlxAccessTokenRepository,
     caller: Caller,
     kept: Session,
     factor: TotpFactor,
@@ -42,6 +46,7 @@ impl Account {
             mfa: SqlxMfaRepository::new(pool.clone()),
             keys: SqlxPasskeyRepository::new(pool.clone()),
             sessions: SqlxSessionRepository::new(pool.clone(), names()),
+            tokens: SqlxAccessTokenRepository::new(pool.clone(), names()),
             caller: Caller {
                 session_id: Some(kept.id),
                 ..owner(user)
@@ -66,26 +71,34 @@ impl Account {
         account
     }
 
-    /// Makes `change` and returns how many sessions ended with it.
-    async fn change(&self, change: Change) -> AuthResult<u64> {
+    /// Makes `change`, which does `tokens` with the access tokens, and returns how many sessions
+    /// ended with it.
+    async fn change(&self, change: Change, tokens: AccessTokenChoice) -> AuthResult<u64> {
         let caller = &self.caller;
+        let enrolling = Enrolling {
+            caller: Some(caller),
+            challenge: None,
+            tokens,
+        };
         let removed = match change {
             Change::AddAuthenticator => {
                 let confirmed = self
                     .mfa
-                    .confirm(Some(caller), &self.factor, 10, None, at(1), None)
+                    .confirm(&self.factor, 10, None, at(1), &enrolling)
                     .await?;
                 return Ok(confirmed.expect("the current code"));
             }
             Change::AddKey => {
-                let added = self.keys.add(Some(caller), &self.key, 10, None).await?;
+                let added = self.keys.add(&self.key, 10, &enrolling).await?;
                 let Added::Added { sessions } = added else {
                     panic!("{added:?}");
                 };
                 return Ok(sessions);
             }
-            Change::RemoveKey => self.keys.remove(caller, self.key.id, false).await?,
-            Change::RemoveAuthenticator => self.mfa.remove(caller, MustRemain::Nothing).await?,
+            Change::RemoveKey => self.keys.remove(caller, self.key.id, false, tokens).await?,
+            Change::RemoveAuthenticator => {
+                self.mfa.remove(caller, MustRemain::Nothing, tokens).await?
+            }
         };
         let Removal::Removed { sessions } = removed else {
             panic!("{removed:?}");
@@ -100,6 +113,28 @@ impl Account {
         let waiting = challenge(self.caller.user_id, seed);
         self.mfa.issue(&waiting).await.expect("issued");
         other
+    }
+
+    /// Stores an access token of the account.
+    async fn token(&self, seed: u8) {
+        let token = AccessToken {
+            id: AccessTokenId::generate(),
+            user_id: self.caller.user_id,
+            token_hash: TokenHash::new([seed; TokenHash::LEN]),
+            name: "Script".to_owned(),
+            scopes: vec![Scope::Read],
+            created_at: at(0),
+            expires_at: at(60),
+            last_used_at: None,
+        };
+        let stored = self.tokens.insert(&self.caller, &token, 50).await;
+        assert!(stored.expect("stored"));
+    }
+
+    /// How many access tokens the account has.
+    async fn token_count(&self) -> usize {
+        let held = self.tokens.list(self.caller.user_id).await;
+        held.expect("read").len()
     }
 
     async fn signed_in(&self, session: &Session) -> bool {
@@ -163,6 +198,7 @@ async fn a_changed_factor_ends_the_other_sessions_or_nothing_changes(pool: PgPoo
         Change::RemoveAuthenticator,
     ]) {
         let other = account.elsewhere(seed).await;
+        account.token(seed).await;
         let before = account.mfa.factors(user).await.expect("read");
         account
             .sql(
@@ -170,7 +206,7 @@ async fn a_changed_factor_ends_the_other_sessions_or_nothing_changes(pool: PgPoo
                  FOR EACH ROW EXECUTE FUNCTION broken()",
             )
             .await;
-        let failed = account.change(change).await;
+        let failed = account.change(change, AccessTokenChoice::End).await;
         account.sql("DROP TRIGGER broken ON auth.sessions").await;
         assert!(
             matches!(failed, Err(AuthError::Internal { .. })),
@@ -178,15 +214,48 @@ async fn a_changed_factor_ends_the_other_sessions_or_nothing_changes(pool: PgPoo
         );
         let after = account.mfa.factors(user).await.expect("read");
         assert_eq!(after, before, "{change:?}: the factors are unchanged");
+        assert_eq!(
+            account.token_count().await,
+            1,
+            "{change:?}: the token stays"
+        );
 
         // The same request again changes the factor and ends the rest.
-        assert_eq!(account.change(change).await.expect("changed"), 1);
+        assert_eq!(
+            account
+                .change(change, AccessTokenChoice::End)
+                .await
+                .expect("changed"),
+            1
+        );
         assert_ne!(account.mfa.factors(user).await.expect("read"), before);
         assert!(!account.signed_in(&other).await, "{change:?}: ended");
         assert!(account.signed_in(&account.kept).await, "{change:?}: kept");
+        assert_eq!(
+            account.token_count().await,
+            0,
+            "{change:?}: the token ended"
+        );
         let hash = challenge(user, seed).token_hash;
         let waiting = account.mfa.challenge(&hash, at(1)).await.expect("read");
         assert!(waiting.is_none(), "{change:?}: the open sign-in ended");
+    }
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_kept_token_outlives_the_changed_factor(pool: PgPool) {
+    let account = Account::new(&pool).await;
+    account.token(1).await;
+    for change in [
+        Change::AddAuthenticator,
+        Change::AddKey,
+        Change::RemoveKey,
+        Change::RemoveAuthenticator,
+    ] {
+        let changed = account.change(change, AccessTokenChoice::Keep).await;
+        changed.expect("changed");
+        assert_eq!(account.token_count().await, 1, "{change:?}");
     }
 }
 
@@ -199,7 +268,9 @@ async fn a_session_waits_for_the_change_of_a_factor(pool: PgPool) {
         let account = Account::new(&pool).await;
         let user = account.caller.user_id;
         if matches!(change, Change::RemoveAuthenticator) {
-            let added = account.change(Change::AddAuthenticator).await;
+            let added = account
+                .change(Change::AddAuthenticator, AccessTokenChoice::End)
+                .await;
             assert_eq!(added.expect("added"), 0);
         }
         let had = account.mfa.factors(user).await.expect("read").totp;
@@ -228,7 +299,11 @@ async fn a_session_waits_for_the_change_of_a_factor(pool: PgPool) {
                 .await
                 .expect("gate opened");
         };
-        let (changed, seen, ()) = tokio::join!(account.change(change), sign_in, open);
+        let (changed, seen, ()) = tokio::join!(
+            account.change(change, AccessTokenChoice::End),
+            sign_in,
+            open
+        );
         changed.expect("changed");
         assert_eq!(seen, !had, "{change:?}: the sign-in sees the change");
         account.sql("DELETE FROM auth.users").await;

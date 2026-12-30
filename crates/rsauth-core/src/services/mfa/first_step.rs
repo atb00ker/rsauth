@@ -51,23 +51,13 @@ impl MfaRepository for Racing {
     }
     async fn confirm(
         &self,
-        caller: Option<&Caller>,
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
         at: Timestamp,
-        challenge: Option<&TokenHash>,
+        enrolling: &Enrolling<'_>,
     ) -> AuthResult<Option<u64>> {
-        MfaRepository::confirm(
-            self.store.as_ref(),
-            caller,
-            seen,
-            step,
-            secret,
-            at,
-            challenge,
-        )
-        .await
+        MfaRepository::confirm(self.store.as_ref(), seen, step, secret, at, enrolling).await
     }
     async fn advance(
         &self,
@@ -77,8 +67,13 @@ impl MfaRepository for Racing {
     ) -> AuthResult<bool> {
         self.store.advance(seen, step, secret).await
     }
-    async fn remove(&self, caller: &Caller, required: MustRemain) -> AuthResult<Removal> {
-        MfaRepository::remove(self.store.as_ref(), caller, required).await
+    async fn remove(
+        &self,
+        caller: &Caller,
+        required: MustRemain,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
+        MfaRepository::remove(self.store.as_ref(), caller, required, tokens).await
     }
     async fn replace_codes(
         &self,
@@ -324,7 +319,7 @@ async fn a_password_change_during_the_sign_in_voids_its_challenge() {
         "{enrolled:?}"
     );
     let finished = mfa
-        .finish(step.challenge.expose(), "000000", &client())
+        .finish(step.challenge.expose(), "000000", &client(), None)
         .await;
     assert!(
         matches!(finished, Err(AuthError::InvalidCode)),
@@ -360,7 +355,7 @@ async fn a_removed_address_voids_the_challenge_of_its_mailed_code() {
     let mfa = auth.mfa().unwrap();
     let setup = mfa.begin(&jane).await.unwrap();
     let secret = decode(&setup.secret);
-    mfa.confirm(&jane, &code(&fakes, &secret), &client())
+    mfa.confirm(&jane, &code(&fakes, &secret), &client(), None)
         .await
         .unwrap();
     fakes.clock.advance(SignedDuration::from_secs(90));
@@ -438,7 +433,9 @@ async fn a_lock_during_the_confirmation_still_ends_the_other_sessions_and_sends_
     let secret = decode(&setup.secret);
     let sent = fakes.mailer.sent().len();
     *racing.lock_on_clear.lock().unwrap() = true;
-    let answer = mfa.confirm(&root, &code(&fakes, &secret), &client()).await;
+    let answer = mfa
+        .confirm(&root, &code(&fakes, &secret), &client(), None)
+        .await;
     assert!(
         matches!(answer, Err(AuthError::MfaLocked { .. })),
         "{answer:?}"
@@ -498,7 +495,12 @@ async fn a_lock_during_an_enrollment_at_sign_in_still_sends_the_notice() {
     let sent = fakes.mailer.sent().len();
     *racing.lock_on_clear.lock().unwrap() = true;
     let answer = mfa
-        .finish(step.challenge.expose(), &code(&fakes, &secret), &client())
+        .finish(
+            step.challenge.expose(),
+            &code(&fakes, &secret),
+            &client(),
+            None,
+        )
         .await;
     assert!(
         matches!(answer, Err(AuthError::MfaLocked { .. })),
@@ -544,7 +546,9 @@ async fn a_failure_after_the_confirmation_still_sends_the_notice() {
     let secret = decode(&setup.secret);
     let sent = fakes.mailer.sent().len();
     *racing.fail_on_clear.lock().unwrap() = true;
-    let answer = mfa.confirm(&root, &code(&fakes, &secret), &client()).await;
+    let answer = mfa
+        .confirm(&root, &code(&fakes, &secret), &client(), None)
+        .await;
     assert!(
         matches!(answer, Err(AuthError::Internal { .. })),
         "{answer:?}"
@@ -565,7 +569,7 @@ async fn confirm_next(fakes: &Fakes, auth: &Arc<AuthService>, racing: &Racing, p
         let (auth, person, code) = (auth.clone(), person.clone(), code.clone());
         Box::pin(async move {
             let mfa = auth.mfa().unwrap();
-            mfa.confirm(&person, &code, &client()).await.unwrap();
+            mfa.confirm(&person, &code, &client(), None).await.unwrap();
         })
     }));
 }

@@ -6,9 +6,9 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthMethod, AuthResult, BoxError, Caller, Factors, Lockout, MfaChallenge,
-    MfaPurpose, MfaRepository, MustRemain, Removal, Reservation, SessionId, TokenHash, TotpFactor,
-    UserId,
+    AccessTokenChoice, AuthError, AuthMethod, AuthResult, BoxError, Caller, Enrolling, Factors,
+    Lockout, MfaChallenge, MfaPurpose, MfaRepository, MustRemain, Removal, Reservation, SessionId,
+    TokenHash, TotpFactor, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -187,20 +187,19 @@ impl MfaRepository for SqlxMfaRepository {
     /// the confirmation rolls back with it.
     async fn confirm(
         &self,
-        caller: Option<&Caller>,
         seen: &TotpFactor,
         step: i64,
         secret: Option<&[u8]>,
         at: Timestamp,
-        challenge: Option<&TokenHash>,
+        enrolling: &Enrolling<'_>,
     ) -> AuthResult<Option<u64>> {
         const KEY: &str = "rsauth.mfa.confirm.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         SqlxUserRepository::hold(&mut tx, seen.user_id, KEY).await?;
-        if let Some(caller) = caller {
+        if let Some(caller) = enrolling.caller {
             admit(&mut tx, caller, KEY).await?;
         }
-        if let Some(hash) = challenge {
+        if let Some(hash) = enrolling.challenge {
             let consumed = sqlx::query(concat!(
                 "DELETE FROM auth.mfa_challenges WHERE token_hash = $1 AND user_id = $2 ",
                 "AND expires_at > $3"
@@ -243,8 +242,8 @@ impl MfaRepository for SqlxMfaRepository {
         if confirmed == 0 {
             return Ok(None);
         }
-        let keep = caller.and_then(|caller| caller.session_id);
-        let sessions = end_sessions(&mut tx, seen.user_id, keep, KEY).await?;
+        let keep = enrolling.caller.and_then(|caller| caller.session_id);
+        let sessions = end_sessions(&mut tx, seen.user_id, keep, enrolling.tokens, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Some(sessions))
     }
@@ -269,7 +268,12 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(done.rows_affected() > 0)
     }
 
-    async fn remove(&self, caller: &Caller, required: MustRemain) -> AuthResult<Removal> {
+    async fn remove(
+        &self,
+        caller: &Caller,
+        required: MustRemain,
+        tokens: AccessTokenChoice,
+    ) -> AuthResult<Removal> {
         const KEY: &str = "rsauth.mfa.remove.failed";
         let user = caller.user_id;
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -306,7 +310,7 @@ impl MfaRepository for SqlxMfaRepository {
                 .await
                 .map_err(internal(KEY))?;
         }
-        let sessions = end_sessions(&mut tx, user, caller.session_id, KEY).await?;
+        let sessions = end_sessions(&mut tx, user, caller.session_id, tokens, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Removal::Removed { sessions })
     }

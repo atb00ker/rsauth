@@ -12,6 +12,7 @@ use std::str::FromStr;
 
 use jiff::Timestamp;
 
+use crate::entities::{AccessTokenChoice, Caller};
 use crate::error::{AuthError, AuthResult};
 use crate::values::{PasskeyId, TokenHash, UserId, base64};
 
@@ -534,6 +535,19 @@ pub enum Added {
     Enrolled,
     /// Through an enrollment challenge: the challenge is gone (spent, expired, or revoked).
     Spent,
+}
+
+/// What a new primary factor is stored under: the checks of its transaction, and what ends with
+/// it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Enrolling<'a> {
+    /// The signed-in caller, checked again ([`Caller::admit`]), whose session stays; `None`
+    /// through a challenge.
+    pub caller: Option<&'a Caller>,
+    /// The enrollment challenge it consumes; `None` for a signed-in caller.
+    pub challenge: Option<&'a TokenHash>,
+    /// What happens to the account's personal access tokens.
+    pub tokens: AccessTokenChoice,
 }
 
 /// What has to remain when the authenticator is removed.

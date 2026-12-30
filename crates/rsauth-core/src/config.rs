@@ -126,6 +126,7 @@ pub struct AuthConfig {
     registration: Signups,
     access_tokens: bool,
     access_token_max: SignedDuration,
+    factors_end_tokens: bool,
     setup_token: Option<String>,
     public_url: Option<String>,
     session_ttl: SignedDuration,
@@ -172,6 +173,7 @@ impl Default for AuthConfig {
             registration: Signups::Off,
             access_tokens: false,
             access_token_max: SignedDuration::from_hours(24 * i64::from(DEFAULT_ACCESS_TOKEN_DAYS)),
+            factors_end_tokens: true,
             setup_token: None,
             public_url: None,
             session_ttl: SignedDuration::from_hours(30 * 24),
@@ -353,6 +355,19 @@ impl AuthConfig {
         self.access_token_max
     }
 
+    /// Whether every added or removed second factor ends the account's personal access tokens
+    /// (`AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE`, default `true`). While it is off, the person
+    /// decides with each change ([`AccessTokenChoice`](crate::AccessTokenChoice)).
+    pub fn factors_end_tokens(&self) -> bool {
+        self.factors_end_tokens
+    }
+
+    /// Whether a change of a second factor has to say what happens to the account's personal
+    /// access tokens: they are on, and [`AuthConfig::factors_end_tokens`] is off.
+    pub fn access_token_choice(&self) -> bool {
+        self.access_tokens && !self.factors_end_tokens
+    }
+
     /// Whether the fetches of the providers' keys refuse a server without the hybrid
     /// post-quantum key exchange (`AUTH_TLS_HYBRID_ONLY`, ADR-010). Default `false`.
     pub fn tls_hybrid_only(&self) -> bool {
@@ -474,6 +489,7 @@ impl fmt::Debug for AuthConfig {
             .field("signup", &self.signup)
             .field("access_tokens", &self.access_tokens)
             .field("access_token_max", &self.access_token_max)
+            .field("factors_end_tokens", &self.factors_end_tokens)
             .field("mfa", &self.mfa)
             .field("encryption", &self.encryption)
             .field("setup_token", &self.setup_token.as_ref().map(|_| "***"))
@@ -642,6 +658,13 @@ impl AuthConfigBuilder {
     /// The longest lifetime a new personal access token may ask for (1 to 3650 days).
     pub fn access_token_max(mut self, max: SignedDuration) -> Self {
         self.config.access_token_max = max;
+        self
+    }
+
+    /// Whether every added or removed second factor ends the account's personal access tokens.
+    /// `false` asks for the choice with each change.
+    pub fn factors_end_tokens(mut self, enabled: bool) -> Self {
+        self.config.factors_end_tokens = enabled;
         self
     }
 
@@ -1000,6 +1023,8 @@ mod tests {
         assert!(config.microsoft().is_none());
         assert_eq!(config.registration(), Signups::Off);
         assert!(!config.access_tokens());
+        assert!(config.factors_end_tokens());
+        assert!(!config.access_token_choice());
         assert_eq!(
             config.access_token_max(),
             SignedDuration::from_hours(365 * 24)
@@ -1025,6 +1050,7 @@ mod tests {
             ("AUTH_REGISTRATION", "PENDING"),
             ("AUTH_ACCESS_TOKENS", "true"),
             ("AUTH_ACCESS_TOKEN_MAX_DAYS", "90"),
+            ("AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE", "false"),
             ("AUTH_SETUP_TOKEN", "a-long-enough-setup-token"),
             ("AUTH_SESSION_TTL_DAYS", "7"),
             ("AUTH_SESSION_MAX_DAYS", "14"),
@@ -1044,6 +1070,8 @@ mod tests {
             config.access_token_max(),
             SignedDuration::from_hours(90 * 24)
         );
+        assert!(!config.factors_end_tokens());
+        assert!(config.access_token_choice());
         assert_eq!(config.setup_token(), Some("a-long-enough-setup-token"));
         assert_eq!(config.session_ttl(), SignedDuration::from_hours(7 * 24));
         assert_eq!(config.session_max(), SignedDuration::from_hours(14 * 24));
@@ -1483,6 +1511,10 @@ mod tests {
         assert_eq!(
             ignored(&[("AUTH_MFA_REQUIRED_ROLES", "administrator")]),
             ["AUTH_MFA_REQUIRED_ROLES"]
+        );
+        assert_eq!(
+            ignored(&[("AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE", "false")]),
+            ["AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE"]
         );
         assert_eq!(
             fields(&[

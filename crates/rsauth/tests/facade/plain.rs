@@ -641,7 +641,7 @@ async fn two_factor_sign_in_runs_without_a_framework() {
         let step = totp::step(fakes.clock.now()) + offset;
         totp::format(totp::code(fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&root, &code(0), &client)
+    mfa.confirm(&root, &code(0), &client, None)
         .await
         .expect("confirms");
     let outcome = sign_in(&auth, "root", PASSWORD, &client)
@@ -726,7 +726,7 @@ async fn security_keys_run_without_a_framework() {
     )
     .expect("valid fields");
     let key = mfa
-        .register(&root, &response, Some("Desk key"), false)
+        .register(&root, &response, Some("Desk key"), false, None)
         .await
         .expect("registers");
     assert_eq!(key.label, "Desk key");
@@ -879,7 +879,7 @@ async fn security_key_json_runs_without_a_framework() {
     let response = Attestation::try_from(&browser(&raw_id, "public-key")).expect("valid");
     assert_eq!(response.discoverable, Some(true));
     let key = mfa
-        .register(&root, &response, None, false)
+        .register(&root, &response, None, false, None)
         .await
         .expect("registers");
     let options = mfa.step_up_options(&root).await.expect("options");
@@ -1502,7 +1502,7 @@ async fn passkey_sign_in_runs_without_a_framework() {
         &bind_challenge(SERVER, &options.challenge),
     );
     let key = mfa
-        .register(&root, &made, None, true)
+        .register(&root, &made, None, true, None)
         .await
         .expect("registers");
     assert!(key.sign_in);

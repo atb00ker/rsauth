@@ -11,9 +11,9 @@ pub(crate) mod tests;
 use jiff::SignedDuration;
 
 use crate::entities::{
-    ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions,
-    Expectation, KeyDescriptor, MAX_PASSKEYS, MfaPurpose, Passkey, Principal, Removal,
-    RequestOptions, User, Verified,
+    ALGORITHMS, AccessTokenChoice, Added, Assertion, Attestation, Ceremony, CeremonyPurpose,
+    CreationOptions, Enrolling, Expectation, KeyDescriptor, MAX_PASSKEYS, MfaPurpose, Passkey,
+    Principal, Removal, RequestOptions, User, Verified,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::services::inputs::{MfaProof, SignedIn};
@@ -126,15 +126,20 @@ impl MfaService {
     /// registered already. With `passkey`, the key is a sign-in passkey (ADR-015): the response
     /// must show user verification and must not report a credential that is not discoverable
     /// (`InvalidCode` otherwise); `MethodDisabled` while `passkey` is not in `AUTH_METHODS`.
+    ///
+    /// `tokens` says what happens to the account's personal access tokens, as
+    /// [`MfaService::confirm`] describes.
     pub async fn register(
         &self,
         principal: &Principal,
         response: &Attestation,
         label: Option<&str>,
         passkey: bool,
+        tokens: Option<AccessTokenChoice>,
     ) -> AuthResult<Passkey> {
         principal.require_sign_in()?;
         let keys = self.keys()?;
+        let tokens = self.tokens_after(tokens)?;
         self.sign_in_allowed(passkey)?;
         let session = self.own(principal)?;
         let user = self.admit(principal, passkey).await?;
@@ -154,11 +159,12 @@ impl MfaService {
         };
         let key = self.attest(keys, &user, &ceremony, response, label, passkey)?;
         let caller = principal.caller(Role::User);
-        let revoked = match keys
-            .repo
-            .add(Some(&caller), &key, MAX_PASSKEYS, None)
-            .await?
-        {
+        let enrolling = Enrolling {
+            caller: Some(&caller),
+            challenge: None,
+            tokens,
+        };
+        let revoked = match keys.repo.add(&key, MAX_PASSKEYS, &enrolling).await? {
             Added::Added { sessions } => sessions,
             other => return Err(refusal(other)),
         };
@@ -210,14 +216,19 @@ impl MfaService {
     /// account is revoked, and the answer is an `aal2` session. The sign-in checks run again
     /// after the key is stored and once more, with a check that a factor is still enrolled,
     /// after the session is, so a change that lands meanwhile leaves no session.
+    ///
+    /// `tokens` says what happens to the account's personal access tokens, as
+    /// [`MfaService::confirm`] describes.
     pub async fn enroll_key(
         &self,
         challenge: &str,
         response: &Attestation,
         label: Option<&str>,
         client: &ClientInfo,
+        tokens: Option<AccessTokenChoice>,
     ) -> AuthResult<SignedIn> {
         let keys = self.keys()?;
+        let tokens = self.tokens_after(tokens)?;
         let slot = self.guard.admit(client)?;
         let Some((hash, challenge)) = self.open(challenge, MfaPurpose::Enroll).await? else {
             return Err(reject(slot, client));
@@ -240,7 +251,12 @@ impl MfaService {
         let Ok(key) = self.attest(keys, &user, &ceremony, response, label, false) else {
             return Err(reject(slot, client));
         };
-        let revoked = match keys.repo.add(None, &key, MAX_PASSKEYS, Some(&hash)).await? {
+        let enrolling = Enrolling {
+            caller: None,
+            challenge: Some(&hash),
+            tokens,
+        };
+        let revoked = match keys.repo.add(&key, MAX_PASSKEYS, &enrolling).await? {
             Added::Added { sessions } => sessions,
             Added::Spent => return Err(reject(slot, client)),
             other => return Err(refusal(other)),
@@ -295,15 +311,20 @@ impl MfaService {
     /// and a fresh `proof`, as [`MfaService::remove`]. `LastFactor` while the caller's role
     /// requires MFA and this is the last primary factor; `NotFound` (`Security key`) for a key
     /// the caller does not hold.
+    ///
+    /// `tokens` says what happens to the account's personal access tokens, as
+    /// [`MfaService::confirm`] describes.
     pub async fn remove_key<'a>(
         &self,
         principal: &Principal,
         id: PasskeyId,
         proof: impl Into<MfaProof<'a>>,
         client: &ClientInfo,
+        tokens: Option<AccessTokenChoice>,
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
         let keys = self.keys()?;
+        let tokens = self.tokens_after(tokens)?;
         let (user, session) = self.change(principal).await?;
         let held = keys.repo.list(user.id).await?;
         if !held.iter().any(|key| key.id == id) {
@@ -318,7 +339,7 @@ impl MfaService {
             .await?
             .unlocked()?;
         let caller = principal.caller(Role::User);
-        let revoked = match keys.repo.remove(&caller, id, keep).await? {
+        let revoked = match keys.repo.remove(&caller, id, keep, tokens).await? {
             Removal::Removed { sessions } => sessions,
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Security key")),

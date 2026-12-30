@@ -167,6 +167,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_ACCESS_TOKENS` | `false` | Turns on personal access tokens for service clients: `auth.access_tokens()`, the `/auth/tokens` routes, and storage access ([Personal Access Tokens](#personal-access-tokens)) |
 | `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | While `AUTH_ACCESS_TOKENS` is on: longest lifetime a new access token may ask for (1 to 3650 days) |
+| `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` | `true` | While `AUTH_ACCESS_TOKENS` is on: every added or removed second factor ends the account's access tokens. `false` lets the person choose with each change ([Personal Access Tokens](#personal-access-tokens)) |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address |
 | `AUTH_SIGNUP_TTL_DAYS` | `7` | How long the approval links work |
@@ -606,7 +607,9 @@ A scoped guard admits only access tokens: a browser session gets `401` there, an
 
 A password change or recovery, a change or removal of the email address, an administrator's password reset or change of the account, and an administrator's reset of second factors revoke the account's tokens with its sessions; deleting the account deletes them. Signing out and revoking other sessions leave tokens alone, so a person who suspects a leak also revokes tokens from the token list.
 
-An application's own lasting credentials, such as a password for another program, follow the same rule with `User::admits`. Store when each was made (`jiff::Timestamp::now()` of the server, not rounded down), and check it on every use:
+Every added or removed second factor (an authenticator, a security key, a passkey, also one enrolled during a sign-in) ends the account's tokens too, with its other sessions. New or deleted recovery codes do not. Tell the person before the change that programs using a token need a new one. To let the person decide instead, set `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false`. `GET /auth/setup` then answers `accessTokenChoice: true`, and these requests must carry `accessTokens`, `"end"` or `"keep"` (`Some(AccessTokenChoice::End)` or `Keep` in Rust): `POST /auth/mfa/totp/confirm`, `DELETE /auth/mfa/totp`, `POST /auth/mfa/webauthn/register/finish` and `DELETE /auth/mfa/webauthn/{id}`. Without it they answer `422 ACCESS_TOKEN_CHOICE_REQUIRED` and change nothing. Ask with neither answer preselected. While `accessTokenChoice` is `false`, leave the field out: a request that carries it answers `400 VALIDATION_ERROR` on `accessTokens`, so nobody is told that tokens stay when they end.
+
+An application's own lasting credentials, such as a password for another program, follow the resets above with `User::admits`; a changed second factor does not end them. Store when each was made (`jiff::Timestamp::now()` of the server, not rounded down), and check it on every use:
 
 ```rust
 use rsauth::{AuthResult, RsAuth, UserId};
@@ -2119,7 +2122,7 @@ match auth.opaque().expect("password enabled").login_finish(&login, &finalizatio
         // the role requires a factor and none is enrolled: show a QR code, then confirm
         let mfa = auth.mfa().expect("mfa on");
         let setup = mfa.enroll(&challenge, &client).await?; // setup.uri as a QR code, setup.secret to type
-        let signed = mfa.finish(&challenge, &code, &client).await?;
+        let signed = mfa.finish(&challenge, &code, &client, access_tokens).await?;
     }
     _ => { /* a later release may add outcomes */ }
 }
@@ -2132,12 +2135,14 @@ A challenge is single use and lasts `AUTH_MFA_CHALLENGE_MINUTES`; wrong codes co
 | Operation | Method | Route (axum) |
 | --- | --- | --- |
 | Start an authenticator | `mfa().begin(&principal)`, returns `TotpSetup` (`secret`, `uri`) | `POST /auth/mfa/totp/begin` |
-| Confirm it with a code | `mfa().confirm(&principal, code, &client)`; revokes the other sessions | `POST /auth/mfa/totp/confirm` |
+| Confirm it with a code | `mfa().confirm(&principal, code, &client, access_tokens)`; revokes the other sessions | `POST /auth/mfa/totp/confirm` |
 | Raise the session for sensitive changes | `mfa().step_up(&principal, code, &client)` | `POST /auth/mfa/step-up` |
-| Remove the authenticator | `mfa().remove(&principal, code, &client)`; `LAST_FACTOR` while the role requires it | `DELETE /auth/mfa/totp` |
+| Remove the authenticator | `mfa().remove(&principal, code, &client, access_tokens)`; `LAST_FACTOR` while the role requires it | `DELETE /auth/mfa/totp` |
 | New recovery codes (10, shown once) | `mfa().generate(&principal, code, &client)` | `POST /auth/mfa/recovery-codes` |
 | Delete recovery codes | `mfa().clear(&principal, code, &client)` | `DELETE /auth/mfa/recovery-codes` |
 | Current state | `mfa().summary(&user, principal.method)`; `required` is `false` for Microsoft and OpenID Connect callers | `mfa` in `GET /auth/me` |
+
+`access_tokens` is `None` unless the person chooses what happens to their access tokens (`AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false`, [Personal Access Tokens](#personal-access-tokens)).
 
 The account's first factor, and every sign-in passkey, need the person to confirm it is them in the current session, within `AUTH_RECENT_SIGNIN_MINUTES`: `begin`, `confirm`, and both halves of a key registration answer `401 REAUTH_REQUIRED` without it. Ask for the password, run the OPAQUE sign-in's first round for the person's username and send the second, with its `serverProof`, to `POST /auth/opaque/confirm` (`authRoutes.opaqueConfirm`; without axum `opaque().confirm_finish(&principal, login, finalization, server_proof, &client)`), then retry. An account without a password confirms with a mailed code instead: `email change` to the address it has, then `confirm`. While the account has a security key, `begin` also needs a step-up (`401 STEP_UP_REQUIRED`: step up with the key, then retry).
 
@@ -2162,11 +2167,11 @@ Generate recovery codes right after the first key is registered (`mfa().generate
 | Operation | Method | Route (axum) |
 | --- | --- | --- |
 | Start registering a key | `mfa().register_options(&principal, passkey)`, returns `CreationOptions` (`passkey`: a sign-in passkey, see below) | `POST /auth/mfa/webauthn/register/begin` |
-| Finish registering | `mfa().register(&principal, &attestation, label, passkey)`, returns `Passkey` | `POST /auth/mfa/webauthn/register/finish` (`201`) |
-| Enroll a key through an enrollment challenge | `mfa().enroll_options(&challenge, &client)` and `mfa().enroll_key(&challenge, &attestation, label, &client)` | the same routes with `challenge` |
+| Finish registering | `mfa().register(&principal, &attestation, label, passkey, access_tokens)`, returns `Passkey` | `POST /auth/mfa/webauthn/register/finish` (`201`) |
+| Enroll a key through an enrollment challenge | `mfa().enroll_options(&challenge, &client)` and `mfa().enroll_key(&challenge, &attestation, label, &client, access_tokens)` | the same routes with `challenge` |
 | Second step of sign-in | `mfa().sign_in_options(&challenge, &client)`, then `mfa().verify(&challenge, &assertion, &client)` | `POST /auth/mfa/webauthn/begin` and `/finish` |
 | Step-up, or the fresh factor of a change | `mfa().step_up_options(&principal)`, then `mfa().step_up(&principal, &assertion, &client)` or the change with `&assertion` | `POST /auth/mfa/step-up/webauthn/begin` and `/finish`, or `credential` in the change's body |
-| List, rename, remove | `mfa().passkeys(&principal)`, `mfa().rename(&principal, id, label)`, `mfa().remove_key(&principal, id, proof, &client)` | `GET /auth/mfa/webauthn`, `PATCH` and `DELETE /auth/mfa/webauthn/{id}` |
+| List, rename, remove | `mfa().passkeys(&principal)`, `mfa().rename(&principal, id, label)`, `mfa().remove_key(&principal, id, proof, &client, access_tokens)` | `GET /auth/mfa/webauthn`, `PATCH` and `DELETE /auth/mfa/webauthn/{id}` |
 
 **From the browser.** The begin routes answer WebAuthn Level 3 options JSON and the finish routes read what `credential.toJSON()` returns, so no base64 handling is needed in browsers with the Level 3 helpers (use a small polyfill for older ones). Before each browser call, replace the challenge with the one made for your server. `post` is your fetch helper that sends JSON with the bearer token:
 
@@ -2522,7 +2527,7 @@ This list covers the adoption. Once it runs, and again when its sign-in, tokens,
 - [ ] With email sign-in: a `Mailer` that sends real mail (never the example's `LogMailer`, never `AUTH_SMTP_LOG` outside development), either the `smtp` feature with `AUTH_SMTP_URL` over TLS or STARTTLS, `AUTH_SMTP_FROM`, and `AUTH_SMTP_CHECK=true`, or your own; a random `AUTH_EMAIL_SECRET` from the secret store, the same on every instance; the web app handles `REAUTH_REQUIRED` on address changes; `AUTH_EMAIL_LINK_URL` pointing at a page that redeems the token only when a button is pressed, with `Referrer-Policy: no-referrer`; the sign-in screen says the same thing for every address.
 - [ ] With password recovery (`AUTH_PASSWORD_RECOVERY_URL`): OPAQUE on, a recovery page that reads the token from the fragment, removes it from the address bar, and registers the new password with the enrollment; a way back for vault users (a recovery key or another slot).
 - [ ] With OpenID Connect sign-in: a public client with PKCE `S256` and an asymmetric ID token algorithm; `AUTH_OIDC_ISSUER` exactly as the provider states it; outbound HTTPS to the provider; the web app checks `state` and `iss`, sends the random value of the nonce with the ID token, and handles `pending` and `ACCOUNT_PENDING`.
-- [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself.
+- [ ] With personal access tokens (`AUTH_ACCESS_TOKENS=true`): service routes use `auth.guard().scope(...)` (or `AccessTokenService::verify`), browser routes a guard without a scope, and the application checks project access itself. The screens for second factors say that a change ends the tokens, or ask when `GET /auth/setup` answers `accessTokenChoice`.
 - [ ] Encryption ([ADR-029](./adr/029-server-vault-slot.md)): clients make the vault and the sharing key at the first sign-in without a question, keep a `Memory` per server address and typed username, and ask `standing` before they send anything; nothing asks or warns while the server can open the account; with end-to-end encryption they urge two slots of different kinds; the application's server refuses plaintext and other key ids (`admit`), opens accounts only through `open_for` with a fixed reason, and deletes content kept outside cascading tables after a start over (`started_over`); `AUTH_ENCRYPTION_KEY` is backed up apart from the database; `VAULT_CONFLICT`, `VAULT_CLOSED`, `SERVER_KEY_LOST`, `PROOF_INVALID`, and `REAUTH_REQUIRED` are handled; removing a slot is not treated as revoking it (rotate instead).
 - [ ] With two-factor authentication (`AUTH_MFA=true`): a random `AUTH_MFA_KEY` from the secret store, the same on every instance and backed up; sign-in code handles the `SignIn` outcome (or the `202` answer); the web app handles `MFA_LOCKED`, `STEP_UP_REQUIRED`, and `LAST_FACTOR`, and urges people to keep their recovery codes.
 - [ ] With password sign-in (OPAQUE only): the facade's `password` feature (default); `AUTH_OPAQUE_KEY` from the secret store, the same on every instance and backed up; browsers on `@serenity-kit/opaque` with its default key stretching and no custom identifiers; the client checks the password policy (`newPasswordSchema` with `passwordMinLength`) and refuses known passwords; invitation and reset links carry the enrollment token in the fragment and are never logged; without axum, `register_start` and `enroll_start` run behind a rate limit. Clients act on `rekey` after a sign-in (register the same password again and rewrap a vault password slot), so a setup rotation moves records without lockouts.

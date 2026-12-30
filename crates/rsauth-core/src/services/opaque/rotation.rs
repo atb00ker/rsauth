@@ -448,7 +448,7 @@ async fn a_second_step_keeps_the_rekey_token() {
     let principal = harness.principal(&signed).await;
     let setup = mfa.begin(&principal).await.expect("begins");
     let secret = decode32(&setup.secret);
-    mfa.confirm(&principal, &code(&harness, &secret), &client())
+    mfa.confirm(&principal, &code(&harness, &secret), &client(), None)
         .await
         .expect("confirms");
     harness.fakes.clock.advance(SignedDuration::from_secs(30));

@@ -12,12 +12,14 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rsauth_contracts::{
-    DetailsResponse, ErrorResponse, ListResponse, MfaCodeRequest, PasskeyRenameRequest,
-    PasskeyResponse, SignInResponse, WebAuthnBeginRequest, WebAuthnCreationOptions,
-    WebAuthnRegisterBeginRequest, WebAuthnRegisterRequest, WebAuthnRequestOptions,
-    WebAuthnStepUpRequest, WebAuthnVerifyRequest,
+    DetailsResponse, ErrorResponse, FactorRemovalRequest, ListResponse, MfaCodeRequest,
+    PasskeyRenameRequest, PasskeyResponse, SignInResponse, WebAuthnAuthentication,
+    WebAuthnBeginRequest, WebAuthnCreationOptions, WebAuthnRegisterBeginRequest,
+    WebAuthnRegisterRequest, WebAuthnRequestOptions, WebAuthnStepUpRequest, WebAuthnVerifyRequest,
 };
-use rsauth_core::{Assertion, Attestation, AuthError, AuthResult, MfaProof, PasskeyId};
+use rsauth_core::{
+    AccessTokenChoice, Assertion, Attestation, AuthError, AuthResult, MfaProof, PasskeyId,
+};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Client, IdPath, JsonBody, OptionalAuthUser};
@@ -25,7 +27,7 @@ use crate::routes::convert::to_sign_in;
 use crate::routes::convert::{Details, details};
 use crate::state::AuthState;
 
-/// A fresh second factor read from [`MfaCodeRequest`]: a code or a security key's assertion.
+/// A fresh second factor read from a request: a code or a security key's assertion.
 pub(crate) enum Fresh {
     Code(String),
     Key(Box<Assertion>),
@@ -33,8 +35,8 @@ pub(crate) enum Fresh {
 
 impl Fresh {
     /// Exactly one of `code` and `credential`.
-    pub(crate) fn read(body: MfaCodeRequest) -> AuthResult<Self> {
-        match (body.code, body.credential) {
+    fn read(code: Option<String>, credential: Option<WebAuthnAuthentication>) -> AuthResult<Self> {
+        match (code, credential) {
             (Some(code), None) => Ok(Self::Code(code)),
             (None, Some(credential)) => Ok(Self::Key(Box::new(Assertion::try_from(&credential)?))),
             _ => Err(AuthError::validation(
@@ -49,6 +51,22 @@ impl Fresh {
             Self::Code(code) => MfaProof::from(code.as_str()),
             Self::Key(assertion) => MfaProof::from(assertion.as_ref()),
         }
+    }
+}
+
+impl TryFrom<MfaCodeRequest> for Fresh {
+    type Error = AuthError;
+
+    fn try_from(body: MfaCodeRequest) -> AuthResult<Self> {
+        Self::read(body.code, body.credential)
+    }
+}
+
+impl TryFrom<FactorRemovalRequest> for Fresh {
+    type Error = AuthError;
+
+    fn try_from(body: FactorRemovalRequest) -> AuthResult<Self> {
+        Self::read(body.code, body.credential)
     }
 }
 
@@ -213,10 +231,11 @@ pub(crate) async fn register_begin(
     responses(
         (status = 200, description = "Enrolled through a challenge and signed in", body = DetailsResponse<SignInResponse>),
         (status = 201, description = "Registered; the current session is now `aal2`", body = DetailsResponse<PasskeyResponse>),
-        (status = 400, description = "A malformed credential or label, or the account holds 10 security keys (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "A malformed credential or label, or the account holds 10 security keys (`VALIDATION_ERROR`), or an `accessTokens` choice this server does not take (`VALIDATION_ERROR` on `accessTokens`)", body = ErrorResponse),
         (status = 401, description = "No token and no challenge (`UNAUTHORIZED`), no recent step-up (`STEP_UP_REQUIRED`) or sign-in (`REAUTH_REQUIRED`), or a credential that does not verify or an unknown, expired, or spent challenge or ceremony (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 409, description = "The credential is registered already (`FACTOR_EXISTS`)", body = ErrorResponse),
+        (status = 422, description = "The server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
         (status = 429, description = "Too many requests or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
@@ -231,16 +250,19 @@ pub(crate) async fn register_finish(
     let attestation = Attestation::try_from(&body.credential)?;
     let label = body.label.as_deref();
     let passkey = body.passkey.unwrap_or(false);
+    let tokens = body.access_tokens.map(AccessTokenChoice::from);
     match (body.challenge, user) {
         (Some(_), _) if passkey => Err(signed_in_only().into()),
         (Some(challenge), _) => {
             let signed = mfa
-                .enroll_key(&challenge, &attestation, label, &client)
+                .enroll_key(&challenge, &attestation, label, &client, tokens)
                 .await?;
             Ok(details(to_sign_in(&signed)).into_response())
         }
         (None, Some(user)) => {
-            let key = mfa.register(&user, &attestation, label, passkey).await?;
+            let key = mfa
+                .register(&user, &attestation, label, passkey, tokens)
+                .await?;
             Ok((StatusCode::CREATED, details(PasskeyResponse::from(&key))).into_response())
         }
         (None, None) => Err(AuthError::Unauthorized.into()),
@@ -317,14 +339,14 @@ pub(crate) async fn rename(
     tag = "rsauth.auth",
     security(("bearerAuth" = [])),
     params(("id" = uuid::Uuid, Path, description = "The key's id")),
-    request_body = MfaCodeRequest,
+    request_body = FactorRemovalRequest,
     responses(
         (status = 204, description = "Removed"),
-        (status = 400, description = "A bad id, or not exactly one of `code` and `credential` (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 400, description = "A bad id, or not exactly one of `code` and `credential` (`VALIDATION_ERROR`), or an `accessTokens` choice this server does not take (`VALIDATION_ERROR` on `accessTokens`)", body = ErrorResponse),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), no recent step-up (`STEP_UP_REQUIRED`), or a wrong factor (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "The caller holds no such key (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 422, description = "The caller's role requires two-factor authentication and this is the last authenticator or key (`LAST_FACTOR`)", body = ErrorResponse),
+        (status = 422, description = "The caller's role requires two-factor authentication and this is the last authenticator or key (`LAST_FACTOR`), or the server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
         (status = 429, description = "Too many failed factors (`MFA_LOCKED`) or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
@@ -334,12 +356,13 @@ pub(crate) async fn remove(
     user: AuthUser,
     IdPath(id): IdPath,
     Client(client): Client,
-    JsonBody(body): JsonBody<MfaCodeRequest>,
+    JsonBody(body): JsonBody<FactorRemovalRequest>,
 ) -> Result<StatusCode, HttpError> {
-    let fresh = Fresh::read(body)?;
+    let tokens = body.access_tokens.map(AccessTokenChoice::from);
+    let fresh = Fresh::try_from(body)?;
     state
         .mfa()?
-        .remove_key(&user, PasskeyId::from(id), fresh.proof(), &client)
+        .remove_key(&user, PasskeyId::from(id), fresh.proof(), &client, tokens)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

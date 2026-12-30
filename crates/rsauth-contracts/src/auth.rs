@@ -135,6 +135,11 @@ pub struct SetupStatusResponse {
     /// makes the first vault without a server slot, after the person saved the recovery key.
     #[serde(default)]
     pub end_to_end_by_default: bool,
+    /// A person who adds or removes a second factor is asked whether their personal access tokens
+    /// end or keep working, and the request carries the answer (`accessTokens`). While `false`, a
+    /// request that carries one is refused.
+    #[serde(default)]
+    pub access_token_choice: bool,
 }
 
 /// Who may create an account themselves (`AUTH_REGISTRATION`, `GET /auth/setup`).
@@ -395,6 +400,7 @@ mod tests {
             administrator_password_enrollment: true,
             administrator_mfa_reset: false,
             end_to_end_by_default: false,
+            access_token_choice: false,
         };
         assert_eq!(
             serde_json::to_value(&status).expect("serializes"),
@@ -407,6 +413,7 @@ mod tests {
                 "administratorPasswordEnrollment": true,
                 "administratorMfaReset": false,
                 "endToEndByDefault": false,
+                "accessTokenChoice": false,
             })
         );
         assert!(
@@ -445,6 +452,7 @@ mod tests {
             administrator_password_enrollment: false,
             administrator_mfa_reset: false,
             end_to_end_by_default: false,
+            access_token_choice: false,
         };
         assert_eq!(
             serde_json::to_value(&oidc).expect("serializes")["oidc"],

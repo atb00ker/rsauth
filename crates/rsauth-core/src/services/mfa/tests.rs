@@ -14,7 +14,8 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig, SignupConfig, Signups};
 use crate::entities::{
-    Caller, Factors, Lockout, MfaChallenge, MustRemain, Removal, Reservation, TotpFactor, read_code,
+    AccessTokenChoice, Caller, Enrolling, Factors, Lockout, MfaChallenge, MustRemain, Removal,
+    Reservation, TotpFactor, read_code,
 };
 use crate::ports::{Clock, MfaCrypto, MfaRepository};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
@@ -80,7 +81,7 @@ async fn enroll(harness: &Harness, mfa: &MfaService, principal: &Principal) -> V
     let setup = mfa.begin(principal).await.expect("begins");
     let secret = decode(&setup.secret);
     assert_eq!(secret.len(), totp::SECRET_BYTES);
-    mfa.confirm(principal, &code(harness, &secret, 0), &client())
+    mfa.confirm(principal, &code(harness, &secret, 0), &client(), None)
         .await
         .expect("confirms");
     secret
@@ -119,10 +120,15 @@ async fn enrollment_confirms_with_a_code_raises_the_session_and_revokes_the_othe
         SignIn::Session(_)
     ));
     let wrong = mfa
-        .confirm(&root, &other_code(&code(&harness, &secret, 0)), &client())
+        .confirm(
+            &root,
+            &other_code(&code(&harness, &secret, 0)),
+            &client(),
+            None,
+        )
         .await;
     assert!(matches!(wrong, Err(AuthError::InvalidCode)));
-    mfa.confirm(&root, &code(&harness, &secret, 0), &client())
+    mfa.confirm(&root, &code(&harness, &secret, 0), &client(), None)
         .await
         .expect("confirms");
     assert!(!harness.verifies(&other).await, "other sessions end");
@@ -427,7 +433,7 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator() {
     // Removing the authenticator deletes them.
     let current = harness.principal(&signed).await;
     tick(&harness);
-    mfa.remove(&current, &code(&harness, &secret, 0), &client())
+    mfa.remove(&current, &code(&harness, &secret, 0), &client(), None)
         .await
         .expect("removed");
     assert_eq!(
@@ -515,7 +521,7 @@ async fn a_required_role_enrolls_before_it_gets_a_session() {
     let setup = mfa.enroll(&token, &client()).await.expect("secret");
     let secret = decode(&setup.secret);
     let signed = mfa
-        .finish(&token, &code(&harness, &secret, 0), &client())
+        .finish(&token, &code(&harness, &secret, 0), &client(), None)
         .await
         .expect("enrolled and signed in");
     assert_eq!(signed.session.assurance, Assurance::Aal2);
@@ -538,7 +544,7 @@ async fn a_required_role_enrolls_before_it_gets_a_session() {
     let principal = harness.principal(&signed).await;
     tick(&harness);
     let last = mfa
-        .remove(&principal, &code(&harness, &secret, 0), &client())
+        .remove(&principal, &code(&harness, &secret, 0), &client(), None)
         .await;
     assert!(matches!(last, Err(AuthError::LastFactor)));
     let profile = harness.auth.me(&principal).await.expect("me");
@@ -677,9 +683,9 @@ async fn removing_the_authenticator_revokes_the_other_sessions() {
         .await
         .expect("second session");
     tick(&harness);
-    let missing = mfa.remove(&root, "", &client()).await;
+    let missing = mfa.remove(&root, "", &client(), None).await;
     assert!(matches!(missing, Err(AuthError::InvalidCode)));
-    mfa.remove(&root, &code(&harness, &secret, 0), &client())
+    mfa.remove(&root, &code(&harness, &secret, 0), &client(), None)
         .await
         .expect("removed");
     assert!(!harness.verifies(&other).await);
@@ -721,7 +727,7 @@ async fn a_rotated_key_still_opens_secrets_and_seals_them_again() {
         let step = totp::step(fakes.clock.now()) + offset;
         totp::format(totp::code(fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&root, &at(0), &client())
+    mfa.confirm(&root, &at(0), &client(), None)
         .await
         .expect("confirms");
     let before = fakes
@@ -836,7 +842,7 @@ async fn email_sign_in_takes_the_second_step_too() {
         let step = totp::step(fakes.clock.now()) + offset;
         totp::format(totp::code(fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&jane, &at(0), &client())
+    mfa.confirm(&jane, &at(0), &client(), None)
         .await
         .expect("confirms");
     fakes.clock.advance(SignedDuration::from_secs(30));
@@ -884,7 +890,7 @@ async fn turning_mfa_off_downgrades_sessions_and_skips_every_check() {
     let secret = decode(&setup.secret);
     let step = totp::step(fakes.clock.now());
     let current = totp::format(totp::code(fakes.tokens.as_ref(), &secret, step));
-    mfa.confirm(&root, &current, &client())
+    mfa.confirm(&root, &current, &client(), None)
         .await
         .expect("confirms");
     let off = AuthConfig::builder()
@@ -933,19 +939,18 @@ impl MfaRepository for Sealed {
     }
     async fn confirm(
         &self,
-        _: Option<&Caller>,
         _: &TotpFactor,
         _: i64,
         _: Option<&[u8]>,
         _: Timestamp,
-        _: Option<&TokenHash>,
+        _: &Enrolling<'_>,
     ) -> AuthResult<Option<u64>> {
         panic!("{SEALED}")
     }
     async fn advance(&self, _: &TotpFactor, _: i64, _: Option<&[u8]>) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn remove(&self, _: &Caller, _: MustRemain) -> AuthResult<Removal> {
+    async fn remove(&self, _: &Caller, _: MustRemain, _: AccessTokenChoice) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
     async fn replace_codes(&self, _: &Caller, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
@@ -1259,7 +1264,7 @@ async fn finish_confirms_no_factor_once_the_sign_in_no_longer_stands() {
     harness.admin.enroll(&root, mgr.id).await.expect("reset");
     assert!(harness.fakes.store.all_mfa_challenges().is_empty());
     let revoked = mfa
-        .finish(&token, &code(&harness, &secret, 0), &client())
+        .finish(&token, &code(&harness, &secret, 0), &client(), None)
         .await;
     assert!(matches!(revoked, Err(AuthError::InvalidCode)));
     assert!(!confirmed(&harness, mgr.id).await, "no factor planted");
@@ -1270,7 +1275,7 @@ async fn finish_confirms_no_factor_once_the_sign_in_no_longer_stands() {
     harness.fakes.clock.advance(SignedDuration::from_secs(1));
     replace_password(&harness, mgr.id).await;
     let changed = mfa
-        .finish(&token, &code(&harness, &secret, 0), &client())
+        .finish(&token, &code(&harness, &secret, 0), &client(), None)
         .await;
     assert!(matches!(changed, Err(AuthError::InvalidCode)));
     assert!(!confirmed(&harness, mgr.id).await, "no factor planted");
@@ -1280,7 +1285,7 @@ async fn finish_confirms_no_factor_once_the_sign_in_no_longer_stands() {
     let (token, secret) = enrollment(&harness, &mfa, "mgr").await;
     disable(&harness, mgr.id).await;
     let disabled = mfa
-        .finish(&token, &code(&harness, &secret, 0), &client())
+        .finish(&token, &code(&harness, &secret, 0), &client(), None)
         .await;
     assert!(matches!(disabled, Err(AuthError::Forbidden { .. })));
     assert!(!confirmed(&harness, mgr.id).await, "no factor planted");
@@ -1302,17 +1307,22 @@ async fn finish_consumes_the_challenge_with_the_confirmation() {
             .expect("consumed")
     );
     let spent = mfa
-        .finish(&token, &code(&harness, &secret, 0), &client())
+        .finish(&token, &code(&harness, &secret, 0), &client(), None)
         .await;
     assert!(matches!(spent, Err(AuthError::InvalidCode)));
     assert!(!confirmed(&harness, mgr.id).await);
     // A fresh challenge with a wrong code keeps the challenge for another try.
     let (token, secret) = enrollment(&harness, &mfa, "mgr").await;
     let wrong = mfa
-        .finish(&token, &other_code(&code(&harness, &secret, 0)), &client())
+        .finish(
+            &token,
+            &other_code(&code(&harness, &secret, 0)),
+            &client(),
+            None,
+        )
         .await;
     assert!(matches!(wrong, Err(AuthError::InvalidCode)));
-    mfa.finish(&token, &code(&harness, &secret, 0), &client())
+    mfa.finish(&token, &code(&harness, &secret, 0), &client(), None)
         .await
         .expect("enrolled");
     assert!(confirmed(&harness, mgr.id).await);
@@ -1622,7 +1632,7 @@ async fn an_unreadable_secret_is_an_internal_error_that_counts_no_failure() {
         let step = totp::step(fakes.clock.now()) + offset;
         totp::format(totp::code(fakes.tokens.as_ref(), &secret, step))
     };
-    mfa.confirm(&root, &at(0), &client())
+    mfa.confirm(&root, &at(0), &client(), None)
         .await
         .expect("confirms");
     // The previous key was dropped too early: the secret names a key that is not configured.

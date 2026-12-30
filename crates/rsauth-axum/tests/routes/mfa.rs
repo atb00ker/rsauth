@@ -11,7 +11,7 @@ use rsauth_core::{
 };
 use serde_json::{Value, json};
 
-use crate::support::{App, PASSWORD, delete, get, patch, post};
+use crate::support::{App, Call, PASSWORD, delete, get, patch, post};
 
 pub(super) const KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -333,5 +333,42 @@ async fn deciding_on_pending_accounts_asks_for_a_step_up() {
             .send(post(&format!("/admin/users/{id}/reject")).token(&token))
             .await;
         assert_eq!(rejected.status, StatusCode::NO_CONTENT, "{}", rejected.body);
+    }
+}
+
+#[tokio::test]
+async fn a_changed_factor_asks_about_access_tokens() {
+    let choosing = enabled().access_tokens(true).factors_end_tokens(false);
+    let app = App::with(choosing).await;
+    let token = app.root().await;
+    let setup = app.send(get("/auth/setup")).await;
+    assert_eq!(setup.body["data"]["accessTokenChoice"], true);
+    let created = json!({ "name": "Script", "scopes": ["read"], "expiresInDays": 30 });
+    let created = app
+        .send(post("/auth/tokens").token(&token).json(created))
+        .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.body);
+
+    let begun = app
+        .send(post("/auth/mfa/totp/begin").token(&token).json(json!({})))
+        .await;
+    let secret = decode(begun.body["data"]["secret"].as_str().expect("secret"));
+    let confirm = || post("/auth/mfa/totp/confirm").token(&token);
+    let remove = || delete("/auth/mfa/totp").token(&token);
+    let changes: [(&dyn Fn() -> Call, &str); 2] = [(&confirm, "keep"), (&remove, "end")];
+    for (call, choice) in changes {
+        tick(&app);
+        let code = code(&app, &secret);
+        let silent = app.send(call().json(json!({ "code": code }))).await;
+        silent.assert_error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "ACCESS_TOKEN_CHOICE_REQUIRED",
+        );
+        let chosen = json!({ "code": code, "accessTokens": choice });
+        let reply = app.send(call().json(chosen)).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+        let held = app.send(get("/auth/tokens").token(&token)).await;
+        let kept = u64::from(choice == "keep");
+        assert_eq!(held.body["total"], kept, "{}", held.body);
     }
 }

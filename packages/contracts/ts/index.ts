@@ -14,6 +14,7 @@
 // required field. Unknown fields are dropped.
 
 import { z } from "zod";
+import type { AccessTokenChoice } from "#generated/AccessTokenChoice";
 import type { AccessTokenResponse } from "#generated/AccessTokenResponse";
 import type { AccessTokenScope } from "#generated/AccessTokenScope";
 import type { ApproveVaultTransferRequest } from "#generated/ApproveVaultTransferRequest";
@@ -35,6 +36,7 @@ import type { EmailStartResponse } from "#generated/EmailStartResponse";
 import type { EmailVerifyRequest } from "#generated/EmailVerifyRequest";
 import type { EnrollmentResponse } from "#generated/EnrollmentResponse";
 import type { ErrorResponse } from "#generated/ErrorResponse";
+import type { FactorRemovalRequest } from "#generated/FactorRemovalRequest";
 import type { ForwardSetupRequest } from "#generated/ForwardSetupRequest";
 import type { InviteUserRequest } from "#generated/InviteUserRequest";
 import type { ListUsersQuery } from "#generated/ListUsersQuery";
@@ -135,6 +137,7 @@ import type { WebAuthnRequestOptions } from "#generated/WebAuthnRequestOptions";
 import type { WebAuthnStepUpRequest } from "#generated/WebAuthnStepUpRequest";
 import type { WebAuthnVerifyRequest } from "#generated/WebAuthnVerifyRequest";
 
+export type { AccessTokenChoice } from "#generated/AccessTokenChoice";
 export type { AccessTokenResponse } from "#generated/AccessTokenResponse";
 export type { AccessTokenScope } from "#generated/AccessTokenScope";
 export type { ApproveVaultTransferRequest } from "#generated/ApproveVaultTransferRequest";
@@ -157,6 +160,7 @@ export type { EmailStartResponse } from "#generated/EmailStartResponse";
 export type { EmailVerifyRequest } from "#generated/EmailVerifyRequest";
 export type { EnrollmentResponse } from "#generated/EnrollmentResponse";
 export type { ErrorResponse } from "#generated/ErrorResponse";
+export type { FactorRemovalRequest } from "#generated/FactorRemovalRequest";
 export type { ForwardSetupRequest } from "#generated/ForwardSetupRequest";
 export type { InviteUserRequest } from "#generated/InviteUserRequest";
 export type { ListResponse } from "#generated/ListResponse";
@@ -415,6 +419,7 @@ export const AUTH_ERROR_CODES = [
   "MFA_LOCKED",
   "STEP_UP_REQUIRED",
   "LAST_FACTOR",
+  "ACCESS_TOKEN_CHOICE_REQUIRED",
   "FACTOR_EXISTS",
   "PASSKEY_REJECTED",
   "INTERNAL_ERROR",
@@ -626,6 +631,8 @@ export const setupStatusResponseSchema = z.object({
   administratorMfaReset: z.boolean().default(false),
   /** New accounts start with end-to-end encryption: show the recovery key before the first vault. */
   endToEndByDefault: z.boolean().default(false),
+  /** Adding or removing a second factor asks the person about `accessTokens`; else leave it out. */
+  accessTokenChoice: z.boolean().default(false),
 }) satisfies z.ZodType<SetupStatusResponse>;
 
 export const microsoftSetupRequestSchema = z.object({
@@ -1114,19 +1121,39 @@ export const mfaVerifyRequestSchema = z.object({
   code: factorCode,
 }) satisfies z.ZodType<MfaVerifyRequest>;
 
+/** Whether the account's personal access tokens end with a changed second factor or keep working. */
+export const accessTokenChoiceSchema = z.enum([
+  "end",
+  "keep",
+]) satisfies z.ZodType<AccessTokenChoice>;
+
+/** A code or a security key's assertion. */
+const freshFactor = {
+  code: factorCode.optional(),
+  credential: webauthnAuthenticationSchema.optional(),
+};
+
+/** Exactly one of the two in `freshFactor`. */
+const oneFactor = (body: { code?: unknown; credential?: unknown }) =>
+  (body.code === undefined) !== (body.credential === undefined);
+
+const factorMissing = { message: "Enter a code or use a security key.", path: ["code"] };
+
 /**
- * `POST /auth/mfa/step-up`, `DELETE /auth/mfa/totp`, `POST` and `DELETE /auth/mfa/recovery-codes`,
- * and `DELETE /auth/mfa/webauthn/{id}`: exactly one of a code and a security key's assertion.
+ * `POST /auth/mfa/step-up`, and `POST` and `DELETE /auth/mfa/recovery-codes`: exactly one of a
+ * code and a security key's assertion.
  */
 export const mfaCodeRequestSchema = z
-  .object({
-    code: factorCode.optional(),
-    credential: webauthnAuthenticationSchema.optional(),
-  })
-  .refine((body) => (body.code === undefined) !== (body.credential === undefined), {
-    message: "Enter a code or use a security key.",
-    path: ["code"],
-  }) satisfies z.ZodType<MfaCodeRequest>;
+  .object(freshFactor)
+  .refine(oneFactor, factorMissing) satisfies z.ZodType<MfaCodeRequest>;
+
+/**
+ * `DELETE /auth/mfa/totp` and `DELETE /auth/mfa/webauthn/{id}`: a fresh factor, and
+ * `accessTokens` while the setup status says `accessTokenChoice`.
+ */
+export const factorRemovalRequestSchema = z
+  .object({ ...freshFactor, accessTokens: accessTokenChoiceSchema.optional() })
+  .refine(oneFactor, factorMissing) satisfies z.ZodType<FactorRemovalRequest>;
 
 /** `POST /auth/mfa/totp/begin`: signed in, or with the challenge of an enrollment step. */
 export const totpBeginRequestSchema = z.object({
@@ -1137,6 +1164,8 @@ export const totpBeginRequestSchema = z.object({
 export const totpConfirmRequestSchema = z.object({
   code: factorCode,
   challenge: challenge.optional(),
+  /** Required while the setup status says `accessTokenChoice`, refused otherwise. */
+  accessTokens: accessTokenChoiceSchema.optional(),
 }) satisfies z.ZodType<TotpConfirmRequest>;
 
 /** `POST /auth/mfa/webauthn/begin`: the challenge of a sign-in that answered `mfa_required`. */
@@ -1175,6 +1204,8 @@ export const webauthnRegisterRequestSchema = z.object({
   label: passkeyLabel.optional(),
   challenge: challenge.optional(),
   passkey: z.boolean().optional(),
+  /** Required while the setup status says `accessTokenChoice`, refused otherwise. */
+  accessTokens: accessTokenChoiceSchema.optional(),
 }) satisfies z.ZodType<WebAuthnRegisterRequest>;
 
 /** `PATCH /auth/mfa/webauthn/{id}` */
