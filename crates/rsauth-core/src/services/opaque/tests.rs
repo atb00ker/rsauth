@@ -19,7 +19,7 @@ use crate::services::fixture::{Harness, PASSWORD, SETUP, WRONG, client, client_a
 use crate::services::{AdminService, AuthService, Invitee, MfaService, UserChanges};
 use crate::testing::{FakeOpaque, Fakes};
 use crate::totp;
-use crate::values::{Assurance, Email, Role, TokenHash};
+use crate::values::{Assurance, Email, Role, SessionId, TokenHash};
 
 const MFA_KEY: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 
@@ -1293,6 +1293,9 @@ impl OpaqueRepository for Sealed {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn rekey(&self, _: &Caller, _: &str, _: &[u8], _: NewRecord) -> AuthResult<bool> {
+        panic!("OPAQUE storage was called while password sign-in is off")
+    }
+    async fn outdated(&self, _: SessionId) -> AuthResult<bool> {
         panic!("OPAQUE storage was called while password sign-in is off")
     }
     async fn sign_up(&self, _: NewUser, _: NewRecord, _: RegisterPolicy) -> AuthResult<User> {

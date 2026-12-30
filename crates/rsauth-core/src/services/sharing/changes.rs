@@ -327,6 +327,9 @@ pub struct StoredGroups {
     pub replaced: BTreeSet<GroupId>,
     /// Accounts from [`GroupChanges::accounts`] with a sharing key and an active account.
     pub active: BTreeSet<UserId>,
+    /// How many invitations each account from [`GroupChanges::accounts`] has not answered yet.
+    /// Accounts without one may be left out.
+    pub invited: BTreeMap<UserId, usize>,
     /// Private groups of the caller.
     pub owned: usize,
     /// The caller's accepted memberships as a manager.

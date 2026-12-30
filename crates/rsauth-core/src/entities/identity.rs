@@ -235,7 +235,7 @@ impl Identity {
     }
 
     /// The display name of a new account: the provider's name for the person, else the email,
-    /// else `username`. Control characters become spaces and the result is cut to
+    /// else `username`. Control and invisible characters become spaces and the result is cut to
     /// [`DisplayName::MAX_CHARS`].
     pub fn display_name(&self, username: &Username) -> DisplayName {
         [self.name.as_deref(), self.email.as_deref()]
@@ -244,7 +244,7 @@ impl Identity {
             .find_map(|value| {
                 let clean: String = value
                     .chars()
-                    .map(|char| if char.is_control() { ' ' } else { char })
+                    .map(|char| if DisplayName::shows(char) { char } else { ' ' })
                     .collect();
                 let clean: String = clean.trim().chars().take(DisplayName::MAX_CHARS).collect();
                 DisplayName::new(&clean).ok()

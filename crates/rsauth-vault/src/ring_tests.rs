@@ -911,6 +911,30 @@ fn a_lower_position_is_restored() {
 }
 
 #[test]
+fn a_confirmed_restore_reads_from_the_start() {
+    let mut shared = Shared::new();
+    let state = shared.state();
+    let mut ring = KeyRing::new();
+    let states = vec![state.clone()];
+    read(&mut ring, &mut shared.bob, &shared.account, 900, states);
+    let saved = shared.bob.trust.clone();
+    let honest = page(&shared.account, 3, vec![state.clone()]);
+    let mut round = KeyRing::new().begin(shared.bob.access, &saved);
+    assert_eq!(
+        round.add(&shared.account, honest),
+        Err(VaultError::Restored)
+    );
+
+    shared.bob.trust.accept_restore();
+    assert!(shared.bob.trust.worth_saving(&saved));
+    let mut ring = KeyRing::new();
+    read(&mut ring, &mut shared.bob, &shared.account, 3, vec![state]);
+    assert!(ring.group(GROUP).is_some());
+    assert_eq!(shared.bob.trust.position(), 3);
+    assert_eq!(shared.bob.trust.epoch(GROUP, Access::EndToEnd), Some(1));
+}
+
+#[test]
 fn another_account_key_stops_the_round() {
     let shared = Shared::new();
     let mut round = KeyRing::new().begin(shared.bob.access, &shared.bob.trust);

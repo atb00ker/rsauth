@@ -50,7 +50,7 @@ pub async fn change_groups(conn: &mut PgConnection, changes: &GroupChanges) -> A
         .await
         .map_err(retry_auth)?;
 
-    let stored = snapshot(conn, changes, &named, &accounts).await?;
+    let (stored, (position, history)) = snapshot(conn, changes, &named, &accounts).await?;
     let writes = changes.check(&stored)?;
     // A group or sharing key can appear after the locks when its row was absent.
     if named
@@ -63,12 +63,6 @@ pub async fn change_groups(conn: &mut PgConnection, changes: &GroupChanges) -> A
     {
         return Err(AuthError::SharingConflict);
     }
-    let (position, history): (i64, Uuid) = sqlx::query_as(
-        "UPDATE auth.sharing_clock SET position = position + 1 RETURNING position, history",
-    )
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(database_error)?;
     apply(conn, &writes, actor.as_uuid(), changes.at(), position).await?;
     Ok(Changed {
         history,
@@ -77,12 +71,13 @@ pub async fn change_groups(conn: &mut PgConnection, changes: &GroupChanges) -> A
     })
 }
 
+/// What the batch is checked against, and the position and history of this change.
 async fn snapshot(
     conn: &mut PgConnection,
     changes: &GroupChanges,
     named: &[Uuid],
     accounts: &[Uuid],
-) -> AuthResult<StoredGroups> {
+) -> AuthResult<(StoredGroups, (i64, Uuid))> {
     let actor = changes.actor().as_uuid();
     let vault = lock_vault(conn, changes.actor(), FAILED)
         .await
@@ -98,6 +93,22 @@ async fn snapshot(
     .fetch_all(&mut *conn)
     .await
     .map_err(database_error)?;
+    // The last lock, which one change at a time holds: the invitations counted after it stay
+    // counted right until the commit.
+    let clock: (i64, Uuid) = sqlx::query_as(
+        "UPDATE auth.sharing_clock SET position = position + 1 RETURNING position, history",
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(database_error)?;
+    let invited: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT user_id, count(*) FROM auth.sharing_members
+         WHERE user_id = ANY($1) AND NOT accepted GROUP BY user_id",
+    )
+    .bind(accounts)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(database_error)?;
     let (owned, managed, revision): (i64, i64, Option<i64>) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM auth.sharing_groups WHERE owner_id = $1),
                 (SELECT count(*) FROM auth.sharing_members WHERE user_id = $1 AND manager AND accepted),
@@ -107,15 +118,24 @@ async fn snapshot(
     .fetch_one(&mut *conn)
     .await
     .map_err(database_error)?;
-    Ok(StoredGroups {
+    let stored = StoredGroups {
         vault,
         groups,
         replaced,
         active: active.into_iter().map(UserId::from).collect(),
-        owned: usize::try_from(owned).map_err(|error| AuthError::internal(FAILED, error))?,
-        managed: usize::try_from(managed).map_err(|error| AuthError::internal(FAILED, error))?,
+        invited: invited
+            .into_iter()
+            .map(|(user, count)| Ok((UserId::from(user), size(count)?)))
+            .collect::<AuthResult<_>>()?,
+        owned: size(owned)?,
+        managed: size(managed)?,
         revision,
-    })
+    };
+    Ok((stored, clock))
+}
+
+fn size(count: i64) -> AuthResult<usize> {
+    usize::try_from(count).map_err(|error| AuthError::internal(FAILED, error))
 }
 
 #[derive(sqlx::FromRow)]

@@ -64,6 +64,12 @@ impl State {
                         .is_some_and(|account| !account.is_disabled() && !account.is_pending())
             })
             .collect();
+        let mut invited = BTreeMap::new();
+        for (user, member) in self.groups.values().flat_map(|group| &group.members) {
+            if !member.accepted {
+                *invited.entry(*user).or_default() += 1;
+            }
+        }
         let replaced = changes
             .keys()
             .iter()
@@ -86,6 +92,7 @@ impl State {
             groups,
             replaced,
             active,
+            invited,
             owned: self
                 .groups
                 .values()

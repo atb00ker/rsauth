@@ -393,13 +393,18 @@ describe("requests", () => {
     assert.equal(parse("a".repeat(32)), undefined);
   });
 
-  test("display names count characters and refuse control characters", () => {
+  test("display names count characters and refuse hidden characters", () => {
     const parse = (displayName: string) =>
       issue(opaqueRegisterFinishRequestSchema.safeParse({ ...finish, displayName }));
     assert.equal(parse("   "), "Display name is required.");
     assert.equal(parse("😀".repeat(80)), undefined);
     assert.equal(parse("😀".repeat(81)), "Display name must be at most 80 characters long.");
-    assert.equal(parse("Alice\u0007"), "Display name must not contain control characters.");
+    for (const char of ["\u0007", "\u2028", "\u202E", "\u200B", "\u{E0041}"]) {
+      assert.equal(
+        parse(`Al${char}ice`),
+        "Display name must not contain control or invisible characters."
+      );
+    }
   });
 
   test("passwords are measured in characters and capped in UTF-8 bytes", () => {

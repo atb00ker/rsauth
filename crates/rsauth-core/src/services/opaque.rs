@@ -178,24 +178,24 @@ impl OpaqueService {
         let counted = slot.defer();
         let locked_until = self.guard.hold(&subject, seen).await?;
         let user_id = found.as_ref().map(|(user, _)| user.id);
-        // Past the limit a new device is answered like an unknown username, so the answer says
-        // nothing about the account.
+        // Past the limit a new device gets an answer that no password opens, made with the OPRF key
+        // of the account's own record.
         let exhausted = matches!(subject, Subject::User(_)) && seen.streak > Lockout::LIMIT;
         if exhausted {
             tracing::warn!(user_id = ?user_id, "rsauth.login.password-exhausted");
         }
-        let record = found
+        let stored = found
             .as_ref()
-            .filter(|_| !exhausted)
             .and_then(|(_, record)| record.as_ref())
             .and_then(|record| Some((record, self.setups.find(record)?)));
-        let (identifier, keyed) = match record {
+        let (identifier, keyed) = match stored {
             Some((record, keyed)) => (record.identifier.clone(), keyed),
             None => (unknown(&username), self.setups.current()),
         };
+        let record = stored.filter(|_| !exhausted).map(|(record, _)| record);
         let Some((state, response)) = self.server.start(
             keyed.bytes(),
-            record.map(|(record, _)| record.record.as_slice()),
+            record.map(|record| record.record.as_slice()),
             request,
             &identifier,
         )?
@@ -205,7 +205,7 @@ impl OpaqueService {
         let (token, mut draft) = self.draft(OpaquePurpose::Login);
         draft.user_id = user_id;
         draft.username = Some(username);
-        draft.identifier = record.map(|(record, _)| record.identifier.clone());
+        draft.identifier = record.map(|record| record.identifier.clone());
         draft.state = Some(state);
         draft.failures = seen.failed_count;
         draft.locked_until = locked_until;

@@ -11,7 +11,7 @@ use crate::entities::{
     RegisterPolicy, User,
 };
 use crate::error::AuthResult;
-use crate::values::{Email, TokenHash, UserId, Username};
+use crate::values::{Email, SessionId, TokenHash, UserId, Username};
 
 /// The OPAQUE protocol on the server (`rsauth-opaque` implements it with opaque-ke). Stateless:
 /// every call receives the server setup (`AUTH_OPAQUE_KEY`), and the core stores the states
@@ -123,7 +123,8 @@ pub trait OpaqueRepository: Send + Sync {
     /// `created_at`) only while it is still the record the sign-in proved (of `record.suite`,
     /// with the server key `from` and the credential identifier `proved`), under the account's
     /// row lock; `false` (nothing changed) when the record changed meanwhile or is gone. Pending
-    /// enrollments stay, and so do the devices that proved the record.
+    /// enrollments stay, and so do the devices that proved the record. In the same transaction it
+    /// marks the account's other sessions as outdated ([`OpaqueRepository::outdated`]).
     async fn rekey(
         &self,
         caller: &Caller,
@@ -131,6 +132,10 @@ pub trait OpaqueRepository: Send + Sync {
         proved: &[u8],
         record: NewRecord,
     ) -> AuthResult<bool>;
+
+    /// Whether another session moved the account's record ([`OpaqueRepository::rekey`]) after
+    /// `session` signed in, so its device holds the export key of the record before.
+    async fn outdated(&self, session: SessionId) -> AuthResult<bool>;
 
     /// Creates an account an administrator invites (`caller`, checked with [`Caller::admit`]): no
     /// credential, only `enrollment` (for `user.id`), in one transaction. `UsernameTaken` when the username is in use.

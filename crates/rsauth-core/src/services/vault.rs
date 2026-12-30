@@ -237,7 +237,7 @@ impl VaultService {
             self.step.check(principal).await?;
         }
         let now = self.clock.now();
-        let record = self.record(principal.user_id, &input.slots).await?;
+        let record = self.record(principal, &input.slots, &[]).await?;
         let mut vault = build(principal.user_id, &input, "", now, &record)?;
         if input.epoch < 1 {
             return Err(AuthError::validation("epoch", "Must be at least 1."));
@@ -310,7 +310,9 @@ impl VaultService {
     /// (`Slot`) for an id to replace or remove that does not exist; `LastSlot` when no slot
     /// would remain; `Validation` for bad values, a slot set over its limits, or a password slot
     /// that would be the only one. A password slot with a new wrap is bound to the account's
-    /// current OPAQUE record; one that keeps its wrap keeps its binding.
+    /// current OPAQUE record; one that keeps its wrap keeps its binding. A session that signed in
+    /// before another one moved that record to a new setup (ADR-017) makes no new wrap: it only
+    /// knows the export key of the record before (`Validation`).
     ///
     /// A new server slot comes with `change.server_key` and lets the server open the account again.
     /// The slot is never replaced or removed here: the server had the key, so only
@@ -325,7 +327,7 @@ impl VaultService {
         let now = self.clock.now();
         let seal = Seal::parse(&change.seal, "seal")?;
         let inputs: Vec<SlotInput> = change.add.iter().chain(&change.replace).cloned().collect();
-        let record = self.record(principal.user_id, &inputs).await?;
+        let record = self.record(principal, &inputs, &current.slots).await?;
         let slots = apply(&current.slots, &change, now, &record)?;
         let mut vault = current.clone();
         vault.epoch = next(current.epoch)?;
@@ -366,9 +368,7 @@ impl VaultService {
             .unlocked(principal, &rotation.proof, rotation.epoch)
             .await?;
         let now = self.clock.now();
-        let record = self
-            .record(principal.user_id, &rotation.vault.slots)
-            .await?;
+        let record = self.record(principal, &rotation.vault.slots, &[]).await?;
         let built = build(principal.user_id, &rotation.vault, "vault.", now, &record)?;
         if built.kid == current.kid {
             return Err(AuthError::validation(
@@ -506,8 +506,9 @@ impl VaultService {
     /// says what the job is and nothing about the content. The job owns the key and must not keep
     /// it: the bytes are overwritten when it is dropped.
     ///
-    /// Errors as for [`VaultService::open`]. An account that only its devices can open is a normal
-    /// case for a job: leave it out.
+    /// Refuses a disabled (`Unauthorized`) or pending account (`AccountPending`), as
+    /// [`VaultService::open_for_job`] does; other errors as for [`VaultService::open`]. An account
+    /// that only its devices can open is a normal case for a job: leave it out.
     pub async fn open_for<T, E, F>(
         &self,
         user: UserId,
@@ -518,6 +519,7 @@ impl VaultService {
         E: From<AuthError>,
         F: Future<Output = Result<T, E>>,
     {
+        self.active_job_account(user).await?;
         let key = self.unlock(user).await?;
         tracing::info!(user_id = %user, reason, "rsauth.vault.opened-for-job");
         job(key).await
@@ -654,16 +656,37 @@ impl VaultService {
         }
     }
 
-    /// What the password slots among `inputs` are bound to. Reads the OPAQUE record only when
-    /// one of them is a password slot and password sign-in is enabled.
-    async fn record(&self, user: UserId, inputs: &[SlotInput]) -> AuthResult<Record> {
+    /// What the password slots among `inputs`, which follow the slots `current`, are bound to.
+    /// Reads the OPAQUE record only when one of them is a password slot and password sign-in is
+    /// enabled. Refuses a new wrap from a session that no longer knows the record's export key.
+    async fn record(
+        &self,
+        principal: &Principal,
+        inputs: &[SlotInput],
+        current: &[KeySlot],
+    ) -> AuthResult<Record> {
         if !inputs.iter().any(SlotInput::is_password) {
             return Ok(Record::Off);
         }
         let Some(passwords) = &self.passwords else {
             return Ok(Record::Off);
         };
-        Ok(match passwords.identifier(user).await? {
+        // Read before the session's state: a rekey in between is refused below, and a later one
+        // makes the slot stale.
+        let identifier = passwords.identifier(principal.user_id).await?;
+        let wraps = inputs
+            .iter()
+            .any(|input| input.is_password() && !current.iter().any(|slot| input.keeps_wrap(slot)));
+        if wraps
+            && let Some(session) = principal.session_id
+            && passwords.records.outdated(session).await?
+        {
+            return Err(AuthError::validation(
+                "slots",
+                "Your password was set up again on another device. Sign in again to make a password slot.",
+            ));
+        }
+        Ok(match identifier {
             Some(identifier) => Record::Bound(self.digest.sha256(&identifier)),
             None => Record::Missing,
         })

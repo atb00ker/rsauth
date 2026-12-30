@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, Caller, Email, Ended, MAX_DEVICES, Names, NewRecord, NewUser,
     OpaqueEnrollment, OpaquePurpose, OpaqueRecord, OpaqueRepository, OpaqueState, RegisterPolicy,
-    TokenHash, User, UserId, Username,
+    SessionId, TokenHash, User, UserId, Username,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -349,8 +349,26 @@ impl OpaqueRepository for SqlxOpaqueRepository {
         .execute(&mut *tx)
         .await
         .map_err(internal(KEY))?;
+        sqlx::query(
+            "UPDATE auth.sessions SET outdated = id IS DISTINCT FROM $2 WHERE user_id = $1",
+        )
+        .bind(user.as_uuid())
+        .bind(caller.session_id.map(|session| session.as_uuid()))
+        .execute(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(true)
+    }
+
+    async fn outdated(&self, session: SessionId) -> AuthResult<bool> {
+        let outdated: Option<bool> =
+            sqlx::query_scalar("SELECT outdated FROM auth.sessions WHERE id = $1")
+                .bind(session.as_uuid())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(internal("rsauth.opaque-credentials.outdated.failed"))?;
+        Ok(outdated.unwrap_or(true))
     }
 
     async fn sign_up(
@@ -416,6 +434,11 @@ impl OpaqueRepository for SqlxOpaqueRepository {
             .await
             .map_err(internal(KEY))?;
         let ended = end_password(&mut tx, user, caller.session_id, record.at, KEY).await?;
+        sqlx::query("UPDATE auth.sessions SET outdated = false WHERE user_id = $1 AND outdated")
+            .bind(user.as_uuid())
+            .execute(&mut *tx)
+            .await
+            .map_err(internal(KEY))?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok(Some(ended))
     }

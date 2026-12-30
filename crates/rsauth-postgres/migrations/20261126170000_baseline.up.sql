@@ -64,6 +64,9 @@ CREATE TABLE auth.sessions (
   id            uuid        PRIMARY KEY,
   user_id       uuid        NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
   token_hash    bytea       NOT NULL UNIQUE,
+  -- Another session moved the password record since (ADR-017), so this session's device holds an
+  -- export key that no longer opens anything (ADR-016).
+  outdated      boolean     NOT NULL DEFAULT false,
   assurance     text        NOT NULL CHECK (assurance IN ('aal1', 'aal2')),
   ip            inet,
   user_agent    text        NOT NULL DEFAULT '',
@@ -346,6 +349,8 @@ CREATE TABLE auth.sharing_members (
 );
 
 CREATE INDEX sharing_members_user_id_idx ON auth.sharing_members (user_id);
+-- The open invitations of an account, which are limited.
+CREATE INDEX sharing_members_invited_idx ON auth.sharing_members (user_id) WHERE NOT accepted;
 
 -- Who left a group, or declined it: they are not invited again until they ask.
 CREATE TABLE auth.sharing_departures (

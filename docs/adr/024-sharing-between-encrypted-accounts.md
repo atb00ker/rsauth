@@ -49,7 +49,7 @@ A group is a set of accounts with one random key of the same kind as an account'
 
 ### Invitations
 
-Anybody can name anybody in a header, and membership keeps encryption on. So the server stores everybody but the signer as **invited** until they accept (`accept`). An invited account can read the group, to decide, but `membership` does not report it, it cannot manage, and it does not keep encryption on. Its memberships end with its encryption.
+Anybody can name anybody in a header, and membership keeps encryption on. So the server stores everybody but the signer as **invited** until they accept (`accept`). An account has at most 1,000 open invitations; an invitation past that is refused, and every other change of the groups goes on. An invited account can read the group, to decide, but `membership` does not report it, it cannot manage, and it does not keep encryption on. Its memberships end with its encryption.
 
 `leave` also declines. The server remembers who left and refuses to invite them again until they ask (`rejoin`), so nobody can be added back over and over. Accepting and leaving need no vault proof: either can be undone by the account itself.
 

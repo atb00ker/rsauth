@@ -496,7 +496,9 @@ export function retryAfterSecs(error: ErrorResponse): number | undefined {
 }
 
 const utf8 = new TextEncoder();
-const control = /\p{Cc}/u;
+// The characters `DisplayName` refuses in `rsauth-core`.
+const hidden =
+  /[\p{Cc}\u00AD\u061C\u115F\u1160\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB\u{E0000}-\u{E0FFF}]|\u034F|\u17B4|\u17B5/u;
 
 /** Length in UTF-8 bytes, as the server measures passwords. */
 function bytes(value: string): number {
@@ -520,13 +522,16 @@ const username = z
   )
   .regex(/^[A-Za-z0-9_]*$/, "Username may contain only letters, digits, and underscores.");
 
-/** 1 to 80 characters after trimming, without control characters. */
+/** 1 to 80 characters after trimming, without control or invisible characters. */
 const displayName = z
   .string()
   .trim()
   .min(1, "Display name is required.")
   .refine((value) => chars(value) <= 80, "Display name must be at most 80 characters long.")
-  .refine((value) => !control.test(value), "Display name must not contain control characters.");
+  .refine(
+    (value) => !hidden.test(value),
+    "Display name must not contain control or invisible characters."
+  );
 
 /** A client accepts no lower minimum for a new password, whatever a server says. */
 const LOWEST_PASSWORD_MIN_LENGTH = 8;

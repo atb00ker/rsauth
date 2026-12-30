@@ -665,3 +665,42 @@ async fn refuses_a_real_sign_in_relayed_through_another_server() {
         .expect_err("relayed");
     assert!(matches!(error, AuthError::InvalidCredentials), "{error:?}");
 }
+
+#[tokio::test]
+async fn the_limit_does_not_show_in_the_answers() {
+    let fakes = Fakes::new();
+    let clock = fakes.clock.clone();
+    let mut ports = fakes.ports();
+    ports.tokens = Arc::new(rsauth::ports::RandomTokens);
+    ports.opaque = Some(Arc::new(Server::new()));
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP)
+        .opaque_setup(generate_setup())
+        .build()
+        .expect("valid config");
+    let auth = RsAuth::builder()
+        .ports(ports)
+        .config(config)
+        .build()
+        .await
+        .expect("built");
+    let opaque = auth.opaque().expect("on");
+    register(opaque, "root", PASSWORD).await;
+    let (_, request) = Login::start("any guess").expect("starts");
+    for name in ["root", "nobody"] {
+        let mut elements = std::collections::BTreeSet::new();
+        let mut answers = 0;
+        while answers < 130 {
+            match opaque.login_start(name, &request, &client()).await {
+                Ok(step) => {
+                    answers += 1;
+                    // The evaluated element comes first in the credential response.
+                    elements.insert(step.response[..32].to_vec());
+                }
+                Err(_) => clock.advance(jiff::SignedDuration::from_mins(5)),
+            }
+        }
+        assert_eq!(elements.len(), 1, "{name}");
+    }
+}

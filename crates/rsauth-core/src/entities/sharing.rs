@@ -24,6 +24,8 @@ pub const MAX_PRIVATE_GROUPS: usize = 20_000;
 pub const MAX_MANAGED_GROUPS: usize = 20_000;
 /// The most direct children of one group.
 pub const MAX_GROUPS_INSIDE: usize = 1_000;
+/// The most invitations an account has open: enough for a place in every group of a full parent.
+pub const MAX_INVITATIONS: usize = 1_000;
 
 /// What other accounts need to encrypt for an account and to check its signatures.
 #[derive(Clone, Debug, Eq, PartialEq)]
