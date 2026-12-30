@@ -26,7 +26,10 @@ The [vault](adr/007-e2ee-vault.md) is the part that is end to end. It holds the 
 | `login_failures` | Usernames that were tried and have no account, with their lockout | Readable | An unknown name must behave like a known one |
 | `identities` | Provider, tenant and subject | Readable | Finds the account of a provider's sign-in |
 | `sessions` | Token | Hashed (SHA-256) | |
-| `sessions` | IP address, user agent, methods, assurance, times | Readable | People recognize and end their own sessions |
+| `sessions` | IP address, user agent, methods, assurance, times, `via_device` | Readable | People recognize and end their own sessions. `via_device` marks a session that a device got through browser approval |
+| `devices` | Token of a device that signed in with the password, identifier of the password record | Token hashed, identifier readable | A known device is not locked out by strangers. Kept until the account is deleted or 20 devices used later push it out |
+| `device_requests` | Device code and user code | Hashed | [Browser approval for a device](integration.md#browser-approval-for-a-device). Lasts 5 minutes; expired rows go when the next request starts, and a successful exchange or a cancel removes the row at once |
+| `device_requests` | Client id, verification address, approving session, decision, polling times | Readable, short-lived | |
 | `access_tokens` | Token | Hashed | |
 | `access_tokens` | Name, scopes, times | Readable | People recognize and end their own tokens |
 | `opaque_credentials` | OPAQUE record, identifier, server key, suite | The password never reaches the server | With the database and `AUTH_OPAQUE_KEY` together, somebody can still guess weak passwords |
@@ -56,6 +59,7 @@ The server stores these for data that the application encrypts end to end. It ca
 | `vaults` | The key itself, which is only there wrapped in the slots | Key id, version of the vault, scheme, and the value that checks the proof of a change |
 | `vault_slots` | The wrapped key | Kind of the slot (passphrase, recovery key, security key, password, server), its `label`, key derivation settings and salts, credential id and site of a security key, last use |
 | `vault_server_keys` | | The server's copy of the key of an account it can open, sealed at rest (not end to end) |
+| `vault_transfers` | The key that an open device sealed to a waiting device | Public keys of the waiting device, key id, server address, the two sessions, attempts. A request lasts 5 minutes and there is one per account. An expired row goes when the account starts the next one or with the session of the waiting device |
 | `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions, and when a person started over |
 | `sharing_keys` | Private sharing key, and the list of accepted people | Public keys and revision |
 | `sharing_groups`, `sharing_headers` | Private own slots and shared parent slots hold sealed group keys | Group IDs, private owners, parent and child relationships, change positions, and the signed shared membership |
