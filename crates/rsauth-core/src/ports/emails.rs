@@ -79,7 +79,8 @@ pub trait EmailRepository: Send + Sync {
     ) -> AuthResult<(User, Option<Email>)>;
 
     /// First-run setup by email: under the `register` lock, while no active administrator
-    /// exists, the account becomes an approved administrator; `Forbidden` otherwise.
+    /// exists, the account becomes an approved administrator and its request for approval is deleted;
+    /// `Forbidden` otherwise.
     async fn promote(&self, user: UserId, at: Timestamp) -> AuthResult<User>;
 
     /// Deletes challenges that expired before `before`; returns how many.

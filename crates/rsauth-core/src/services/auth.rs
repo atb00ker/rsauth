@@ -549,22 +549,13 @@ impl AuthService {
     /// decision (at once, or after it collected more details from the person). An account that
     /// is not pending is returned unchanged. `NotFound` when it does not exist.
     pub async fn approve(&self, id: UserId) -> AuthResult<User> {
-        let user = self
-            .users
-            .get(id)
-            .await?
-            .ok_or(AuthError::not_found("User"))?;
-        if !user.is_pending() {
-            return Ok(user);
-        }
-        let patch = UserPatch {
-            approve: true,
-            ..UserPatch::default()
+        let Some(user) = self.users.approve(None, id, self.clock.now()).await? else {
+            return self
+                .users
+                .get(id)
+                .await?
+                .ok_or(AuthError::not_found("User"));
         };
-        let user = self
-            .users
-            .update(None, id, &patch, self.clock.now())
-            .await?;
         tracing::info!(user_id = %id, "rsauth.user.approved");
         Ok(user)
     }

@@ -29,7 +29,7 @@ pub trait UserRepository: Send + Sync {
     /// A page of accounts ordered by lowercase username, plus the total count.
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)>;
 
-    /// Applies `patch` at `at` (including [`UserPatch::approve`]) and returns the updated user,
+    /// Applies `patch` at `at` and returns the updated user,
     /// in one transaction that loads the row, counts the other active administrators, and calls
     /// [`User::ensure_admin_remains`]
     /// (`AuthError::LastAdministrator`). Concurrent guard checks must be serialized (the

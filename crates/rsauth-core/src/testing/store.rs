@@ -594,11 +594,8 @@ impl UserRepository for MemoryStore {
         let Some(user) = state.users.get_mut(&id).filter(|user| user.is_pending()) else {
             return Ok(None);
         };
-        let patch = UserPatch {
-            approve: true,
-            ..UserPatch::default()
-        };
-        *user = user.patched(&patch, at);
+        user.pending_since = None;
+        user.updated_at = at;
         let approved = user.clone();
         state.signups.remove(&id);
         Ok(Some(approved))
@@ -1259,14 +1256,13 @@ impl IdentityRepository for MemoryStore {
     async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
         let mut state = self.open()?;
         check_setup_open(state.administrators())?;
-        let patch = UserPatch {
-            role: Some(Role::Administrator),
-            approve: true,
-            ..UserPatch::default()
-        };
         let stored = state.user(user)?;
-        *stored = stored.patched(&patch, at);
-        Ok(stored.clone())
+        stored.role = Role::Administrator;
+        stored.pending_since = None;
+        stored.updated_at = at;
+        let claimed = stored.clone();
+        state.signups.remove(&user);
+        Ok(claimed)
     }
 }
 

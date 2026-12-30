@@ -316,3 +316,26 @@ async fn a_note_cannot_pass_for_the_links_of_the_mail() {
         assert!(lines.contains(&"> https://evil.example/"), "{lines:?}");
     }
 }
+
+#[tokio::test]
+async fn every_approval_deletes_the_request() {
+    let harness = harness(settings().ip_per_hour(4)).await;
+    let root = harness.root().await;
+    for (username, way) in [("jane", 0), ("joan", 1), ("june", 2)] {
+        let (principal, _, _) = requested(&harness, username).await;
+        let id = principal.user_id;
+        match way {
+            0 => drop(harness.admin.approve(&root, id).await.expect("approved")),
+            1 => drop(harness.auth.approve(id).await.expect("approved")),
+            _ => drop(
+                service(&harness)
+                    .approve(&root, id)
+                    .await
+                    .expect("approved"),
+            ),
+        }
+        let left = harness.fakes.store.as_ref();
+        let left = SignupRepository::get(left, id).await.expect("reads");
+        assert!(left.is_none(), "{username}");
+    }
+}

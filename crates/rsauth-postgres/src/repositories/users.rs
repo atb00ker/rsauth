@@ -102,8 +102,23 @@ impl SqlxUserRepository {
         let Some(row) = row else {
             return Err(AuthError::not_found("User"));
         };
+        Self::end_request(&mut tx, user, key).await?;
         tx.commit().await.map_err(internal(key))?;
         row.decode(names)
+    }
+
+    /// Deletes the request for approval of an account that no longer waits for one.
+    async fn end_request(
+        conn: &mut PgConnection,
+        user: UserId,
+        key: &'static str,
+    ) -> AuthResult<()> {
+        sqlx::query("DELETE FROM auth.signup_requests WHERE user_id = $1")
+            .bind(user.as_uuid())
+            .execute(conn)
+            .await
+            .map_err(internal(key))?;
+        Ok(())
     }
 
     /// The active administrators ([`User::is_active_administrator`]) on `conn`.
@@ -397,9 +412,8 @@ impl UserRepository for SqlxUserRepository {
         let row: UserRow = sqlx::query_as(concat!(
             "UPDATE auth.users AS u SET display_name = COALESCE($2, u.display_name), ",
             "role = COALESCE($3, u.role), disabled_at = $4, updated_at = $5, ",
-            "pending_since = $6, ",
-            "email = CASE WHEN $7 THEN NULL ELSE u.email END, ",
-            "email_verified_at = CASE WHEN $7 THEN NULL ELSE u.email_verified_at END ",
+            "email = CASE WHEN $6 THEN NULL ELSE u.email END, ",
+            "email_verified_at = CASE WHEN $6 THEN NULL ELSE u.email_verified_at END ",
             "WHERE u.id = $1 RETURNING ",
             user_columns!()
         ))
@@ -413,7 +427,6 @@ impl UserRepository for SqlxUserRepository {
         .bind(patch.role.map(|role| role.as_str()))
         .bind(next.disabled_at.sql())
         .bind(next.updated_at.sql())
-        .bind(next.pending_since.sql())
         .bind(patch.remove_email)
         .fetch_one(&mut *tx)
         .await
@@ -456,11 +469,7 @@ impl UserRepository for SqlxUserRepository {
         .fetch_one(&mut *tx)
         .await
         .map_err(internal(KEY))?;
-        sqlx::query("DELETE FROM auth.signup_requests WHERE user_id = $1")
-            .bind(id.as_uuid())
-            .execute(&mut *tx)
-            .await
-            .map_err(internal(KEY))?;
+        Self::end_request(&mut tx, id, KEY).await?;
         tx.commit().await.map_err(internal(KEY))?;
         row.decode(&self.names).map(Some)
     }

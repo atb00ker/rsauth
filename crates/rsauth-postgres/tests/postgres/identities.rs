@@ -37,15 +37,6 @@ fn repositories(pool: &PgPool) -> (SqlxUserRepository, SqlxIdentityRepository) {
     )
 }
 
-const APPROVE: UserPatch = UserPatch {
-    display_name: None,
-    role: None,
-    disabled: None,
-    approve: true,
-    end_access: false,
-    remove_email: false,
-};
-
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn links_a_pending_account_once(pool: PgPool) {
@@ -224,9 +215,10 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
         .expect_err("last");
     assert!(matches!(error, AuthError::LastAdministrator), "{error:?}");
     let approved = users
-        .update(None, jane.id, &APPROVE, at(2))
+        .approve(None, jane.id, at(2))
         .await
-        .expect("approved");
+        .expect("approved")
+        .expect("was pending");
     assert!(!approved.is_pending());
     assert_eq!(users.administrators().await.expect("counted"), 2);
     users
