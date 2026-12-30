@@ -358,10 +358,14 @@ mod tests {
         let error = keys.get("key-1").await.expect_err("unavailable");
         assert_eq!(error.code(), "INTERNAL_ERROR");
         assert!(keys.get("key-1").await.is_err());
-        assert_eq!(source.fetches(), 1, "the cooldown holds after a failure");
+        assert_eq!(source.fetches(), 1, "no fetch for every request");
         source.set(Ok(set(&[jwks("key-1")])));
-        tokio::time::advance(6 * MINUTE).await;
+        tokio::time::advance(Duration::from_secs(9)).await;
+        assert!(keys.get("key-1").await.is_err());
+        assert_eq!(source.fetches(), 1);
+        tokio::time::advance(Duration::from_secs(1)).await;
         assert!(keys.get("key-1").await.expect("recovered").is_some());
+        assert_eq!(source.fetches(), 2);
     }
 
     #[tokio::test(start_paused = true)]
@@ -374,8 +378,21 @@ mod tests {
                 Ok(Vec::new())
             }
         }
-        let keys = Keys::new(Arc::new(Slow), ISSUER, TENANT, Timing::default());
-        let error = keys.get("key-1").await.expect_err("timed out");
-        assert_eq!(error.code(), "INTERNAL_ERROR");
+        let keys = Arc::new(Keys::new(Arc::new(Slow), ISSUER, TENANT, Timing::default()));
+        let started = tokio::time::Instant::now();
+        let mut running = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let keys = keys.clone();
+            running.spawn(async move { keys.get("key-1").await });
+        }
+        while let Some(result) = running.join_next().await {
+            let error = result.expect("no panic").expect_err("timed out");
+            assert_eq!(error.code(), "INTERNAL_ERROR");
+        }
+        assert_eq!(
+            started.elapsed().as_secs(),
+            10,
+            "one fetch for all who waited"
+        );
     }
 }

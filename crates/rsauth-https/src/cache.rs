@@ -3,7 +3,8 @@
 //! Keys are fresh for a day; after that the stored keys keep answering while one refresh runs in
 //! the background. A token signed with a key id the cache does not know (providers rotate keys)
 //! refreshes the set, at most once per cooldown, so a flood of tokens with made-up key ids cannot
-//! make the library hammer the provider. A refresh runs in its own task, holding the refresh lock
+//! make the library hammer the provider. While no usable keys are stored, the next fetch may start
+//! after the much shorter retry wait, so sign-in returns soon after the provider does. A refresh runs in its own task, holding the refresh lock
 //! until it ends, so concurrent requests wait for one fetch and a request that is cancelled (the
 //! client disconnects) cannot abort the fetch and skip the cooldown. When a refresh fails, the
 //! stored keys stay in use for up to three days after their fetch.
@@ -26,12 +27,14 @@ pub trait KeyLoader<K>: Send + Sync + 'static {
 }
 
 /// How long keys stay fresh, how long stored keys are used while refreshes fail, how often a
-/// refresh may be tried, and how long a refresh may take.
+/// refresh may be tried with and without usable keys, and how long a refresh may take.
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
     pub fresh: Duration,
     pub stale: Duration,
     pub cooldown: Duration,
+    /// The cooldown while no usable keys are stored.
+    pub retry: Duration,
     pub timeout: Duration,
 }
 
@@ -41,6 +44,7 @@ impl Default for Timing {
             fresh: Duration::from_secs(24 * 60 * 60),
             stale: Duration::from_secs(72 * 60 * 60),
             cooldown: Duration::from_secs(5 * 60),
+            retry: Duration::from_secs(10),
             timeout: Duration::from_secs(10),
         }
     }
@@ -54,7 +58,7 @@ struct State<K> {
     keys: Arc<HashMap<String, K>>,
     /// When the stored keys were fetched.
     fetched: Option<Instant>,
-    /// When the last refresh started, whether it worked or not.
+    /// When the last refresh ended, whether it worked or not.
     attempted: Option<Instant>,
 }
 
@@ -77,10 +81,15 @@ impl<K: Clone> State<K> {
         let age = self.fetched.map(|fetched| now.duration_since(fetched));
         let fresh = age.is_some_and(|age| age < timing.fresh);
         let usable = age.is_some_and(|age| age < timing.stale);
+        let wait = if usable {
+            timing.cooldown
+        } else {
+            timing.retry
+        };
         let cooled = may_refresh
             && self
                 .attempted
-                .is_none_or(|attempted| now.duration_since(attempted) >= timing.cooldown);
+                .is_none_or(|attempted| now.duration_since(attempted) >= wait);
         let key = if usable { self.keys.get(kid) } else { None };
         match key {
             Some(key) if fresh || !cooled => Lookup::Found(key.clone()),
@@ -121,7 +130,9 @@ impl<K: Clone + Send + Sync + 'static> Inner<K> {
             Err(_) => Err("the key fetch timed out".into()),
         };
         let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
-        state.attempted = Some(started);
+        // From the end of the fetch: a slow failure must not leave the requests that waited for it
+        // due for a fetch of their own, one after the other.
+        state.attempted = Some(Instant::now());
         match fetched {
             Ok(keys) => {
                 tracing::info!(
