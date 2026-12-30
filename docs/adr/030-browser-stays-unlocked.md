@@ -34,7 +34,6 @@ A browser keeps the data key, for every account, until the sign-in ends. There i
 
 - The browser has no XChaCha20-Poly1305, and only a WebCrypto key can be kept without being exported, so this one use is AES-256-GCM, with a new key for every value it encrypts ([ADR-018](./018-crypto-baseline.md)).
 - Without usable storage, the key stays in memory, as before.
-- IndexedDB version 2 moves each version 1 entry from its server address to the pair of that address and its stored account id. The sealed value was already bound to both, so it stays unchanged.
 
 ## Alternatives Considered
 

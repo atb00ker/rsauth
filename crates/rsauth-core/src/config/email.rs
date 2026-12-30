@@ -62,7 +62,7 @@ pub enum Signups {
     /// A pending account is created (`pending`), like a first provider sign-in: the guard
     /// refuses it until the application or an administrator approves it.
     Pending,
-    /// An active account is created (`open`, also read from `active`).
+    /// An active account is created (`open`).
     Open,
 }
 
@@ -96,7 +96,7 @@ impl FromStr for Signups {
         match value.to_ascii_lowercase().as_str() {
             "off" => Ok(Self::Off),
             "pending" => Ok(Self::Pending),
-            "open" | "active" => Ok(Self::Open),
+            "open" => Ok(Self::Open),
             _ => Err(ConfigError::new(vec![NEW_ACCOUNTS])),
         }
     }
@@ -523,7 +523,7 @@ mod tests {
         assert_eq!("off".parse::<Signups>().ok(), Some(Signups::Off));
         assert_eq!("Pending".parse::<Signups>().ok(), Some(Signups::Pending));
         assert_eq!("open".parse::<Signups>().ok(), Some(Signups::Open));
-        assert_eq!("active".parse::<Signups>().ok(), Some(Signups::Open));
+        assert!("active".parse::<Signups>().is_err());
         assert!("closed".parse::<Signups>().is_err());
     }
 }

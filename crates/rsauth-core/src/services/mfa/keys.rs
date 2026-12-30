@@ -538,8 +538,7 @@ impl MfaService {
 
     /// The WebAuthn user handle of an account (ADR-015): HMAC-SHA256 of its id under a key
     /// derived from `AUTH_MFA_KEY`. Stable across the account's keys, unlinkable to the account
-    /// without the server key, free of personal data, and in need of no storage. Keys registered
-    /// before carry the account id's 16 bytes; each key keeps the handle it was created with.
+    /// without the server key, free of personal data, and in need of no storage.
     fn handle(&self, user: UserId) -> Vec<u8> {
         let key = self
             .crypto

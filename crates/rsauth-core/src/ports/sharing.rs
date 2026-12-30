@@ -1,5 +1,5 @@
 //! `SharingRepository`: the storage of sharing keys and groups (ADR-024). Only `SharingService`
-//! uses it, and `VaultService` to see whether an account still shares.
+//! uses it, and `VaultService` to compare the sharing key of an account when it rotates.
 
 use async_trait::async_trait;
 

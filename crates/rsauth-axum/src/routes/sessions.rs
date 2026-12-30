@@ -1,5 +1,5 @@
-//! `/auth/*` routes of the sessions that password and OpenID Connect sign-in issue: sign-out,
-//! the caller's session list, and revocation. Mounted while either method is enabled.
+//! `/auth/*` routes of the sessions that every method but Microsoft issues: sign-out, the
+//! caller's session list, and revocation. Mounted while such a method is enabled.
 
 use axum::Json;
 use axum::extract::State;

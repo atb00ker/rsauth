@@ -3,7 +3,7 @@
 //! changes, enrollments), `MicrosoftService` (Microsoft Entra ID access tokens), `OidcService` (an
 //! ID token exchanged for a session: one instance each for OpenID Connect, Google, Apple, Okta, and
 //! Auth0), and `EmailService` (a code or link mailed to an address). `SessionService` serves the
-//! sessions that password and OpenID Connect sign-in issue. `AuthService` holds the enabled ones
+//! sessions that every method but Microsoft issues. `AuthService` holds the enabled ones
 //! and serves what they share (token dispatch, setup status, the caller's account, approval);
 //! `AdminService` administers accounts with the last-administrator guard; `LoginGuard` is the
 //! account lockout and per-IP failure limit of password sign-in; and `RateLimiter` limits the

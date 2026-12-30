@@ -72,25 +72,7 @@ function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE, 2);
     request.onupgradeneeded = ({ oldVersion }) => {
-      if (oldVersion === 0) {
-        request.result.createObjectStore(STORE);
-        return;
-      }
-      const upgrade = request.transaction;
-      if (!upgrade) throw new Error("Missing IndexedDB upgrade transaction");
-      const store = upgrade.objectStore(STORE);
-      // Version 1 used the server name alone. The sealed data is already bound to the account.
-      const entries = store.openCursor();
-      entries.onsuccess = () => {
-        const cursor = entries.result;
-        if (!cursor) return;
-        if (typeof cursor.key === "string") {
-          const entry = cursor.value as Entry;
-          store.put(entry, [cursor.key, entry.account]);
-          cursor.delete();
-        }
-        cursor.continue();
-      };
+      if (oldVersion === 0) request.result.createObjectStore(STORE);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);

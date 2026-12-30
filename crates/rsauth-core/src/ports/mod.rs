@@ -1,6 +1,5 @@
-//! Ports implemented by adapter crates: `Clock`, `TokenIssuer`,
-//! `UserRepository`, and `SessionRepository`, bundled as `Ports` for the services, plus the
-//! optional `IdentityVerifier` and `IdentityRepository` of Microsoft and OpenID Connect sign-in.
+//! Ports implemented by adapter crates and bundled as [`Ports`] for the services: storage,
+//! hashing, tokens, the clock, mail, and the checks of providers' tokens and security keys.
 //!
 //! Every async method returns `AuthResult<_>`; traits are `Send + Sync` and used as
 //! `Arc<dyn Trait>`. Infrastructure failures surface as `AuthError::internal("rsauth.<area>...")`.
@@ -53,14 +52,10 @@ pub(crate) use crate::ports::vaults::{VAULT_TRANSFER, transfer_id};
 /// The adapters the services run on. The `rsauth` facade fills it with the crypto and Postgres
 /// adapters; tests fill it with the in-memory fakes from the `testing` module.
 ///
-/// Built with [`Ports::new`] (fields stay readable). Ports of sign-in methods added later are
-/// optional and set with their own methods ([`Ports::identities`], [`Ports::microsoft`],
-/// [`Ports::oidc`], [`Ports::replays`], [`Ports::emails`], [`Ports::mailer`], [`Ports::keyed`], [`Ports::vaults`], [`Ports::digest`],
-/// [`Ports::sharing`], [`Ports::vault_keys`], [`Ports::mfa`],
-/// [`Ports::mfa_crypto`], [`Ports::passkeys`], [`Ports::webauthn`], [`Ports::opaque_records`],
-/// [`Ports::opaque`], [`Ports::signups`], [`Ports::access_tokens`]),
-/// so code
-/// that builds it keeps compiling. A service is only built for an enabled method, and only that
+/// Built with [`Ports::new`] (fields stay readable). Every other port is an `Option`, set with
+/// the method of its name. The vault's are always needed: [`Ports::vaults`], [`Ports::digest`],
+/// [`Ports::sharing`], and [`Ports::vault_keys`]. The others are needed only while the method or
+/// feature that uses them is on. A service is only built for an enabled method, and only that
 /// service receives the method's ports.
 #[derive(Clone)]
 #[non_exhaustive]

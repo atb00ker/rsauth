@@ -1,3 +1,6 @@
+-- Vault transfers between two sessions of one account: a new device's short-lived request
+-- (`recipient`), the open device that answers it (`approver`), and the sealed answer, which the
+-- server cannot open and hands out once (`spent`). One per account; it goes with either session.
 CREATE TABLE auth.vault_transfers (
   expires_at       timestamptz NOT NULL,
   next_poll        timestamptz NOT NULL,
