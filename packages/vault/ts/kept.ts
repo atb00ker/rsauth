@@ -22,12 +22,14 @@ const LABEL = "rsauth/vault/kept/v1";
 
 /**
  * The stored entry of an account on a server. `signIn` changes whenever a sign-in ends or another begins. `kid`
- * names the last key kept, and `replaced` the ones before it, which are never kept again.
+ * names the last key kept, `epoch` the newest vault epoch that key was checked against, and
+ * `replaced` the keys before it, which are never kept again.
  */
 type Entry = {
   account: string;
   signIn: string;
   kid?: string;
+  epoch?: number;
   replaced?: string[];
   sealed?: SealedKey;
 };
@@ -52,7 +54,8 @@ export type KeptKeys = {
   drop(): Promise<void>;
   /**
    * `standing` with the kept key, or with `held` (just unlocked, or handed over by the server).
-   * Saves a key that is `ready`, and deletes one that was replaced.
+   * Saves a key that is `ready`, and deletes one that was replaced. A key that another tab stored
+   * after `header` was read stays.
    */
   standing(
     memory: Memory,
@@ -110,6 +113,35 @@ function announce(place: Place): void {
     channel.postMessage(JSON.stringify(place));
     channel.close();
   }
+}
+
+function keyIdOf(keys: Keys): string {
+  return keys.slice(0, keys.indexOf("."));
+}
+
+/** `entry` with the key `kid`: the one before it counts as replaced. */
+function withKey(entry: Entry, kid: string, sealed: SealedKey, epoch?: number): Entry {
+  const { epoch: known, ...rest } = entry;
+  const before = entry.kid === undefined || entry.kid === kid ? [] : [entry.kid];
+  const next: Entry = { ...rest, kid, replaced: [...(entry.replaced ?? []), ...before], sealed };
+  const checked = epoch ?? (entry.kid === kid ? known : undefined);
+  if (checked !== undefined) {
+    next.epoch = checked;
+  }
+  return next;
+}
+
+/** Whether the kept key of `entry` came after `header`, which says nothing about it then. */
+function newer(entry: Entry, header: Header | null): boolean {
+  if (header === null) {
+    return false;
+  }
+  return (entry.replaced?.includes(header.kid) ?? false) || (entry.epoch ?? 0) > header.epoch;
+}
+
+/** The entry without its key; its id stays. */
+function unsealed({ sealed: _, ...rest }: Entry): Entry {
+  return rest;
 }
 
 function bound(server: string, account: string): Uint8Array<ArrayBuffer> {
@@ -217,17 +249,20 @@ function keptKeys(place: Place, watch: SignInWatch): KeptKeys {
     }
   };
 
-  const save = async (keys: Keys): Promise<boolean> => {
+  /** `epoch` is that of the header `keys` was just checked against. */
+  const save = async (keys: Keys, epoch?: number): Promise<boolean> => {
     try {
       const sealed = await seal(name, account, keys);
-      const kid = keys.slice(0, keys.indexOf("."));
+      const kid = keyIdOf(keys);
       return await transaction((store, entry) => {
         if (!current(entry) || entry.replaced?.includes(kid)) {
           return false;
         }
-        const replaced = entry.replaced ?? [];
-        const before = entry.kid === undefined || entry.kid === kid ? [] : [entry.kid];
-        store.put({ ...entry, kid, replaced: [...replaced, ...before], sealed }, place);
+        // Another key that was checked against a later header stays.
+        if (epoch !== undefined && entry.kid !== kid && (entry.epoch ?? 0) > epoch) {
+          return false;
+        }
+        store.put(withKey(entry, kid, sealed, epoch), place);
         return true;
       }, place);
     } catch {
@@ -235,21 +270,26 @@ function keptKeys(place: Place, watch: SignInWatch): KeptKeys {
     }
   };
 
-  const drop = async (): Promise<void> => {
+  const remove = async (applies: (entry: Entry) => boolean): Promise<void> => {
     if (!watch.started()) {
       return;
     }
     await transaction((store, entry) => {
-      if (current(entry)) {
-        const { sealed: _, ...rest } = entry;
-        store.put(rest, place);
+      if (current(entry) && applies(entry)) {
+        store.put(unsealed(entry), place);
       }
     }, place);
   };
 
+  const drop = (): Promise<void> => remove(() => true);
+
+  // Compared in the transaction that deletes: another tab may have stored a newer key meanwhile.
+  const dropJudged = (keys: Keys, header: Header | null): Promise<void> =>
+    remove((entry) => entry.kid === keyIdOf(keys) && !newer(entry, header));
+
   return {
     load,
-    save,
+    save: (keys) => save(keys),
     drop,
     close,
     async standing(memory, header, retired, held) {
@@ -259,18 +299,18 @@ function keptKeys(place: Place, watch: SignInWatch): KeptKeys {
         stood = standing(keys, memory, header, retired);
       } catch (error) {
         // Other errors say that the server misbehaves, not that the key ended.
-        if (isVaultError(error, "StartedOver")) {
-          await drop();
+        if (keys !== null && isVaultError(error, "StartedOver")) {
+          await dropJudged(keys, header);
         }
         throw error;
       }
       if (stood.standing === "ready" && keys !== null) {
-        await save(keys);
+        await save(keys, header?.epoch);
         return { ...stood, keys };
       }
       // Without a key to compare, a failed read must not delete a good one.
       if (keys !== null && (stood.standing === "ask_server" || stood.standing === "locked")) {
-        await drop();
+        await dropJudged(keys, header);
       }
       return stood as Exclude<Standing, { standing: "ready" }>;
     },

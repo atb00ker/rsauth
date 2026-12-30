@@ -348,3 +348,65 @@ test("a transferred key stays unlocked with its checked epoch", async () => {
   await page.waitForFunction(() => "app" in globalThis);
   assert.ok(await signIn(page, account));
 });
+
+test("a tab with an old header keeps the newer key that another tab stored", async () => {
+  const first = await tab();
+  await signIn(first, "account-a");
+  const second = await tab();
+  await signIn(second, "account-a");
+  const header = await first.evaluate(async () => {
+    const keys = app.generateKeys();
+    const header = app.header(keys, 1);
+    await app.kept.standing(null, header, [], keys);
+    return header;
+  });
+  // The second tab read the header; meanwhile the key is replaced and kept.
+  const fresh = await saveNewKey(first);
+  const answer = await second.evaluate(
+    async (header) => (await app.kept.standing(null, header, [])).standing,
+    header
+  );
+  assert.equal(answer, "locked");
+  assert.equal(await first.evaluate(() => app.kept.load()), fresh);
+});
+
+test("a header older than the kept key deletes nothing in a browser that never kept its key", async () => {
+  const page = await tab();
+  await signIn(page, "account-a");
+  const left = await page.evaluate(async () => {
+    const header = app.header(app.generateKeys(), 1);
+    const fresh = app.generateKeys();
+    await app.kept.standing(null, app.header(fresh, 2), [], fresh);
+    await app.kept.standing(null, header, []);
+    return (await app.kept.load()) === fresh;
+  });
+  assert.equal(left, true);
+});
+
+test("a replaced key held by a tab does not delete the kept one", async () => {
+  const page = await tab();
+  await signIn(page, "account-a");
+  const left = await page.evaluate(async () => {
+    const old = app.generateKeys();
+    const fresh = app.generateKeys();
+    const header = app.header(fresh, 2);
+    await app.kept.standing(null, header, [], fresh);
+    await app.kept.standing(null, header, [], old);
+    return (await app.kept.load()) === fresh;
+  });
+  assert.equal(left, true);
+});
+
+test("a tab with an old header replaces no newer key", async () => {
+  const page = await tab();
+  await signIn(page, "account-a");
+  const answer = await page.evaluate(async () => {
+    const old = app.generateKeys();
+    const oldHeader = app.header(old, 1);
+    const fresh = app.generateKeys();
+    await app.kept.standing(null, app.header(fresh, 2), [], fresh);
+    const { standing } = await app.kept.standing(null, oldHeader, [], old);
+    return { standing, newer: (await app.kept.load()) === fresh };
+  });
+  assert.deepEqual(answer, { standing: "ready", newer: true });
+});
