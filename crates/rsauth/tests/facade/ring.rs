@@ -1,3 +1,4 @@
+mod changed_keys;
 pub(crate) mod device;
 mod random;
 mod regressions;
@@ -113,7 +114,7 @@ async fn a_private_group_and_a_group_inside_it() {
     assert!(a.read(&auth).await.is_empty());
     assert!(a.ring.group(ROOT).unwrap().header().is_none());
     assert_eq!(a.ring.group(CHILD).unwrap().parent(), Some(ROOT));
-    assert!(a.ring.writing(&a.keys, CHILD).is_some());
+    assert!(a.ring.writing(&a.keys, &a.trust, CHILD).is_some());
 }
 
 #[tokio::test]
@@ -127,7 +128,7 @@ async fn a_first_share_keeps_the_keys() {
     let key = kid(&a, CHILD);
     let record = a
         .ring
-        .writing(&a.keys, CHILD)
+        .writing(&a.keys, &a.trust, CHILD)
         .unwrap()
         .seal_json(
             &mut OsRandom,
@@ -403,10 +404,11 @@ async fn a_disabled_account_goes_out_with_the_next_key() {
 }
 
 #[tokio::test]
-async fn a_changed_key_stops_the_plan() {
+async fn a_changed_key_stops_the_plan_when_the_switch_is_on() {
     let Team {
         auth, mut a, mut b, ..
     } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     b.replace_sharing_key(&auth).await;
     a.read(&auth).await;
@@ -454,6 +456,7 @@ async fn a_removal_leaves_out_somebody_with_a_changed_key() {
         mut c,
         ..
     } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
     make_shared(&auth, &mut a, ROOT, vec![b.id(), c.id()]).await;
     b.read(&auth).await;
     c.read(&auth).await;
@@ -549,6 +552,7 @@ async fn a_manager_edit_checks_an_explicit_fetched_key_even_without_a_grant() {
     let Team {
         auth, mut a, mut b, ..
     } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
     make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
     b.accept(&auth, ROOT).await;
     let new_key = b.replace_sharing_key(&auth).await;

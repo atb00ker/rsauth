@@ -87,7 +87,7 @@ pub use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_rp_id, new_id, new_p
 pub use crate::transfer::{
     TransferContext, TransferRequest, VaultTransfer, approve_transfer, transfer_request_id,
 };
-pub use crate::trust::{Familiarity, Trust};
+pub use crate::trust::{Familiarity, KeyChange, Notice, Trust};
 
 /// A source of cryptographically secure random bytes: the operating system ([`OsRandom`], feature
 /// `os`) or `crypto.getRandomValues` in applications, a fixed stream only in tests. Nonces come

@@ -806,3 +806,21 @@ fn a_replaced_sharing_key_reads_known_groups_only() {
     );
     assert!(device.group(OTHER).is_none());
 }
+
+#[test]
+fn turning_off_end_to_end_encryption_gives_a_notice() {
+    let mut bob = person(BOB, 2);
+    let alice = person(ALICE, 1);
+    bob.accept(&alice);
+    bob.trust.saw_open(ALICE, true);
+    assert_eq!(bob.trust.notices().count(), 0, "first sight only remembers");
+    bob.trust.saw_open(ALICE, false);
+    assert_eq!(bob.trust.notices().count(), 0);
+    bob.trust.saw_open(ALICE, true);
+    let notices: Vec<_> = bob.trust.notices().collect();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].1.change, crate::KeyChange::ServerCanOpen);
+    assert!(!bob.trust.held(ALICE));
+    bob.trust.dismiss(ALICE);
+    assert_eq!(bob.trust.notices().count(), 0);
+}

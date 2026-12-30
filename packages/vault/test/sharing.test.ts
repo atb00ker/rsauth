@@ -4,6 +4,7 @@ import { before, test } from "node:test";
 import {
   acceptKey,
   createVault,
+  dismissNotice,
   familiarity,
   generateIdentity,
   generateKeys,
@@ -11,6 +12,7 @@ import {
   isVaultError,
   keyCode,
   keyId,
+  keyNotices,
   loadVault,
   newRecoveryKey,
   newSlotId,
@@ -24,7 +26,9 @@ import {
   type Sharing,
   saveSharing,
   sealFor,
+  stopOnChange,
   type Trust,
+  takeKey,
   uncompared,
 } from "@rsauth/vault";
 
@@ -91,6 +95,33 @@ test("a sharing key can be accepted, compared, and replaced", () => {
   assert.equal(familiarity(ann.trust, bob.account, next), "changed");
   ann.trust = acceptKey(ann.trust, bob.account, next, true);
   assert.equal(familiarity(ann.trust, bob.account, next), "verified");
+});
+
+test("a changed key gives a notice, and the switch holds it back", () => {
+  const ann = person();
+  const bob = person();
+  ann.trust = acceptKey(ann.trust, bob.account, publicKey(bob.identity), true);
+  const next = publicKey(replaceIdentity(bob.trust, bob.identity).identity);
+
+  const taken = takeKey(ann.trust, bob.account, next);
+  assert.equal(taken.taken, true);
+  assert.equal(familiarity(taken.trust, bob.account, next), "accepted");
+  assert.deepEqual(keyNotices(taken.trust), [
+    {
+      account: bob.account,
+      change: "not_confirmed",
+      code: keyCode(bob.account, next),
+      held: false,
+    },
+  ]);
+  assert.deepEqual(keyNotices(dismissNotice(taken.trust, bob.account)), []);
+
+  const held = takeKey(stopOnChange(ann.trust, true), bob.account, next);
+  assert.equal(held.taken, false);
+  assert.equal(familiarity(held.trust, bob.account, next), "changed");
+  assert.equal(keyNotices(held.trust)[0]?.held, true);
+  const compared = acceptKey(held.trust, bob.account, next, true);
+  assert.deepEqual(keyNotices(compared), []);
 });
 
 test("the sharing key and trust survive a round trip", () => {

@@ -33,6 +33,15 @@ impl KeyRing {
         people: &People,
     ) -> Result<Planned, VaultError> {
         self.check_access(caller.access)?;
+        let mut taken = trust.clone();
+        if caller.access == Access::EndToEnd {
+            for (account, key) in people {
+                if let Some(key) = key {
+                    taken.take(account, key)?;
+                }
+            }
+        }
+        let trust = &taken;
         let draft = Draft::new(self, caller, trust, people, operations)?;
         let mut changed = draft
             .wants

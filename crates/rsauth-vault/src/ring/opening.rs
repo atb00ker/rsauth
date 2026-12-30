@@ -3,7 +3,7 @@ mod headers;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::VaultError;
-use crate::group::{Caller, GroupHeader, GroupState, PastKey, check, open_grant};
+use crate::group::{Caller, GroupHeader, GroupState, PastKey, Person, check, open_grant};
 use crate::group_slots::open_parent_slot;
 use crate::identity::same_check;
 use crate::key::Kid;
@@ -43,16 +43,34 @@ impl KeyRing {
             if self.waiting.contains_key(&state.id) && !retry {
                 continue;
             }
-            let result = self.open(caller, trust, &state).and_then(|held| {
+            let mut result = self.open(caller, trust, &state).and_then(|held| {
                 held.check_mark()?;
                 Ok(held)
             });
+            if caller.access == Access::EndToEnd
+                && let Err(Stop {
+                    error: VaultError::KeyChanged(signer),
+                    ..
+                }) = &result
+                && take_signer(trust, &state, signer)
+            {
+                result = self.open(caller, trust, &state).and_then(|held| {
+                    held.check_mark()?;
+                    Ok(held)
+                });
+            }
             match result {
                 Ok(held) => {
                     if caller.access == Access::EndToEnd
-                        && let Place::Shared { header, digest, .. } = &held.place
+                        && let Place::Shared {
+                            header,
+                            digest,
+                            members,
+                            ..
+                        } = &held.place
                     {
                         trust.see(&state.id, header.epoch, digest.clone());
+                        take_listed(trust, caller.identity.account(), header, members);
                     }
                     self.waiting.remove(&state.id);
                     self.groups.insert(state.id, held);
@@ -182,4 +200,36 @@ fn merged_past(before: Option<&HeldGroup>, received: &[PastKey]) -> Vec<PastKey>
         .chain(received)
         .cloned()
         .collect()
+}
+
+/// The rule for a changed key that a checked header lists: only the key the server reports as the
+/// member's current one is taken ([`Trust::take_listed`]).
+fn take_listed(trust: &mut Trust, account: &str, header: &GroupHeader, members: &[Person]) {
+    for person in members.iter().filter(|person| person.account != account) {
+        trust.saw_open(&person.account, person.open);
+        if let Some(member) = header.member(&person.account)
+            && member.signing == person.signing
+        {
+            trust.take_listed(member);
+        }
+    }
+}
+
+/// Takes the changed key of the signer of the newest header, when the server reports it as the
+/// signer's current one. Returns whether the key now counts, so that the group can open again.
+fn take_signer(trust: &mut Trust, state: &GroupState, signer: &str) -> bool {
+    let Some(header) = state
+        .headers
+        .last()
+        .and_then(|signed| serde_json::from_str::<GroupHeader>(&signed.header).ok())
+    else {
+        return false;
+    };
+    let reported = state.members.iter().find(|person| person.account == signer);
+    match (header.member(signer), reported) {
+        (Some(member), Some(person)) if member.signing == person.signing => {
+            trust.take_listed(member)
+        }
+        _ => false,
+    }
 }

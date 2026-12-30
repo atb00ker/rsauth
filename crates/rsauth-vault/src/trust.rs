@@ -11,7 +11,7 @@ use crate::Random;
 use crate::encoding::{decode_exact, encode};
 use crate::error::VaultError;
 use crate::group::Member;
-use crate::identity::{Identity, PublicKey};
+use crate::identity::{Identity, PublicKey, fingerprint_code};
 use crate::keys::Keys;
 use crate::memory::Access;
 
@@ -37,6 +37,37 @@ pub(crate) struct Pin {
     pub(crate) fingerprint: String,
     pub(crate) signing: String,
     verified: bool,
+    /// Whether the server could open their account when a group last said so, `None` before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    open: Option<bool>,
+}
+
+/// Why somebody's key needs a notice.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum KeyChange {
+    /// Another key, which the old one did not confirm. Show the new code ([`Notice::code`]).
+    NotConfirmed,
+    /// The same key, but the server can now open their account: they turned off end-to-end
+    /// encryption, so the server can open what is shared with them.
+    ServerCanOpen,
+}
+
+/// A change of somebody's key to show the person until they dismiss it ([`Trust::dismiss`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notice {
+    pub change: KeyChange,
+    fingerprint: String,
+    signing: String,
+}
+
+impl Notice {
+    /// The code of the key the notice is about, to compare with the person.
+    pub fn code(&self) -> Result<String, VaultError> {
+        fingerprint_code(&self.fingerprint)
+    }
 }
 
 /// The last header of a group this account checked.
@@ -61,6 +92,11 @@ pub struct Trust {
     earlier: Vec<Zeroizing<String>>,
     #[serde(default)]
     position: i64,
+    /// "Stop Sharing When a Key Changes".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stop_on_change: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    notices: BTreeMap<String, Notice>,
 }
 
 impl std::fmt::Debug for Trust {
@@ -104,7 +140,11 @@ impl Trust {
 
     /// Whether an update carries new trust information beyond the page position.
     pub fn worth_saving(&self, saved: &Self) -> bool {
-        self.people != saved.people || self.groups != saved.groups || self.earlier != saved.earlier
+        self.people != saved.people
+            || self.groups != saved.groups
+            || self.earlier != saved.earlier
+            || self.stop_on_change != saved.stop_on_change
+            || self.notices != saved.notices
     }
 
     pub(crate) fn reached(&mut self, position: i64) {
@@ -134,13 +174,112 @@ impl Trust {
         key: &PublicKey,
         verified: bool,
     ) -> Result<(), VaultError> {
+        let fingerprint = key.fingerprint(account)?;
+        if verified {
+            self.notices
+                .retain(|other, notice| other != account || notice.fingerprint != fingerprint);
+        }
+        let open = self.people.get(account).and_then(|pin| pin.open);
         let pin = Pin {
-            fingerprint: key.fingerprint(account)?,
+            fingerprint,
             signing: key.signing.clone(),
             verified,
+            open,
         };
         self.people.insert(account.to_owned(), pin);
         Ok(())
+    }
+
+    /// Whether "Stop Sharing When a Key Changes" is on. Off by default.
+    pub fn stops_on_change(&self) -> bool {
+        self.stop_on_change
+    }
+
+    /// Turns "Stop Sharing When a Key Changes" on or off for every device of the account. With it
+    /// off, a changed key counts as not compared and sharing goes on. With it on, nothing more
+    /// goes to that person until the codes are compared and the key accepted ([`Trust::accept`]).
+    pub fn stop_on_change(&mut self, on: bool) {
+        self.stop_on_change = on;
+    }
+
+    /// Takes `key`, which the server reports for `account`, when it is not the accepted one: with
+    /// "Stop Sharing When a Key Changes" off it counts as accepted without comparing; either way
+    /// the person gets a notice. Returns whether the key now counts. A new person's key is not
+    /// taken: accept it with [`Trust::accept`].
+    pub fn take(&mut self, account: &str, key: &PublicKey) -> Result<bool, VaultError> {
+        let fingerprint = key.fingerprint(account)?;
+        Ok(self.take_key(account, &fingerprint, &key.signing))
+    }
+
+    pub(crate) fn take_listed(&mut self, member: &Member) -> bool {
+        self.take_key(&member.account, &member.fingerprint, &member.signing)
+    }
+
+    fn take_key(&mut self, account: &str, fingerprint: &str, signing: &str) -> bool {
+        let Some(pin) = self.people.get_mut(account) else {
+            return false;
+        };
+        if pin.fingerprint == fingerprint && pin.signing == signing {
+            return true;
+        }
+        self.notices.insert(
+            account.to_owned(),
+            Notice {
+                change: KeyChange::NotConfirmed,
+                fingerprint: fingerprint.to_owned(),
+                signing: signing.to_owned(),
+            },
+        );
+        if self.stop_on_change {
+            return false;
+        }
+        fingerprint.clone_into(&mut pin.fingerprint);
+        signing.clone_into(&mut pin.signing);
+        pin.verified = false;
+        true
+    }
+
+    /// Remembers whether the server can open `account`, from a group's member list, and gives a
+    /// notice when it could not before.
+    pub(crate) fn saw_open(&mut self, account: &str, open: bool) {
+        let Some(pin) = self.people.get_mut(account) else {
+            return;
+        };
+        if pin.open == Some(false) && open {
+            self.notices.insert(
+                account.to_owned(),
+                Notice {
+                    change: KeyChange::ServerCanOpen,
+                    fingerprint: pin.fingerprint.clone(),
+                    signing: pin.signing.clone(),
+                },
+            );
+        }
+        pin.open = Some(open);
+    }
+
+    /// The changes to show, by account.
+    pub fn notices(&self) -> impl Iterator<Item = (&str, &Notice)> {
+        self.notices
+            .iter()
+            .map(|(account, notice)| (account.as_str(), notice))
+    }
+
+    /// Removes the notice about `account` once the person has seen it.
+    pub fn dismiss(&mut self, account: &str) {
+        self.notices.remove(account);
+    }
+
+    /// Whether nothing more may go to `account`: their key changed while "Stop Sharing When a Key
+    /// Changes" was on, and the new key is not accepted yet.
+    pub fn held(&self, account: &str) -> bool {
+        self.notices.get(account).is_some_and(|notice| {
+            notice.change == KeyChange::NotConfirmed
+                && self
+                    .people
+                    .get(account)
+                    .is_some_and(|pin| pin.fingerprint != notice.fingerprint)
+        })
     }
 
     /// The epoch of the last header of `group` this account checked: ask the server for the
@@ -163,6 +302,7 @@ impl Trust {
             fingerprint: member.fingerprint.clone(),
             signing: member.signing.clone(),
             verified: false,
+            open: pin.and_then(|pin| pin.open),
         };
         self.people.insert(member.account.clone(), pin);
     }

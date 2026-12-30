@@ -373,14 +373,36 @@ impl KeyRing {
     }
 
     /// Keys for writing new records. A private group must originate under the current account key.
-    pub fn writing(&self, account: &Keys, id: &str) -> Option<&Keys> {
+    /// Nothing is written to a group with somebody whose changed key is held back
+    /// ([`Trust::held`]), or, with "Stop Sharing When a Key Changes" on, whose key the server
+    /// reports as another than the accepted one.
+    pub fn writing(&self, account: &Keys, trust: &Trust, id: &str) -> Option<&Keys> {
         let group = self.group(id)?;
         if self.waiting.contains_key(id)
             || matches!(&group.place, Place::Private { origin, .. } if origin != account.kid())
+            || self.holds(trust, group)
         {
             return None;
         }
         Some(group.keys())
+    }
+
+    fn holds(&self, trust: &Trust, group: &HeldGroup) -> bool {
+        if self.access == Access::Server {
+            return false;
+        }
+        let parent = group.parent().and_then(|id| self.group(id));
+        group
+            .members()
+            .iter()
+            .chain(parent.into_iter().flat_map(HeldGroup::members))
+            .any(|person| {
+                trust.held(&person.account)
+                    || (trust.stops_on_change()
+                        && trust
+                            .pin(&person.account)
+                            .is_some_and(|pin| pin.signing != person.signing))
+            })
     }
 
     fn check_access(&self, access: Access) -> Result<(), VaultError> {

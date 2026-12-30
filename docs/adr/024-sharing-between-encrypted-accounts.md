@@ -28,7 +28,9 @@ Password managers solve this with a second key: each shared collection has a key
 
 - The code of a key is six groups of five digits, from a hash of the account id and both public keys. Two people compare it over a call or in person.
 - A client accepts a key once, and remembers it in the account's **trust**: the accepted keys, and the last header of each group. Trust is sealed under the data key and stored on the server, so all devices of the account share it. The sharing key would not do: it outlives a rotation of the data key. Its revision only grows, and a device refuses one below the highest it stored.
-- The library encrypts nothing for a key that was never accepted (`Untrusted`), and refuses a key that differs from the accepted one (`KeyChanged`) until the person accepts it again. Applications show both, and never accept a changed key silently.
+- The library encrypts nothing for a key that was never accepted (`Untrusted`).
+- A key that differs from the accepted one gives a notice (`Trust::notices`) with the person, the new code and the reason. By default sharing goes on: the device takes the key as not compared, but only the one the server reports as current, and renews the lists it manages with it, so the old key, which the server may have had, stops opening them. With "Stop Sharing When a Key Changes" (`Trust::stop_on_change`) on, nothing more goes to that person, in any list, until the codes are compared and the key accepted (`KeyChanged`, `KeyRing::writing`). The switch is the person's, sealed with the accepted keys, so the server can neither read nor change it.
+- A notice also says when somebody turns off end-to-end encryption: the key stays, but the server can now open what is shared with them.
 - Accepting without comparing is possible and recorded as such. It protects against a server that turns dishonest later, not against one that was dishonest from the start.
 
 ### Groups
@@ -41,7 +43,7 @@ A group is a set of accounts with one random key of the same kind as an account'
 - **Adding** a member keeps the key and needs one grant. New members can read what the group wrote before.
 - **Removing** a member makes a new key for everybody who stays. The old key is wrapped under the new one, so earlier records stay readable, and records move to the new key as they are next written. The server refuses a change that removes somebody and keeps the key.
 - **Leaving** also declines an invitation. The server drops the member at once. The next device of a manager sees that somebody is gone and replaces the key.
-- A member whose sharing key changed counts as removed and added: managers accept the new key, and the group gets a new one.
+- A member whose sharing key changed counts as removed and added: managers take the new key, and the group gets a new one.
 - A group has at most 100 members, one account manages at most 1000 groups, and the last manager cannot leave others behind. Everybody else can always leave, also when the managers' accounts are gone.
 
 ### Invitations
@@ -66,7 +68,7 @@ A server job can create or change groups for a server-readable account after ope
 
 ### A stolen device
 
-Rotating the data key does not change the sharing key, which the thief has as well. The person replaces the sharing key (`Trust::replace`), rotates the data key with the new state in the same request, and renews every group they manage. The other members see the changed key and accept it again.
+Rotating the data key does not change the sharing key, which the thief has as well. The person replaces the sharing key (`Trust::replace`), rotates the data key with the new state in the same request, and renews every group they manage. The other members see a notice about the changed key.
 
 From the rotation on, the old data key writes no state that a device with the new one opens, proves nothing to the server, and the old sharing key introduces no group.
 
@@ -105,6 +107,10 @@ From the rotation on, the old data key writes no state that a device with the ne
 - The server says which group belongs to a collection. Applications seal the collection's name and id under the group key, so that a swapped group is noticed.
 - Every change of a group stores a header, without a limit on their number. Applications limit requests as for their own routes.
 - An account that loses every vault slot loses its groups too, until a manager adds it again with its new key.
+- By default a dishonest server can pass off a key of its own for somebody, and the notice is the only sign of it. Nobody can tell a false key from a real one before two people compare their codes.
+- The old key does not confirm the new one yet, so every notice of a changed key says that it was not confirmed, also after somebody turned on end-to-end encryption.
+- In a list that somebody else manages, their device decides who gets the key of the list. The switch only holds back what this account writes.
+- A new device can be shown an older copy of the switch, as of everything else it has not seen yet.
 
 ## Alternatives Considered
 

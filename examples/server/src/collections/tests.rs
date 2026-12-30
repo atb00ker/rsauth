@@ -212,7 +212,7 @@ async fn records_follow_a_collection_without_resealing(pool: PgPool) {
     let path = format!("{records}/first");
     let envelope = owner
         .ring
-        .writing(&owner.keys, &child)
+        .writing(&owner.keys, &owner.trust, &child)
         .unwrap()
         .seal_json(&mut OsRandom, LABEL, "note", "first", r#"{"note":"milk"}"#)
         .unwrap();
