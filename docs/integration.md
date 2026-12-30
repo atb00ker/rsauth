@@ -2276,9 +2276,9 @@ A challenge is single use and lasts `AUTH_MFA_CHALLENGE_MINUTES`; wrong codes co
 | Start an authenticator | `mfa().begin(&principal)`, returns `TotpSetup` (`secret`, `uri`) | `POST /auth/mfa/totp/begin` |
 | Confirm it with a code | `mfa().confirm(&principal, code, &client, access_tokens)`; revokes the other sessions | `POST /auth/mfa/totp/confirm` |
 | Raise the session for sensitive changes | `mfa().step_up(&principal, code, &client)` | `POST /auth/mfa/step-up` |
-| Remove the authenticator | `mfa().remove(&principal, code, &client, access_tokens)`; `LAST_FACTOR` while the role requires it | `DELETE /auth/mfa/totp` |
+| Remove the authenticator | `mfa().remove(&principal, code, &client, access_tokens)`; `LAST_FACTOR` while the role requires it, or while security keys are off and a stored key would leave a second step that nothing answers | `DELETE /auth/mfa/totp` |
 | New recovery codes (10, shown once) | `mfa().generate(&principal, code, &client)` | `POST /auth/mfa/recovery-codes` |
-| Delete recovery codes | `mfa().clear(&principal, code, &client)` | `DELETE /auth/mfa/recovery-codes` |
+| Delete recovery codes | `mfa().clear(&principal, code, &client)`; `LAST_FACTOR` while only they answer a stored key | `DELETE /auth/mfa/recovery-codes` |
 | Current state | `mfa().summary(&user, principal.method)`; `required` is `false` for Microsoft and OpenID Connect callers | `mfa` in `GET /auth/me` |
 
 `access_tokens` is `None` unless the person chooses what happens to their access tokens (`AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false`, [Personal Access Tokens](#personal-access-tokens)).

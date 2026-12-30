@@ -3,10 +3,11 @@
 //! previous one (`AUTH_OPAQUE_KEY_PREVIOUS`), which answers only the records made under it.
 
 use crate::config::{AuthConfig, OpaqueSetup};
+use crate::entities::AcceptedWays;
 #[cfg(feature = "password")]
 use crate::entities::OpaqueRecord;
 use crate::error::{AuthError, AuthResult};
-use crate::ports::OpaqueServer;
+use crate::ports::{OpaqueServer, Ports};
 use crate::values::base64;
 
 /// One server setup with its public key (base64url), which every record made under it carries.
@@ -102,6 +103,25 @@ impl Setups {
             current,
             previous,
         }))
+    }
+
+    /// The ways to sign in this server accepts, with the setups of `config` that `ports` can read.
+    pub(crate) fn accepted(ports: &Ports, config: &AuthConfig) -> AuthResult<AcceptedWays> {
+        let setups = match &ports.opaque {
+            Some(server) => Self::load(server.as_ref(), config)?,
+            None => None,
+        };
+        Ok(Self::ways(setups.as_ref(), config))
+    }
+
+    /// The ways to sign in this server accepts, with `setups`.
+    pub(crate) fn ways(setups: Option<&Self>, config: &AuthConfig) -> AcceptedWays {
+        let mut accepted = config.accepted();
+        if let Some(setups) = setups {
+            let keys = setups.keys().into_iter();
+            accepted.passwords = keys.map(|key| (setups.suite.to_owned(), key)).collect();
+        }
+        accepted
     }
 
     /// The setup every new record is made under.

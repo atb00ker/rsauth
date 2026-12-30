@@ -13,7 +13,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{
-    AccessTokenChoice, Caller, MustRemain, NewRecord, Removal, Session, User, UserPatch,
+    AcceptedWays, AccessTokenChoice, Caller, MustRemain, NewRecord, Removal, Session, User,
+    UserPatch,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::ports::{
@@ -92,9 +93,16 @@ impl Racing {
                     disabled: Some(true),
                     ..UserPatch::default()
                 };
-                UserRepository::update(self.store.as_ref(), None, user, &patch, now)
-                    .await
-                    .expect("disabled");
+                UserRepository::update(
+                    self.store.as_ref(),
+                    None,
+                    user,
+                    &patch,
+                    now,
+                    &AcceptedWays::default(),
+                )
+                .await
+                .expect("disabled");
             }
             Change::Remove => {
                 let caller = Caller {

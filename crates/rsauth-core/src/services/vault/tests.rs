@@ -6,7 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::*;
 use crate::config::AuthConfig;
-use crate::entities::{OwnSlotInput, PublicKeyInput};
+use crate::entities::{AcceptedWays, OwnSlotInput, PublicKeyInput};
 use crate::services::fixture::Harness;
 use crate::testing::{FakeTokens, Fakes};
 use crate::values::VaultScheme;
@@ -1666,9 +1666,16 @@ async fn a_job_opens_only_active_accounts() {
         ..crate::entities::UserPatch::default()
     };
     let at = setup.harness.fakes.clock.now();
-    UserRepository::update(store.as_ref(), None, setup.caller.user_id, &patch, at)
-        .await
-        .expect("disabled");
+    UserRepository::update(
+        store.as_ref(),
+        None,
+        setup.caller.user_id,
+        &patch,
+        at,
+        &AcceptedWays::default(),
+    )
+    .await
+    .expect("disabled");
     assert!(matches!(job(&setup).await, Err(AuthError::Unauthorized)));
 }
 

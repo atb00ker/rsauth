@@ -513,7 +513,13 @@ async fn finds_no_disabled_or_pending_account() {
     for (disabled, found) in [(true, false), (false, true)] {
         fakes
             .store
-            .update(None, user.id, &disable(disabled), now)
+            .update(
+                None,
+                user.id,
+                &disable(disabled),
+                now,
+                &AcceptedWays::default(),
+            )
             .await
             .expect("updated");
         for handle in handles {

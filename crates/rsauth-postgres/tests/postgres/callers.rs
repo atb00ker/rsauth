@@ -3,9 +3,9 @@
 //! was verified.
 
 use rsauth_core::{
-    AccessToken, AccessTokenId, AccessTokenRepository, AuthError, Caller, Email, EmailRepository,
-    OpaqueEnrollment, OpaqueRepository, Role, Scope, SessionId, SessionRepository, TokenHash,
-    UserId, UserPatch, UserRepository,
+    AcceptedWays, AccessToken, AccessTokenId, AccessTokenRepository, AuthError, Caller, Email,
+    EmailRepository, OpaqueEnrollment, OpaqueRepository, Role, Scope, SessionId, SessionRepository,
+    TokenHash, UserId, UserPatch, UserRepository,
 };
 use rsauth_postgres::{
     SqlxAccessTokenRepository, SqlxEmailRepository, SqlxOpaqueRepository, SqlxSessionRepository,
@@ -105,7 +105,7 @@ async fn a_demoted_or_disabled_administrator_writes_nothing(pool: PgPool) {
         ..UserPatch::default()
     };
     users
-        .update(None, second.id, &demote, at(1))
+        .update(None, second.id, &demote, at(1), &AcceptedWays::default())
         .await
         .expect("demoted");
 
@@ -114,7 +114,13 @@ async fn a_demoted_or_disabled_administrator_writes_nothing(pool: PgPool) {
         ..UserPatch::default()
     };
     let error = users
-        .update(Some(&caller), second.id, &promote, at(2))
+        .update(
+            Some(&caller),
+            second.id,
+            &promote,
+            at(2),
+            &AcceptedWays::default(),
+        )
         .await
         .expect_err("demoted");
     assert!(matches!(error, AuthError::Forbidden { .. }), "{error:?}");
@@ -131,11 +137,11 @@ async fn a_demoted_or_disabled_administrator_writes_nothing(pool: PgPool) {
         ..UserPatch::default()
     };
     users
-        .update(None, second.id, &disable, at(3))
+        .update(None, second.id, &disable, at(3), &AcceptedWays::default())
         .await
         .expect("disabled");
     let error = users
-        .delete(Some(&caller), root.id)
+        .delete(Some(&caller), root.id, &AcceptedWays::default())
         .await
         .expect_err("disabled");
     assert!(matches!(error, AuthError::Unauthorized), "{error:?}");
@@ -229,13 +235,25 @@ async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
         ..UserPatch::default()
     };
     users
-        .update(Some(&root), alice.id, &patch, at(3))
+        .update(
+            Some(&root),
+            alice.id,
+            &patch,
+            at(3),
+            &AcceptedWays::default(),
+        )
         .await
         .expect("updated");
     assert_eq!(sessions.list(alice.id).await.expect("lists").len(), 1);
     patch.end_access = true;
     let updated = users
-        .update(Some(&root), alice.id, &patch, at(3))
+        .update(
+            Some(&root),
+            alice.id,
+            &patch,
+            at(3),
+            &AcceptedWays::default(),
+        )
         .await
         .expect("updated");
     assert_eq!(updated.access_ended_at, Some(at(3)));

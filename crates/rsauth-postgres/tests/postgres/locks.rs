@@ -64,7 +64,8 @@ async fn sending_a_code_waits_for_a_removed_address(pool: PgPool) {
             done(sent);
             done(removed);
         } else {
-            let (sent, removed) = tokio::join!(send, users.update(None, jane, &gone, at(1)));
+            let (sent, removed) =
+                tokio::join!(send, users.update(None, jane, &gone, at(1), &accepted));
             done(sent);
             done(removed);
         }

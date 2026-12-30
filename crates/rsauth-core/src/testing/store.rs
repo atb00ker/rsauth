@@ -317,17 +317,17 @@ impl State {
         }
     }
 
-    /// Deletes an account with everything that hangs on it; with `pending` only while it waits
-    /// for approval.
-    fn delete_user(&mut self, id: UserId, pending: bool) -> AuthResult<bool> {
-        let others = self.other_admins(id);
+    /// Deletes an account with everything that hangs on it; without the
+    /// `accepted` ways to sign in only while it waits for approval.
+    fn delete_user(&mut self, id: UserId, accepted: Option<&AcceptedWays>) -> AuthResult<bool> {
         let Some(user) = self.users.get(&id) else {
             return Ok(false);
         };
-        if pending && !user.is_pending() {
-            return Ok(false);
+        match accepted {
+            Some(accepted) => self.guard(user, None, accepted)?,
+            None if !user.is_pending() => return Ok(false),
+            None => (),
         }
-        user.ensure_admin_remains(None, others)?;
         if self
             .groups
             .values()
@@ -360,7 +360,10 @@ impl State {
     /// The ways into the account.
     fn ways(&self, id: UserId) -> SignInWays {
         SignInWays {
-            password: self.records.contains_key(&id),
+            password: self
+                .records
+                .get(&id)
+                .map(|record| (record.suite.clone(), record.server_key.clone())),
             email: self
                 .users
                 .get(&id)
@@ -378,12 +381,15 @@ impl State {
         }
     }
 
-    /// Active administrators other than `id`.
-    fn other_admins(&self, id: UserId) -> u64 {
-        self.users
+    /// [`User::ensure_admin_remains`] for changing the account into `next`.
+    fn guard(&self, user: &User, next: Option<&User>, accepted: &AcceptedWays) -> AuthResult<()> {
+        let others: Vec<SignInWays> = self
+            .users
             .values()
-            .filter(|user| user.id != id && user.is_active_administrator())
-            .count() as u64
+            .filter(|other| other.id != user.id && other.is_active_administrator())
+            .map(|other| self.ways(other.id))
+            .collect();
+        user.ensure_admin_remains(next, &self.ways(user.id), &others, accepted)
     }
 
     /// The account whose verified email is `email`.
@@ -612,15 +618,15 @@ impl UserRepository for MemoryStore {
         id: UserId,
         patch: &UserPatch,
         at: Timestamp,
+        accepted: &AcceptedWays,
     ) -> AuthResult<User> {
         let mut state = self.open()?;
         state.admit(caller)?;
-        let others = state.other_admins(id);
-        let user = state.user(id)?;
+        let user = state.user(id)?.clone();
         let updated = user.patched(patch, at);
-        user.ensure_admin_remains(Some(&updated), others)?;
-        let address = user.email.clone().filter(|_| patch.remove_email);
-        *user = updated.clone();
+        state.guard(&user, Some(&updated), accepted)?;
+        let address = user.email.filter(|_| patch.remove_email);
+        *state.user(id)? = updated.clone();
         if let Some(address) = address {
             state.spend_mailed(id, &address, at);
         }
@@ -630,16 +636,21 @@ impl UserRepository for MemoryStore {
         Ok(updated)
     }
 
-    async fn delete(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
+    async fn delete(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        accepted: &AcceptedWays,
+    ) -> AuthResult<bool> {
         let mut state = self.open()?;
         state.admit(caller)?;
-        state.delete_user(id, false)
+        state.delete_user(id, Some(accepted))
     }
 
     async fn reject(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
         let mut state = self.open()?;
         state.admit(caller)?;
-        state.delete_user(id, true)
+        state.delete_user(id, None)
     }
 
     async fn approve(
@@ -2353,6 +2364,12 @@ impl State {
             .count()
     }
 
+    /// Whether the account has an unused recovery code.
+    fn coded(&self, user: UserId) -> bool {
+        let mut codes = self.codes.iter();
+        codes.any(|(owner, _, used)| *owner == user && used.is_none())
+    }
+
     /// Whether the account has a primary factor (an authenticator or a security key).
     fn primary(&self, user: UserId) -> bool {
         self.confirmed(user) || self.passkeys(user) > 0
@@ -2471,6 +2488,7 @@ impl crate::ports::MfaRepository for MemoryStore {
             MustRemain::Nothing => false,
             MustRemain::SecurityKey => !others,
             MustRemain::OtherFactor => true,
+            MustRemain::Answer => others && !state.coded(user),
         };
         if refused {
             return Ok(Removal::Last);
@@ -2526,11 +2544,14 @@ impl crate::ports::MfaRepository for MemoryStore {
         }
     }
 
-    async fn delete_codes(&self, user: UserId) -> AuthResult<u64> {
+    async fn delete_codes(&self, user: UserId, keys: bool) -> AuthResult<Option<u64>> {
         let mut state = self.open()?;
+        if !keys && state.passkeys(user) > 0 && !state.confirmed(user) {
+            return Ok(None);
+        }
         let before = state.codes.len();
         state.codes.retain(|(owner, _, _)| *owner != user);
-        Ok((before - state.codes.len()) as u64)
+        Ok(Some((before - state.codes.len()) as u64))
     }
 
     async fn issue(&self, challenge: &MfaChallenge) -> AuthResult<()> {

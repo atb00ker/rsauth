@@ -214,9 +214,10 @@ impl AuthConfig {
         self.methods.contains(&method)
     }
 
-    /// What signs in on this server: the enabled methods, and the tenant each provider is
-    /// configured with, which its identities are linked by.
-    pub fn accepted(&self) -> AcceptedWays {
+    /// What signs in on this server by its settings alone: the enabled methods, and the tenant
+    /// each provider is configured with, which its identities are linked by. `Setups::accepted`
+    /// adds the OPAQUE setups, whose keys only the port reads.
+    pub(crate) fn accepted(&self) -> AcceptedWays {
         let mut tenants: Vec<(Provider, String)> = self
             .id_tokens()
             .map(|(_, config)| (config.provider(), config.issuer().to_owned()))
@@ -230,6 +231,7 @@ impl AuthConfig {
         AcceptedWays {
             methods: self.methods.clone(),
             tenants,
+            passwords: Vec::new(),
         }
     }
 

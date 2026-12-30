@@ -263,6 +263,21 @@ pub(crate) async fn end_password(
     Ok(Ended { sessions, passkeys })
 }
 
+/// Selects a [`WaysRow`] of each account `u`; both lists of identities have the same order.
+macro_rules! ways {
+    () => {
+        concat!(
+            "SELECT c.suite, c.server_key, u.email_verified_at IS NOT NULL AS email, ",
+            "EXISTS (SELECT 1 FROM auth.passkeys p WHERE p.user_id = u.id AND p.sign_in) ",
+            "AS passkey, ARRAY(SELECT i.provider FROM auth.identities i WHERE i.user_id = u.id ",
+            "ORDER BY i.provider, i.tenant, i.subject) AS providers, ",
+            "ARRAY(SELECT i.tenant FROM auth.identities i WHERE i.user_id = u.id ",
+            "ORDER BY i.provider, i.tenant, i.subject) AS tenants ",
+            "FROM auth.users u LEFT JOIN auth.opaque_credentials c ON c.user_id = u.id "
+        )
+    };
+}
+
 /// The ways into the account `user`, read on `conn`. Call it while the transaction holds the
 /// account ([`SqlxUserRepository::hold`](crate::SqlxUserRepository)), so two removals cannot
 /// each count on what the other takes away.
@@ -271,32 +286,61 @@ pub(crate) async fn sign_in_ways(
     user: UserId,
     key: &'static str,
 ) -> AuthResult<SignInWays> {
-    let (password, email, passkey): (bool, bool, bool) = sqlx::query_as(concat!(
-        "SELECT EXISTS (SELECT 1 FROM auth.opaque_credentials WHERE user_id = $1), ",
-        "EXISTS (SELECT 1 FROM auth.users WHERE id = $1 AND email_verified_at IS NOT NULL), ",
-        "EXISTS (SELECT 1 FROM auth.passkeys WHERE user_id = $1 AND sign_in)"
+    let row: WaysRow = sqlx::query_as(concat!(ways!(), "WHERE u.id = $1"))
+        .bind(user.as_uuid())
+        .fetch_one(conn)
+        .await
+        .map_err(internal(key))?;
+    row.decode(key)
+}
+
+/// The ways into every active administrator but `user`, read on `conn`. Call it under the
+/// [`advisory_lock`].
+pub(crate) async fn other_administrators(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<Vec<SignInWays>> {
+    // The role is written out so that the partial index on administrators applies.
+    let rows: Vec<WaysRow> = sqlx::query_as(concat!(
+        ways!(),
+        "WHERE u.id <> $1 AND u.role = 'administrator' ",
+        "AND u.disabled_at IS NULL AND u.pending_since IS NULL"
     ))
     .bind(user.as_uuid())
-    .fetch_one(&mut *conn)
+    .fetch_all(conn)
     .await
     .map_err(internal(key))?;
-    let links: Vec<(String, String)> =
-        sqlx::query_as("SELECT DISTINCT provider, tenant FROM auth.identities WHERE user_id = $1")
-            .bind(user.as_uuid())
-            .fetch_all(conn)
-            .await
-            .map_err(internal(key))?;
-    let links = links
-        .into_iter()
-        .map(|(provider, tenant)| Ok((provider.parse()?, tenant)))
-        .collect::<AuthResult<_>>()
-        .map_err(|error| AuthError::internal(key, error))?;
-    Ok(SignInWays {
-        password,
-        email,
-        passkey,
-        links,
-    })
+    rows.into_iter().map(|row| row.decode(key)).collect()
+}
+
+/// One account's ways in, as [`ways!`] selects them.
+#[derive(sqlx::FromRow)]
+struct WaysRow {
+    suite: Option<String>,
+    server_key: Option<String>,
+    email: bool,
+    passkey: bool,
+    providers: Vec<String>,
+    tenants: Vec<String>,
+}
+
+impl WaysRow {
+    fn decode(self, key: &'static str) -> AuthResult<SignInWays> {
+        let links = self
+            .providers
+            .into_iter()
+            .zip(self.tenants)
+            .map(|(provider, tenant)| Ok((provider.parse()?, tenant)))
+            .collect::<AuthResult<_>>()
+            .map_err(|error| AuthError::internal(key, error))?;
+        Ok(SignInWays {
+            password: self.suite.zip(self.server_key),
+            email: self.email,
+            passkey: self.passkey,
+            links,
+        })
+    }
 }
 
 /// Spends what was mailed for the account and to `address`, which the account no longer has: the

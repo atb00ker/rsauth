@@ -809,6 +809,7 @@ async fn a_disabled_account_enrolls_no_key() {
         alice.id,
         &patch,
         harness.fakes.clock.now(),
+        &AcceptedWays::default(),
     )
     .await
     .expect("disabled");
@@ -839,7 +840,10 @@ impl PasskeyVerifier for Disabling {
             disabled: Some(true),
             ..UserPatch::default()
         };
-        let update = self.0.update(None, self.1, &patch, Timestamp::UNIX_EPOCH);
+        let accepted = AcceptedWays::default();
+        let update = self
+            .0
+            .update(None, self.1, &patch, Timestamp::UNIX_EPOCH, &accepted);
         let stored = pin!(update).poll(&mut Context::from_waker(Waker::noop()));
         assert!(matches!(stored, Poll::Ready(Ok(_))), "disabled");
         FakeKeys.register(expected, response)
@@ -1235,4 +1239,74 @@ async fn refuses_a_security_key_answer_made_for_another_server() {
         matches!(refused, Err(AuthError::InvalidCode)),
         "{refused:?}"
     );
+}
+
+/// The same store on a server that has turned security keys off.
+async fn keys_off(harness: &Harness) -> AuthService {
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .opaque_setup(Fakes::SETUP)
+        .mfa(MfaConfig::builder(KEY).build().expect("valid"))
+        .setup_token(SETUP)
+        .build()
+        .expect("valid");
+    AuthService::new(harness.fakes.ports(), config)
+        .await
+        .expect("starts")
+}
+
+/// A stored key asks for the second step also while keys are off, so an authenticator or an
+/// unused recovery code has to stay to answer it.
+#[tokio::test]
+async fn the_last_answer_to_the_second_step_stays_while_keys_are_off() {
+    let (harness, mfa) = on().await;
+    let first = harness.register("root").await.expect("registers");
+    let root = harness.principal(&first).await;
+    register(&mfa, &root, &SoftKey::new("blue")).await;
+    let root = harness.principal(&first).await;
+    let setup = mfa.begin(&root).await.expect("begins");
+    let secret = decode(&setup.secret);
+    // Each code once.
+    let code = || {
+        harness.fakes.clock.advance(SignedDuration::from_secs(30));
+        let step = totp::step(harness.fakes.clock.now());
+        totp::format(totp::code(harness.fakes.tokens.as_ref(), &secret, step))
+    };
+    mfa.confirm(&root, &code(), &client(), None)
+        .await
+        .expect("confirms");
+    let auth = keys_off(&harness).await;
+    let off = auth.mfa().expect("on");
+    let root = auth.verify(first.token.expose()).await.expect("verifies");
+    let last = |answer: AuthResult<()>| {
+        let error = answer.expect_err("refused");
+        assert!(matches!(error, AuthError::LastAnswer), "{error:?}");
+    };
+    last(off.remove(&root, &code(), &client(), None).await);
+    // The only recovery code left is the one that proves the removal.
+    let codes = off.generate(&root, &code(), &client()).await.expect("made");
+    for spent in &codes[1..] {
+        off.step_up(&root, spent, &client()).await.expect("proven");
+    }
+    last(off.remove(&root, &codes[0], &client(), None).await);
+    // With an unused one the authenticator may go, and then the codes may not.
+    let codes = off.generate(&root, &code(), &client()).await.expect("made");
+    off.remove(&root, &code(), &client(), None)
+        .await
+        .expect("removed");
+    for spent in &codes[2..] {
+        off.step_up(&root, spent, &client()).await.expect("proven");
+    }
+    // A refusal spends no code, not even the last one.
+    off.step_up(&root, &codes[1], &client())
+        .await
+        .expect("proven");
+    last(off.clear(&root, &codes[0], &client()).await);
+    let next = sign_in(&harness, "root").await;
+    let SignIn::MfaRequired(step) = next else {
+        panic!("the stored key asks for the second step: {next:?}");
+    };
+    off.verify(step.challenge.expose(), &codes[0], &client())
+        .await
+        .expect("signs in");
 }

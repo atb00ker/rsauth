@@ -9,12 +9,13 @@ use jiff::SignedDuration;
 
 use crate::config::{AuthConfig, EmailConfig, Signups};
 use crate::entities::{
-    Caller, NewUser, Principal, Purpose, UserPatch, code_tag, read_code, read_tagged_code,
+    AcceptedWays, Caller, NewUser, Principal, Purpose, UserPatch, code_tag, read_code,
+    read_tagged_code,
 };
 use crate::error::AuthError;
 use crate::ports::{EmailRepository, Mail, TokenIssuer, UserRepository};
-use crate::services::AuthService;
 use crate::services::fixture::{PASSWORD, SETUP, client, client_at};
+use crate::services::{AdminService, AuthService, UserChanges};
 use crate::testing::{FakeMailer, Fakes};
 use crate::values::{AuthMethod, DisplayName, Email, Role, UserId, Username};
 
@@ -412,6 +413,7 @@ async fn disabled_accounts_get_no_mail_and_cannot_sign_in() {
             signed.user.id,
             &patch,
             crate::ports::Clock::now(fakes.clock.as_ref()),
+            &AcceptedWays::default(),
         )
         .await
         .expect("disabled");
@@ -1081,4 +1083,41 @@ async fn an_account_without_a_password_keeps_the_address_it_signs_in_with() {
         error.to_string(),
         "This is the only way left to sign in to your account. Change the address instead."
     );
+}
+
+/// The administration keeps the same rule as the person's own route.
+#[tokio::test]
+async fn the_last_administrator_keeps_the_only_way_in() {
+    let fakes = Fakes::new();
+    let auth = start(&fakes, Signups::Pending).await;
+    let email = auth.email().expect("enabled").clone();
+    let admin = AdminService::new(fakes.ports(), auth.config());
+    let sign_in = async |address: &str| {
+        let request = start_mail(&email, address).await;
+        let mailed = code(&last(&fakes, address));
+        let signed = by_code(&email, address, &mailed, &request, &client()).await;
+        let signed = signed.expect("signed in");
+        auth.identify(signed.token.expose()).await.expect("session")
+    };
+    let jane = sign_in(JANE).await;
+    email
+        .setup(&jane, Some(SETUP))
+        .await
+        .expect("administrator");
+    let jane = sign_in(JANE).await;
+    let remove = UserChanges::new().remove_email();
+    let refused = admin.update(&jane, jane.user_id, remove.clone()).await;
+    assert!(
+        matches!(refused, Err(AuthError::LastAdministrator)),
+        "{refused:?}"
+    );
+    let bob = sign_in("bob@example.com").await;
+    let promote = UserChanges::new().role(Role::Administrator);
+    admin.approve(&jane, bob.user_id).await.expect("approved");
+    admin
+        .update(&jane, bob.user_id, promote)
+        .await
+        .expect("promoted");
+    let removed = admin.update(&jane, jane.user_id, remove).await;
+    assert_eq!(removed.expect("bob is left").email, None);
 }

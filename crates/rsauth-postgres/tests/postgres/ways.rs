@@ -4,7 +4,7 @@
 use rsauth_core::{
     AcceptedWays, AccessTokenChoice, Added, AuthError, AuthMethod, AuthResult, Caller,
     EmailRepository, IdentityKey, IdentityRepository, Passkey, PasskeyId, PasskeyRepository,
-    Provider, Removal, Role, SessionRepository, UserId, UserRepository,
+    Provider, Removal, Role, SessionRepository, UserId, UserPatch, UserRepository,
 };
 use rsauth_postgres::{
     SqlxEmailRepository, SqlxIdentityRepository, SqlxPasskeyRepository, SqlxSessionRepository,
@@ -13,7 +13,8 @@ use rsauth_postgres::{
 use sqlx::{Connection, PgConnection, PgPool};
 
 use crate::support::{
-    address, at, blocked, by_challenge, insert, names, new_user, owner, password, record, session,
+    address, at, blocked, by_challenge, create, insert, names, new_user, owner, password, record,
+    session,
 };
 
 const ISSUER: &str = "https://id.example.com";
@@ -28,6 +29,7 @@ fn accepted() -> AcceptedWays {
             AuthMethod::Oidc,
         ],
         tenants: vec![(Provider::Oidc, ISSUER.to_owned())],
+        passwords: vec![("opaque-v1".to_owned(), record(1, 0).server_key)],
     }
 }
 
@@ -184,4 +186,68 @@ async fn a_password_or_an_accepted_identity_is_enough(pool: PgPool) {
         let last = ways.remove_passkey().await;
         assert_eq!(!refused(&last), allowed, "{name}: {last:?}");
     }
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_password_of_a_removed_setup_is_no_way_in(pool: PgPool) {
+    let alice = insert(&pool, "alice", Role::User).await.id;
+    let mut old = record(1, 0);
+    old.server_key = "b2xkLWtleQ".to_owned();
+    password(&pool, alice, old).await;
+    let ways = Ways::new(&pool, alice).await;
+    ways.remove_address().await.expect("the passkey is left");
+    let last = ways.remove_passkey().await;
+    assert!(refused(&last), "{last:?}");
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn an_administrator_who_can_sign_in_stays(pool: PgPool) {
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    let root = insert(&pool, "root", Role::Administrator).await.id;
+    address(&pool, root).await;
+    let bob = create(&pool, "bob", Role::Administrator).await.id;
+    let change = |patch: UserPatch| {
+        let users = users.clone();
+        async move { users.update(None, root, &patch, at(1), &accepted()).await }
+    };
+    let demote = UserPatch {
+        role: Some(Role::Manager),
+        ..UserPatch::default()
+    };
+    let disable = UserPatch {
+        disabled: Some(true),
+        ..UserPatch::default()
+    };
+    let unmail = UserPatch {
+        remove_email: true,
+        ..UserPatch::default()
+    };
+    // Bob was invited and has no password yet.
+    for patch in [&demote, &disable, &unmail] {
+        let answer = change(patch.clone()).await;
+        assert!(
+            matches!(answer, Err(AuthError::LastAdministrator)),
+            "{patch:?}: {answer:?}"
+        );
+    }
+    let deleted = users.delete(None, root, &accepted()).await;
+    assert!(matches!(deleted, Err(AuthError::LastAdministrator)));
+    password(&pool, bob, record(1, 0)).await;
+    let restore = UserPatch {
+        role: Some(Role::Administrator),
+        disabled: Some(false),
+        ..UserPatch::default()
+    };
+    for patch in [demote, disable, unmail] {
+        change(patch).await.expect("bob can sign in");
+        change(restore.clone()).await.expect("restored");
+    }
+    assert!(
+        users
+            .delete(None, root, &accepted())
+            .await
+            .expect("deleted")
+    );
 }

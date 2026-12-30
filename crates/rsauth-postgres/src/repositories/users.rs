@@ -6,8 +6,8 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
-    AuthError, AuthResult, Caller, Email, Lockout, Names, NewUser, Page, Reservation, Role,
-    Subject, User, UserId, UserPatch, UserRepository, Username, check_setup_open,
+    AcceptedWays, AuthError, AuthResult, Caller, Email, Lockout, Names, NewUser, Page, Reservation,
+    Role, Subject, User, UserId, UserPatch, UserRepository, Username, check_setup_open,
 };
 use sqlx::{PgConnection, PgPool};
 
@@ -17,7 +17,8 @@ use crate::repositories::groups::{
 use crate::repositories::rows::{LockoutRow, UserRow, lockout_columns, user_columns};
 use crate::repositories::shared::ToSql;
 use crate::repositories::shared::{
-    admit, advisory_lock, count, end_access, internal, orphaned, spend_mailed, violates,
+    admit, advisory_lock, count, end_access, internal, orphaned, other_administrators,
+    sign_in_ways, spend_mailed, violates,
 };
 
 /// The unique index on `lower(username)`.
@@ -182,27 +183,31 @@ impl SqlxUserRepository {
         row.map(Lockout::try_from).transpose()
     }
 
-    /// Active administrators other than `id`, for [`User::ensure_admin_remains`].
-    async fn other_admins(
+    /// [`User::ensure_admin_remains`] for changing `user` into `next`, on `conn`, which holds the
+    /// [`advisory_lock`].
+    async fn guard(
         conn: &mut PgConnection,
-        id: UserId,
+        user: &User,
+        next: Option<&User>,
+        accepted: &AcceptedWays,
         key: &'static str,
-    ) -> AuthResult<u64> {
-        let others: i64 = sqlx::query_scalar(concat!(
-            "SELECT count(*) FROM auth.users WHERE id <> $1 AND role = $2 ",
-            "AND disabled_at IS NULL AND pending_since IS NULL"
-        ))
-        .bind(id.as_uuid())
-        .bind(Role::Administrator.as_str())
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(internal(key))?;
-        Ok(count(others))
+    ) -> AuthResult<()> {
+        if !user.is_active_administrator() {
+            return Ok(());
+        }
+        let ways = sign_in_ways(conn, user.id, key).await?;
+        let others = other_administrators(conn, user.id, key).await?;
+        user.ensure_admin_remains(next, &ways, &others, accepted)
     }
 
-    /// Deletes the account under the administrator guard; with `pending` only while it waits for
-    /// approval.
-    async fn remove(&self, caller: Option<&Caller>, id: UserId, pending: bool) -> AuthResult<bool> {
+    /// Deletes the account under the administrator guard, with the `accepted` ways to sign in;
+    /// without them only while it waits for approval, when it is nobody's administrator.
+    async fn remove(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        accepted: Option<&AcceptedWays>,
+    ) -> AuthResult<bool> {
         const KEY: &str = "rsauth.users.delete.failed";
         let account = id.as_uuid();
         let (mut tx, user, locked) = loop {
@@ -239,11 +244,11 @@ impl SqlxUserRepository {
         if let Some(caller) = caller {
             admit(&mut tx, caller, KEY).await?;
         }
-        if pending && !user.is_pending() {
-            return Ok(false);
+        match accepted {
+            Some(accepted) => Self::guard(&mut tx, &user, None, accepted, KEY).await?,
+            None if !user.is_pending() => return Ok(false),
+            None => (),
         }
-        let others = Self::other_admins(&mut tx, id, KEY).await?;
-        user.ensure_admin_remains(None, others)?;
         // The credential and sessions go with it (ON DELETE CASCADE). An application reference
         // without CASCADE or SET NULL refuses the delete, at once or (deferred) at commit.
         let in_use = |error: sqlx::Error| {
@@ -356,6 +361,7 @@ impl UserRepository for SqlxUserRepository {
         id: UserId,
         patch: &UserPatch,
         at: Timestamp,
+        accepted: &AcceptedWays,
     ) -> AuthResult<User> {
         const KEY: &str = "rsauth.users.update.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
@@ -367,8 +373,7 @@ impl UserRepository for SqlxUserRepository {
             admit(&mut tx, caller, KEY).await?;
         }
         let next = user.patched(patch, at);
-        let others = Self::other_admins(&mut tx, id, KEY).await?;
-        user.ensure_admin_remains(Some(&next), others)?;
+        Self::guard(&mut tx, &user, Some(&next), accepted, KEY).await?;
         if patch.end_access {
             end_access(&mut tx, id, None, at, KEY).await?;
         }
@@ -403,12 +408,17 @@ impl UserRepository for SqlxUserRepository {
         row.decode(&self.names)
     }
 
-    async fn delete(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
-        self.remove(caller, id, false).await
+    async fn delete(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        accepted: &AcceptedWays,
+    ) -> AuthResult<bool> {
+        self.remove(caller, id, Some(accepted)).await
     }
 
     async fn reject(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool> {
-        self.remove(caller, id, true).await
+        self.remove(caller, id, None).await
     }
 
     async fn approve(

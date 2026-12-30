@@ -5,7 +5,7 @@
 
 use crate::config::Signups;
 use crate::config::{AuthConfig, NewAccounts, OidcConfig};
-use crate::entities::{Principal, Provider, UserPatch};
+use crate::entities::{AcceptedWays, Principal, Provider, UserPatch};
 use crate::error::AuthError;
 use crate::ports::UserRepository;
 use crate::services::AuthService;
@@ -185,7 +185,13 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(None, signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
+        .update(
+            None,
+            signed.user.id,
+            &patch,
+            jiff::Timestamp::UNIX_EPOCH,
+            &AcceptedWays::default(),
+        )
         .await
         .expect("disabled");
     let sessions = fakes.store.all_sessions().len();
@@ -204,7 +210,13 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(None, signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
+        .update(
+            None,
+            signed.user.id,
+            &patch,
+            jiff::Timestamp::UNIX_EPOCH,
+            &AcceptedWays::default(),
+        )
         .await
         .expect("enabled");
     oidc.sign_in("id.jane-2", NONCE, &client())

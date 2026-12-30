@@ -559,6 +559,9 @@ pub enum MustRemain {
     SecurityKey,
     /// A factor, and none can stand in: security keys are off, so a stored key does not count.
     OtherFactor,
+    /// Something that answers the second step, if one is still asked: security keys are off, but
+    /// a stored key asks for it, which only an unused recovery code answers then.
+    Answer,
 }
 
 /// The outcome of removing a primary factor.

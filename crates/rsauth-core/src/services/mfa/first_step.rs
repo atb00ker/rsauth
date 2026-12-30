@@ -91,8 +91,8 @@ impl MfaRepository for Racing {
     ) -> AuthResult<bool> {
         self.store.redeem_code(user, hashes, at).await
     }
-    async fn delete_codes(&self, user: UserId) -> AuthResult<u64> {
-        self.store.delete_codes(user).await
+    async fn delete_codes(&self, user: UserId, keys: bool) -> AuthResult<Option<u64>> {
+        self.store.delete_codes(user, keys).await
     }
     async fn issue(&self, challenge: &MfaChallenge) -> AuthResult<()> {
         MfaRepository::issue(self.store.as_ref(), challenge).await

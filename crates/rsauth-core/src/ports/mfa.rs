@@ -89,7 +89,9 @@ pub trait MfaRepository: Send + Sync {
     ) -> AuthResult<bool>;
 
     /// Deletes every recovery code of the account; returns how many.
-    async fn delete_codes(&self, user: UserId) -> AuthResult<u64>;
+    /// `None`, with nothing deleted, when security keys are off (`keys` is `false`) and the codes
+    /// are all that answers the second step a stored key asks for ([`Factors::answered`]).
+    async fn delete_codes(&self, user: UserId, keys: bool) -> AuthResult<Option<u64>>;
 
     /// Stores a sign-in challenge.
     async fn issue(&self, challenge: &MfaChallenge) -> AuthResult<()>;

@@ -38,6 +38,7 @@ use crate::services::inputs::{MfaProof, MfaSummary, SignedIn, TotpSetup};
 #[cfg(any(feature = "email", feature = "password"))]
 use crate::services::inputs::{MfaStep, SignIn};
 use crate::services::notices::{FactorChange, Notices};
+use crate::services::opaque_setups::Setups;
 use crate::services::sessions::SessionService;
 use crate::services::shared::{seconds_until, stamp_access_end};
 use crate::services::stepup::StepUp;
@@ -258,7 +259,7 @@ impl MfaService {
                 .then(|| ports.opaque_records.clone())
                 .flatten(),
             passkey: config.passkey().is_some(),
-            accepted: config.accepted(),
+            accepted: Setups::accepted(ports, config)?,
             token_choice: config.access_token_choice(),
         })
     }
@@ -595,7 +596,8 @@ impl MfaService {
     /// (`StepUpRequired`) and a fresh `proof` (a current authenticator code, a recovery code, or
     /// a security key's assertion answering [`MfaService::step_up_options`]). `LastFactor` while
     /// the caller's role requires MFA and no usable security key remains (stored keys count only
-    /// while `AUTH_MFA_WEBAUTHN` is on).
+    /// while `AUTH_MFA_WEBAUTHN` is on). `LastAnswer` while security keys are off, a stored one
+    /// still asks for the second step, and no unused recovery code is left to answer it.
     ///
     /// `tokens` says what happens to the account's personal access tokens, as
     /// [`MfaService::confirm`] describes.
@@ -618,18 +620,28 @@ impl MfaService {
         if keep && factors.usable(keys) <= 1 {
             return Err(AuthError::LastFactor);
         }
+        let required = match (keep, keys) {
+            (false, true) => MustRemain::Nothing,
+            (false, false) => MustRemain::Answer,
+            (true, true) => MustRemain::SecurityKey,
+            (true, false) => MustRemain::OtherFactor,
+        };
+        let left = Factors {
+            totp: false,
+            ..factors
+        };
+        if required == MustRemain::Answer && !left.answered() {
+            return Err(AuthError::LastAnswer);
+        }
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
             .await?
             .unlocked()?;
-        let required = match (keep, keys) {
-            (false, _) => MustRemain::Nothing,
-            (true, true) => MustRemain::SecurityKey,
-            (true, false) => MustRemain::OtherFactor,
-        };
         let caller = principal.caller(Role::User);
         let revoked = match self.repo.remove(&caller, required, tokens).await? {
             Removal::Removed { sessions } => sessions,
+            // The proof may have used the last recovery code.
+            Removal::Last if required == MustRemain::Answer => return Err(AuthError::LastAnswer),
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Authenticator")),
         };
@@ -675,7 +687,7 @@ impl MfaService {
     }
 
     /// Deletes the caller's recovery codes. Needs a step-up and a fresh `proof`, as
-    /// [`MfaService::remove`].
+    /// [`MfaService::remove`]. `LastAnswer` while they are all that answers the second step.
     pub async fn clear<'a>(
         &self,
         principal: &Principal,
@@ -684,11 +696,22 @@ impl MfaService {
     ) -> AuthResult<()> {
         principal.require_sign_in()?;
         let (user, session) = self.change(principal).await?;
+        let keys = self.keys.is_some();
+        // Refused before the proof, which spends a recovery code. `delete_codes` checks again.
+        let without = Factors {
+            recovery_codes: 0,
+            ..self.repo.factors(user.id).await?
+        };
+        if !keys && !without.answered() {
+            return Err(AuthError::LastAnswer);
+        }
         let slot = self.guard.admit(client)?;
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
             .await?
             .unlocked()?;
-        let deleted = self.repo.delete_codes(user.id).await?;
+        let Some(deleted) = self.repo.delete_codes(user.id, keys).await? else {
+            return Err(AuthError::LastAnswer);
+        };
         tracing::info!(user_id = %user.id, deleted, "rsauth.mfa.recovery-cleared");
         Ok(())
     }

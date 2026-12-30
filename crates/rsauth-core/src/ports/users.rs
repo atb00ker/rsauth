@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use crate::entities::{Caller, Lockout, Reservation, Subject, User, UserPatch};
+use crate::entities::{AcceptedWays, Caller, Lockout, Reservation, Subject, User, UserPatch};
 use crate::error::AuthResult;
 use crate::values::{Email, Page, UserId, Username};
 
@@ -30,9 +30,9 @@ pub trait UserRepository: Send + Sync {
     async fn list(&self, page: Page) -> AuthResult<(Vec<User>, u64)>;
 
     /// Applies `patch` at `at` and returns the updated user,
-    /// in one transaction that loads the row, counts the other active administrators, and calls
-    /// [`User::ensure_admin_remains`]
-    /// (`AuthError::LastAdministrator`). Concurrent guard checks must be serialized (the
+    /// in one transaction that loads the row, reads the ways into the account and into those of the
+    /// other active administrators, and calls [`User::ensure_admin_remains`] with the `accepted`
+    /// ways (`AuthError::LastAdministrator`). Concurrent guard checks must be serialized (the
     /// Postgres adapter takes the same advisory lock as `OpaqueRepository::sign_up`). `NotFound` when missing.
     /// A patch with [`UserPatch::end_access`] ends the access in the same transaction.
     async fn update(
@@ -41,11 +41,17 @@ pub trait UserRepository: Send + Sync {
         id: UserId,
         patch: &UserPatch,
         at: Timestamp,
+        accepted: &AcceptedWays,
     ) -> AuthResult<User>;
 
     /// Deletes the user with its credential and sessions; `false` when missing. Same guard and
     /// serialization as `update`. `UserInUse` when other records still reference the account.
-    async fn delete(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool>;
+    async fn delete(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        accepted: &AcceptedWays,
+    ) -> AuthResult<bool>;
 
     /// Deletes the user as `delete` does, but only while the account is pending; `false` when
     /// it is not, or is missing. The check and the deletion are one step, so an account

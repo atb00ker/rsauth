@@ -12,7 +12,7 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
-use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User};
+use crate::entities::{AcceptedWays, Lockout, NewUser, OpaqueEnrollment, Principal, User};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultPorts};
@@ -39,6 +39,8 @@ pub struct AdminService {
     tokens: Arc<dyn TokenIssuer>,
     /// How long an enrollment stays usable (`AUTH_OPAQUE_ENROLL_HOURS`).
     lifetime: SignedDuration,
+    /// The ways to sign in, one of which an administrator has to keep.
+    accepted: AcceptedWays,
     /// The step-up check of administrator writes and reads while `AUTH_MFA` is on.
     step: StepUp,
     /// The mails that tell an account's address about removed passkeys.
@@ -61,6 +63,7 @@ impl AdminService {
             _ => None,
         };
         Self {
+            accepted: Setups::ways(setups.as_ref(), config),
             notices: Notices::new(&ports, config),
             step,
             setups,
@@ -97,8 +100,8 @@ impl AdminService {
     /// Changes display name, role, or disabled state, or removes the email address (which gets
     /// a notice, and whose open codes and links are spent). Any change also ends that user's access, in
     /// one transaction ([`crate::UserPatch::end_access`]; the actor's own sessions included, when they
-    /// change themselves). Refuses to demote or disable the last enabled
-    /// administrator (`LastAdministrator`). Without changes, returns the user untouched. A
+    /// change themselves). Refuses to demote or disable the last enabled administrator who can
+    /// sign in, or to take the only way in from them (`LastAdministrator`). Without changes, returns the user untouched. A
     /// password reset is [`AdminService::enroll`].
     pub async fn update(
         &self,
@@ -122,7 +125,7 @@ impl AdminService {
         };
         let mut user = self
             .users
-            .update(Some(&caller), id, &patch, self.clock.now())
+            .update(Some(&caller), id, &patch, self.clock.now(), &self.accepted)
             .await?;
         log_changes(actor, &before, &user);
         if let Some(address) = removed {
@@ -179,6 +182,10 @@ impl AdminService {
     /// challenges, and sign-in passkeys); then it unlocks the account. The person registers a new
     /// password with the token ([`crate::OpaqueService::enroll_start`]). `MethodDisabled` while
     /// password sign-in is off.
+    ///
+    /// Administrators may reset their own account, also the last one who can sign in: for a
+    /// forgotten password it is the last way back. The new token is then the only way into an
+    /// account without another one, so keep it until the password is set.
     pub async fn enroll(&self, actor: &Principal, id: UserId) -> AuthResult<Enrollment> {
         actor.require_sign_in()?;
         administrator(actor)?;
@@ -320,13 +327,14 @@ impl AdminService {
     }
 
     /// Deletes the account with its credential and sessions. Refuses to delete the last enabled
-    /// administrator (`LastAdministrator`).
+    /// administrator who can sign in (`LastAdministrator`): one who was only invited does not
+    /// count until they have a password.
     pub async fn delete(&self, actor: &Principal, id: UserId) -> AuthResult<()> {
         actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
         let caller = actor.caller(Role::Administrator);
-        if !self.users.delete(Some(&caller), id).await? {
+        if !self.users.delete(Some(&caller), id, &self.accepted).await? {
             return Err(AuthError::not_found("User"));
         }
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-deleted");

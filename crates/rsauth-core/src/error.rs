@@ -49,8 +49,8 @@ pub enum AuthError {
     #[error("Registration is closed. Ask an administrator to create your account.")]
     RegistrationClosed,
 
-    /// The change would leave no enabled administrator. Maps to 422.
-    #[error("At least one enabled administrator must remain.")]
+    /// The change would leave no enabled administrator who can sign in. Maps to 422.
+    #[error("At least one enabled administrator who can sign in must remain.")]
     LastAdministrator,
 
     /// The account cannot be deleted while other records refer to it (an application table that
@@ -179,6 +179,15 @@ pub enum AuthError {
     #[error("Your role requires two-factor authentication, so the last factor must stay.")]
     LastFactor,
 
+    /// The change would remove the last thing that answers the account's second step: a stored
+    /// security key still asks for it, but the server takes no security keys now. Maps to 422 with
+    /// the code of [`AuthError::LastFactor`].
+    #[error(
+        "Your account has a security key that this server does not take at the moment, so your \
+         authenticator app or an unused recovery code must stay."
+    )]
+    LastAnswer,
+
     /// The address or passkey to remove is the only way left to sign in to the account. Maps to
     /// 422.
     #[error("This is the only way left to sign in to your account. {hint}")]
@@ -300,7 +309,7 @@ impl AuthError {
             Self::MfaEnrollmentRequired => "MFA_ENROLLMENT_REQUIRED",
             Self::MfaLocked { .. } => "MFA_LOCKED",
             Self::StepUpRequired => "STEP_UP_REQUIRED",
-            Self::LastFactor => "LAST_FACTOR",
+            Self::LastFactor | Self::LastAnswer => "LAST_FACTOR",
             Self::LastSignIn { .. } => "LAST_SIGN_IN",
             Self::AccessTokenChoiceRequired => "ACCESS_TOKEN_CHOICE_REQUIRED",
             Self::FactorExists => "FACTOR_EXISTS",
@@ -353,6 +362,7 @@ impl AuthError {
             Self::LastAdministrator
             | Self::LastSlot
             | Self::LastFactor
+            | Self::LastAnswer
             | Self::LastSignIn { .. }
             | Self::AccessTokenChoiceRequired
             | Self::LastManager => 422,
@@ -439,6 +449,7 @@ mod tests {
             ),
             (AuthError::StepUpRequired, "STEP_UP_REQUIRED"),
             (AuthError::LastFactor, "LAST_FACTOR"),
+            (AuthError::LastAnswer, "LAST_FACTOR"),
             (
                 AuthError::LastSignIn {
                     hint: String::new(),
@@ -599,6 +610,7 @@ mod tests {
             ),
             (AuthError::StepUpRequired, 401),
             (AuthError::LastFactor, 422),
+            (AuthError::LastAnswer, 422),
             (
                 AuthError::LastSignIn {
                     hint: String::new(),
