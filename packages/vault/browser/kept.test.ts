@@ -318,7 +318,7 @@ test("a transferred key stays unlocked with its checked epoch", async () => {
   const result = await page.evaluate(async (account) => {
     const keys = app.generateKeys();
     const header = app.header(keys, 42);
-    const current = app.standing(keys, null, header);
+    const current = app.standing(keys, null, header, []);
     if (current.standing !== "ready") {
       throw new Error("Expected an unlocked device.");
     }

@@ -142,6 +142,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 ### Fixed
 
 - The lines of step 1 of the integration guide name a sign-in method, so an application that copies them starts with password and email sign-in ([#374](https://github.com/atb00ker/rsauth/issues/374)).
+- A device passes the retired keys to `standing` every time: the key it remembers may be older than the one it holds. The guide and the comments say so ([#376](https://github.com/atb00ker/rsauth/issues/376)). Upgrade note: `standing` of `@rsauth/vault` no longer defaults `retired` to none; pass all pages of `GET /auth/vault/retired`.
 
 ### Upgrade Notes
 

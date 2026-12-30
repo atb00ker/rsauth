@@ -1601,8 +1601,8 @@ Ask `standing` on every read of the vault, before anything is sent. A device kee
 use rsauth::vault::{Memory, Standing, VaultError, standing};
 
 // `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired (all pages:
-// after 100 items, ask again with `?after=` the last epoch), needed only
-// when `held` is not the key of the header. `memory`: what this device stored, `Memory::new()` the
+// after 100 items, ask again with `?after=` the last epoch). Pass them every
+// time, also when `held` is the key of the header: the remembered key may be older. `memory`: what this device stored, `Memory::new()` the
 // first time.
 match standing(held.as_ref(), &memory, header.as_ref(), &retired) {
     Ok(Standing::Create) => { /* make the vault: Create a Vault */ }
