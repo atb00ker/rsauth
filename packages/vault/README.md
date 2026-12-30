@@ -44,7 +44,8 @@ await loadVault(); // in Node: loadVault(readFileSync(".../rsauth_vault_wasm_bg.
 const place = memoryPlace(server, typedUsername);
 
 // On every read of the vault, before sending anything. `header`: the `data` of GET /auth/vault,
-// `null` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired.
+// `null` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, all pages: after
+// a page of 100, ask again with `?after=` its last epoch.
 const state = standing(held, memory, header, retired);
 switch (state.standing) {
   case "create": {

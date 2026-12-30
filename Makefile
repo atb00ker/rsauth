@@ -48,6 +48,7 @@ test: vault
 	cargo test --workspace
 	@# Alone, without the features other members turn on: the facade as non-axum applications get it.
 	cargo test -p rsauth
+	cargo test -p rsauth --all-features --doc
 	cargo test -p rsauth-smtp
 	pnpm test
 

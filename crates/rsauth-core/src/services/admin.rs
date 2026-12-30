@@ -18,7 +18,7 @@ use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultRepository};
 use crate::services::inputs::{AccessLeft, Enrollment, Invitee, RecordCounts, UserChanges};
 use crate::services::notices::{FactorChange, Notices};
-use crate::services::setups::Setups;
+use crate::services::opaque_setups::Setups;
 use crate::services::shared::{content_needs_key, not_pending, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, Page, Role, SessionToken, UserId};

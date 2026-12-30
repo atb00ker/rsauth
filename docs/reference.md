@@ -242,7 +242,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/vault` | vault | user; recent sign-in after starting over | Create the vault with its first slots and the sharing key, and the server's copy with a server slot |
 | `PATCH /auth/vault` | vault | user, proof | Add, replace, and remove slots in one step |
 | `GET /auth/vault/next` | vault | user | The epoch a new vault of the caller starts at |
-| `POST /auth/vault/transfer`, `POST /auth/vault/transfer/offer`, `POST /auth/vault/transfer/approve`, `POST /auth/vault/transfer/collect` | vault | user | Relay the key from an unlocked device to a new one |
+| `POST /auth/vault/transfer`, `POST /auth/vault/transfer/offer`, `POST /auth/vault/transfer/approve`, `POST /auth/vault/transfer/collect` | vault | user | Relay the key from an unlocked device to a waiting new one ([ADR-032](./adr/032-device-vault-transfer.md)) |
 | `GET /auth/vault/retired` | vault | user | The keys the account no longer uses, with the proof of their end. Up to 100 by epoch; after a full answer, ask with `after`, its last epoch. |
 | `POST /auth/vault/rotate` | vault | user, proof | Replace the data key and all slots |
 | `GET /auth/vault/server` | vault | user | The server's public key, which devices seal its copy of the key to |
@@ -250,7 +250,6 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/vault/open` | vault | full session (no access token, pending account, or owed second factor) | The key, sealed to a key the device made for this request; only with a server slot |
 | `POST /auth/vault/start-over` | vault | user, recent sign-in | Delete the confirmed vault, the sharing key, and the account's groups, for a person who lost every way to unlock |
 | `POST /auth/vault/slots/{id}/used` | vault | user | Record that a slot was used |
-| `POST /auth/vault/transfer`, `POST /auth/vault/transfer/offer`, `POST /auth/vault/transfer/approve`, `POST /auth/vault/transfer/collect` | vault | user | Hand the key from an open device to a waiting one ([ADR-032](./adr/032-device-vault-transfer.md)) |
 | `GET /auth/sharing` | vault | user | The caller's sharing key and trust, sealed |
 | `PUT /auth/sharing` | vault | user, proof | Store the next revision of the sharing key |
 | `POST /auth/sharing/changes` | vault | user, proof | Save group changes, private group deletions, and optional trust in one batch. Returns the history, committed position, and next trust revision when supplied |
@@ -263,18 +262,6 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `GET /auth/tokens` | tokens | user, session | The caller's unexpired personal access tokens, without the secret |
 | `POST /auth/tokens` | tokens | user, session, recent sign-in | Create a token with a name, scopes, and `expiresInDays`; returns the token once |
 | `DELETE /auth/tokens/{id}` | tokens | user, session | Revoke one of the caller's tokens |
-| `POST /auth/mfa/verify` | mfa | public | Second step of a sign-in with a code |
-| `POST /auth/mfa/step-up` | mfa | user | Raises the session to `aal2` |
-| `POST /auth/mfa/totp/begin`, `/confirm` | mfa | user, or public with `challenge` | Enrolls an authenticator app |
-| `DELETE /auth/mfa/totp` | mfa | user, step-up | Removes it |
-| `POST`, `DELETE /auth/mfa/recovery-codes` | mfa | user, step-up | Replaces or removes the recovery codes |
-| `POST /auth/mfa/webauthn/begin`, `/finish` | webauthn | public | Second step of a sign-in with a security key |
-| `POST /auth/mfa/step-up/webauthn/begin`, `/finish` | webauthn | user | Step-up with a security key |
-| `POST /auth/mfa/webauthn/register/begin`, `/finish` | webauthn | user, or public with `challenge` | Registers a key or a sign-in passkey |
-| `GET /auth/mfa/webauthn` | webauthn | user | The caller's keys |
-| `PATCH`, `DELETE /auth/mfa/webauthn/{id}` | webauthn | user, step-up | Renames or removes a key |
-| `POST /auth/passkey/begin`, `/finish` | passkey | public | Sign-in with a passkey and no username |
-| `DELETE /admin/users/{id}/mfa` | mfa with `AUTH_MFA_ADMIN_RESET` | administrator, step-up | Clears another account's second factors |
 
 With Microsoft sign-in, clients send the Microsoft access token as `Authorization: Bearer` on every request; there is no sign-in route. [Starting over](./integration.md#start-over) needs their token to carry `auth_time`. With OpenID Connect, Google, Apple, Okta, and Auth0 sign-in, clients exchange the provider's ID token once at `POST /auth/oidc/session`, `POST /auth/google/session`, `POST /auth/apple/session`, `POST /auth/okta/session`, or `POST /auth/auth0/session` and then send the session token. With forward auth, the web client exchanges the identity the reverse proxy asserts once at `POST /auth/forward/session`. The methods with sessions are `password`, `oidc`, `google`, `apple`, `okta`, `auth0`, `email`, `passkey`, and `forward`.
 
