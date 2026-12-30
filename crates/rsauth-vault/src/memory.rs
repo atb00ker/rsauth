@@ -190,8 +190,9 @@ pub fn standing(
         });
     };
     if header.kid != seen.kid {
+        // Replacements that end in a start over say that the person started over.
         let end = retired.iter().find(|end| end.kid == seen.kid);
-        let end = end.filter(|end| !end.started_over());
+        let end = end.filter(|_| !started_over(&seen.kid, retired));
         let end = end.ok_or_else(|| ended(seen))?;
         // Without the key, the proof is checked once the person unlocked.
         if let Some(held) = held.filter(|held| held.verifier() == seen.verifier) {

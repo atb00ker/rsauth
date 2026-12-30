@@ -180,7 +180,7 @@ export type Memory = { kid: string; epoch: number; verifier: string; access: Acc
 
 /**
  * What a device does with the account's records (ADR-029): `create` makes the vault (the server
- * has none and the device never saw one), `ask_server` asks `POST /auth/vault/open`, `locked`
+ * has none and the device never saw one; under the key the device still holds, if there is one), `ask_server` asks `POST /auth/vault/open`, `locked`
  * sends nothing and asks the person to unlock, `ready` sends envelopes only, after storing
  * `memory`.
  */

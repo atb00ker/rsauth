@@ -36,6 +36,7 @@ import {
   memoryPlace,
   standing,
 } from "@rsauth/vault";
+import { keepUnlocked } from "@rsauth/vault/kept";
 
 await loadVault(); // in Node: loadVault(readFileSync(".../rsauth_vault_wasm_bg.wasm"))
 
@@ -43,14 +44,18 @@ await loadVault(); // in Node: loadVault(readFileSync(".../rsauth_vault_wasm_bg.
 // outside of what a sign-out deletes. `null` the first time.
 const place = memoryPlace(server, typedUsername);
 
+// A browser that stays unlocked may hold a key from before (see Stay Unlocked).
+const kept = await keepUnlocked(server, me.id, lock);
+
 // On every read of the vault, before sending anything. `header`: the `data` of GET /auth/vault,
 // `null` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired, all pages: after
 // a page of 100, ask again with `?after=` its last epoch.
 const state = standing(held, memory, header, retired);
 switch (state.standing) {
   case "create": {
-    // The first sign-in: the body of POST /auth/vault, without a question.
-    const keys = generateKeys(); // `kid.key`: a secret, keep it in the platform's secret store
+    // The first sign-in: the body of POST /auth/vault, without a question. A key this device
+    // still holds stays the key, so that what it sealed stays readable.
+    const keys = held ?? (await kept.load()) ?? generateKeys(); // `kid.key`: a secret
     const identity = generateIdentity(me.id);
     const start = Math.max(next.epoch, (memory?.epoch ?? 0) + 1); // GET /auth/vault/next
     const body = createVault(keys, identity, [], serverKey, start); // serverKey: GET /auth/vault/server
