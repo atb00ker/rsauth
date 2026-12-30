@@ -1,12 +1,8 @@
-# ADR 027: A Sign-In Is Made for One Server
+# ADR-027: A Sign-In Is Made for One Server
 
 ## Status
 
-Accepted (issue #171)
-
-## Date
-
-2026-12-25
+Accepted on 2026-12-25 for [#171](https://github.com/atb00ker/rsauth/issues/171).
 
 ## Context
 
@@ -29,7 +25,6 @@ The server computes the same with `AUTH_PUBLIC_URL` and refuses anything else.
 | `oidc`, `google`, `apple`, `okta`, `auth0` | a fresh random value | gives it to the provider as `nonce`, and sends `value` to RSAuth as `nonce` |
 | Passkeys and security keys (sign-in, second step, step-up, registration) | `options.challenge`, as received | puts it in `options.challenge` before the browser call |
 | OPAQUE (sign-in, confirmation, password change) | the session key of `finishLogin`, as base64url | sends it as `serverProof` with the finish |
-
 | A mailed code (sign-in, address change, password recovery) | the code | checks the tag after the code against its server and sends the code alone, or nothing |
 
 Every mail with a code or a link names the address.
@@ -51,7 +46,22 @@ Their SDKs may make the nonce themselves, and each was decided on its own. Both 
 - **Apple.** `ASAuthorizationOpenIDRequest.nonce` (native) and the `nonce` of Sign in with Apple JS take the string the application gives, and the token's claim holds it. An application that used to pass the SHA-256 of a random value now passes the bound value.
 - **Auth0.** `Auth0.swift` (`nonce(_:)`) and `Auth0.Android` (`withNonce`) take the application's nonce. `@auth0/auth0-spa-js` (2.32.0) always makes its own and overwrites one given in `authorizationParams`, so a web application cannot use it to sign in at RSAuth: it runs the authorization code flow with PKCE itself, or with a library that takes a nonce ([integration guide](../integration.md#sign-in-from-the-web-app)). Accepting an unbound nonce for `auth0` would have left the relay open.
 
-## What This Does Not Cover
+## Consequences
+
+### Positive
+
+- A sign-in that a dishonest server passes on is refused by the real one.
+
+### Negative
+
+- Operators set one more variable, and every client that signs in changes.
+- A server has one address. An application that is reached under several names picks one, and its clients bind to that one.
+
+### Neutral
+
+- A wrong `AUTH_PUBLIC_URL` fails every sign-in, logged as `rsauth.opaque.server-mismatch` for passwords.
+
+### What This Does Not Cover
 
 - **A client that skips the tag check.** The check runs on the person's device, and the server cannot see whether it did.
 - **A page the other party serves.** It is their code, so it can take a typed code and use it elsewhere.
@@ -61,8 +71,14 @@ Their SDKs may make the nonce themselves, and each was decided on its own. Both 
 - **Servers that share an origin.** The address is an origin, without a path, so two servers under different paths of one host accept each other's sign-ins. Give each server a host or port of its own.
 - **The client.** The binding protects only a client that takes the address from where it sends its requests. A client that reaches the server under a private address needs the public one from its own configuration.
 
-## Consequences
+## Alternatives Considered
 
-- Operators set one more variable, and every client that signs in changes.
-- A server has one address. An application that is reached under several names picks one, and its clients bind to that one.
-- A wrong `AUTH_PUBLIC_URL` fails every sign-in, logged as `rsauth.opaque.server-mismatch` for passwords.
+| Alternative | Why rejected |
+| --- | --- |
+| The address in the OPAQUE identifiers | They are part of the stored record, so a new address would make every password useless |
+| The address in the OPAQUE context | The browser client of this design cannot set it |
+| A mailed code run through OPAQUE | Every client of an application that mails a code would need the OPAQUE library, and the server a record for every code |
+
+## References
+
+- [#171](https://github.com/atb00ker/rsauth/issues/171)

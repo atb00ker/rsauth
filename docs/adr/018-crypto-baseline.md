@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Follow-ups 1, 3, 4, 5, 7, and 8 are done (see [Follow-Ups](#follow-ups)); 2, 6, and 9 stay open, for the reasons given there.
+Accepted. Follow-ups 1, 3, 4, 5, 7, 8, and 9 are done (see [Follow-Ups](#follow-ups)); 2 and 6 stay open, for the reasons given there.
 
 ## Context
 
@@ -44,6 +44,8 @@ Issue #13 asked for an inventory of every primitive, an agility rule, and a writ
 | Vault security key slots | WebAuthn PRF (the authenticator's `hmac-secret`, HMAC-SHA256), 32-byte output, HKDF-SHA256 with the slot's 16 to 64-byte salt | `rsauth-vault::prf`, the authenticator | Safe (symmetric; the credential's signature plays no part) | None |
 | Vault password slots | HKDF-SHA256 of OPAQUE's 64-byte export key with a 32-byte salt | `rsauth-vault::password` | Inherits OPAQUE's exposure (below) | Follows the hybrid aPAKE |
 | Vault seal and proof of key possession | HMAC-SHA256 under HKDF(data key, `rsauth/vault/seal/v1`); proof from HKDF(data key, `rsauth/vault/proof/v2` framed with the vault scheme), stored as its SHA-256 (`ShaDigest`), compared in constant time | `rsauth-vault`, `rsauth-crypto`, core | Safe | Header scheme `rsauth/v1` in `auth.vaults.scheme` (follow-up 3, done) |
+| Files and retired keys ([ADR-023](./023-shared-record-encryption.md)) | A file key from HKDF-SHA256 with a random 32-byte salt, chunks of 64 KiB under XChaCha20-Poly1305; a retired key is proven with HMAC-SHA256 and wrapped under its successor with XChaCha20-Poly1305 | `rsauth-vault` | Safe | Versioned file magic and labels |
+| Own and parent group slots ([ADR-031](./031-own-keys-and-slots.md)) | XChaCha20-Poly1305 under the account key or the parent group key, bound to the group and key ids (`rsauth/group/own-slot/v1`, `parent-slot/v1`) | `rsauth-vault` | Safe | Versioned labels |
 | OPAQUE client key stretching | Argon2id, 64 MiB, 3 passes, 4 lanes, fixed salt (the OPRF output is already unique per record), the parameters of `@serenity-kit/opaque` | `rsauth-opaque` (`Stretch`) and the browser package | Safe | Fixed by the suite: a change is a new suite |
 
 ### Public Key
@@ -60,6 +62,7 @@ Issue #13 asked for an inventory of every primitive, an agility rule, and a writ
 | Sharing key and group grants ([ADR-024](./024-sharing-between-encrypted-accounts.md)) | X-Wing (X25519 with ML-KEM-768) to a key from HKDF-SHA256, then XChaCha20-Poly1305; an algorithm id in front | `rsauth-vault` on `x-wing` and `ml-kem` (client) | Hybrid | None. `x-wing` and `ml-kem` have no independent audit yet (accepted in ADR-024) |
 | The server's copy of a data key ([ADR-029](./029-server-vault-slot.md)) | X-Wing to the server's key pair (seed `HMAC-SHA256` of `AUTH_ENCRYPTION_KEY`, purpose `rsauth/vault/server/seed/v1`) and to a key pair a device makes for one request, then XChaCha20-Poly1305, bound to the direction, the receiving key, the account, and the key id; at rest under the `Sealer` (row above) | `rsauth-vault` (both ends), `rsauth-crypto` (`VaultBoxes`), core (`VaultKeys`) | Hybrid in transit, safe at rest | None. Same libraries as the sharing key |
 | Group headers ([ADR-024](./024-sharing-between-encrypted-accounts.md)) | Ed25519 under the sharing key's scheme id | `rsauth-vault` on `ed25519-dalek` (client) | Vulnerable signature, checked when a group is opened | A later scheme with ML-DSA beside Ed25519 |
+| Vault transfer to a new device ([ADR-032](./032-device-vault-transfer.md)) | The X-Wing box of the sharing key to a key made for one request, under `rsauth/vault/transfer/v1`; a SHA-256 commitment and a random 32-byte secret in the QR code | `rsauth-vault` | Hybrid | None. Same libraries as the sharing key |
 | JWT access tokens | Not built (design "Later") | | | EdDSA first with an ML-DSA or composite path designed in, under a `kid` and `alg` |
 
 ## Decision

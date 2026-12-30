@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the RSAuth side of issue #10: storage, the client library, the browser package, and the `Authenticator` trait that native platform APIs implement). The platform implementations (Windows WebAuthn, CTAP2 over HID, Apple `ASAuthorization`) and a manual test matrix on hardware follow.
+Accepted (the RSAuth side of issue #10: storage, the client library, the browser package, and the `Authenticator` trait that native platform APIs implement). The platform implementations (Windows WebAuthn, CTAP2 over HID, Apple `ASAuthorization`) and a manual test matrix on hardware follow. Since then, USB keys on Linux are built, as [below](#usb-security-keys-on-linux), and the accepted algorithms also hold ML-DSA-44, -65 and -87.
 
 ## Context
 
@@ -25,7 +25,7 @@ Options policy (fixed in the library so every client sends the same):
 
 | Setting | Value | Why |
 | --- | --- | --- |
-| `pubKeyCredParams` | ES256, EdDSA, RS256 | As for second factors; browsers refuse options without an algorithm they support, though no signature is checked |
+| `pubKeyCredParams` | ES256, EdDSA, RS256, ML-DSA-44, -65, -87 | As for second factors; browsers refuse options without an algorithm they support, though no signature is checked |
 | `userVerification` | `required` | CTAP2 `hmac-secret` derives two different secrets, one with and one without user verification, so the state must be the same at creation and at every unlock. It also means a lost key alone, without its PIN or biometric, opens nothing |
 | `residentKey` | `preferred`; `discouraged` with `Attachment::SecurityKey` | Passkey providers and Android's Credential Manager need discoverable credentials for PRF; roaming keys get non-discoverable ones so vault credentials do not fill their resident storage. Unlock always names the credentials in `allowCredentials` |
 | `hints`, `authenticatorAttachment` | none; `security-key` and `cross-platform`; `client-device` and `platform` | The three `Attachment` choices |
