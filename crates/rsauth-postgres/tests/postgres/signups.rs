@@ -1,5 +1,5 @@
 //! `SqlxSignupRepository`: requests are stored only for pending accounts, replaced with their
-//! tokens, found by either token while they work, deleted once, and gone with the account.
+//! tokens, found by either token while they work, ended by the approval, and gone with the account.
 
 use rsauth_core::{
     AuthMethod, Email, OpaqueRepository, RegisterPolicy, Role, SignupRepository, SignupRequest,
@@ -8,7 +8,7 @@ use rsauth_core::{
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxSignupRepository, SqlxUserRepository};
 use sqlx::PgPool;
 
-use crate::support::{at, create, new_user, operator, record};
+use crate::support::{at, create, new_user, record};
 
 fn hash(seed: u8) -> TokenHash {
     TokenHash::new([seed; TokenHash::LEN])
@@ -88,19 +88,12 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
         .expect("finds")
         .expect("found");
     assert_eq!(verdict, Verdict::Approve);
-    let root = operator(&pool).await;
-    assert!(signups.delete(&root, jane.id).await.expect("deletes"));
-    assert!(!signups.delete(&root, jane.id).await.expect("deletes"));
-    // Gone with the account, and refused once it is approved.
-    assert!(signups.save(&request(&jane, 3)).await.expect("saves"));
-    let patch = UserPatch {
-        approve: true,
-        ..UserPatch::default()
-    };
-    users
-        .update(None, jane.id, &patch, at(5))
-        .await
-        .expect("approves");
+    // The approval takes the request with it, once, and no new one is stored after it.
+    let approved = users.approve(None, jane.id, at(5)).await.expect("approves");
+    assert!(approved.is_some_and(|user| !user.is_pending()));
+    assert!(signups.get(jane.id).await.expect("reads").is_none());
+    let again = users.approve(None, jane.id, at(5)).await.expect("answers");
+    assert!(again.is_none());
     assert!(!signups.save(&request(&jane, 4)).await.expect("saves"));
     users.delete(None, jane.id).await.expect("deletes");
     assert!(signups.get(jane.id).await.expect("reads").is_none());

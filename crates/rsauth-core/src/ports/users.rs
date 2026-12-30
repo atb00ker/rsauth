@@ -52,6 +52,16 @@ pub trait UserRepository: Send + Sync {
     /// approved meanwhile is never deleted.
     async fn reject(&self, caller: Option<&Caller>, id: UserId) -> AuthResult<bool>;
 
+    /// Approves the account at `at`, but only while it is pending, and deletes its request for
+    /// approval in the same transaction: `None` when it is not pending, or is missing. Of two
+    /// concurrent decisions one gets the account. Same serialization as `update`.
+    async fn approve(
+        &self,
+        caller: Option<&Caller>,
+        id: UserId,
+        at: Timestamp,
+    ) -> AuthResult<Option<User>>;
+
     async fn count(&self) -> AuthResult<u64>;
 
     /// The active administrators ([`User::is_active_administrator`]): approved, enabled

@@ -5,12 +5,15 @@ use rsauth_core::testing::SERVER;
 use std::sync::Arc;
 
 use jiff::SignedDuration;
-use rsauth_core::testing::{FakeOpaque, Fakes};
+use rsauth_core::testing::{FakeMailer, FakeOpaque, Fakes};
 use rsauth_core::{
-    AdminService, AuthConfig, AuthError, AuthResult, AuthService, ClientInfo, Invitee,
-    OpaqueServer, OpaqueService, Ports, Role, SignIn, SignedIn, UserChanges,
+    AdminService, AuthConfig, AuthError, AuthResult, AuthService, ClientInfo, Email, Invitee,
+    OpaqueServer, OpaqueService, Ports, Purpose, Role, SignIn, SignedIn, SignupConfig, SignupInput,
+    Signups, UserChanges,
 };
-use rsauth_postgres::{SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository};
+use rsauth_postgres::{
+    SqlxOpaqueRepository, SqlxSessionRepository, SqlxSignupRepository, SqlxUserRepository,
+};
 use sqlx::PgPool;
 
 const SETUP_TOKEN: &str = "a-long-enough-setup-token";
@@ -743,4 +746,67 @@ async fn device_approval_and_exchange_check_the_browser_session(pool: PgPool) {
         .await
         .expect("checked");
     assert!(!exchanged, "storage refuses the exchange on its own");
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_failed_approval_keeps_the_request_and_its_link(pool: PgPool) {
+    const ADMIN_MAIL: &str = "admin@example.com";
+    let fakes = Fakes::new();
+    let signup = SignupConfig::builder("https://app.example/admin/signup")
+        .notify(vec![Email::new(ADMIN_MAIL).expect("valid")])
+        .build()
+        .expect("valid");
+    let config = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP_TOKEN)
+        .opaque_setup(setup())
+        .registration(Signups::Pending)
+        .signup(signup)
+        .build()
+        .expect("valid config");
+    let ports = ports(&pool, &fakes)
+        .signups(Arc::new(SqlxSignupRepository::new(pool.clone())))
+        .mailer(fakes.mailer.clone());
+    let auth = AuthService::new(ports, config).await.expect("starts");
+    let root = register(&auth, "root").await;
+    let root = auth.verify(root.token.expose()).await.expect("session");
+    let jane = register(&auth, "jane").await;
+    let jane = auth.identify(jane.token.expose()).await.expect("session");
+    let service = auth.signup().expect("signup on");
+    let input = SignupInput {
+        email: Some("jane@example.com".to_owned()),
+        note: None,
+    };
+    let notice = service.request(&jane, input, &client()).await;
+    notice.expect("requested").send().await;
+    let mail = fakes.mailer.last(ADMIN_MAIL).expect("mailed");
+    let approve = FakeMailer::token(&mail).expect("link");
+
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+         CREATE TRIGGER refuse BEFORE UPDATE ON auth.users \
+         FOR EACH ROW WHEN (OLD.pending_since IS NOT NULL) EXECUTE FUNCTION refuse()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+    let error = service
+        .decide(&approve, Some(&root))
+        .await
+        .expect_err("the change of the account fails");
+    assert!(matches!(error, AuthError::Internal { .. }), "{error:?}");
+    sqlx::raw_sql("DROP TRIGGER refuse ON auth.users")
+        .execute(&pool)
+        .await
+        .expect("dropped");
+
+    let decided = service.decide(&approve, Some(&root)).await.expect("again");
+    assert!(!decided.user.is_pending());
+    decided.notice.send().await;
+    let told = fakes.mailer.last("jane@example.com").expect("told");
+    assert_eq!(told.purpose(), Purpose::Approved);
+    let error = service.decide(&approve, Some(&root)).await;
+    assert!(matches!(error, Err(AuthError::InvalidCode)), "spent");
 }
