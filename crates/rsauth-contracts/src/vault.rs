@@ -65,7 +65,7 @@ pub struct VaultSlotRequest {
     /// A UUID the client picks, lowercase and hyphenated.
     pub id: String,
     pub kind: VaultSlotKind,
-    /// `rsauth/v1`, or a scheme the application registered for its earlier wraps.
+    /// The scheme of the RSAuth client library: `rsauth/v1`.
     pub scheme: String,
     /// What the user calls the slot; at most 64 characters, no leading or trailing whitespace.
     #[serde(default)]

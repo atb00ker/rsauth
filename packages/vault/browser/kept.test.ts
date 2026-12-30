@@ -101,7 +101,7 @@ function saveNewKey(page: Page): Promise<string> {
 function entry(page: Page, account = "account-a") {
   return page.evaluate(async (account) => {
     const database = await new Promise<IDBDatabase>((resolve) => {
-      const request = indexedDB.open("rsauth");
+      const request = indexedDB.open("rsauth-kept");
       request.onsuccess = () => resolve(request.result);
     });
     const found = await new Promise<{ sealed?: { key: CryptoKey; data: ArrayBuffer } } | undefined>(

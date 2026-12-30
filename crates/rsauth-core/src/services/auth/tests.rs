@@ -972,7 +972,7 @@ async fn password_vault_slots_need_password_sign_in() {
     use crate::entities::{PublicKeyInput, SharingInput};
     use crate::ports::{Digest, VaultRepository};
     use crate::services::{NewVault, SlotInput};
-    use crate::values::{Label, Salt, Scheme, SlotId, SlotKind, Wrap};
+    use crate::values::{Label, Salt, SlotId, SlotKind, VaultScheme, Wrap};
 
     let fakes = Fakes::new();
     let config = AuthConfig::builder()
@@ -1059,7 +1059,7 @@ async fn password_vault_slots_need_password_sign_in() {
         KeySlot::new(
             SlotId::parse("0195a2b4-7c1d-7e3f-8a9b-000000000004", "id").expect("id"),
             SlotKind::Password,
-            Scheme::parse("rsauth/v1", "scheme").expect("scheme"),
+            VaultScheme::RsAuthV1,
             Label::default(),
             Some(Wrap::parse(&wrap(4), "wrap").expect("wrap")),
             now,

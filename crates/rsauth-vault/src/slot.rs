@@ -29,7 +29,7 @@ pub const PRF_OUTPUT_BYTES: usize = 32;
 /// Longest relying party id (a DNS name).
 pub const RP_ID_CHARS: usize = 253;
 
-const WRAP: &str = "rsauth/vault/wrap/v2";
+const WRAP: &str = "rsauth/vault/wrap/v1";
 /// The label of a slot's relying party id in its seal frame.
 const RP_ID_PART: &str = "rsauth/vault/slot/rp_id/v1";
 /// The label of a password slot's salt in its seal frame.

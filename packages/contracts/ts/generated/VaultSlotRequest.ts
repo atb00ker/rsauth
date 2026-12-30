@@ -11,7 +11,7 @@ export type VaultSlotRequest = {
  */
 id: string, kind: VaultSlotKind, 
 /**
- * `rsauth/v1`, or a scheme the application registered for its earlier wraps.
+ * The scheme of the RSAuth client library: `rsauth/v1`.
  */
 scheme: string, 
 /**

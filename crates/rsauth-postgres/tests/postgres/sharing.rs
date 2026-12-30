@@ -11,9 +11,9 @@ use std::sync::Arc;
 use rsauth_core::{
     AuthError, AuthResult, Changed, EncryptionKey, GrantInput, GroupChangeInput, GroupId, KeySlot,
     Kid, Label, PastInput, PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role,
-    SHARING_SCHEME, Scheme, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey,
-    SharingRepository, Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId,
-    UserRepository, Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
+    SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey, SharingRepository,
+    Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId, UserRepository,
+    Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -1000,7 +1000,7 @@ async fn closing_the_account_to_the_server_numbers_the_groups_once(pool: PgPool)
     opened.slots.push(KeySlot::new(
         SlotId::from(Uuid::from_u128(42)),
         SlotKind::Server,
-        Scheme::parse("rsauth/v1", "scheme").expect("scheme"),
+        VaultScheme::RsAuthV1,
         Label::default(),
         None,
         at(1),

@@ -23,7 +23,7 @@ use crate::slot::{SCHEME, Secret, Slot, SlotKind, check_id, check_rp_id, label, 
 use crate::trust::Trust;
 
 /// The scheme of the header this library makes and reads (ADR-007, ADR-018): the key id, the
-/// verifier from `rsauth/vault/proof/v2`, and the seal from `rsauth/vault/seal/v1`. A header of
+/// verifier from `rsauth/vault/proof/v1`, and the seal from `rsauth/vault/seal/v1`. A header of
 /// another scheme is refused ([`VaultError::UnknownVaultScheme`]).
 pub const VAULT_SCHEME: &str = "rsauth/v1";
 /// The algorithm id of record encryption: the first byte of every sealed record, XChaCha20-
@@ -31,7 +31,7 @@ pub const VAULT_SCHEME: &str = "rsauth/v1";
 /// refused ([`VaultError::UnknownAlgorithm`]).
 pub const RECORD_ALGORITHM: u8 = 1;
 const SEAL: &str = "rsauth/vault/seal/v1";
-const PROOF: &str = "rsauth/vault/proof/v2";
+const PROOF: &str = "rsauth/vault/proof/v1";
 /// The most slots one vault holds (the server's limit).
 pub const MAX_SLOTS: usize = 24;
 

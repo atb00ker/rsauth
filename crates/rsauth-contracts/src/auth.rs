@@ -126,19 +126,15 @@ pub struct SetupStatusResponse {
     /// `POST /auth/password/reset`), so a sign-in screen offers "Forgot password".
     pub password_recovery: bool,
     /// The deployment allows administrator-assisted local password enrollment.
-    #[serde(default)]
     pub administrator_password_enrollment: bool,
     /// The deployment explicitly enables administrator reset of another account's MFA.
-    #[serde(default)]
     pub administrator_mfa_reset: bool,
     /// New accounts start with end-to-end encryption (`AUTH_END_TO_END_BY_DEFAULT`): the client
     /// makes the first vault without a server slot, after the person saved the recovery key.
-    #[serde(default)]
     pub end_to_end_by_default: bool,
     /// A person who adds or removes a second factor is asked whether their personal access tokens
     /// end or keep working, and the request carries the answer (`accessTokens`). While `false`, a
     /// request that carries one is refused.
-    #[serde(default)]
     pub access_token_choice: bool,
 }
 
@@ -416,20 +412,17 @@ mod tests {
                 "accessTokenChoice": false,
             })
         );
-        assert!(
-            serde_json::from_str::<SetupStatusResponse>(
-                r#"{"needsSetup":true,"registration":"off","passwordRecovery":false,"passwordMinLength":15}"#,
-            )
-            .is_err(),
-            "methods are required"
-        );
-        assert!(
-            serde_json::from_str::<SetupStatusResponse>(
-                r#"{"needsSetup":false,"registration":"off","passwordRecovery":false,"passwordMinLength":15,"methods":["saml","microsoft"]}"#,
-            )
-            .is_err(),
-            "unknown methods are refused"
-        );
+        let complete = serde_json::to_value(&status).expect("serializes");
+        let parses = |value| serde_json::from_value::<SetupStatusResponse>(value).is_ok();
+        assert!(parses(complete.clone()));
+        for field in complete.as_object().expect("an object").keys() {
+            let mut partial = complete.clone();
+            partial.as_object_mut().expect("an object").remove(field);
+            assert!(!parses(partial), "{field} is required");
+        }
+        let mut unknown = complete.clone();
+        unknown["methods"] = serde_json::json!(["saml", "microsoft"]);
+        assert!(!parses(unknown), "unknown methods are refused");
         for method in SignInMethod::ALL {
             assert_eq!(SignInMethod::parse(method.as_str()), Some(method));
         }

@@ -150,7 +150,7 @@ fn to_group(view: GroupItem) -> SharingGroup {
     responses(
         (status = 200, description = "The sharing key", body = DetailsResponse<SharingResponse>),
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
-        (status = 404, description = "The caller has no sharing key (`SHARING_MISSING`)", body = ErrorResponse),
+        (status = 404, description = "The caller has no sharing key, as without a vault (`VAULT_MISSING`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn get(

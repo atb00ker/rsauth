@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use crate::entities::{KeySlot, MAX_PRIVATE_GROUPS, OwnSlot, OwnSlotInput, SharingInput};
 use crate::error::{AuthError, AuthResult};
 use crate::values::{
-    CredentialId, GroupId, KdfParams, Kid, Label, PrfSalt, RpId, Salt, Scheme, SealedOwnSlot,
-    SlotId, SlotKind, Wrap,
+    CredentialId, GroupId, KdfParams, Kid, Label, PrfSalt, RpId, Salt, SealedOwnSlot, SlotId,
+    SlotKind, VaultScheme, Wrap,
 };
 
 /// Argon2id parameters of a passphrase slot, as the client sends them.
@@ -88,7 +88,13 @@ impl SlotInput {
 
     /// A server slot (ADR-029): an id and nothing else.
     pub fn server(id: impl Into<String>) -> Self {
-        Self::new(id, SlotKind::Server.as_str(), Scheme::RSAUTH_V1, "", "")
+        Self::new(
+            id,
+            SlotKind::Server.as_str(),
+            VaultScheme::RsAuthV1.as_str(),
+            "",
+            "",
+        )
     }
 
     #[must_use]
@@ -140,7 +146,7 @@ impl SlotInput {
         let mut slot = KeySlot::new(
             SlotId::parse(&self.id, &name("id"))?,
             kind,
-            Scheme::parse(&self.scheme, &name("scheme"))?,
+            VaultScheme::parse(&self.scheme, &name("scheme"))?,
             Label::parse(&self.label, &name("label"))?,
             wrap,
             at,

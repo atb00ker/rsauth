@@ -113,6 +113,14 @@ function issue(result: { success: boolean; error?: { issues: { message: string }
   return result.success ? undefined : result.error?.issues[0]?.message;
 }
 
+/** The switches every setup status carries. */
+const switches = {
+  administratorPasswordEnrollment: false,
+  administratorMfaReset: false,
+  endToEndByDefault: false,
+  accessTokenChoice: false,
+};
+
 describe("responses", () => {
   test("device authorization uses OAuth fields except on the authenticated browser decision", async () => {
     const grant = deviceCodeResponseSchema.parse({
@@ -151,6 +159,7 @@ describe("responses", () => {
       methods: ["microsoft", "password"],
       passwordRecovery: false,
       passwordMinLength: 15,
+      ...switches,
       administratorPasswordEnrollment: true,
       administratorMfaReset: false,
       endToEndByDefault: false,
@@ -169,6 +178,7 @@ describe("responses", () => {
         methods: ["oidc"],
         passwordRecovery: false,
         passwordMinLength: 15,
+        ...switches,
         oidc: { name: "Example SSO", issuer: "https://auth.example.com", clientId: "my-app" },
       },
     });
@@ -184,6 +194,7 @@ describe("responses", () => {
         methods: ["google"],
         passwordRecovery: false,
         passwordMinLength: 15,
+        ...switches,
         google: {
           name: "Google",
           issuer: "https://accounts.google.com",
@@ -201,6 +212,7 @@ describe("responses", () => {
       registration: "off",
       passwordRecovery: false,
       passwordMinLength: 15,
+      ...switches,
     };
     assert.equal(setupStatusBodySchema.safeParse({ data: status }).success, false);
   });
@@ -213,6 +225,7 @@ describe("responses", () => {
         methods: [],
         passwordRecovery: true,
         passwordMinLength: 15,
+        ...switches,
       },
     });
     assert.equal(status.data.registration, "pending");
@@ -511,17 +524,19 @@ test("password recovery takes a code with its address or the token of a link", (
     passwordMinLength: 15,
   };
   assert.equal(setupStatusResponseSchema.safeParse(status).success, false);
-  const recovery = { ...status, passwordRecovery: true };
-  const legacy = setupStatusResponseSchema.parse(recovery);
-  assert.equal(legacy.passwordRecovery, true);
-  assert.equal(legacy.administratorPasswordEnrollment, false);
-  assert.equal(legacy.administratorMfaReset, false);
-  const optedIn = setupStatusResponseSchema.parse({ ...recovery, administratorMfaReset: true });
-  assert.equal(optedIn.administratorMfaReset, true);
-  assert.equal(legacy.endToEndByDefault, false);
-  const endToEnd = setupStatusResponseSchema.parse({ ...recovery, endToEndByDefault: true });
-  assert.equal(endToEnd.endToEndByDefault, true);
-  assert.equal(legacy.accessTokenChoice, false);
+  const complete = {
+    ...status,
+    passwordRecovery: true,
+    administratorPasswordEnrollment: false,
+    administratorMfaReset: true,
+    endToEndByDefault: true,
+    accessTokenChoice: false,
+  };
+  assert.deepEqual(setupStatusResponseSchema.parse(complete), complete);
+  for (const field of Object.keys(complete)) {
+    const partial = Object.fromEntries(Object.entries(complete).filter(([name]) => name !== field));
+    assert.equal(setupStatusResponseSchema.safeParse(partial).success, false, field);
+  }
 });
 
 test("vault requests refuse plaintext secrets and responses parse", () => {
