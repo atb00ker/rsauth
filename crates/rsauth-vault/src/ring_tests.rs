@@ -148,6 +148,7 @@ fn private(
         past: Vec::new(),
         accepted: true,
         members: Vec::new(),
+        rest: None,
     }
 }
 
@@ -1502,6 +1503,7 @@ fn a_large_private_ring_fits_device_storage() {
                 past: Vec::new(),
                 accepted: true,
                 members: Vec::new(),
+                rest: None,
             }
         })
         .collect();
@@ -1603,4 +1605,35 @@ fn a_device_without_groups_notices_a_lower_position() {
         round.add(&shared.account, page(&shared.account, 5, Vec::new())),
         Ok(false)
     );
+}
+
+#[test]
+fn a_group_waits_until_its_whole_answer_is_there() {
+    let mut shared = Shared::new();
+    let keys = Keys::generate(&mut stream(77));
+    let whole = private(&shared.account, OTHER, &keys, &shared.account, None);
+    let mut state = whole.clone();
+    state.rest = Some(crate::GroupRest { from: 0, past: 0 });
+    let mut ring = KeyRing::new();
+    let alice = &mut shared.alice;
+    let waiting = read(&mut ring, alice, &shared.account, 5, vec![state.clone()]);
+    assert_eq!(waiting, [(OTHER.to_owned(), 0)]);
+    assert!(ring.group(OTHER).is_none());
+
+    let problems = retry(
+        &mut ring,
+        alice,
+        &shared.account,
+        vec![(OTHER, Some(state.clone()))],
+    );
+    assert_eq!(problems.get(OTHER), Some(&VaultError::Unproven));
+    state.extend(whole);
+    let problems = retry(
+        &mut ring,
+        alice,
+        &shared.account,
+        vec![(OTHER, Some(state))],
+    );
+    assert!(problems.is_empty());
+    assert!(ring.group(OTHER).is_some());
 }

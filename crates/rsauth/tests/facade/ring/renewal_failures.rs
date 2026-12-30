@@ -32,7 +32,7 @@ async fn shared_and_left(auth: &RsAuth, owner: &mut Device, reader: &Device, id:
 async fn epoch(auth: &RsAuth, owner: &Device, id: &str) -> i64 {
     let item = auth
         .sharing()
-        .group(&owner.principal, group_id(id), None)
+        .group(&owner.principal, group_id(id), None, None)
         .await
         .unwrap();
     let head: GroupHeader = serde_json::from_str(&item.headers.last().unwrap().header).unwrap();

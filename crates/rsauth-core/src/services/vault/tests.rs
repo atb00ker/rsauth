@@ -1968,7 +1968,12 @@ async fn a_rotation_takes_all_own_slots() {
             .harness
             .auth
             .sharing()
-            .group(&setup.caller, GroupId::parse(&id, "id").unwrap(), None)
+            .group(
+                &setup.caller,
+                GroupId::parse(&id, "id").unwrap(),
+                None,
+                None,
+            )
             .await
             .unwrap();
         let own = group.own.unwrap();
@@ -2004,7 +2009,12 @@ async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation() {
             .harness
             .auth
             .sharing()
-            .group(&setup.caller, GroupId::parse(&id, "id").unwrap(), None)
+            .group(
+                &setup.caller,
+                GroupId::parse(&id, "id").unwrap(),
+                None,
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(group.own.unwrap().sealed.as_str(), slot.sealed);
@@ -2056,7 +2066,7 @@ async fn moving_a_private_group_without_renewing_refuses_a_stale_rotation() {
         .harness
         .auth
         .sharing()
-        .group(&setup.caller, id, None)
+        .group(&setup.caller, id, None, None)
         .await
         .unwrap();
     let own = group.own.unwrap();

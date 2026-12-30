@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use crate::ports::SlotId;
 use crate::vault::{
-    Access, Caller, KeyRing, Operation, OsRandom, People, Plan, Planned, Trust, VaultError,
-    to_changed, to_changes, to_group, to_keys, to_page, to_public_key, to_sharing,
+    Access, Caller, GroupState, KeyRing, Operation, OsRandom, People, Plan, Planned, Trust,
+    VaultError, to_changed, to_changes, to_group, to_keys, to_page, to_public_key, to_sharing,
 };
 use crate::{
     AuthError, AuthResult, GroupId, JobSharing, JobVault, MANAGERS_PAGE, MAX_MEMBERS, RsAuth,
@@ -221,13 +221,7 @@ async fn read_round(
     let mut answers = Vec::with_capacity(waiting.len());
     for (id, from) in waiting {
         let group = GroupId::parse(&id, "group")?;
-        let item = match job.group(group, Some(from)).await {
-            Ok(item) if item.own.is_none() => Some(to_group(&item)),
-            Ok(_) => None,
-            Err(AuthError::NotFound { .. }) => None,
-            Err(error) => return Err(error),
-        };
-        answers.push((id, item));
+        answers.push((id, read_group(job, group, from).await?));
     }
     let problems = ring.retry(caller, trust, answers).map_err(vault_error)?;
     for (group, error) in &problems {
@@ -239,6 +233,33 @@ async fn read_round(
         );
     }
     Ok(problems.len())
+}
+
+/// A shared group from epoch `from` on, in as many reads as it takes. `None` when it is gone or
+/// private.
+async fn read_group(
+    job: &JobSharing<'_>,
+    group: GroupId,
+    from: i64,
+) -> AuthResult<Option<GroupState>> {
+    let mut whole: Option<GroupState> = None;
+    let (mut from, mut past) = (from, None);
+    loop {
+        let item = match job.group(group, Some(from), past).await {
+            Ok(item) if item.own.is_none() => to_group(&item),
+            Ok(_) | Err(AuthError::NotFound { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let rest = item.rest;
+        match &mut whole {
+            Some(whole) => whole.extend(item),
+            None => whole = Some(item),
+        }
+        match rest {
+            Some(rest) => (from, past) = (rest.from, Some(rest.past)),
+            None => return Ok(whole),
+        }
+    }
 }
 
 async fn plan_for(

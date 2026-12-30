@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use rsauth::ports::{ShaDigest, SharingRepository};
 use rsauth::vault::{
-    Access, Caller, Identity, KeyRing, Keys, Operation, OsRandom, People, Plan, Planned, PublicKey,
-    Random, RecoveryKey, Round, SaveSharing, Trust, VaultError, new_id, to_changed, to_changes,
-    to_group, to_page, to_public_key, to_sharing,
+    Access, Caller, GroupState, Identity, KeyRing, Keys, Operation, OsRandom, People, Plan,
+    Planned, PublicKey, Random, RecoveryKey, Round, SaveSharing, Trust, VaultError, new_id,
+    to_changed, to_changes, to_group, to_page, to_public_key, to_sharing,
 };
 use rsauth::{
     AuthConfig, AuthError, ClientInfo, EncryptionConfig, GroupId, NewVault, Principal,
@@ -288,21 +288,40 @@ impl Device {
         let waiting = self.ring.apply(caller, &mut self.trust, round).unwrap();
         let mut full = Vec::new();
         for (id, from) in waiting {
-            match auth
-                .sharing()
-                .group(&self.principal, group_id(&id), Some(from))
-                .await
-            {
-                Ok(group) => full.push((id, Some(to_group(&group)))),
-                Err(AuthError::NotFound { .. }) => full.push((id, None)),
-                Err(error) => panic!("read failed: {error}"),
-            }
+            let group = self.read_group(auth, &id, from).await;
+            full.push((id, group));
         }
         let problems = self.ring.retry(caller, &mut self.trust, full).unwrap();
         if self.trust.worth_saving(&saved) {
             self.save_with(auth, source).await;
         }
         problems
+    }
+
+    /// The group from epoch `from` on, in as many reads as it takes.
+    async fn read_group(&self, auth: &RsAuth, id: &str, from: i64) -> Option<GroupState> {
+        let mut whole: Option<GroupState> = None;
+        let (mut from, mut past) = (from, None);
+        loop {
+            let read = auth
+                .sharing()
+                .group(&self.principal, group_id(id), Some(from), past)
+                .await;
+            let group = match read {
+                Ok(group) => to_group(&group),
+                Err(AuthError::NotFound { .. }) => return None,
+                Err(error) => panic!("read failed: {error}"),
+            };
+            let rest = group.rest;
+            match &mut whole {
+                Some(whole) => whole.extend(group),
+                None => whole = Some(group),
+            }
+            match rest {
+                Some(rest) => (from, past) = (rest.from, Some(rest.past)),
+                None => return whole,
+            }
+        }
     }
 
     pub(crate) async fn prepare(

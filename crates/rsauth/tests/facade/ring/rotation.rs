@@ -110,7 +110,7 @@ async fn the_old_account_key_opens_no_renewed_group() {
     for group in [ROOT, CHILD] {
         let stored = auth
             .sharing()
-            .group(&a.principal, group_id(group), None)
+            .group(&a.principal, group_id(group), None, None)
             .await
             .unwrap();
         let own = to_group(&stored).own.unwrap();
@@ -130,7 +130,7 @@ async fn closing_the_account_remembers_every_shared_group() {
     for group in [ROOT, CHILD] {
         let found = auth
             .sharing()
-            .group(&a.principal, group_id(group), None)
+            .group(&a.principal, group_id(group), None, None)
             .await
             .unwrap();
         before.push((group.to_owned(), Some(to_group(&found))));

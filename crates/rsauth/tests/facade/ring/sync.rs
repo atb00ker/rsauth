@@ -86,7 +86,7 @@ impl FakeServer {
         }
         let group = auth
             .sharing()
-            .group(&device.principal, group_id(id), Some(from))
+            .group(&device.principal, group_id(id), Some(from), None)
             .await
             .unwrap();
         Some(to_group(&group))

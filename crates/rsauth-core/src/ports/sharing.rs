@@ -26,7 +26,9 @@ pub trait SharingRepository: Send + Sync {
     async fn change_groups(&self, changes: &GroupChanges) -> AuthResult<Changed>;
 
     /// Reads up to `limit` groups, including any ties at the last change number, in one snapshot.
-    /// Returns a validation error for a nonpositive limit.
+    /// Returns a validation error for a nonpositive limit. The page is at most
+    /// [`SHARING_ANSWER_BYTES`](crate::SHARING_ANSWER_BYTES): a group whose headers and past keys
+    /// do not fit it comes without them, with [`GroupItem::rest`] set.
     /// `None` if the caller has no vault with a sharing key.
     async fn page(&self, user: UserId, since: Since, limit: usize)
     -> AuthResult<Option<GroupPage>>;
@@ -50,12 +52,16 @@ pub trait SharingRepository: Send + Sync {
     async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>>;
 
     /// A group visible to its owner or members, including accepted members of its parent.
-    /// Returns all past keys and the headers from `from`, in one snapshot.
+    /// Returns the headers from `from` and the past keys after position `past`, all of them
+    /// without it, in one snapshot. Up to
+    /// [`SHARING_ANSWER_BYTES`](crate::SHARING_ANSWER_BYTES), headers first and at least one
+    /// header or past key; [`GroupItem::rest`] says where the next read goes on.
     async fn view(
         &self,
         id: GroupId,
         user: UserId,
         from: Option<i64>,
+        past: Option<i64>,
     ) -> AuthResult<Option<GroupItem>>;
 
     /// Accepts the invitation of `user`; `false` when they are neither invited nor a member.

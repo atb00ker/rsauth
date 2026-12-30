@@ -6,9 +6,9 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use rsauth_contracts::{
     DetailsResponse, ErrorResponse, ListResponse, SaveSharingRequest, SharingChanged,
-    SharingChangesRequest, SharingGroup, SharingGroupQuery, SharingGroupsQuery, SharingHeader,
-    SharingMember, SharingOwnSlot, SharingPage, SharingPastKey, SharingPeopleRequest,
-    SharingPerson, SharingPublicKey, SharingResponse,
+    SharingChangesRequest, SharingGroup, SharingGroupQuery, SharingGroupRest, SharingGroupsQuery,
+    SharingHeader, SharingMember, SharingOwnSlot, SharingPage, SharingPastKey,
+    SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{
     ChangesInput, GrantInput, GroupChangeInput, GroupId, GroupItem, HeaderInput, OwnSlotInput,
@@ -133,6 +133,10 @@ fn to_group(view: GroupItem) -> SharingGroup {
                 vouch: member.vouch.map(|vouch| vouch.as_str().to_owned()),
             })
             .collect(),
+        rest: view.rest.map(|rest| SharingGroupRest {
+            from: rest.from,
+            past: rest.past,
+        }),
     }
 }
 
@@ -282,7 +286,9 @@ pub(crate) async fn group(
     QueryParams(query): QueryParams<SharingGroupQuery>,
 ) -> Result<Json<DetailsResponse<SharingGroup>>, HttpError> {
     let sharing = state.sharing();
-    let view = sharing.group(&user, GroupId::from(id), query.from).await?;
+    let view = sharing
+        .group(&user, GroupId::from(id), query.from, query.past)
+        .await?;
     Ok(Json(DetailsResponse {
         data: to_group(view),
     }))

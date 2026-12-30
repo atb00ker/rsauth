@@ -392,7 +392,7 @@ async fn transactional_invitation_operations_roll_back_together(pool: PgPool) {
 
     let invitation = auth
         .sharing()
-        .group(&bob, group, None)
+        .group(&bob, group, None, None)
         .await
         .expect("still invited");
     assert!(!invitation.accepted);
@@ -600,7 +600,7 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
     );
     let stored = auth
         .sharing()
-        .group(&bob_principal, live_group, None)
+        .group(&bob_principal, live_group, None, None)
         .await
         .unwrap();
     let own = to_group(&stored).own.unwrap();
@@ -629,7 +629,7 @@ async fn a_job_changes_groups_in_a_transaction(pool: PgPool) {
     assert_eq!(status, StatusCode::OK, "{body}");
     let stored = auth
         .sharing()
-        .group(&bob_principal, live_group, None)
+        .group(&bob_principal, live_group, None, None)
         .await
         .unwrap();
     let own = to_group(&stored).own.unwrap();

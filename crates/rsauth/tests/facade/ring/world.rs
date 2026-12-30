@@ -704,7 +704,7 @@ impl World {
             let state = self
                 .auth
                 .sharing()
-                .group(&self.devices[user][0].principal, group_id(id), None)
+                .group(&self.devices[user][0].principal, group_id(id), None, None)
                 .await;
             if self.visible(group, user) {
                 assert!(

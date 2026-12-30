@@ -247,11 +247,11 @@ pub use rsauth_core::{
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
-    Changed, ChangesInput, GROUPS_PAGE, GROUPS_PAGE_BYTES, GrantInput, GroupAccess,
-    GroupChangeInput, GroupChanges, GroupId, GroupItem, GroupPage, GroupPerson, HeaderInput,
-    JobSharing, MANAGERS_PAGE, MAX_MEMBERS, Membership, OwnSlot, OwnSlotInput, PastInput, PastKey,
-    PersonKey, PublicKey, PublicKeyInput, SHARING_SCHEME, SharingInput, SharingKey, SharingService,
-    SignedHeader, Since, TrustInput,
+    Changed, ChangesInput, GROUPS_PAGE, GrantInput, GroupAccess, GroupChangeInput, GroupChanges,
+    GroupId, GroupItem, GroupPage, GroupPerson, GroupRest, HeaderInput, JobSharing, MANAGERS_PAGE,
+    MAX_MEMBERS, Membership, OwnSlot, OwnSlotInput, PastInput, PastKey, PersonKey, PublicKey,
+    PublicKeyInput, SHARING_ANSWER_BYTES, SHARING_GROUPS_BYTES, SHARING_SCHEME, SharingInput,
+    SharingKey, SharingService, SignedHeader, Since, TrustInput,
 };
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
@@ -430,9 +430,9 @@ pub mod vault {
 
     pub use rsauth_vault::{
         BOX_ALGORITHM, Caller, Changed, Familiarity, GROUP_SCHEME, Grant, GroupEdit, GroupHeader,
-        GroupPage, GroupState, HeldGroup, Identity, KeyChange, KeyRing, MAX_LISTED, MAX_MEMBERS,
-        Member, Notice, Operation, OwnSlot, Parent, PastKey, People, Person, Plan, Planned,
-        PublicKey, ReplacedKey, Round, SHARING_SCHEME, SaveSharing, SealedTrust, Sharing,
+        GroupPage, GroupRest, GroupState, HeldGroup, Identity, KeyChange, KeyRing, MAX_LISTED,
+        MAX_MEMBERS, Member, Notice, Operation, OwnSlot, Parent, PastKey, People, Person, Plan,
+        Planned, PublicKey, ReplacedKey, Round, SHARING_SCHEME, SaveSharing, SealedTrust, Sharing,
         SharingChanges, SignedHeader, Trust,
     };
 
@@ -507,6 +507,10 @@ pub mod vault {
                     vouch: person.vouch.as_ref().map(|vouch| vouch.as_str().to_owned()),
                 })
                 .collect(),
+            rest: item.rest.map(|rest| GroupRest {
+                from: rest.from,
+                past: rest.past,
+            }),
         }
     }
 

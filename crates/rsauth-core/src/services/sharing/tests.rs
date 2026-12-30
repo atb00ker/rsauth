@@ -161,7 +161,7 @@ impl Setup {
             .expect("created");
         self.sharing.accept(&self.bob, id()).await.expect("joined");
         self.sharing
-            .group(&self.ann, id(), Some(1))
+            .group(&self.ann, id(), Some(1), None)
             .await
             .expect("read")
     }
@@ -179,7 +179,7 @@ impl Setup {
         self.sharing
             .change_groups(who, &ChangesInput::new(proof(), vec![edit], Vec::new()))
             .await?;
-        self.sharing.group(who, id(), Some(epoch)).await
+        self.sharing.group(who, id(), Some(epoch), None).await
     }
 }
 
@@ -393,9 +393,9 @@ async fn members_read_a_group_and_others_do_not_see_it() {
     let setup = setup().await;
     let made = setup.group().await;
     assert_eq!(made.headers.len(), 1);
-    let read = setup.sharing.group(&setup.bob, id(), None).await;
+    let read = setup.sharing.group(&setup.bob, id(), None, None).await;
     assert_eq!(read.expect("member"), made);
-    let error = setup.sharing.group(&setup.cy, id(), None).await;
+    let error = setup.sharing.group(&setup.cy, id(), None, None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
     let place = setup.sharing.membership(id(), setup.cy.user_id).await;
     assert_eq!(place.expect("read"), None);
@@ -435,9 +435,17 @@ async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
     assert!(matches!(error, AuthError::SharingConflict));
     let added = setup.change(ann, input(header(2, 10, ann, &all), &[cy]));
     assert_eq!(added.await.expect("added").members.len(), 3);
-    let joined = setup.sharing.group(cy, id(), None).await.expect("joined");
+    let joined = setup
+        .sharing
+        .group(cy, id(), None, None)
+        .await
+        .expect("joined");
     assert_eq!(joined.headers.len(), 1, "from the epoch that added them");
-    let whole = setup.sharing.group(cy, id(), Some(1)).await.expect("all");
+    let whole = setup
+        .sharing
+        .group(cy, id(), Some(1), None)
+        .await
+        .expect("all");
     assert_eq!(whole.headers.len(), 2);
 
     let without = [(ann, true), (cy, false)];
@@ -458,7 +466,7 @@ async fn adding_keeps_the_key_and_removing_needs_a_new_one() {
         kid(11)
     );
     assert_eq!(view.past.len(), 1);
-    let error = setup.sharing.group(bob, id(), None).await;
+    let error = setup.sharing.group(bob, id(), None, None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 
     let reused = wrapping(input(header(4, 10, ann, &without), &[ann, cy]), 11);
@@ -492,7 +500,7 @@ async fn only_a_manager_changes_a_group_and_only_the_next_epoch() {
             .manager
     );
     assert_eq!(setup.sharing.remove(&[id()]).await.unwrap(), 1);
-    let error = setup.sharing.group(ann, id(), None).await;
+    let error = setup.sharing.group(ann, id(), None, None).await;
     assert!(matches!(error, Err(AuthError::NotFound { .. })));
 }
 
@@ -539,7 +547,7 @@ async fn starting_over_leaves_every_group() {
     assert!(matches!(error, Err(AuthError::VaultMissing)));
     let page = setup.sharing.page(&setup.bob, Since::default()).await;
     assert!(matches!(page, Err(AuthError::VaultMissing)));
-    let kept = setup.sharing.group(&setup.ann, id(), None).await;
+    let kept = setup.sharing.group(&setup.ann, id(), None, None).await;
     assert!(!kept.expect("kept").members.is_empty());
     let over = vaults.start_over(&setup.ann, &kid(1)).await;
     over.expect("ann started over");
@@ -565,7 +573,11 @@ async fn changing_a_group_needs_the_vault_proof() {
     let request = ChangesInput::new(wrong, vec![renewed], Vec::new());
     let error = setup.sharing.change_groups(ann, &request).await;
     assert!(matches!(error, Err(AuthError::ProofInvalid)));
-    let kept = setup.sharing.group(ann, id(), None).await.expect("kept");
+    let kept = setup
+        .sharing
+        .group(ann, id(), None, None)
+        .await
+        .expect("kept");
     assert_eq!(kept.headers.len(), 1);
 }
 
@@ -936,7 +948,7 @@ async fn a_known_group_gets_only_new_headers() {
     assert_eq!(open.groups[0].headers, [third.headers[0].clone()]);
     let future = setup
         .sharing
-        .group(bob, id(), Some(i64::MAX))
+        .group(bob, id(), Some(i64::MAX), None)
         .await
         .expect("current group");
     assert!(future.headers.is_empty());

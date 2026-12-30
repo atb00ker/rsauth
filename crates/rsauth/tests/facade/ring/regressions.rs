@@ -41,7 +41,7 @@ async fn a_first_read_uses_the_header_signed_with_the_current_accepted_key() {
 
     let full = auth
         .sharing()
-        .group(&c.principal, group_id(ROOT), Some(0))
+        .group(&c.principal, group_id(ROOT), Some(0), None)
         .await
         .unwrap();
     let state = to_group(&full);
@@ -132,7 +132,7 @@ async fn a_direct_grant_does_not_bypass_a_held_parents_key_check() {
     a.act(&auth, &[renew(ROOT)]).await;
     let full = auth
         .sharing()
-        .group(&c.principal, group_id(CHILD), Some(0))
+        .group(&c.principal, group_id(CHILD), Some(0), None)
         .await
         .unwrap();
     assert!(full.slot.is_none());

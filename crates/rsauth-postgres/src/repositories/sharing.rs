@@ -308,8 +308,9 @@ impl SharingRepository for SqlxSharingRepository {
         id: GroupId,
         user: UserId,
         from: Option<i64>,
+        past: Option<i64>,
     ) -> AuthResult<Option<GroupItem>> {
-        pages::view(&self.pool, id, user, from).await
+        pages::view(&self.pool, id, user, from, past).await
     }
 
     async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool> {

@@ -230,7 +230,10 @@ async fn groups_round_trip(pool: PgPool) {
         write(&sharing, &first).await,
         Err(AuthError::SharingConflict)
     ));
-    assert_eq!(sharing.view(id(), bob, None).await.expect("read"), None);
+    assert_eq!(
+        sharing.view(id(), bob, None, None).await.expect("read"),
+        None
+    );
 
     let members = vec![(ann, true, None), (bob, false, Some(grant(2)))];
     let second = update(2, 10, members);
@@ -239,16 +242,16 @@ async fn groups_round_trip(pool: PgPool) {
         write(&sharing, &second).await,
         Err(AuthError::SharingConflict)
     ));
-    let view = sharing.view(id(), bob, None).await.expect("read");
+    let view = sharing.view(id(), bob, None, None).await.expect("read");
     let view = view.expect("member");
     assert_eq!(view.headers.len(), 1, "since bob joined");
     assert_eq!(view.grant, Some(grant(2)));
     assert_eq!(view.headers, [second.header(ann)]);
-    let view = sharing.view(id(), ann, Some(1)).await.expect("read");
+    let view = sharing.view(id(), ann, Some(1), None).await.expect("read");
     let view = view.expect("member");
     assert_eq!(view.headers, [first.header(ann), second.header(ann)]);
     assert_eq!(view.grant, Some(grant(1)), "kept");
-    let view = sharing.view(id(), ann, Some(3)).await.expect("read");
+    let view = sharing.view(id(), ann, Some(3), None).await.expect("read");
     let view = view.expect("member");
     assert!(view.headers.is_empty(), "nothing newer");
 
@@ -264,7 +267,7 @@ async fn groups_round_trip(pool: PgPool) {
             .expect("read")
             .is_empty()
     );
-    let view = sharing.view(id(), ann, Some(99)).await.expect("read");
+    let view = sharing.view(id(), ann, Some(99), None).await.expect("read");
     let view = view.expect("member");
     assert!(view.headers.is_empty());
     assert_eq!(
@@ -306,9 +309,12 @@ async fn a_change_that_does_not_fit_changes_nothing(pool: PgPool) {
         write(&sharing, &first(nobody)).await,
         Err(AuthError::Validation { .. })
     ));
-    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), None);
+    assert_eq!(
+        sharing.view(id(), ann, None, None).await.expect("read"),
+        None
+    );
     write(&sharing, &first(bob)).await.expect("created");
-    let before = sharing.view(id(), ann, None).await.expect("read");
+    let before = sharing.view(id(), ann, None, None).await.expect("read");
     for (who, change) in [
         (nobody, None),
         (nobody, Some(grant(5))),
@@ -320,7 +326,10 @@ async fn a_change_that_does_not_fit_changes_nothing(pool: PgPool) {
             Err(AuthError::SharingConflict | AuthError::Validation { .. })
         ));
     }
-    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), before);
+    assert_eq!(
+        sharing.view(id(), ann, None, None).await.expect("read"),
+        before
+    );
     assert_eq!(
         position(&pool).await,
         1,
@@ -393,7 +402,7 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
     );
     assert_one_change(first, second);
     let mut saved = sharing
-        .view(id(), ann, None)
+        .view(id(), ann, None, None)
         .await
         .expect("read")
         .expect("group");
@@ -432,7 +441,7 @@ async fn sharing_job_writes_check_current_vault_and_manager(pool: PgPool) {
     assert!(manager.open);
     manager.open = false;
     assert_eq!(
-        sharing.view(id(), ann, None).await.expect("read"),
+        sharing.view(id(), ann, None, None).await.expect("read"),
         Some(saved)
     );
 }
@@ -574,7 +583,7 @@ async fn managers_do_not_leave_a_group_behind(pool: PgPool) {
         ann
     };
     let group = sharing
-        .view(id(), remaining, None)
+        .view(id(), remaining, None, None)
         .await
         .expect("read")
         .expect("group stays");
@@ -913,7 +922,7 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
         None
     );
     let group = sharing
-        .view(id(), ann, None)
+        .view(id(), ann, None, None)
         .await
         .expect("read")
         .expect("stays");
@@ -922,7 +931,10 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     let users = SqlxUserRepository::new(pool.clone(), names());
     let deleted = users.delete(None, ann).await;
     deleted.expect("deleted");
-    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), None);
+    assert_eq!(
+        sharing.view(id(), ann, None, None).await.expect("read"),
+        None
+    );
 }
 
 async fn group_position(pool: &PgPool, group: GroupId) -> Option<i64> {
@@ -1314,7 +1326,7 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     write(&sharing, &update(1, 10, members))
         .await
         .expect("created");
-    let view = sharing.view(id(), ann, None).await.expect("read");
+    let view = sharing.view(id(), ann, None, None).await.expect("read");
     assert!(
         view.expect("member")
             .members
@@ -1329,7 +1341,7 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     .execute(&pool)
     .await
     .expect("a server slot");
-    let view = sharing.view(id(), ann, None).await.expect("read");
+    let view = sharing.view(id(), ann, None, None).await.expect("read");
     assert_eq!(
         view.expect("member")
             .members
@@ -1346,7 +1358,13 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     let retired = RetiredKey::new(&vault, None, at(5));
     let late = vaults.delete(&retired, at(9)).await;
     assert!(!late.expect("refused"));
-    assert!(sharing.view(id(), ann, None).await.expect("read").is_some());
+    assert!(
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .is_some()
+    );
 
     let mut tasks = JoinSet::new();
     for who in [ann, bob] {
@@ -1361,5 +1379,8 @@ async fn starting_over_leaves_no_empty_group(pool: PgPool) {
     for deleted in tasks.join_all().await {
         assert!(deleted.expect("deleted"));
     }
-    assert_eq!(sharing.view(id(), ann, None).await.expect("read"), None);
+    assert_eq!(
+        sharing.view(id(), ann, None, None).await.expect("read"),
+        None
+    );
 }

@@ -1,9 +1,10 @@
 use rsauth_core::{
-    GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupId, GroupItem, GroupPage, Role, SealedParentSlot,
+    GROUPS_PAGE, GroupId, GroupItem, GroupPage, Role, SHARING_GROUPS_BYTES, SealedParentSlot,
     SharingRepository, Since, UserId,
 };
 use rsauth_postgres::SqlxSharingRepository;
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use crate::sharing::{batch, grant, id, key, kid, past, people, update, write};
@@ -389,7 +390,10 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
     assert_eq!(invited.groups[1].id, direct);
     assert_eq!(invited.groups[1].grant.as_ref().unwrap().as_str(), grant);
     assert_eq!(invited.groups[1].slot, None);
-    assert_eq!(sharing.view(child, bob, None).await.expect("read"), None);
+    assert_eq!(
+        sharing.view(child, bob, None, None).await.expect("read"),
+        None
+    );
     assert!(sharing.accept(parent, bob).await.expect("accepted"));
     let accepted = read_page(
         &sharing,
@@ -416,7 +420,11 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
     assert_eq!(inner.grant, None);
     assert_eq!(inner.headers[0].header, header);
     assert_eq!(
-        sharing.view(child, bob, None).await.expect("read").as_ref(),
+        sharing
+            .view(child, bob, None, None)
+            .await
+            .expect("read")
+            .as_ref(),
         Some(inner)
     );
 }
@@ -439,10 +447,17 @@ async fn a_private_group_shows_only_to_its_owner(pool: PgPool) {
     assert!(private.headers.is_empty() && private.members.is_empty());
     assert_eq!(private.grant, None);
     assert_eq!(
-        sharing.view(id(), ann, None).await.expect("read").as_ref(),
+        sharing
+            .view(id(), ann, None, None)
+            .await
+            .expect("read")
+            .as_ref(),
         Some(private)
     );
-    assert_eq!(sharing.view(id(), bob, None).await.expect("read"), None);
+    assert_eq!(
+        sharing.view(id(), bob, None, None).await.expect("read"),
+        None
+    );
     assert!(
         read_page(&sharing, bob, Since::default(), 2)
             .await
@@ -501,8 +516,12 @@ async fn a_long_list_of_groups_comes_in_pages(pool: PgPool) {
     let position = loop {
         let page = read_page(&sharing, ann, since, GROUPS_PAGE).await;
         let bytes: usize = page.groups.iter().map(GroupItem::size).sum();
-        assert!(bytes <= GROUPS_PAGE_BYTES, "{bytes}");
-        assert!(!page.more || bytes + 8_000 > GROUPS_PAGE_BYTES, "{bytes}");
+        assert!(bytes <= SHARING_GROUPS_BYTES, "{bytes}");
+        // The store picks the groups by their stored size, so a page is nearly full.
+        assert!(
+            !page.more || bytes > SHARING_GROUPS_BYTES / 10 * 9,
+            "{bytes}"
+        );
         for group in &page.groups {
             assert!(seen.insert(group.id), "sent twice");
         }
@@ -539,4 +558,175 @@ async fn a_long_list_of_groups_comes_in_pages(pool: PgPool) {
     let rest = read_page(&sharing, ann, after, GROUPS_PAGE).await;
     assert_eq!(rest.gone.len(), 1);
     assert!(!rest.more);
+}
+
+/// Groups of 100 people that ann manages, each with the header that lists them.
+const CROWDED: [&str; 6] = [
+    // An automatic analyze would count its own reads of the rows.
+    "ALTER TABLE auth.sharing_members SET (autovacuum_enabled = false)",
+    "INSERT INTO auth.users SELECT (jsonb_populate_record(u, jsonb_build_object( \
+     'id', gen_random_uuid(), 'username', 'p' || n))).* \
+     FROM auth.users AS u, generate_series(1, 98) AS n WHERE u.username = 'ann'",
+    "INSERT INTO auth.vaults SELECT (jsonb_populate_record(v, \
+     jsonb_build_object('user_id', u.id))).* FROM auth.vaults AS v \
+     JOIN auth.users AS owner ON owner.id = v.user_id AND owner.username = 'ann', \
+     auth.users AS u WHERE u.username LIKE 'p%'",
+    "INSERT INTO auth.sharing_keys SELECT (jsonb_populate_record(k, \
+     jsonb_build_object('user_id', u.id))).* FROM auth.sharing_keys AS k \
+     JOIN auth.users AS owner ON owner.id = k.user_id AND owner.username = 'ann', \
+     auth.users AS u WHERE u.username LIKE 'p%'",
+    "INSERT INTO auth.sharing_headers (created_at, epoch, position, group_id, header, signature) \
+     SELECT g.created_at, g.epoch, g.position, g.id, ( \
+       SELECT json_build_object('members', json_agg(json_build_object('account', k.user_id, \
+         'fingerprint', repeat('A', 43), 'signing', k.signing, 'manager', false, \
+         'inherited', false)))::text FROM auth.sharing_keys AS k), repeat('A', 86) \
+     FROM auth.sharing_groups AS g ON CONFLICT DO NOTHING",
+    "INSERT INTO auth.sharing_members (joined_at, joined_epoch, position, group_id, user_id, \
+     manager, accepted, sealed) SELECT g.created_at, 1, g.position, g.id, k.user_id, false, true, \
+     (SELECT sealed FROM auth.sharing_members LIMIT 1) \
+     FROM auth.sharing_groups AS g, auth.sharing_keys AS k ON CONFLICT DO NOTHING",
+];
+
+/// The rows of `auth.sharing_members` that the only connection of `pool` has read so far.
+async fn member_rows_read(pool: &PgPool) -> i64 {
+    sqlx::query("SELECT pg_stat_force_next_flush()")
+        .execute(pool)
+        .await
+        .expect("flush");
+    sqlx::query_scalar(
+        "SELECT seq_tup_read + COALESCE(idx_tup_fetch, 0) FROM pg_stat_user_tables \
+         WHERE schemaname = 'auth' AND relname = 'sharing_members'",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("statistics")
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn pages_read_each_member_row_at_most_twice(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
+    sqlx::query(
+        "INSERT INTO auth.sharing_groups (created_at, updated_at, epoch, position, placed, id, \
+         kid) SELECT created_at, updated_at, epoch, position, placed, gen_random_uuid(), kid \
+         FROM auth.sharing_groups, generate_series(1, 499)",
+    )
+    .execute(&pool)
+    .await
+    .expect("groups");
+    sqlx::query("DELETE FROM auth.sharing_headers")
+        .execute(&pool)
+        .await
+        .expect("headers");
+    // Setup reads rows too: on the connection that counts, so that they are flushed before.
+    let single = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .expect("one connection");
+    for statement in CROWDED {
+        sqlx::query(statement)
+            .execute(&single)
+            .await
+            .expect(statement);
+    }
+    sqlx::query("ANALYZE")
+        .execute(&single)
+        .await
+        .expect("analyzed");
+    let stored: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.sharing_members")
+        .fetch_one(&single)
+        .await
+        .expect("members");
+    assert_eq!(stored, 50_000);
+
+    let sharing = SqlxSharingRepository::new(single.clone());
+    let before = member_rows_read(&single).await;
+    let mut since = Since::default();
+    let mut seen = std::collections::BTreeSet::new();
+    loop {
+        let page = read_page(&sharing, ann, since, GROUPS_PAGE).await;
+        let bytes: usize = page.groups.iter().map(GroupItem::size).sum();
+        assert!(bytes <= SHARING_GROUPS_BYTES, "{bytes}");
+        for group in &page.groups {
+            assert_eq!(group.members.len(), 100);
+            assert!(seen.insert(group.id), "sent twice");
+        }
+        if !page.more {
+            break;
+        }
+        since.after = Some(page.position);
+        since.after_group = page.after_group;
+    }
+    assert_eq!(seen.len(), 500);
+    let read = member_rows_read(&single).await - before;
+    assert!((stored..=2 * stored).contains(&read), "{read}");
+    single.close().await;
+}
+
+/// Reads a group to its end. Every answer fits the limit and moves on.
+async fn read_whole(sharing: &SqlxSharingRepository, user: UserId) -> (GroupItem, usize) {
+    let mut whole = sharing
+        .view(id(), user, Some(1), None)
+        .await
+        .expect("read")
+        .expect("group");
+    let mut answers = 1;
+    while let Some(rest) = whole.rest {
+        let next = sharing
+            .view(id(), user, Some(rest.from), Some(rest.past))
+            .await
+            .expect("read")
+            .expect("group");
+        assert!(next.size() <= SHARING_GROUPS_BYTES, "{}", next.size());
+        assert!(next.headers.len() + next.past.len() > 0);
+        whole.headers.extend(next.headers);
+        whole.past.extend(next.past);
+        whole.rest = next.rest;
+        answers += 1;
+    }
+    (whole, answers)
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn a_group_larger_than_an_answer_comes_in_pages(pool: PgPool) {
+    let (ann, _) = people(&pool).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let first = update(1, 10, vec![(ann, true, Some(grant(1)))]);
+    write(&sharing, &first).await.expect("created");
+    for statement in [
+        "INSERT INTO auth.sharing_headers (created_at, epoch, position, group_id, header, \
+         signature) SELECT h.created_at, n, h.position, h.group_id, repeat('\"', 20000), \
+         h.signature FROM auth.sharing_headers AS h, generate_series(2, 40) AS n",
+        "INSERT INTO auth.sharing_past_keys (retired_at, position, group_id, kid, next_kid, wrap) \
+         SELECT now(), n, id, lpad(n::text, 21, 'A') || 'A', repeat('A', 22), repeat('A', 100) \
+         FROM auth.sharing_groups, generate_series(1, 2000) AS n",
+        "UPDATE auth.sharing_groups SET epoch = 40",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect(statement);
+    }
+
+    // A page sends it without headers and past keys, for the reads of the group alone.
+    let since = Since {
+        seen: Some(0),
+        ..Since::default()
+    };
+    let page = read_page(&sharing, ann, since, GROUPS_PAGE).await;
+    let group = &page.groups[0];
+    assert!(group.headers.is_empty() && group.past.is_empty());
+    assert!(group.rest.is_some() && !page.more);
+    assert_eq!(group.members.len(), 1);
+    assert!(group.size() <= SHARING_GROUPS_BYTES);
+
+    let (whole, answers) = read_whole(&sharing, ann).await;
+    assert_eq!(whole.headers.len(), 40);
+    assert_eq!(whole.past.len(), 2000);
+    assert!(answers > 4, "{answers}");
 }

@@ -92,7 +92,7 @@ async fn assert_renewed_child(
 async fn header(auth: &RsAuth, owner: &Device, group: &str) -> GroupHeader {
     let stored = auth
         .sharing()
-        .group(&owner.principal, group_id(group), None)
+        .group(&owner.principal, group_id(group), None, None)
         .await
         .unwrap();
     serde_json::from_str(&stored.headers.last().unwrap().header).unwrap()

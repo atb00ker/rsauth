@@ -21,6 +21,8 @@ mod device_browser;
 ))]
 mod route_access;
 #[cfg(all(feature = "password", feature = "vault-os"))]
+mod sharing_answers;
+#[cfg(all(feature = "password", feature = "vault-os"))]
 mod sharing_renewal;
 #[cfg(feature = "vault-os")]
 mod sharing_transaction;
@@ -1778,7 +1780,7 @@ async fn group_from_job(
             let created = sharing.change_groups(&input).await?;
             ring.done(&mut trust, *plan, &to_changed(&created));
             let group = GroupId::parse(id, "group")?;
-            let view = sharing.group(group, None).await?;
+            let view = sharing.group(group, None, None).await?;
             assert_eq!(view.headers.len(), 1);
             assert_eq!(view.headers[0].header, input.groups[0].headers[0].header);
             let before = *ring.group(id).unwrap().keys().kid();
@@ -1800,7 +1802,7 @@ async fn group_from_job(
             let input = to_changes(plan.request().clone());
             let changed = sharing.change_groups(&input).await?;
             ring.done(&mut trust, *plan, &to_changed(&changed));
-            let view = sharing.group(group, Some(2)).await?;
+            let view = sharing.group(group, Some(2), None).await?;
             assert_eq!(view.headers[0].header, input.groups[0].headers[0].header);
             let renewed = ring.group(id).unwrap().keys().clone();
             assert_ne!(*renewed.kid(), before);
