@@ -44,7 +44,7 @@ pnpm db:start        # local Postgres on port 5433
 DATABASE_URL=postgres://postgres:postgres@localhost:5433/postgres \
   cargo test --workspace --all-features -- --ignored   # tests that need Postgres, one throwaway database each
 make contracts       # regenerate TypeScript bindings after changing a contract
-make package         # install @rsauth/contracts from git (HEAD) into a scratch app and type-check it
+make package         # install both npm packages into scratch apps from HEAD; needs what make vault needs
 make audit           # cargo deny (advisories, licenses, sources) and pnpm audit --prod; needs cargo-deny
 ```
 

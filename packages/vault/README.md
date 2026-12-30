@@ -2,17 +2,25 @@
 
 The client side of the RSAuth end-to-end encryption key vault ([ADR-007](../../docs/adr/007-e2ee-vault.md)) for browsers, web views, and Node: the Rust crate `rsauth-vault` compiled to WebAssembly, with a typed wrapper. It makes the data key, wraps it into slots, seals the header, opens a slot or the server's answer, remembers what the device saw and refuses a server that offers less, builds the change, rotation, and switch bodies, builds the WebAuthn options of security key slots, and encrypts records. It does no network requests: the application calls the `/auth/vault` routes itself, with the types and schemas of `@rsauth/contracts`.
 
-## Build
+## Install
 
-The package ships its sources, not a build. Build the WebAssembly module once per checkout or release:
+The package does not install from git: its WebAssembly module is built from the Rust sources of the whole repository. Check out RSAuth beside the application, at the commit the application pins, and build the module there:
 
 ```sh
+git clone https://github.com/atb00ker/rsauth.git
+git -C rsauth checkout <commit>
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version <the wasm-bindgen version pinned in Cargo.toml>
-make vault # or: pnpm --filter @rsauth/vault build
+cargo install wasm-bindgen-cli --version <the wasm-bindgen version pinned in rsauth/Cargo.toml> --locked
+make -C rsauth vault
 ```
 
-The module lands in `packages/vault/pkg` (git-ignored).
+Then depend on the directory in the application's `package.json` and install:
+
+```json
+"@rsauth/vault": "file:../rsauth/packages/vault"
+```
+
+The module lands in `packages/vault/pkg` (git-ignored) and the install copies it, so after a new commit build first and install again. A CI job or image build runs the same steps. In this repository `make vault` is enough.
 
 ## Use
 

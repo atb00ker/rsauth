@@ -14,7 +14,7 @@ help:
 	@echo "  update-latest  Update pnpm dependencies to latest stable (Cargo: see docs/dependency-updates.md)"
 	@echo "  vault          Build @rsauth/vault (rsauth-vault as WebAssembly; needs the wasm32 target and wasm-bindgen CLI)"
 	@echo "  contracts      Regenerate TypeScript bindings from Rust contracts"
-	@echo "  package        Install @rsauth/contracts from git (HEAD) into a scratch app and type-check it"
+	@echo "  package        Install the npm packages into scratch apps as applications do (HEAD); needs what vault needs"
 	@echo "  test           Rust and TypeScript unit tests"
 	@echo "  audit          Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
 	@echo "  check          Format, lint, type-check, test, and check dependency boundaries"
@@ -42,6 +42,7 @@ contracts:
 
 package:
 	bash scripts/check-package.sh
+	bash scripts/check-vault-package.sh
 
 test: vault
 	cargo test --workspace

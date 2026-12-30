@@ -12,4 +12,4 @@ CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_LTO=true \
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build -q -p rsauth-vault-wasm \
   --target wasm32-unknown-unknown --release
 wasm-bindgen --target web --out-dir packages/vault/pkg \
-  target/wasm32-unknown-unknown/release/rsauth_vault_wasm.wasm
+  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/rsauth_vault_wasm.wasm"
