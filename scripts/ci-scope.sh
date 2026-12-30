@@ -23,6 +23,8 @@ classify() (
       docs/reference.md) rust=true web=true markdown=true ;;
       docs/integration.md|docs/server-data.md) rust=true markdown=true ;;
       *.md) markdown=true ;;
+      # Scripts of the example and test vectors: Biome reads them too.
+      examples/*.js|examples/*.mjs|examples/*.ts|crates/*.json) rust=true web=true ;;
       Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|.cargo/*|crates/*|examples/*|interop/*) rust=true ;;
       packages/contracts/*) rust=true web=true ;;
       packages/vault/*) web=true ;;

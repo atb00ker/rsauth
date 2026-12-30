@@ -90,9 +90,8 @@ async fn browser(project: &str, input: Value) {
 #[sqlx::test]
 #[ignore = "requires Postgres and the opt-in device browser fixture"]
 async fn real_browser_device_approval(pool: PgPool) {
-    let Ok(issuer) = std::env::var("RSAUTH_TEST_DEVICE_ISSUER") else {
-        return;
-    };
+    let issuer = std::env::var("RSAUTH_TEST_DEVICE_ISSUER")
+        .expect("run it through scripts/test-device-browser.sh");
     let project = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let port = std::env::var("RSAUTH_TEST_DEVICE_PORT").expect("fixture port");
     let listener = TcpListener::bind(format!("127.0.0.1:{port}"))

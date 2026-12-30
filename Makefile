@@ -48,12 +48,14 @@ test: vault
 	cargo test --workspace
 	@# Alone, without the features other members turn on: the facade as non-axum applications get it.
 	cargo test -p rsauth
+	cargo test -p rsauth-smtp
 	pnpm test
 
 # The Security workflow runs the same checks; `deny.toml` holds the rules.
 audit:
 	@command -v cargo-deny >/dev/null || (echo "Install cargo-deny first: cargo install --locked cargo-deny" && false)
 	cargo deny --all-features check
+	cargo deny --manifest-path interop/soft-key/Cargo.toml --all-features check advisories bans sources
 	pnpm audit --prod
 
 check:

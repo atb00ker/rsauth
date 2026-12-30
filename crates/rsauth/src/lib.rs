@@ -567,3 +567,9 @@ pub mod vault {
 #[cfg(all(doctest, feature = "axum"))]
 #[doc = include_str!("../../../docs/reference.md")]
 struct ReferenceExample;
+
+/// The Rust examples of `docs/integration.md`. A block marked `rust,ignore` is a fragment of a
+/// larger program; the others are compiled and run.
+#[cfg(all(doctest, feature = "axum", feature = "testing"))]
+#[doc = include_str!("../../../docs/integration.md")]
+struct GuideExamples;
