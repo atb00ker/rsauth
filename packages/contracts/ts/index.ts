@@ -813,7 +813,7 @@ export function isMfaChallenge(
  * server's origin, a line feed, and `value`. A server accepts only what was made with its own
  * address (`AUTH_PUBLIC_URL`), so another server cannot pass a sign-in on to it. `server` is the
  * address the client sends its requests to, from its own configuration, never from an answer of
- * the server.
+ * the server. Throws a `TypeError` for an address without an `http` or `https` origin.
  *
  * - `oidc`, `google`, `apple`, `okta`, `auth0`: give the provider
  *   `await bindToServer(server, random)` as `nonce`, and send `random` as `nonce` to RSAuth.
@@ -822,12 +822,21 @@ export function isMfaChallenge(
  * - OPAQUE: send `serverProof: await bindToServer(server, sessionKey)` with each finish.
  */
 export async function bindToServer(server: string, value: string): Promise<string> {
-  const text = new TextEncoder().encode(`${new URL(server).origin}\n${value}`);
+  const text = new TextEncoder().encode(`${originOf(server)}\n${value}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", text));
   return btoa(String.fromCharCode(...digest))
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
+}
+
+/** The origin of the server's address, read as `rsauth::bind_to_server` reads it. */
+function originOf(server: string): string {
+  const url = new URL(server);
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new TypeError("The server address must start with https:// or http://.");
+  }
+  return url.origin;
 }
 
 /** The symbols of a mailed code: Crockford base32, without I, L, O, and U. */
@@ -842,6 +851,7 @@ const codeSymbols = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
  * client sends its requests to, as for `bindToServer`.
  */
 export async function codeForServer(server: string, typed: string): Promise<string | null> {
+  const origin = originOf(server);
   const symbols = typed
     .toUpperCase()
     .replaceAll(/[ -]/g, "")
@@ -851,7 +861,7 @@ export async function codeForServer(server: string, typed: string): Promise<stri
     return null;
   }
   const code = symbols.slice(0, 8);
-  const text = new TextEncoder().encode(`${new URL(server).origin}\n${code}`);
+  const text = new TextEncoder().encode(`${origin}\n${code}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", text));
   const tag = [...digest.slice(0, 4)].map((byte) => codeSymbols[byte & 31]).join("");
   return tag === symbols.slice(8) ? code : null;

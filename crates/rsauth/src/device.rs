@@ -26,7 +26,7 @@ impl DeviceAuthorization {
     pub fn new(origin: &str, id: &str, path: &str, codes: DeviceCodeResponse) -> AuthResult<Self> {
         let client = DeviceClient::new(origin, id.to_owned(), path)?;
         if codes.verification_uri != client.verification_uri
-            || rsauth_crypto::code_for_server(origin, &codes.user_code).is_none()
+            || rsauth_crypto::code_for_server(origin, &codes.user_code)?.is_none()
             || codes.device_code.is_empty()
             || codes.interval < 5
             || !(1..=300).contains(&codes.expires_in)

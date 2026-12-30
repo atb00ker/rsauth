@@ -16,7 +16,7 @@ An application whose client can connect to servers of other people can be connec
 
 The server knows its own address from `AUTH_PUBLIC_URL` (`AuthConfigBuilder::public_url`): an origin in lowercase, `https://` or `http://` to the loopback host. It is never taken from the `Host` header, and the server never tells it to clients. `build` requires it unless the only methods are `microsoft` and `forward`, without security keys and self-signup.
 
-A client binds what it sends to the address it sends its requests to, with one function (`bindToServer` in `@rsauth/contracts`, `rsauth::bind_to_server` in Rust):
+A client binds what it sends to the address it sends its requests to, with one function (`bindToServer` in `@rsauth/contracts`, `rsauth::bind_to_server` in Rust). Both read the origin as a browser does and refuse an address without an `http` or `https` one:
 
 ```text
 base64url(SHA-256(origin || "\n" || value))

@@ -182,7 +182,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 
 `AUTH_PUBLIC_URL` is the one address of this server. A client makes its sign-in for the address it sends its requests to, and the server refuses a sign-in made for another one, so a dishonest server cannot pass yours on ([ADR-027](./adr/027-sign-in-bound-to-the-server.md)). Never fill it from the `Host` header.
 
-`bindToServer(server, value)` of `@rsauth/contracts` (`rsauth::bind_to_server` in Rust) is the base64url SHA-256 of the server's origin, a line feed, and `value`:
+`bindToServer(server, value)` of `@rsauth/contracts` (`rsauth::bind_to_server` in Rust) is the base64url SHA-256 of the server's origin, a line feed, and `value`. Both take any `http` or `https` address of the server and read its origin alike; an address without one, such as `auth.example.com`, is an error:
 
 | Sign-in | The client |
 | --- | --- |
@@ -2399,7 +2399,7 @@ let finished = match login.finish(password, &decode(&credential_response).ok_or(
     Err(ClientError::Rejected) => return Err("Invalid username or password.".into()),
     Err(error) => return Err(error.into()),
 };
-// let proof = rsauth::bind_to_server(server, &encode(&finished.session_key)); // facade feature `crypto`
+// let proof = rsauth::bind_to_server(server, &encode(&finished.session_key))?; // facade feature `crypto`
 // POST /auth/opaque/login/finish { login, credentialFinalization: encode(&finished.finalization), serverProof: proof }
 ```
 
