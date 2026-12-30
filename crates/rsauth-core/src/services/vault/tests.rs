@@ -1771,6 +1771,42 @@ async fn only_closing_the_account_signs_a_new_key() {
     assert_eq!(vouch().await, None);
 }
 
+/// Every full sign-in gets the key of an account that the server can open, so only a recent one
+/// replaces it, whether the server keeps its slot or not. A slot change leaves the server slot, and
+/// the key of a closed account proves its person.
+#[tokio::test]
+async fn replacing_a_key_the_server_can_open_needs_a_recent_sign_in() {
+    let mut setup = open_to_server().await;
+    let clock = setup.harness.fakes.clock.clone();
+    let mut keeping = rotation(1, 1, 2);
+    keeping.vault.slots.push(SlotInput::server(SERVER_SLOT));
+    keeping.vault.server_key = Some(sent(&setup, 2));
+    let mut closing = rotation(2, 1, 3);
+    closing.vault.sharing = new_sharing(1, 3);
+
+    clock.advance(SignedDuration::from_mins(11));
+    for refused in [&keeping, &closing] {
+        let mut refused = refused.clone();
+        refused.epoch = 1;
+        let error = setup.vault.rotate(&setup.caller, refused).await;
+        assert!(matches!(error, Err(AuthError::ReauthRequired)), "{error:?}");
+    }
+    assert_eq!(job(&setup).await.expect("unchanged"), [1; 32]);
+    let change = VaultChange::new(1, proof(1), seal(2)).insert(recovery(RECOVERY_SLOT, 1));
+    let changed = setup.vault.change(&setup.caller, change).await;
+    assert!(changed.expect("a slot change").server_can_open());
+
+    setup.caller.signed_in_at = Some(clock.now());
+    let closed = setup.vault.rotate(&setup.caller, closing).await;
+    assert!(!closed.expect("a new sign-in").server_can_open());
+
+    clock.advance(SignedDuration::from_mins(11));
+    let mut own = rotation(3, 3, 4);
+    own.vault.sharing.revision = 2;
+    let rotated = setup.vault.rotate(&setup.caller, own).await;
+    rotated.expect("the key proves the person");
+}
+
 #[tokio::test]
 async fn closing_the_account_needs_new_keys_and_deletes_the_copy() {
     let setup = open_to_server().await;
