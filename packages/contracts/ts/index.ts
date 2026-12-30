@@ -10,8 +10,9 @@
 // Request schemas repeat the server's input rules and messages for form validation; the server
 // stays the authority and answers `400 VALIDATION_ERROR` with the failing `field`. Response
 // schemas match the server of the same release: there is no compatibility across releases before
-// 1.0, so an unknown role, factor kind, or sign-in method fails parsing, and so does a missing
-// required field. Unknown fields are dropped.
+// 1.0, so a missing required field fails parsing. Unknown fields are dropped. Unknown values are
+// skipped where a list may grow (sign-in methods, factor kinds, token scopes); a single value
+// that a client has to act on, such as a role, fails parsing.
 
 import { z } from "zod";
 import type { AccessTokenChoice } from "#generated/AccessTokenChoice";
@@ -578,11 +579,17 @@ export function detailsResponseSchema<T extends z.ZodType>(data: T) {
 /** A known role, for requests and forms. */
 export const userRoleSchema = z.enum(USER_ROLES) satisfies z.ZodType<UserRole>;
 
+/** A list that may grow: a value this release does not know is left out. */
+function knownValues<const T extends string>(values: readonly T[]) {
+  const known = (value: string): value is T => (values as readonly string[]).includes(value);
+  return z.array(z.string()).transform((list) => list.filter(known));
+}
+
 /** A known kind of second factor. */
 export const mfaFactorSchema = z.enum(MFA_FACTORS) satisfies z.ZodType<MfaFactor>;
 
 export const mfaSummaryResponseSchema = z.object({
-  factors: z.array(mfaFactorSchema),
+  factors: knownValues(MFA_FACTORS),
   recoveryCodes: z.number().int().nonnegative(),
   required: z.boolean(),
 }) satisfies z.ZodType<MfaSummaryResponse>;
@@ -620,7 +627,7 @@ export const setupStatusResponseSchema = z.object({
   needsSetup: z.boolean(),
   /** Who may sign up with a password: nobody, anyone pending approval, or anyone. */
   registration: signupsSchema,
-  methods: z.array(signInMethodSchema),
+  methods: knownValues(SIGN_IN_METHODS),
   /** The fewest characters of a new password: pass it to `newPasswordSchema`. */
   passwordMinLength: z.number().int().positive(),
   /** The OpenID Connect provider, while the server enables `oidc`. */
@@ -809,7 +816,7 @@ export const mfaStatusSchema = z.enum([
 export const mfaChallengeResponseSchema = z.object({
   status: mfaStatusSchema,
   challenge: z.string(),
-  factors: z.array(mfaFactorSchema),
+  factors: knownValues(MFA_FACTORS),
   expiresAt: timestamp,
   rekey: z.string().optional(),
   device: z.string().optional(),
@@ -1336,7 +1343,7 @@ export const createAccessTokenRequestSchema = z.object({
 export const accessTokenResponseSchema = z.object({
   id: z.uuid(),
   name: z.string(),
-  scopes: z.array(accessTokenScopeSchema),
+  scopes: knownValues(ACCESS_TOKEN_SCOPES),
   createdAt: timestamp,
   expiresAt: timestamp,
   lastUsedAt: timestamp.optional(),

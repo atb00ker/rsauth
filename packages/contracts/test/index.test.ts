@@ -167,7 +167,7 @@ describe("responses", () => {
     };
     assert.deepEqual(setupStatusBodySchema.parse({ data }).data, data);
     const unknown = { ...data, methods: ["microsoft", "saml"] };
-    assert.equal(setupStatusBodySchema.safeParse({ data: unknown }).success, false);
+    assert.deepEqual(setupStatusBodySchema.parse({ data: unknown }).data.methods, ["microsoft"]);
   });
 
   test("setup status names the OpenID Connect provider", () => {
@@ -294,6 +294,9 @@ describe("responses", () => {
       total: 1,
     });
     assert.equal(list.items[0]?.name, "MCP client");
+    const later = { ...created.data.accessToken, scopes: ["read", "admin"] };
+    const newer = accessTokenListBodySchema.parse({ items: [later], total: 1 });
+    assert.deepEqual(newer.items[0]?.scopes, ["read"]);
     assert.equal(authRoutes.accessToken("a/b"), "/auth/tokens/a%2Fb");
     assert.equal(
       createAccessTokenRequestSchema.safeParse({ name: "x", scopes: [], expiresInDays: 30 })
@@ -732,7 +735,7 @@ test("two-factor sign-in answers a challenge and skips unknown factor kinds", ()
   });
   assert.deepEqual(body.data.factors, ["totp", "webauthn", "recovery_code"]);
   const push = { ...body.data, factors: ["push", "totp"] };
-  assert.equal(mfaChallengeBodySchema.safeParse({ data: push }).success, false);
+  assert.deepEqual(mfaChallengeBodySchema.parse({ data: push }).data.factors, ["totp"]);
   const status = { ...body.data, status: "something_new" };
   assert.equal(mfaChallengeBodySchema.safeParse({ data: status }).success, false);
 });

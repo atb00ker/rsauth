@@ -2,16 +2,24 @@
 //! written down here, every other one refuses such a request, and every administrator route
 //! refuses an ordinary account.
 
-use axum::http::StatusCode;
+use std::net::SocketAddr;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
 use std::sync::Arc;
 
 use rsauth::{
     AuthConfig, AuthMethod, EmailConfig, ForwardConfig, MfaConfig, MicrosoftConfig, OidcConfig,
-    RsAuth, SignupConfig, WebAuthnConfig,
+    RsAuth, SignupConfig, Signups, WebAuthnConfig,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::PgPool;
+use tower::ServiceExt;
 use utoipa::openapi::path::Operation;
+use utoipa::openapi::{OpenApi, RefOr};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::postgres::{
@@ -56,7 +64,7 @@ const PUBLIC: &[&str] = &[
 ];
 
 /// Every sign-in method, with what each needs; the providers are never called.
-fn every_method() -> AuthConfig {
+fn every_method(opaque_setup: &str, limit: u32) -> AuthConfig {
     let provider = |builder: rsauth::OidcBuilder| builder.build().expect("provider");
     let keys = WebAuthnConfig::builder("example.com", vec!["https://example.com".to_owned()])
         .build()
@@ -73,7 +81,9 @@ fn every_method() -> AuthConfig {
     AuthConfig::builder()
         .public_url(SERVER)
         .setup_token(SETUP)
-        .opaque_setup(generate_setup())
+        .opaque_setup(opaque_setup)
+        .rate_limit_per_minute(limit)
+        .registration(Signups::Pending)
         .encryption(encryption())
         .access_tokens(true)
         .methods(vec![
@@ -136,63 +146,124 @@ fn public(operation: &Operation) -> bool {
     })
 }
 
-#[sqlx::test(migrations = false)]
-#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn every_route_refuses_callers_without_the_right_to_it(pool: PgPool) {
-    rsauth::migrate(&pool).await.expect("migrated");
+/// The router of every route and its description.
+async fn built(pool: PgPool, config: AuthConfig) -> (Router, OpenApi) {
     let auth = RsAuth::builder()
         .pool(pool)
-        .config(every_method())
+        .config(config)
         .mailer(Arc::new(FakeMailer::new()))
         .device_client("example", "/app/device")
         .build()
         .await
         .expect("built");
-    let (router, document) = OpenApiRouter::<()>::new()
+    OpenApiRouter::<()>::new()
         .nest("/api", auth.router())
-        .split_for_parts();
+        .split_for_parts()
+}
+
+/// Every operation of the description, with its method and path.
+fn operations(document: &OpenApi) -> Vec<(&'static str, &str, &Operation)> {
+    document
+        .paths
+        .paths
+        .iter()
+        .flat_map(|(path, item)| {
+            [
+                ("GET", &item.get),
+                ("POST", &item.post),
+                ("PUT", &item.put),
+                ("PATCH", &item.patch),
+                ("DELETE", &item.delete),
+            ]
+            .into_iter()
+            .filter_map(move |(method, operation)| {
+                Some((method, path.as_str(), operation.as_ref()?))
+            })
+        })
+        .collect()
+}
+
+/// `path` with an id in place of every parameter.
+fn uri(path: &str) -> String {
+    path.split('/')
+        .map(|part| {
+            if part.starts_with('{') {
+                "0190f0a0-0000-7000-8000-000000000000"
+            } else {
+                part
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Whether `operation` describes `status` with `code`.
+fn names(operation: &Operation, status: &str, code: &str) -> bool {
+    matches!(
+        operation.responses.responses.get(status),
+        Some(RefOr::T(response)) if response.description.contains(&format!("`{code}`"))
+    )
+}
+
+/// The status and error code `router` answers to an empty request from the client `peer`.
+async fn probe(
+    router: &Router,
+    (method, uri): (&str, &str),
+    peer: u16,
+    token: Option<&str>,
+) -> (StatusCode, String) {
+    let [high, low] = peer.to_be_bytes();
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .extension(ConnectInfo(SocketAddr::from(([10, 1, high, low], 40_000))))
+        .header("content-type", "application/json");
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let request = request.body(Body::from("{}")).expect("valid request");
+    let response = router.clone().oneshot(request).await.expect("infallible");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    (status, body["code"].as_str().unwrap_or_default().to_owned())
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn every_route_refuses_callers_without_the_right_to_it(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    let (router, document) = built(pool, every_method(&generate_setup(), 60)).await;
     let (status, registered) = register(&router, "root", Some(SETUP)).await;
     assert_eq!(status, StatusCode::CREATED, "{registered}");
     let root = registered["data"]["token"].as_str().expect("token");
     create(&router, root, "jane").await;
     let jane = token(&router, "jane", PASSWORD).await;
 
-    let id = "0190f0a0-0000-7000-8000-000000000000";
     let (mut open, mut guarded, mut admin) = (Vec::new(), 0, 0);
-    for (path, item) in &document.paths.paths {
-        let uri = path
-            .split('/')
-            .map(|part| if part.starts_with('{') { id } else { part })
-            .collect::<Vec<_>>()
-            .join("/");
-        let operations = [
-            ("GET", &item.get),
-            ("POST", &item.post),
-            ("PUT", &item.put),
-            ("PATCH", &item.patch),
-            ("DELETE", &item.delete),
-        ];
-        for (method, operation) in operations {
-            let Some(operation) = operation else {
-                continue;
-            };
-            let body = (method != "GET" && method != "DELETE").then(|| json!({}));
-            if public(operation) {
-                open.push(format!("{method} {path}"));
-            } else {
-                guarded += 1;
-                let (status, answer) = send(&router, method, &uri, None, body.clone()).await;
-                assert_eq!(
-                    status,
-                    StatusCode::UNAUTHORIZED,
-                    "{method} {path}: {answer}"
-                );
-            }
-            if path.starts_with("/api/admin/") {
-                admin += 1;
-                let (status, answer) = send(&router, method, &uri, Some(&jane), body).await;
-                assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {answer}");
-            }
+    for (method, path, operation) in operations(&document) {
+        let uri = uri(path);
+        let body = (method != "GET" && method != "DELETE").then(|| json!({}));
+        if public(operation) {
+            open.push(format!("{method} {path}"));
+        } else {
+            guarded += 1;
+            let (status, answer) = send(&router, method, &uri, None, body.clone()).await;
+            assert_eq!(
+                status,
+                StatusCode::UNAUTHORIZED,
+                "{method} {path}: {answer}"
+            );
+        }
+        if path.starts_with("/api/admin/") {
+            admin += 1;
+            let (status, answer) = send(&router, method, &uri, Some(&jane), body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path}: {answer}");
         }
     }
     open.sort();
@@ -201,4 +272,64 @@ async fn every_route_refuses_callers_without_the_right_to_it(pool: PgPool) {
     assert_eq!(open, listed, "routes that admit a caller without a token");
     assert!(guarded > 60, "{guarded} guarded routes");
     assert!(admin > 5, "{admin} administrator routes");
+}
+
+/// Which routes are limited, and which refuse a pending account, is found by requests.
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn describes_the_statuses_that_routes_share(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    let setup = generate_setup();
+    let (router, _) = built(pool.clone(), every_method(&setup, 10_000)).await;
+    let (status, registered) = register(&router, "root", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let root = registered["data"]["token"].as_str().expect("token");
+    create(&router, root, "jane").await;
+    let (status, pending) = register(&router, "pat", None).await;
+    assert_eq!(status, StatusCode::CREATED, "{pending}");
+    let pending = pending["data"]["token"].as_str().expect("token");
+    // One request a minute, so that the second one of a client tells whether a route is limited.
+    let (strict, document) = built(pool, every_method(&setup, 1)).await;
+
+    let (mut limited, mut refusing, mut ended) = (0, 0, Vec::new());
+    for (peer, (method, path, operation)) in (0..).step_by(3).zip(operations(&document)) {
+        let uri = uri(path);
+        let route = format!("{method} {path}");
+        let described = |status: &str, code: &str| {
+            assert!(names(operation, status, code), "{route}: {status} {code}");
+        };
+        let jane = token(&router, "jane", PASSWORD).await;
+        probe(&strict, (method, &uri), peer, Some(&jane)).await;
+        let (status, _) = probe(&strict, (method, &uri), peer, Some(&jane)).await;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            limited += 1;
+            described("429", "RATE_LIMITED");
+        }
+        // Signing out ends the token it is sent with, so it goes last.
+        if path.ends_with("/logout") {
+            ended.push((peer, method, uri, operation));
+            continue;
+        }
+        let (_, code) = probe(&strict, (method, &uri), peer + 1, Some(pending)).await;
+        if code == "ACCOUNT_PENDING" {
+            refusing += 1;
+            described("403", "ACCOUNT_PENDING");
+        } else {
+            assert!(!names(operation, "403", "ACCOUNT_PENDING"), "{route}");
+        }
+        if operation.request_body.is_some() && !path.starts_with("/api/auth/device/") {
+            described("413", "PAYLOAD_TOO_LARGE");
+            described("415", "UNSUPPORTED_MEDIA_TYPE");
+        }
+        if operation.request_body.is_some() && operation.security.is_some() {
+            described("408", "REQUEST_TIMEOUT");
+        }
+    }
+    for (peer, method, uri, operation) in ended {
+        let (status, _) = probe(&strict, (method, &uri), peer + 2, Some(pending)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        assert!(!names(operation, "403", "ACCOUNT_PENDING"), "{uri}");
+    }
+    assert!(limited > 30, "{limited} limited routes");
+    assert!(refusing > 40, "{refusing} routes refuse a pending account");
 }

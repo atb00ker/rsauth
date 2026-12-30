@@ -4,7 +4,8 @@
  * `POST /auth/opaque/enroll/finish`: the token of the start and the client's registration
  * record (`registrationRecord` of `client.finishRegistration`). Spends the enrollment; the
  * person then signs in with the new password. The client checks the password against the
- * policy (12 to 256 bytes): the server never sees it.
+ * policy (at least `passwordMinLength` characters of `GET /auth/setup`, 15 by default, and at
+ * most 256 bytes): the server never sees it.
  */
 export type OpaqueEnrollFinishRequest = { registration: string, 
 /**
