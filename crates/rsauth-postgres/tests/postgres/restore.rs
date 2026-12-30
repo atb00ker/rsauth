@@ -1,8 +1,9 @@
-use rsauth_core::Role;
-use rsauth_postgres::{RestoredAccess, end_restored_access};
+use jiff::{SignedDuration, Timestamp};
+use rsauth_core::{Role, User, UserId, UserRepository};
+use rsauth_postgres::{RestoredAccess, SqlxUserRepository, end_restored_access};
 use sqlx::PgPool;
 
-use crate::support::insert;
+use crate::support::{insert, names};
 
 const FIXTURE: &str = "
     INSERT INTO auth.sessions
@@ -109,4 +110,42 @@ async fn ends_temporary_access_in_the_callers_transaction(pool: PgPool) {
     .await
     .expect("read preserved data");
     assert_eq!(kept, (2, 1, true, 42, true));
+}
+
+async fn stored(pool: &PgPool, id: UserId) -> User {
+    let users = SqlxUserRepository::new(pool.clone(), names());
+    users.get(id).await.expect("read").expect("exists")
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres"]
+async fn application_credentials_end_with_a_restore(pool: PgPool) {
+    let alice = insert(&pool, "alice", Role::User).await.id;
+    let bob = insert(&pool, "bob", Role::User).await.id;
+    let later = Timestamp::now() + SignedDuration::from_hours(1);
+    sqlx::query("UPDATE auth.users SET access_ended_at = $2 WHERE id = $1")
+        .bind(bob.as_uuid())
+        .bind(jiff_sqlx::Timestamp::from(later))
+        .execute(&pool)
+        .await
+        .expect("access ended");
+    let later = stored(&pool, bob).await.access_ended_at;
+    let made: jiff_sqlx::Timestamp = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&pool)
+        .await
+        .expect("credential made");
+    let made = made.to_jiff();
+    assert!(stored(&pool, alice).await.admits(made));
+
+    let mut transaction = pool.begin().await.expect("begin");
+    end_restored_access(&mut transaction)
+        .await
+        .expect("invalidate");
+    transaction.commit().await.expect("commit");
+
+    let alice = stored(&pool, alice).await;
+    assert!(!alice.admits(made), "made before the restore");
+    assert!(alice.admits(made + SignedDuration::from_hours(1)));
+    let kept = stored(&pool, bob).await.access_ended_at;
+    assert_eq!(kept, later, "a later end stays");
 }

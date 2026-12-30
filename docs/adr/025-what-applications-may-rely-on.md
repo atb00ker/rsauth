@@ -10,7 +10,7 @@ Applications keep things of their own that should end with a session or with an 
 
 ## Decision
 
-- **An account tells when its access ended.** `User::access_ended_at` is the last time a password change or recovery, a change or removal of the verified email address ([ADR-006](./006-email-sign-in.md)), an administrator's change of the account or password reset, or an administrator's reset of second factors ended the account's personal access tokens ([ADR-022](./022-personal-access-tokens.md)). It is kept whether or not access tokens are on. `User::admits(created_at)` is the check for an application's own lasting credential: the account is active, and the credential is newer than that time. The application asks on each use, so there is nothing to subscribe to and nothing to miss.
+- **An account tells when its access ended.** `User::access_ended_at` is the last time a password change or recovery, a change or removal of the verified email address ([ADR-006](./006-email-sign-in.md)), an administrator's change of the account or password reset, or an administrator's reset of second factors ended the account's personal access tokens ([ADR-022](./022-personal-access-tokens.md)). The [cleanup after a restore](../integration.md#after-restoring-a-database-backup) sets it for every account. It is kept whether or not access tokens are on. `User::admits(created_at)` is the check for an application's own lasting credential: the account is active, and the credential is newer than that time. The application asks on each use, so there is nothing to subscribe to and nothing to miss.
 - **The database contract grows by four parts**, and no release renames, retypes, or drops them:
   - `auth.sessions (id)`, for `REFERENCES ... ON DELETE CASCADE` only. The row goes when the session is signed out, revoked, or purged after its end.
   - `auth.vaults (user_id)`, for `REFERENCES` only. Records that reference it with `ON DELETE CASCADE` go when the person starts over ([ADR-029](./029-server-vault-slot.md)); without it, `VaultService::start_over` fails with `VaultInUse` (`409 VAULT_IN_USE`).
@@ -29,6 +29,7 @@ Applications keep things of their own that should end with a session or with an 
 
 - Any administrator's change of an account, also of its display name, ends these credentials, as it ends access tokens.
 - A credential made in the same instant as the end is refused.
+- After a restore, people make every lasting credential of an application again: the backup does not know which of them had ended since.
 - Four parts of the schema can no longer change freely.
 
 ### Neutral
