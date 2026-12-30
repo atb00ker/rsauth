@@ -7,7 +7,7 @@ use crate::testing::SERVER;
 use std::net::IpAddr;
 
 use crate::config::{AuthConfig, ForwardConfig, NewAccounts};
-use crate::entities::{Principal, UserPatch};
+use crate::entities::{AcceptedWays, Principal, UserPatch};
 use crate::error::AuthError;
 use crate::ports::UserRepository;
 use crate::services::AuthService;
@@ -158,7 +158,13 @@ async fn disabled_accounts_get_no_session() {
     };
     fakes
         .store
-        .update(None, signed.user.id, &patch, jiff::Timestamp::UNIX_EPOCH)
+        .update(
+            None,
+            signed.user.id,
+            &patch,
+            jiff::Timestamp::UNIX_EPOCH,
+            &AcceptedWays::default(),
+        )
         .await
         .expect("disabled");
     let error = forward

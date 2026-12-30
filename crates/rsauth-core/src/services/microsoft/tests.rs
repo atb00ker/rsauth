@@ -7,7 +7,7 @@ use crate::testing::SERVER;
 use jiff::Timestamp;
 
 use crate::config::{AuthConfig, MicrosoftConfig, NewAccounts};
-use crate::entities::{NewUser, Principal, UserPatch};
+use crate::entities::{AcceptedWays, NewUser, Principal, UserPatch};
 use crate::error::AuthError;
 use crate::ports::{Clock, IdentityRepository, UserRepository};
 use crate::services::AuthService;
@@ -125,7 +125,13 @@ async fn invalid_tokens_and_disabled_accounts_are_refused() {
     };
     fakes
         .store
-        .update(None, jane.user_id, &disable, fakes.clock.now())
+        .update(
+            None,
+            jane.user_id,
+            &disable,
+            fakes.clock.now(),
+            &AcceptedWays::default(),
+        )
         .await
         .expect("disabled");
     let error = auth.identify("jwt.jane").await.expect_err("disabled");

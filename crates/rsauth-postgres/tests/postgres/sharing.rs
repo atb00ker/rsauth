@@ -9,11 +9,11 @@ mod restore;
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, AuthResult, Changed, EncryptionKey, GrantInput, GroupChangeInput, GroupId, KeySlot,
-    Kid, Label, Membership, PastInput, PastKey, PublicKey, Replaced, RetiredKey, RetiredWrap, Role,
-    SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey, SharingRepository,
-    Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId, UserRepository,
-    Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
+    AcceptedWays, AuthError, AuthResult, Changed, EncryptionKey, GrantInput, GroupChangeInput,
+    GroupId, KeySlot, Kid, Label, Membership, PastInput, PastKey, PublicKey, Replaced, RetiredKey,
+    RetiredWrap, Role, SHARING_SCHEME, Seal, SealedGrant, SealedIdentity, SealedTrust, SharingKey,
+    SharingRepository, Signature, SignedHeader, SigningKey, SlotId, SlotKind, Successor, UserId,
+    UserRepository, Vault, VaultRepository, VaultScheme, VaultStatus, Verifier,
 };
 use rsauth_postgres::{SqlxSharingRepository, SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -887,7 +887,12 @@ async fn changes_at_once_do_not_block_each_other(pool: PgPool) {
         );
         let first = update(1, 12, vec![(bob, true, Some(grant(2)))]);
         write(&sharing, &first).await.expect("created");
-        assert!(users.delete(None, bob).await.expect("remove"));
+        assert!(
+            users
+                .delete(None, bob, &AcceptedWays::default())
+                .await
+                .expect("remove")
+        );
     });
     tokio::time::timeout(Duration::from_secs(15), tasks.join_all())
         .await
@@ -921,7 +926,7 @@ async fn what_an_account_shares_goes_with_its_vault(pool: PgPool) {
     assert_eq!(group.members.len(), 1);
 
     let users = SqlxUserRepository::new(pool.clone(), names());
-    let deleted = users.delete(None, ann).await;
+    let deleted = users.delete(None, ann, &AcceptedWays::default()).await;
     deleted.expect("deleted");
     assert_eq!(
         sharing.view(id(), ann, None, None).await.expect("read"),
@@ -1071,7 +1076,12 @@ async fn starting_over_numbers_the_groups_and_deletes_the_empty_ones(pool: PgPoo
 async fn a_deleted_account_numbers_the_groups_and_deletes_the_empty_ones(pool: PgPool) {
     let (_, bob, alone) = account_change_groups(&pool).await;
     let users = SqlxUserRepository::new(pool.clone(), names());
-    assert!(users.delete(None, bob).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, bob, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert_eq!(position(&pool).await, 3);
     assert_eq!(group_position(&pool, id()).await, Some(3));
     assert_eq!(group_position(&pool, alone).await, None);
@@ -1096,7 +1106,7 @@ async fn group_references_refuse_account_cleanup_without_advancing_the_clock(poo
 
     let users = SqlxUserRepository::new(pool.clone(), names());
     assert!(matches!(
-        users.delete(None, bob).await,
+        users.delete(None, bob, &AcceptedWays::default()).await,
         Err(AuthError::UserInUse)
     ));
     let vaults = SqlxVaultRepository::new(pool.clone());
@@ -1136,7 +1146,8 @@ async fn deleting_an_account_counts_memberships_created_with_its_first_vault(poo
     .await
     .expect("lock user");
     let users = SqlxUserRepository::new(pool.clone(), names());
-    let deleting = tokio::spawn(async move { users.delete(None, cy).await });
+    let deleting =
+        tokio::spawn(async move { users.delete(None, cy, &AcceptedWays::default()).await });
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
@@ -1303,7 +1314,7 @@ async fn a_member_leaves_a_group_without_a_manager(pool: PgPool) {
     sharing.accept(id(), ann).await.unwrap();
     sharing.accept(id(), bob).await.unwrap();
     SqlxUserRepository::new(pool.clone(), names())
-        .delete(None, manager)
+        .delete(None, manager, &AcceptedWays::default())
         .await
         .unwrap();
     assert!(sharing.leave(id(), bob).await.expect("left"));

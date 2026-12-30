@@ -19,7 +19,7 @@ What RSAuth covers in detail, a compiled first integration on any framework and 
 - Optional personal access tokens for service clients (`AUTH_ACCESS_TOKENS=true`, off by default): shown once, stored as SHA-256 hashes, with `read` and `write` scopes and a fixed expiry; the application's service routes admit them with `auth.guard().scope(...)`, and sessions never pass those routes. See [ADR-022](./adr/022-personal-access-tokens.md).
 - First-run setup: the first account becomes an administrator and needs a setup token.
 - Roles for authorization: `administrator`, `manager`, `user`.
-- Account administration: invite (the account sets its own password with a single-use enrollment token), disable, reset password (a fresh enrollment token), change role, unlock, delete, with a last-administrator guard.
+- Account administration: invite (the account sets its own password with a single-use enrollment token), disable, reset password (a fresh enrollment token), change role, unlock, delete. An administrator who can sign in always remains: one who was only invited counts once they have a password.
 - Session management: list your own sessions, revoke one, revoke all others.
 - Brute-force protection: temporary account lockout with device tokens so that known devices stay in, per-IP failure limits, and rate limits on the public routes, with trusted-proxy handling.
 - Postgres storage (PostgreSQL 16 or later) in its own schema, `auth`, with its own migration history and a schema check at startup.

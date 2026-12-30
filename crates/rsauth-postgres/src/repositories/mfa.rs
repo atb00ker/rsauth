@@ -10,7 +10,7 @@ use rsauth_core::{
     Lockout, MfaChallenge, MfaPurpose, MfaRepository, MustRemain, Removal, Reservation, SessionId,
     TokenHash, TotpFactor, UserId,
 };
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::repositories::rows::LockoutRow;
@@ -37,6 +37,17 @@ pub struct SqlxMfaRepository {
 impl SqlxMfaRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
+    }
+
+    /// Whether the account has an unused recovery code, read on `conn`.
+    async fn coded(conn: &mut PgConnection, user: UserId, key: &'static str) -> AuthResult<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM auth.recovery_codes WHERE user_id = $1 AND used_at IS NULL)",
+        )
+        .bind(user.as_uuid())
+        .fetch_one(conn)
+        .await
+        .map_err(internal(key))
     }
 
     async fn lockout(&self, user: UserId, key: &'static str) -> AuthResult<Option<Lockout>> {
@@ -298,6 +309,7 @@ impl MfaRepository for SqlxMfaRepository {
             MustRemain::Nothing => false,
             MustRemain::SecurityKey => !keyed,
             MustRemain::OtherFactor => true,
+            MustRemain::Answer => keyed && !Self::coded(&mut tx, user, KEY).await?,
         };
         if refused {
             // Dropping the transaction rolls the delete back.
@@ -378,13 +390,30 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(done.rows_affected() > 0)
     }
 
-    async fn delete_codes(&self, user: UserId) -> AuthResult<u64> {
+    /// One transaction that holds the account, so the codes and the authenticator cannot both go.
+    async fn delete_codes(&self, user: UserId, keys: bool) -> AuthResult<Option<u64>> {
+        const KEY: &str = "rsauth.mfa.delete-codes.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        SqlxUserRepository::hold(&mut tx, user, KEY).await?;
+        let needed: bool = sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM auth.passkeys WHERE user_id = $1) ",
+            "AND NOT EXISTS (SELECT 1 FROM auth.totp_factors ",
+            "WHERE user_id = $1 AND confirmed_at IS NOT NULL)"
+        ))
+        .bind(user.as_uuid())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        if needed && !keys {
+            return Ok(None);
+        }
         let done = sqlx::query("DELETE FROM auth.recovery_codes WHERE user_id = $1")
             .bind(user.as_uuid())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await
-            .map_err(internal("rsauth.mfa.delete-codes.failed"))?;
-        Ok(done.rows_affected())
+            .map_err(internal(KEY))?;
+        tx.commit().await.map_err(internal(KEY))?;
+        Ok(Some(done.rows_affected()))
     }
 
     /// Fails with `NotFound` when the user no longer exists.

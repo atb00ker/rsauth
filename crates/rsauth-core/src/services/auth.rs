@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use crate::config::{AuthConfig, Signups};
-use crate::entities::{ACCESS_TOKEN_PREFIX, Principal, User, UserPatch};
+use crate::entities::{ACCESS_TOKEN_PREFIX, AcceptedWays, Principal, User, UserPatch};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, UserRepository};
@@ -32,6 +32,7 @@ use crate::services::microsoft::MicrosoftService;
 use crate::services::oidc::OidcService;
 #[cfg(feature = "password")]
 use crate::services::opaque::OpaqueService;
+use crate::services::opaque_setups::Setups;
 #[cfg(feature = "passkey")]
 use crate::services::passkey::PasskeyService;
 use crate::services::sessions::SessionService;
@@ -58,6 +59,8 @@ pub struct AuthService {
     clock: Arc<dyn Clock>,
     config: AuthConfig,
     sessions: Option<Arc<SessionService>>,
+    /// The ways to sign in, one of which the last administrator has to keep.
+    accepted: AcceptedWays,
     #[cfg(feature = "password")]
     opaque: Option<Arc<OpaqueService>>,
     #[cfg(feature = "microsoft")]
@@ -220,6 +223,7 @@ impl AuthService {
             None => None,
         };
         Ok(Self {
+            accepted: Setups::accepted(&ports, &config)?,
             users: ports.users,
             clock: ports.clock,
             config,
@@ -506,6 +510,7 @@ impl AuthService {
                 principal.user_id,
                 &patch,
                 now,
+                &self.accepted,
             )
             .await
     }

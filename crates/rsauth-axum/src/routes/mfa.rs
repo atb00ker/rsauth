@@ -183,7 +183,7 @@ pub(crate) async fn confirm(
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), no recent step-up (`STEP_UP_REQUIRED`), or a wrong code (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No authenticator (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 422, description = "The caller's role requires two-factor authentication (`LAST_FACTOR`), or the server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
+        (status = 422, description = "The caller's role requires two-factor authentication, or a stored security key still asks for a second step that nothing else could answer (`LAST_FACTOR`), or the server leaves the access tokens to the person and `accessTokens` is missing (`ACCESS_TOKEN_CHOICE_REQUIRED`)", body = ErrorResponse),
         (status = 429, description = "Too many wrong codes (`MFA_LOCKED`) or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )
@@ -247,6 +247,7 @@ pub(crate) async fn generate(
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), no recent step-up (`STEP_UP_REQUIRED`), or a wrong code (`INVALID_CODE`)", body = ErrorResponse),
         (status = 403, description = "No session or a method two-factor authentication does not cover (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No authenticator (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
+        (status = 422, description = "Only these codes answer the second step that a stored security key asks for (`LAST_FACTOR`)", body = ErrorResponse),
         (status = 429, description = "Too many wrong codes (`MFA_LOCKED`) or failures from this client (`RATE_LIMITED`)", body = ErrorResponse,
             headers(("Retry-After" = u64, description = "Seconds to wait"))),
     )

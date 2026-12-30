@@ -10,9 +10,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use rsauth_core::{
-    AuthError, Caller, Email, NewRecord, OpaqueEnrollment, OpaquePurpose, OpaqueRepository,
-    OpaqueState, RegisterPolicy, Role, SessionRepository, TokenHash, UserId, UserRepository,
-    Username,
+    AcceptedWays, AuthError, Caller, Email, NewRecord, OpaqueEnrollment, OpaquePurpose,
+    OpaqueRepository, OpaqueState, RegisterPolicy, Role, SessionRepository, TokenHash, UserId,
+    UserRepository, Username,
 };
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::{Connection, PgConnection, PgPool};
@@ -508,7 +508,12 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
         .start(&state(1, OpaquePurpose::Change, Some(alice.id)))
         .await
         .expect("stored");
-    assert!(users.delete(None, alice.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, alice.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.opaque_credentials")
         .fetch_one(&pool)
         .await
@@ -682,7 +687,12 @@ async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
         .reset(&root, &enrollment(8, id, 60))
         .await
         .expect("reset");
-    assert!(users.delete(None, bob.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, bob.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert_eq!(count(&pool, "enrollments").await, 0);
 }
 

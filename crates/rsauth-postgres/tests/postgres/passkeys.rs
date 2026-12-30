@@ -156,7 +156,12 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
     assert_eq!(stored.last_used_at, Some(at(9)));
     // Deleting the account takes its keys.
     let users = SqlxUserRepository::new(pool.clone(), names());
-    assert!(users.delete(None, alice.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, alice.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert!(keys.list(alice.id).await.expect("lists").is_empty());
 }
 
@@ -456,7 +461,12 @@ async fn ceremonies_are_taken_once_by_their_binding(pool: PgPool) {
         .await;
     assert!(orphan.is_err());
     let users = SqlxUserRepository::new(pool.clone(), names());
-    assert!(users.delete(None, alice.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, alice.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -664,4 +674,48 @@ async fn a_new_password_ends_sign_in_passkeys(pool: PgPool) {
         mfa.factors(alice.id).await.expect("reads").recovery_codes,
         1
     );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn something_answers_a_stored_key_while_keys_are_off(pool: PgPool) {
+    let alice = create(&pool, "alice", Role::User).await.id;
+    let mfa = SqlxMfaRepository::new(pool.clone());
+    let keys = SqlxPasskeyRepository::new(pool.clone());
+    let added = keys.add(&key(alice, 1), 10, &by_challenge(None)).await;
+    assert!(matches!(added.expect("added"), Added::Added { .. }));
+    let factor = TotpFactor {
+        user_id: alice,
+        secret: vec![7; 60],
+        last_step: 0,
+        created_at: at(0),
+        confirmed_at: None,
+    };
+    assert!(mfa.begin(None, &factor).await.expect("begins"));
+    let enrolling = by_challenge(None);
+    let confirmed = mfa.confirm(&factor, 10, None, at(1), &enrolling);
+    assert!(confirmed.await.expect("confirms").is_some());
+    let caller = owner(alice);
+    let remove = || mfa.remove(&caller, MustRemain::Answer, AccessTokenChoice::Keep);
+    assert_eq!(remove().await.expect("no code"), Removal::Last);
+    let code = TokenHash::new([5; TokenHash::LEN]);
+    assert!(
+        mfa.replace_codes(&caller, &[code], at(1))
+            .await
+            .expect("made")
+    );
+    assert!(mfa.redeem_code(alice, &[code], at(2)).await.expect("spent"));
+    assert_eq!(remove().await.expect("a spent code"), Removal::Last);
+    // While the authenticator answers, the codes may go.
+    assert_eq!(mfa.delete_codes(alice, false).await.expect("ok"), Some(1));
+    assert!(
+        mfa.replace_codes(&caller, &[code], at(3))
+            .await
+            .expect("made")
+    );
+    let removed = Removal::Removed { sessions: 0 };
+    assert_eq!(remove().await.expect("the code answers"), removed);
+    assert_eq!(mfa.delete_codes(alice, false).await.expect("ok"), None);
+    assert_eq!(mfa.factors(alice).await.expect("read").recovery_codes, 1);
+    assert_eq!(mfa.delete_codes(alice, true).await.expect("ok"), Some(1));
 }

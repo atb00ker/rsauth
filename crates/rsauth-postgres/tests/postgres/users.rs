@@ -4,9 +4,9 @@
 use jiff::SignedDuration;
 use rsauth_core::Signups;
 use rsauth_core::{
-    AuthError, AuthResult, Caller, DisplayName, Email, Lockout, MAX_DEVICES, OpaqueRepository,
-    Page, RegisterPolicy, Reservation, Role, SessionRepository, Subject, TokenHash, User, UserId,
-    UserPatch, UserRepository, Username,
+    AcceptedWays, AuthError, AuthResult, Caller, DisplayName, Email, Lockout, MAX_DEVICES,
+    OpaqueRepository, Page, RegisterPolicy, Reservation, Role, SessionRepository, Subject,
+    TokenHash, User, UserId, UserPatch, UserRepository, Username,
 };
 use rsauth_postgres::{SqlxOpaqueRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::PgPool;
@@ -254,7 +254,13 @@ async fn updates_only_the_patched_fields(pool: PgPool) {
         .expect("recorded");
 
     let renamed = users
-        .update(None, user.id, &rename("Alice Example"), at(2))
+        .update(
+            None,
+            user.id,
+            &rename("Alice Example"),
+            at(2),
+            &AcceptedWays::default(),
+        )
         .await
         .expect("renamed");
     assert_eq!(renamed.display_name.as_str(), "Alice Example");
@@ -263,13 +269,13 @@ async fn updates_only_the_patched_fields(pool: PgPool) {
     assert_eq!(stored(&users, user.id).await, renamed);
 
     let disabled = users
-        .update(None, user.id, &DISABLE, at(3))
+        .update(None, user.id, &DISABLE, at(3), &AcceptedWays::default())
         .await
         .expect("disabled");
     assert_eq!(disabled.disabled_at, Some(at(3)));
     assert_eq!(disabled.display_name.as_str(), "Alice Example");
     let again = users
-        .update(None, user.id, &DISABLE, at(4))
+        .update(None, user.id, &DISABLE, at(4), &AcceptedWays::default())
         .await
         .expect("disabled");
     assert_eq!(again.disabled_at, Some(at(3)), "keeps the first timestamp");
@@ -278,20 +284,26 @@ async fn updates_only_the_patched_fields(pool: PgPool) {
         ..UserPatch::default()
     };
     let enabled = users
-        .update(None, user.id, &enable, at(5))
+        .update(None, user.id, &enable, at(5), &AcceptedWays::default())
         .await
         .expect("enabled");
     assert_eq!(enabled.disabled_at, None);
 
     let promoted = users
-        .update(None, user.id, &DEMOTE, at(6))
+        .update(None, user.id, &DEMOTE, at(6), &AcceptedWays::default())
         .await
         .expect("changed");
     assert_eq!(promoted.role, Role::Manager);
     assert_eq!(stored(&users, user.id).await, promoted);
 
     let missing = users
-        .update(None, UserId::generate(), &rename("Nobody"), at(7))
+        .update(
+            None,
+            UserId::generate(),
+            &rename("Nobody"),
+            at(7),
+            &AcceptedWays::default(),
+        )
         .await
         .expect_err("missing");
     assert!(matches!(missing, AuthError::NotFound { entity: "User" }));
@@ -304,51 +316,72 @@ async fn guards_the_last_enabled_administrator(pool: PgPool) {
     let admin = create(&pool, "admin", Role::Administrator).await;
     for patch in [&DEMOTE, &DISABLE] {
         let error = users
-            .update(None, admin.id, patch, at(1))
+            .update(None, admin.id, patch, at(1), &AcceptedWays::default())
             .await
             .expect_err("last administrator");
         assert!(matches!(error, AuthError::LastAdministrator), "{patch:?}");
     }
     let error = users
-        .delete(None, admin.id)
+        .delete(None, admin.id, &AcceptedWays::default())
         .await
         .expect_err("last administrator");
     assert!(matches!(error, AuthError::LastAdministrator));
     assert_eq!(stored(&users, admin.id).await, admin, "nothing changed");
     users
-        .update(None, admin.id, &rename("Head Admin"), at(1))
+        .update(
+            None,
+            admin.id,
+            &rename("Head Admin"),
+            at(1),
+            &AcceptedWays::default(),
+        )
         .await
         .expect("renaming is fine");
 
     // A disabled administrator does not count.
     let dormant = create(&pool, "dormant", Role::Administrator).await;
     users
-        .update(None, dormant.id, &DISABLE, at(2))
+        .update(None, dormant.id, &DISABLE, at(2), &AcceptedWays::default())
         .await
         .expect("disabled while another remains");
     let error = users
-        .update(None, admin.id, &DEMOTE, at(3))
+        .update(None, admin.id, &DEMOTE, at(3), &AcceptedWays::default())
         .await
         .expect_err("dormant does not count");
     assert!(matches!(error, AuthError::LastAdministrator));
-    assert!(users.delete(None, dormant.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, dormant.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
 
     // A second enabled administrator does.
     let second = create(&pool, "second", Role::Administrator).await;
     users
-        .update(None, admin.id, &DEMOTE, at(4))
+        .update(None, admin.id, &DEMOTE, at(4), &AcceptedWays::default())
         .await
         .expect("demoted");
     let error = users
-        .delete(None, second.id)
+        .delete(None, second.id, &AcceptedWays::default())
         .await
         .expect_err("now the last one");
     assert!(matches!(error, AuthError::LastAdministrator));
 
     // Accounts that are not enabled administrators never trip the guard.
     let plain = create(&pool, "plain", Role::User).await;
-    assert!(users.delete(None, plain.id).await.expect("deleted"));
-    assert!(!users.delete(None, plain.id).await.expect("already gone"));
+    assert!(
+        users
+            .delete(None, plain.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
+    assert!(
+        !users
+            .delete(None, plain.id, &AcceptedWays::default())
+            .await
+            .expect("already gone")
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -368,7 +401,12 @@ async fn concurrent_changes_keep_one_administrator(pool: PgPool) {
     let demotions = [first.id, second.id]
         .map(|id| {
             let users = users.clone();
-            async move { users.update(None, id, &DEMOTE, at(1)).await.map(drop) }
+            async move {
+                users
+                    .update(None, id, &DEMOTE, at(1), &AcceptedWays::default())
+                    .await
+                    .map(drop)
+            }
         })
         .into();
     let results = race(&pool, demotions).await;
@@ -385,7 +423,12 @@ async fn concurrent_changes_keep_one_administrator(pool: PgPool) {
     let deletions = [remaining, third.id]
         .map(|id| {
             let users = users.clone();
-            async move { users.delete(None, id).await.map(drop) }
+            async move {
+                users
+                    .delete(None, id, &AcceptedWays::default())
+                    .await
+                    .map(drop)
+            }
         })
         .into();
     let results = race(&pool, deletions).await;
@@ -404,7 +447,12 @@ async fn deleting_a_user_removes_its_credential_and_sessions(pool: PgPool) {
         .insert(&session(user.id, 1))
         .await
         .expect("inserted");
-    assert!(users.delete(None, user.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, user.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert!(users.get(user.id).await.expect("read").is_none());
     let leftovers: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM auth.opaque_enrollments WHERE user_id = $1) \
@@ -691,7 +739,7 @@ async fn finds_accounts_by_name_in_sql(pool: PgPool) {
     let bob = create(&pool, "bob", Role::User).await;
     create(&pool, "carol", Role::User).await;
     users
-        .update(None, bob.id, &DISABLE, at(1))
+        .update(None, bob.id, &DISABLE, at(1), &AcceptedWays::default())
         .await
         .expect("disabled");
     let found: Vec<(uuid::Uuid, bool)> =
@@ -733,7 +781,10 @@ async fn refuses_to_delete_an_account_other_rows_still_reference(pool: PgPool) {
         .await
         .expect("inserted");
     for user in [&author, &owner] {
-        let error = users.delete(None, user.id).await.expect_err("referenced");
+        let error = users
+            .delete(None, user.id, &AcceptedWays::default())
+            .await
+            .expect_err("referenced");
         assert!(matches!(error, AuthError::UserInUse), "{error:?}");
         assert_eq!(&stored(&users, user.id).await, user, "nothing was deleted");
     }

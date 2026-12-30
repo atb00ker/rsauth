@@ -6,10 +6,10 @@ mod transfer;
 use std::sync::Arc;
 
 use rsauth_core::{
-    AuthError, CredentialId, EncryptionKey, KdfParams, KeySlot, Kid, Label, PrfSalt, PublicKey,
-    Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt, Seal, SealedIdentity,
-    SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver, Successor, UserId,
-    UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
+    AcceptedWays, AuthError, CredentialId, EncryptionKey, KdfParams, KeySlot, Kid, Label, PrfSalt,
+    PublicKey, Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt, Seal,
+    SealedIdentity, SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver, Successor,
+    UserId, UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -335,7 +335,12 @@ async fn deleting_the_account_deletes_its_vault(pool: PgPool) {
     let vaults = SqlxVaultRepository::new(pool.clone());
     let user = create(&pool, "alice", Role::User).await;
     assert!(insert(&vaults, &vault(user.id, 1), None).await);
-    assert!(users.delete(None, user.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, user.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert_eq!(vaults.find(user.id).await.expect("read"), None);
 }
 
@@ -442,7 +447,12 @@ async fn retired_keys_are_stored_with_the_write(pool: PgPool) {
         vaults.retired_after(user.id, 0).await.expect("both"),
         [replaced, last]
     );
-    assert!(users.delete(None, user.id).await.expect("account deleted"));
+    assert!(
+        users
+            .delete(None, user.id, &AcceptedWays::default())
+            .await
+            .expect("account deleted")
+    );
     assert_eq!(
         vaults.retired_after(user.id, 0).await.expect("gone"),
         Vec::new()

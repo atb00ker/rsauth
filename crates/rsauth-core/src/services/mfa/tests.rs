@@ -957,7 +957,7 @@ impl MfaRepository for Sealed {
     async fn redeem_code(&self, _: UserId, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn delete_codes(&self, _: UserId) -> AuthResult<u64> {
+    async fn delete_codes(&self, _: UserId, _: bool) -> AuthResult<Option<u64>> {
         panic!("{SEALED}")
     }
     async fn issue(&self, _: &MfaChallenge) -> AuthResult<()> {
@@ -1191,6 +1191,7 @@ async fn disable(harness: &Harness, user: UserId) {
         user,
         &patch,
         harness.fakes.clock.now(),
+        &AcceptedWays::default(),
     )
     .await
     .expect("disabled");

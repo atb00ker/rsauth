@@ -135,6 +135,13 @@ impl Factors {
         u32::from(self.totp).saturating_add(passkeys)
     }
 
+    /// Whether something answers the second step while security keys are off, or none is asked: a
+    /// stored key asks for it without answering, so an authenticator or an unused recovery code
+    /// has to be there.
+    pub fn answered(&self) -> bool {
+        self.totp || self.passkeys == 0 || self.recovery_codes > 0
+    }
+
     /// The kinds the account can verify with, primary ones first. Recovery codes count only
     /// while a primary factor exists.
     pub fn kinds(&self) -> Vec<FactorKind> {

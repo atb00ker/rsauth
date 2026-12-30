@@ -2,8 +2,8 @@
 //! tokens, found by either token while they work, ended by the approval, and gone with the account.
 
 use rsauth_core::{
-    AuthMethod, Email, OpaqueRepository, RegisterPolicy, Role, SignupRepository, SignupRequest,
-    Signups, TokenHash, User, UserRepository, Verdict,
+    AcceptedWays, AuthMethod, Email, OpaqueRepository, RegisterPolicy, Role, SignupRepository,
+    SignupRequest, Signups, TokenHash, User, UserRepository, Verdict,
 };
 use rsauth_core::{IdentityKey, IdentityRepository, Provider};
 use rsauth_postgres::{
@@ -98,7 +98,10 @@ async fn stores_finds_and_deletes_requests_of_pending_accounts(pool: PgPool) {
     let again = users.approve(None, jane.id, at(5)).await.expect("answers");
     assert!(again.is_none());
     assert!(!signups.save(&request(&jane, 4)).await.expect("saves"));
-    users.delete(None, jane.id).await.expect("deletes");
+    users
+        .delete(None, jane.id, &AcceptedWays::default())
+        .await
+        .expect("deletes");
     assert!(signups.get(jane.id).await.expect("reads").is_none());
 }
 
@@ -112,7 +115,10 @@ async fn rejecting_deletes_only_pending_accounts(pool: PgPool) {
     users.approve(None, jane.id, at(5)).await.expect("approves");
     assert!(!users.reject(None, jane.id).await.expect("kept"));
     assert!(users.get(jane.id).await.expect("reads").is_some());
-    users.delete(None, jane.id).await.expect("deletes");
+    users
+        .delete(None, jane.id, &AcceptedWays::default())
+        .await
+        .expect("deletes");
     let jane = pending(&pool).await;
     assert!(users.reject(None, jane.id).await.expect("deletes"));
     assert!(users.get(jane.id).await.expect("reads").is_none());

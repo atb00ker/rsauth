@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use jiff::SignedDuration;
 use rsauth_core::{
-    AccessTokenChoice, Assurance, AuthMethod, Factors, MfaChallenge, MfaPurpose, MfaRepository,
-    MustRemain, Removal, Reservation, Role, SessionRepository, TokenHash, TotpFactor, User, UserId,
-    UserRepository,
+    AcceptedWays, AccessTokenChoice, Assurance, AuthMethod, Factors, MfaChallenge, MfaPurpose,
+    MfaRepository, MustRemain, Removal, Reservation, Role, SessionRepository, TokenHash,
+    TotpFactor, User, UserId, UserRepository,
 };
 use rsauth_postgres::{SqlxMfaRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::PgPool;
@@ -347,7 +347,10 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
             .await
             .is_ok_and(|done| !done)
     );
-    assert_eq!(repo.delete_codes(user.id).await.expect("deleted"), 0);
+    assert_eq!(
+        repo.delete_codes(user.id, false).await.expect("deleted"),
+        Some(0)
+    );
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
@@ -555,7 +558,12 @@ async fn a_step_up_raises_the_session_and_deletion_takes_everything(pool: PgPool
     repo.reserve(user.id, at(3), since, 5)
         .await
         .expect("reserved");
-    assert!(users.delete(None, user.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, user.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert!(repo.totp(user.id).await.expect("read").is_none());
     assert_eq!(
         repo.factors(user.id).await.expect("read"),

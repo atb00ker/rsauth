@@ -4,6 +4,7 @@
 use jiff::Timestamp;
 
 use crate::config::Signups;
+use crate::entities::identity::{AcceptedWays, SignInWays};
 use crate::entities::lockout::Lockout;
 use crate::error::{AuthError, AuthResult};
 use crate::values::{DisplayName, Email, Role, UserId, Username};
@@ -110,14 +111,38 @@ impl User {
     }
 
     /// The last-administrator guard: changing this user into `next` (or deleting it, `None`)
-    /// must leave at least one enabled administrator. `others` is the number of enabled
-    /// administrators besides this user, counted inside the same transaction as the change.
-    pub fn ensure_admin_remains(&self, next: Option<&Self>, others: u64) -> AuthResult<()> {
-        let stays = next.is_some_and(Self::is_active_administrator);
-        if self.is_active_administrator() && !stays && others == 0 {
-            return Err(AuthError::LastAdministrator);
+    /// must leave an enabled administrator who can sign in with one of the `accepted` ways.
+    /// `ways` are the ways into this account before the change, and `others` those of every
+    /// other enabled administrator, all read inside the same transaction as the change. When this
+    /// user cannot sign in either, nothing is lost as long as another enabled administrator stays.
+    pub fn ensure_admin_remains(
+        &self,
+        next: Option<&Self>,
+        ways: &SignInWays,
+        others: &[SignInWays],
+        accepted: &AcceptedWays,
+    ) -> AuthResult<()> {
+        if !self.is_active_administrator() {
+            return Ok(());
         }
-        Ok(())
+        let stays = next.filter(|next| next.is_active_administrator());
+        let works = stays.is_some_and(|next| {
+            let left = SignInWays {
+                email: next.verified_email().is_some(),
+                ..ways.clone()
+            };
+            left.works(accepted)
+        });
+        let remains = if ways.works(accepted) && !works {
+            others.iter().any(|ways| ways.works(accepted))
+        } else {
+            stays.is_some() || !others.is_empty()
+        };
+        if remains {
+            Ok(())
+        } else {
+            Err(AuthError::LastAdministrator)
+        }
     }
 }
 
@@ -205,6 +230,7 @@ impl RegisterPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::values::AuthMethod;
 
     fn user(role: Role) -> User {
         let now = Timestamp::UNIX_EPOCH;
@@ -334,18 +360,44 @@ mod tests {
             },
             admin.created_at,
         );
+        let accepted = AcceptedWays {
+            methods: vec![AuthMethod::Email],
+            ..AcceptedWays::default()
+        };
+        let refused = |user: &User, next, email, others: &[bool]| {
+            let others: Vec<SignInWays> = others.iter().map(|email| mailed(*email)).collect();
+            let answer = user.ensure_admin_remains(next, &mailed(email), &others, &accepted);
+            assert!(matches!(answer, Ok(()) | Err(AuthError::LastAdministrator)));
+            answer.is_err()
+        };
         for next in [Some(&demoted), Some(&disabled), None] {
-            assert!(matches!(
-                admin.ensure_admin_remains(next, 0),
-                Err(AuthError::LastAdministrator)
-            ));
-            assert!(admin.ensure_admin_remains(next, 1).is_ok());
+            assert!(refused(&admin, next, true, &[]));
+            assert!(refused(&admin, next, true, &[false]), "only invited");
+            assert!(!refused(&admin, next, true, &[false, true]));
+            // An administrator who cannot sign in may go, but never the only one.
+            assert!(refused(&admin, next, false, &[]));
+            assert!(!refused(&admin, next, false, &[false]));
         }
-        // Renaming the last administrator is fine.
-        assert!(admin.ensure_admin_remains(Some(&admin), 0).is_ok());
+        // Renaming the last administrator is fine, and taking the only way in is not.
+        let mut mailable = admin.clone();
+        mailable.email = Some("root@example.com".parse().expect("valid"));
+        mailable.email_verified_at = Some(admin.created_at);
+        assert!(!refused(&mailable, Some(&mailable), true, &[]));
+        assert!(refused(&mailable, Some(&admin), true, &[false]));
+        assert!(!refused(&mailable, Some(&admin), true, &[true]));
         // Removing someone who is not an enabled administrator never trips the guard.
-        assert!(user(Role::User).ensure_admin_remains(None, 0).is_ok());
-        assert!(disabled.ensure_admin_remains(None, 0).is_ok());
+        assert!(!refused(&user(Role::User), None, true, &[]));
+        assert!(!refused(&disabled, None, true, &[]));
+    }
+
+    /// The ways into an account with nothing but, perhaps, a verified address.
+    fn mailed(email: bool) -> SignInWays {
+        SignInWays {
+            password: None,
+            email,
+            passkey: false,
+            links: Vec::new(),
+        }
     }
 
     #[test]
@@ -354,6 +406,8 @@ mod tests {
         pending.pending_since = Some(pending.created_at);
         assert!(pending.is_pending());
         assert!(!pending.is_active_administrator());
-        assert!(pending.ensure_admin_remains(None, 0).is_ok());
+        let accepted = AcceptedWays::default();
+        let answer = pending.ensure_admin_remains(None, &mailed(true), &[], &accepted);
+        assert!(answer.is_ok());
     }
 }

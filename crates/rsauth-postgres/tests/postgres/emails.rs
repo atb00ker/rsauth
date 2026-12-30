@@ -487,7 +487,10 @@ async fn change_challenges_belong_to_their_account(pool: PgPool) {
         .expect("redeemed");
     assert_eq!(redeemed.user_id, Some(alice.id));
     // Deleting the account deletes its challenges.
-    users.delete(None, alice.id).await.expect("deleted");
+    users
+        .delete(None, alice.id, &AcceptedWays::default())
+        .await
+        .expect("deleted");
     let left: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.email_challenges")
         .fetch_one(&pool)
         .await
@@ -850,7 +853,9 @@ async fn removing_an_address_spends_what_was_mailed_to_it(pool: PgPool) {
             remove_email: true,
             ..UserPatch::default()
         };
-        users.update(None, alice.id, &patch, at(1)).await
+        users
+            .update(None, alice.id, &patch, at(1), &AcceptedWays::default())
+            .await
     };
     for seed in [1, 2] {
         emails

@@ -4,8 +4,8 @@ use std::collections::HashSet;
 use std::net::IpAddr;
 
 use rsauth_core::{
-    AuthError, Role, Session, SessionId, SessionRepository, TokenHash, UserId, UserPatch,
-    UserRepository,
+    AcceptedWays, AuthError, Role, Session, SessionId, SessionRepository, TokenHash, UserId,
+    UserPatch, UserRepository,
 };
 use rsauth_postgres::{SqlxSessionRepository, SqlxUserRepository};
 use sqlx::PgPool;
@@ -56,7 +56,7 @@ async fn finds_a_session_with_its_user_by_token_hash(pool: PgPool) {
         ..UserPatch::default()
     };
     users
-        .update(None, user.id, &disable, at(1))
+        .update(None, user.id, &disable, at(1), &AcceptedWays::default())
         .await
         .expect("disabled");
     let (_, owner) = sessions

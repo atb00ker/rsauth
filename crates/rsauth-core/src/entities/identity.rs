@@ -76,8 +76,8 @@ impl FromStr for Provider {
 /// The ways into an account, read in the transaction that takes one of them away.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignInWays {
-    /// The account has a password.
-    pub password: bool,
+    /// The suite and the server key of its OPAQUE record.
+    pub password: Option<(String, String)>,
     /// It has a verified email address.
     pub email: bool,
     /// It has a sign-in passkey.
@@ -86,7 +86,7 @@ pub struct SignInWays {
     pub links: Vec<(Provider, String)>,
 }
 
-/// The ways to sign in this server accepts ([`AuthConfig::accepted`](crate::AuthConfig::accepted)).
+/// The ways to sign in this server accepts.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AcceptedWays {
     /// The enabled sign-in methods.
@@ -94,24 +94,34 @@ pub struct AcceptedWays {
     /// The provider and the configured tenant of each enabled provider method. An identity of
     /// another tenant signs nobody in.
     pub tenants: Vec<(Provider, String)>,
+    /// The suite and the server key of each OPAQUE setup (the current one, and during a rotation
+    /// the previous one). A record of another suite or setup signs nobody in.
+    pub passwords: Vec<(String, String)>,
 }
 
 impl SignInWays {
-    /// Fails with [`AuthError::LastSignIn`] when nothing here signs in with one of the
-    /// `accepted` ways any more, now that `taken` (the address or a sign-in passkey) is gone. A
-    /// way of a method that is off signed nobody in, so taking it away is always fine.
-    pub fn ensure_left(&self, taken: AuthMethod, accepted: &AcceptedWays) -> AuthResult<()> {
-        let methods = &accepted.methods;
-        let left = methods.iter().any(|method| match method {
-            AuthMethod::Password => self.password,
+    /// Whether one of these ways signs in with what the server accepts.
+    pub fn works(&self, accepted: &AcceptedWays) -> bool {
+        accepted.methods.iter().any(|method| match method {
+            AuthMethod::Password => self
+                .password
+                .as_ref()
+                .is_some_and(|record| accepted.passwords.contains(record)),
             AuthMethod::Email => self.email,
             AuthMethod::Passkey => self.passkey,
             _ => false,
         }) || self
             .links
             .iter()
-            .any(|link| accepted.tenants.contains(link));
-        if left || !methods.contains(&taken) {
+            .any(|link| accepted.tenants.contains(link))
+    }
+
+    /// Fails with [`AuthError::LastSignIn`] when nothing here signs in with one of the
+    /// `accepted` ways any more, now that `taken` (the address or a sign-in passkey) is gone. A
+    /// way of a method that is off signed nobody in, so taking it away is always fine.
+    pub fn ensure_left(&self, taken: AuthMethod, accepted: &AcceptedWays) -> AuthResult<()> {
+        let methods = &accepted.methods;
+        if self.works(accepted) || !methods.contains(&taken) {
             return Ok(());
         }
         Err(AuthError::LastSignIn {
@@ -320,8 +330,9 @@ mod tests {
     #[test]
     fn only_an_accepted_way_counts() {
         const ISSUER: &str = "https://id.example.com";
+        let record = |key: &str| ("opaque-v1".to_owned(), key.to_owned());
         let ways = SignInWays {
-            password: true,
+            password: Some(record("current")),
             email: false,
             passkey: false,
             links: vec![(Provider::Oidc, ISSUER.to_owned())],
@@ -333,6 +344,7 @@ mod tests {
                     .iter()
                     .map(|(provider, tenant)| (*provider, (*tenant).to_owned()))
                     .collect(),
+                passwords: vec![record("current"), record("previous")],
             };
             ways.ensure_left(taken, &accepted).is_err()
         };
@@ -345,6 +357,13 @@ mod tests {
         let okta = [email, passkey, AuthMethod::Okta];
         assert!(refused(email, &okta, &[(Provider::Okta, ISSUER)]));
         assert!(!refused(passkey, &oidc, &[]), "it signed in nobody");
+        let accepted = |keys: &[&str]| AcceptedWays {
+            methods: vec![AuthMethod::Password],
+            passwords: keys.iter().map(|key| record(key)).collect(),
+            ..AcceptedWays::default()
+        };
+        assert!(ways.works(&accepted(&["next", "current"])));
+        assert!(!ways.works(&accepted(&["next"])), "of a removed setup");
     }
 
     #[test]

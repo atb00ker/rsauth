@@ -150,7 +150,7 @@ pub(crate) async fn get(
         (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`), or no recent step-up while the administrator has a second factor (`STEP_UP_REQUIRED`)", body = ErrorResponse),
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
-        (status = 422, description = "Would leave no enabled administrator (`LAST_ADMINISTRATOR`)", body = ErrorResponse),
+        (status = 422, description = "Would leave no enabled administrator who can sign in (`LAST_ADMINISTRATOR`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn update(
@@ -344,7 +344,7 @@ pub(crate) async fn reject(
         (status = 403, description = "Not an administrator (`FORBIDDEN`)", body = ErrorResponse),
         (status = 404, description = "No such account (`ENTITY_NOT_FOUND`)", body = ErrorResponse),
         (status = 409, description = "Other records still refer to the account (`USER_IN_USE`)", body = ErrorResponse),
-        (status = 422, description = "Would leave no enabled administrator (`LAST_ADMINISTRATOR`)", body = ErrorResponse),
+        (status = 422, description = "Would leave no enabled administrator who can sign in (`LAST_ADMINISTRATOR`)", body = ErrorResponse),
     )
 )]
 pub(crate) async fn delete(

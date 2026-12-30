@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rsauth_core::testing::FakeTokens;
 use rsauth_core::{
-    DisplayName, EncryptionConfig, Names, Role, SealedField, Sealer, User, UserId, UserPatch,
-    UserRepository,
+    AcceptedWays, DisplayName, EncryptionConfig, Names, Role, SealedField, Sealer, User, UserId,
+    UserPatch, UserRepository,
 };
 use rsauth_postgres::{Resealed, SealedColumn, SqlxUserRepository, reseal};
 use sqlx::PgPool;
@@ -74,7 +74,7 @@ async fn rename(pool: &PgPool, names: Names, user: &User, name: &str) {
         ..UserPatch::default()
     };
     SqlxUserRepository::new(pool.clone(), names)
-        .update(None, user.id, &patch, at(1))
+        .update(None, user.id, &patch, at(1), &AcceptedWays::default())
         .await
         .expect("renamed");
 }

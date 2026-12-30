@@ -253,7 +253,7 @@ async fn the_last_administrator_cannot_be_demoted_disabled_or_deleted() {
         assert!(is_last_administrator(&error), "{error:?}");
         assert_eq!(
             error.to_string(),
-            "At least one enabled administrator must remain."
+            "At least one enabled administrator who can sign in must remain."
         );
     }
     // A refused change revokes nothing.
@@ -406,4 +406,49 @@ async fn the_end_of_access_is_later_than_the_write_that_ended_it() {
     let stored = admin.get(&root, bob.id).await.expect("stored");
     assert!(stored.access_ended_at > Some(user.updated_at));
     assert_eq!(stored.access_ended_at, user.access_ended_at);
+}
+
+/// The changes that would take the administrator `id` away, by name.
+fn departures() -> [(&'static str, Option<UserChanges>); 3] {
+    [
+        ("demoted", Some(UserChanges::new().role(Role::Manager))),
+        ("disabled", Some(UserChanges::new().disabled(true))),
+        ("deleted", None),
+    ]
+}
+
+#[tokio::test]
+async fn an_administrator_counts_once_they_can_sign_in() {
+    for (name, change) in departures() {
+        let harness = Harness::start().await;
+        let root = harness.root().await;
+        let leave = async || match change.clone() {
+            Some(change) => {
+                let changed = harness.admin.update(&root, root.user_id, change).await;
+                changed.map(drop)
+            }
+            None => harness.admin.delete(&root, root.user_id).await,
+        };
+        let invitee = Invitee::new("bob", "Bob", Role::Administrator).expect("valid");
+        let invited = harness.admin.invite(&root, invitee).await.expect("invited");
+        let refused = leave().await.expect_err("bob has no password yet");
+        assert!(is_last_administrator(&refused), "{name}: {refused:?}");
+        enroll(&harness.opaque, invited.token.expose(), PASSWORD)
+            .await
+            .expect("enrolled");
+        leave()
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        harness.login("bob", PASSWORD).await.expect("signs in");
+    }
+}
+
+#[tokio::test]
+async fn an_invited_administrator_may_go() {
+    let harness = Harness::start().await;
+    let root = harness.root().await;
+    let invitee = Invitee::new("bob", "Bob", Role::Administrator).expect("valid");
+    let invited = harness.admin.invite(&root, invitee).await.expect("invited");
+    let bob = invited.user.id;
+    harness.admin.delete(&root, bob).await.expect("deleted");
 }

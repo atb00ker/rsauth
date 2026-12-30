@@ -11,7 +11,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, Signups};
-use crate::entities::{Caller, Principal, UserPatch};
+use crate::entities::{AcceptedWays, Caller, Principal, UserPatch};
 use crate::ports::{EmailRepository, Mail, UserRepository};
 use crate::services::fixture::{PASSWORD, SETUP, WRONG, client, client_at};
 use crate::services::{
@@ -295,7 +295,13 @@ async fn only_enabled_password_accounts_with_a_verified_address_are_mailed() {
     };
     fakes
         .store
-        .update(None, bob.user_id, &patch, Clock::now(fakes.clock.as_ref()))
+        .update(
+            None,
+            bob.user_id,
+            &patch,
+            Clock::now(fakes.clock.as_ref()),
+            &AcceptedWays::default(),
+        )
         .await
         .expect("disabled");
     forgot(&recovery, "bob@example.com").await;

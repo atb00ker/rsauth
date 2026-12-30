@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rsauth_core::testing::{FAKE_TENANT, FakeVerifier, Fakes};
 use rsauth_core::{
-    AuthConfig, AuthError, AuthMethod, AuthService, IdentityKey, IdentityRepository,
+    AcceptedWays, AuthConfig, AuthError, AuthMethod, AuthService, IdentityKey, IdentityRepository,
     MicrosoftConfig, OpaqueRepository, Ports, Provider, RegisterPolicy, Role, UserPatch,
     UserRepository,
 };
@@ -209,7 +209,7 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
         ..UserPatch::default()
     };
     let error = users
-        .update(None, root.id, &demote, at(1))
+        .update(None, root.id, &demote, at(1), &AcceptedWays::default())
         .await
         .expect_err("last");
     assert!(matches!(error, AuthError::LastAdministrator), "{error:?}");
@@ -221,7 +221,7 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
     assert!(!approved.is_pending());
     assert_eq!(users.administrators().await.expect("counted"), 2);
     users
-        .update(None, root.id, &demote, at(3))
+        .update(None, root.id, &demote, at(3), &AcceptedWays::default())
         .await
         .expect("demoted");
     // Other changes leave the pending state alone.
@@ -234,7 +234,7 @@ async fn approval_clears_pending_and_pending_administrators_do_not_count(pool: P
         ..UserPatch::default()
     };
     let disabled = users
-        .update(None, sam.id, &disable, at(4))
+        .update(None, sam.id, &disable, at(4), &AcceptedWays::default())
         .await
         .expect("disabled");
     assert_eq!(disabled.pending_since, Some(at(0)));
@@ -249,7 +249,12 @@ async fn deleting_an_account_removes_its_links(pool: PgPool) {
         .link(&key("oid-jane"), new_user("jane", Role::User), false)
         .await
         .expect("linked");
-    assert!(users.delete(None, jane.id).await.expect("deleted"));
+    assert!(
+        users
+            .delete(None, jane.id, &AcceptedWays::default())
+            .await
+            .expect("deleted")
+    );
     assert!(
         identities
             .find(&key("oid-jane"))

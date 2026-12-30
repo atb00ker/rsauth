@@ -53,6 +53,7 @@ use crate::services::inputs::SignIn;
 use crate::services::limiter::RateLimiter;
 use crate::services::mfa::{MfaService, Proved};
 use crate::services::notices::Notices;
+use crate::services::opaque_setups::Setups;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
 use crate::services::shared::stamp_access_end;
@@ -181,7 +182,7 @@ impl EmailService {
                 .enabled(AuthMethod::Password)
                 .then(|| ports.opaque_records.clone())
                 .flatten(),
-            accepted: config.accepted(),
+            accepted: Setups::accepted(ports, config)?,
             config: settings.clone(),
         })
     }

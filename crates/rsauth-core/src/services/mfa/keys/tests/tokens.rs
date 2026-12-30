@@ -239,12 +239,14 @@ async fn an_enrollment_at_sign_in_follows_the_setting() {
                 role: Some(Role::Manager),
                 ..UserPatch::default()
             };
+            let accepted = AcceptedWays::default();
             let changed = UserRepository::update(
                 harness.fakes.store.as_ref(),
                 None,
                 alice.user_id,
                 &patch,
                 harness.fakes.clock.now(),
+                &accepted,
             );
             changed.await.expect("promoted");
             let mfa = harness.auth.mfa().expect("two-factor on").clone();
