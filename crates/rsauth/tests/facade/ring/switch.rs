@@ -1,10 +1,12 @@
 //! Turning on end-to-end encryption builds only on what the account accepted.
 use rsauth::RsAuth;
-use rsauth::vault::{Access, Familiarity, Identity, OsRandom, People, VaultError, to_changes};
+use rsauth::vault::{
+    Access, Familiarity, Identity, OsRandom, People, PublicKey, VaultError, to_changes,
+};
 
 use crate::ring::device::{Device, Team};
 use crate::ring::rotation::rotate_with;
-use crate::ring::{OTHER, ROOT, create, make_shared, share};
+use crate::ring::{OTHER, ROOT, create, make_shared, renew, share};
 
 const THIRD: &str = "0198c3d2-7890-7000-8000-000000000004";
 
@@ -54,9 +56,18 @@ async fn invitation_listing_another_key(
     friend: &Device,
 ) -> Identity {
     let listed_key = Identity::generate(&mut OsRandom, &friend.id()).unwrap();
+    invitation_listing_key(auth, inviter, invited, (friend, listed_key.public())).await;
+    listed_key
+}
+
+async fn invitation_listing_key(
+    auth: &RsAuth,
+    inviter: &mut Device,
+    invited: &Device,
+    (friend, listed): (&Device, PublicKey),
+) {
     inviter.read(auth).await;
-    let mut people = People::new();
-    people.insert(friend.id(), Some(listed_key.public()));
+    let mut people = People::from([(friend.id(), Some(listed))]);
     let operations = [
         create(OTHER, None),
         share(OTHER, vec![invited.id(), friend.id()], &[]),
@@ -67,7 +78,6 @@ async fn invitation_listing_another_key(
         .unwrap()
         .unwrap();
     inviter.send(auth, *plan).await.unwrap();
-    listed_key
 }
 
 #[tokio::test]
@@ -184,4 +194,67 @@ async fn of_two_listed_keys_the_current_one_counts() {
         Familiarity::Changed
     );
     assert!(b.read(&auth).await.is_empty());
+}
+
+/// Turns on end-to-end encryption while two lists name different keys for `c`.
+async fn close_with_two_keys(
+    stop: bool,
+    change: fn(&mut PublicKey, &Device),
+) -> (RsAuth, Device, Device) {
+    let Team {
+        auth,
+        mut b,
+        c,
+        mut d,
+        ..
+    } = Team::new(Access::Server).await;
+    make_shared(&auth, &mut b, ROOT, vec![c.id()]).await;
+    c.accept(&auth, ROOT).await;
+    let mut listed = Identity::generate(&mut OsRandom, &c.id()).unwrap().public();
+    change(&mut listed, &c);
+    invitation_listing_key(&auth, &mut d, &b, (&c, listed)).await;
+    b.accept(&auth, OTHER).await;
+    b.trust.stop_on_change(stop);
+    assert!(b.read(&auth).await.is_empty());
+    rotate_with(&auth, &mut b, true, &mut OsRandom)
+        .await
+        .unwrap();
+    (auth, b, c)
+}
+
+#[tokio::test]
+async fn with_the_switch_on_neither_of_two_listed_keys_counts() {
+    let changes: [fn(&mut PublicKey, &Device); 2] = [
+        |_, _| {},
+        |key, friend| key.signing = friend.identity.public().signing,
+    ];
+    for change in changes {
+        let (auth, mut b, c) = close_with_two_keys(true, change).await;
+        assert_eq!(familiarity(&b, &c), Familiarity::New);
+        assert!(b.trust.held(&c.id()));
+        assert!(b.read(&auth).await.is_empty());
+        assert!(b.ring.writing(&b.keys, &b.trust, ROOT).is_none());
+        let renewal = b.prepare(&auth, &[renew(ROOT)], &mut People::new()).await;
+        assert!(matches!(renewal, Err(VaultError::KeyChanged(id)) if id == c.id()));
+
+        b.trust.accept(&c.id(), &c.identity.public(), true).unwrap();
+        b.save(&auth).await;
+        b.act(&auth, &[renew(ROOT)]).await;
+        assert!(b.ring.writing(&b.keys, &b.trust, ROOT).is_some());
+        assert!(b.ring.writing(&b.keys, &b.trust, OTHER).is_none());
+    }
+}
+
+#[tokio::test]
+async fn with_the_switch_on_an_undisputed_key_still_counts() {
+    let Team { auth, mut b, c, .. } = Team::new(Access::Server).await;
+    make_shared(&auth, &mut b, ROOT, vec![c.id()]).await;
+    c.accept(&auth, ROOT).await;
+    b.trust.stop_on_change(true);
+    assert!(b.read(&auth).await.is_empty());
+    rotate_with(&auth, &mut b, true, &mut OsRandom)
+        .await
+        .unwrap();
+    assert_eq!(familiarity(&b, &c), Familiarity::Accepted);
+    assert!(!b.trust.held(&c.id()));
 }

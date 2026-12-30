@@ -203,14 +203,25 @@ fn merged_past(before: Option<&HeldGroup>, received: &[PastKey]) -> Vec<PastKey>
 }
 
 /// The rule for a changed key that a checked header lists: only the key the server reports as the
-/// member's current one is taken ([`Trust::take_listed`]).
+/// member's current one is taken ([`Trust::take_listed`]). The signed header counts, not
+/// only what the server says: any other key in it gives a notice ([`Trust::saw_listed`]).
 fn take_listed(trust: &mut Trust, account: &str, header: &GroupHeader, members: &[Person]) {
-    for person in members.iter().filter(|person| person.account != account) {
-        trust.saw_open(&person.account, person.open);
-        if let Some(member) = header.member(&person.account)
-            && member.signing == person.signing
-        {
-            trust.take_listed(member, person.vouch.as_deref());
+    for member in header
+        .members
+        .iter()
+        .filter(|member| member.account != account)
+    {
+        let reported = members
+            .iter()
+            .find(|person| person.account == member.account);
+        if let Some(person) = reported {
+            trust.saw_open(&person.account, person.open);
+        }
+        match reported {
+            Some(person) if person.signing == member.signing => {
+                trust.take_listed(member, person.vouch.as_deref());
+            }
+            _ => trust.saw_listed(member),
         }
     }
 }

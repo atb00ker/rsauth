@@ -143,6 +143,77 @@ async fn with_the_switch_on_nothing_more_goes_to_them() {
 }
 
 #[tokio::test]
+async fn a_list_of_another_manager_with_another_key_is_held_back() {
+    let Team {
+        auth,
+        mut a,
+        b,
+        mut c,
+        ..
+    } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
+    a.save(&auth).await;
+    make_shared(&auth, &mut c, OTHER, vec![a.id(), b.id()]).await;
+    a.accept(&auth, OTHER).await;
+    b.accept(&auth, OTHER).await;
+    assert!(a.read(&auth).await.is_empty());
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_some());
+    c.read(&auth).await;
+    let other = Identity::generate(&mut OsRandom, &b.id()).unwrap().public();
+    let mut people = People::from([(b.id(), Some(other.clone()))]);
+    let plan = c.prepare(&auth, &[renew(OTHER)], &mut people).await;
+    c.send(&auth, *plan.unwrap().unwrap()).await.unwrap();
+
+    // The signed list decides, not what the server says about its members.
+    assert!(a.read(&auth).await.is_empty());
+    assert_eq!(listed_signing(&a, OTHER, &b.id()), other.signing);
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_none());
+    assert_eq!(
+        notices(&a),
+        [(
+            b.id(),
+            KeyChange::NotConfirmed,
+            other.code(&b.id()).unwrap()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn comparing_the_newest_key_ends_the_hold() {
+    let Team {
+        auth,
+        mut a,
+        mut b,
+        mut c,
+        ..
+    } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
+    a.save(&auth).await;
+    make_shared(&auth, &mut c, OTHER, vec![a.id(), b.id()]).await;
+    a.accept(&auth, OTHER).await;
+    b.accept(&auth, OTHER).await;
+    assert!(a.read(&auth).await.is_empty());
+    b.replace_sharing_key(&auth).await;
+    c.read(&auth).await;
+    chores(&auth, &mut c).await;
+    assert!(a.read(&auth).await.is_empty());
+    assert!(a.trust.held(&b.id()));
+
+    let newest = b.replace_sharing_key(&auth).await;
+    a.trust.accept(&b.id(), &newest, true).unwrap();
+    assert!(notices(&a).is_empty());
+    assert!(!a.trust.held(&b.id()));
+    a.save(&auth).await;
+    // The list opens with the key before until its manager renews it.
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_none());
+    c.read(&auth).await;
+    chores(&auth, &mut c).await;
+    assert!(a.read(&auth).await.is_empty());
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_some());
+    assert!(notices(&a).is_empty());
+}
+
+#[tokio::test]
 async fn an_older_copy_cannot_turn_the_switch_off() {
     let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
     let older = auth.sharing().get(&a.principal).await.unwrap();

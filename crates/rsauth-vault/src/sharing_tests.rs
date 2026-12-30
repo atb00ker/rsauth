@@ -13,7 +13,7 @@ use crate::{
 
 pub(crate) const ALICE: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
 pub(crate) const BOB: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000b";
-const CAROL: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000c";
+pub(crate) const CAROL: &str = "0195a2b4-7c1d-7e3f-8a9b-00000000000c";
 pub(crate) const GROUP: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f1";
 pub(crate) const OTHER: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000f2";
 pub(crate) const HISTORY: &str = "0195a2b4-7c1d-7e3f-8a9b-0000000000e1";
@@ -824,4 +824,61 @@ fn turning_off_end_to_end_encryption_gives_a_notice() {
     assert!(!bob.trust.held(ALICE));
     bob.trust.dismiss(ALICE);
     assert_eq!(bob.trust.notices().count(), 0);
+}
+
+#[test]
+fn the_switch_covers_a_change_whose_notice_is_open() {
+    let mut alice = person(ALICE, 1);
+    let (bob, next) = (person(BOB, 2), person(BOB, 90));
+    alice.accept(&bob);
+    assert!(alice.trust.take(BOB, &next.public()).unwrap());
+    assert!(!alice.trust.held(BOB));
+
+    alice.trust.stop_on_change(true);
+    assert!(alice.trust.held(BOB));
+    assert!(!alice.trust.take(BOB, &next.public()).unwrap());
+    alice.trust.dismiss(BOB);
+    alice.trust.accept(BOB, &next.public(), false).unwrap();
+    assert!(alice.trust.held(BOB), "nobody compared the codes");
+    let mut ring = alice.ring();
+    let operations = share(GROUP, vec![BOB.to_owned()]);
+    let planned = alice.plan(&mut ring, &account(), 3, &operations, &people([&next]));
+    assert_eq!(planned.unwrap_err(), VaultError::KeyChanged(BOB.to_owned()));
+
+    alice.accept(&next);
+    assert!(!alice.trust.held(BOB));
+    assert_eq!(alice.trust.notices().count(), 0);
+    let planned = alice.plan(&mut ring, &account(), 3, &operations, &people([&next]));
+    assert!(planned.is_ok());
+}
+
+#[test]
+fn turning_the_switch_off_lets_sharing_go_on() {
+    let mut alice = person(ALICE, 1);
+    let next = person(BOB, 90);
+    alice.accept(&person(BOB, 2));
+    alice.trust.stop_on_change(true);
+    assert!(!alice.trust.take(BOB, &next.public()).unwrap());
+    assert!(alice.trust.held(BOB));
+    alice.trust.stop_on_change(false);
+    assert!(!alice.trust.held(BOB));
+    assert!(alice.trust.take(BOB, &next.public()).unwrap());
+}
+
+#[test]
+fn a_person_keeps_a_bounded_number_of_replaced_keys() {
+    let mut alice = person(ALICE, 1);
+    let keys: Vec<_> = (100..115).map(|seed| person(BOB, seed)).collect();
+    for key in &keys {
+        alice.accept(key);
+    }
+    let replaced = |trust: &Trust| {
+        let json = serde_json::to_value(trust).unwrap();
+        json["people"][BOB]["replaced"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    assert_eq!(replaced(&alice.trust), 8);
+    alice.accept(&keys[10]);
+    assert_eq!(replaced(&alice.trust), 4, "the later keys did not hold");
 }

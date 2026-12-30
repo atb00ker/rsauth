@@ -298,6 +298,9 @@ impl<'a> Emitter<'a> {
             .and_then(Option::as_ref)
             .ok_or_else(|| VaultError::invalid("somebody has no active sharing account"))?;
         if self.caller.access == Access::EndToEnd {
+            if self.trust.held(account) {
+                return Err(VaultError::KeyChanged(account.to_owned()));
+            }
             let known = self
                 .trust
                 .pin(account)

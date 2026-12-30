@@ -16,6 +16,9 @@ use crate::keys::Keys;
 use crate::memory::Access;
 
 pub(crate) const TRUST: &str = "rsauth/sharing/trust/v1";
+/// The replaced keys remembered for each person. A list that nobody renewed for longer gives a
+/// notice again.
+const MAX_REPLACED: usize = 8;
 
 /// What this account knows about another account's key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +43,32 @@ pub(crate) struct Pin {
     /// Whether the server could open their account when a group last said so, `None` before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     open: Option<bool>,
+    /// The fingerprints this key replaced, oldest first. A list may name one until it is renewed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replaced: Vec<String>,
+}
+
+impl Pin {
+    pub(crate) fn matches(&self, member: &Member) -> bool {
+        self.fingerprint == member.fingerprint && self.signing == member.signing
+    }
+
+    /// Puts another key in this one's place, as not compared.
+    fn renew(&mut self, fingerprint: &str, signing: &str) {
+        if self.fingerprint != fingerprint {
+            // Going back to an earlier key forgets the ones after it, which did not hold.
+            match self.replaced.iter().position(|old| old == fingerprint) {
+                Some(index) => self.replaced.truncate(index),
+                None => self.replaced.push(self.fingerprint.clone()),
+            }
+            if self.replaced.len() > MAX_REPLACED {
+                self.replaced.remove(0);
+            }
+        }
+        fingerprint.clone_into(&mut self.fingerprint);
+        signing.clone_into(&mut self.signing);
+        self.verified = false;
+    }
 }
 
 /// Why somebody's key needs a notice.
@@ -64,9 +93,26 @@ pub struct Notice {
     pub change: KeyChange,
     fingerprint: String,
     signing: String,
+    /// Only a list names this key, and the server does not report it as the person's current one.
+    /// It holds back that list alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    listed: bool,
 }
 
 impl Notice {
+    fn changed(change: KeyChange, fingerprint: &str, signing: &str) -> Self {
+        Self {
+            change,
+            fingerprint: fingerprint.to_owned(),
+            signing: signing.to_owned(),
+            listed: false,
+        }
+    }
+
+    fn changes_key(&self) -> bool {
+        matches!(self.change, KeyChange::NotConfirmed | KeyChange::EndToEnd)
+    }
+
     /// The code of the key the notice is about, to compare with the person.
     pub fn code(&self) -> Result<String, VaultError> {
         fingerprint_code(&self.fingerprint)
@@ -170,7 +216,8 @@ impl Trust {
     }
 
     /// Accepts `key` as `account`'s, in place of an earlier one. `verified` says that the person
-    /// compared the code ([`PublicKey::code`]).
+    /// compared the code ([`PublicKey::code`]): it ends every notice about them and what
+    /// "Stop Sharing When a Key Changes" holds back for them.
     pub fn accept(
         &mut self,
         account: &str,
@@ -179,18 +226,23 @@ impl Trust {
     ) -> Result<(), VaultError> {
         let fingerprint = key.fingerprint(account)?;
         if verified {
-            self.notices
-                .retain(|other, notice| other != account || notice.fingerprint != fingerprint);
+            self.notices.remove(account);
         }
-        let open = self.people.get(account).and_then(|pin| pin.open);
-        let pin = Pin {
-            fingerprint,
-            signing: key.signing.clone(),
-            verified,
-            open,
-        };
-        self.people.insert(account.to_owned(), pin);
+        self.put_key(account, &fingerprint, &key.signing).verified = verified;
         Ok(())
+    }
+
+    fn put_key(&mut self, account: &str, fingerprint: &str, signing: &str) -> &mut Pin {
+        self.people
+            .entry(account.to_owned())
+            .and_modify(|pin| pin.renew(fingerprint, signing))
+            .or_insert_with(|| Pin {
+                fingerprint: fingerprint.to_owned(),
+                signing: signing.to_owned(),
+                verified: false,
+                open: None,
+                replaced: Vec::new(),
+            })
     }
 
     /// Whether "Stop Sharing When a Key Changes" is on. Off by default.
@@ -201,6 +253,7 @@ impl Trust {
     /// Turns "Stop Sharing When a Key Changes" on or off for every device of the account. With it
     /// off, a changed key counts as not compared and sharing goes on. With it on, nothing more
     /// goes to that person until the codes are compared and the key accepted ([`Trust::accept`]).
+    /// Turned on later, it also covers the changes whose notice is still open.
     pub fn stop_on_change(&mut self, on: bool) {
         self.stop_on_change = on;
     }
@@ -208,7 +261,8 @@ impl Trust {
     /// Takes `key`, which the server reports for `account`, when it is not the accepted one: with
     /// "Stop Sharing When a Key Changes" off it counts as accepted without comparing; either way
     /// the person gets a notice. Returns whether the key now counts. A new person's key is not
-    /// taken: accept it with [`Trust::accept`].
+    /// taken: accept it with [`Trust::accept`]. A key that is held back ([`Trust::held`]) does not
+    /// count.
     /// With the earlier key's signature in `key.vouch`, the notice says [`KeyChange::EndToEnd`].
     pub fn take(&mut self, account: &str, key: &PublicKey) -> Result<bool, VaultError> {
         let fingerprint = key.fingerprint(account)?;
@@ -230,29 +284,49 @@ impl Trust {
             return false;
         };
         if pin.fingerprint == fingerprint && pin.signing == signing {
-            return true;
+            return !self.held(account);
         }
         let confirmed =
             vouch.is_some_and(|vouch| vouched(account, &pin.signing, fingerprint, vouch));
+        let change = if confirmed {
+            KeyChange::EndToEnd
+        } else {
+            KeyChange::NotConfirmed
+        };
+        if !self.stop_on_change {
+            pin.renew(fingerprint, signing);
+        }
         self.notices.insert(
             account.to_owned(),
-            Notice {
-                change: if confirmed {
-                    KeyChange::EndToEnd
-                } else {
-                    KeyChange::NotConfirmed
-                },
-                fingerprint: fingerprint.to_owned(),
-                signing: signing.to_owned(),
-            },
+            Notice::changed(change, fingerprint, signing),
         );
-        if self.stop_on_change {
-            return false;
+        !self.stop_on_change
+    }
+
+    /// Gives a notice about a key that a checked header lists for `member` and that the server does
+    /// not report as current. The key is not taken. One that the accepted key replaced is known,
+    /// since a list names it until a manager renews it.
+    pub(crate) fn saw_listed(&mut self, member: &Member) {
+        let known = self
+            .people
+            .get(&member.account)
+            .is_none_or(|pin| pin.matches(member) || pin.replaced.contains(&member.fingerprint));
+        let told = self
+            .notices
+            .get(&member.account)
+            .is_some_and(Notice::changes_key);
+        if known || told {
+            return;
         }
-        fingerprint.clone_into(&mut pin.fingerprint);
-        signing.clone_into(&mut pin.signing);
-        pin.verified = false;
-        true
+        let notice = Notice {
+            listed: true,
+            ..Notice::changed(
+                KeyChange::NotConfirmed,
+                &member.fingerprint,
+                &member.signing,
+            )
+        };
+        self.notices.insert(member.account.clone(), notice);
     }
 
     /// Remembers whether the server can open `account`, from a group's member list, and gives a
@@ -264,11 +338,7 @@ impl Trust {
         if pin.open == Some(false) && open {
             self.notices.insert(
                 account.to_owned(),
-                Notice {
-                    change: KeyChange::ServerCanOpen,
-                    fingerprint: pin.fingerprint.clone(),
-                    signing: pin.signing.clone(),
-                },
+                Notice::changed(KeyChange::ServerCanOpen, &pin.fingerprint, &pin.signing),
             );
         }
         pin.open = Some(open);
@@ -281,21 +351,22 @@ impl Trust {
             .map(|(account, notice)| (account.as_str(), notice))
     }
 
-    /// Removes the notice about `account` once the person has seen it.
+    /// Removes the notice about `account` once the person has seen it. While sharing with them is
+    /// held back ([`Trust::held`]), it stays until the codes are compared.
     pub fn dismiss(&mut self, account: &str) {
-        self.notices.remove(account);
+        if !self.held(account) {
+            self.notices.remove(account);
+        }
     }
 
-    /// Whether nothing more may go to `account`: their key changed while "Stop Sharing When a Key
-    /// Changes" was on, and the new key is not accepted yet.
+    /// Whether nothing more may go to `account`: "Stop Sharing When a Key Changes" is on, their key
+    /// changed, and the codes are not compared yet.
     pub fn held(&self, account: &str) -> bool {
-        self.notices.get(account).is_some_and(|notice| {
-            matches!(notice.change, KeyChange::NotConfirmed | KeyChange::EndToEnd)
-                && self
-                    .people
-                    .get(account)
-                    .is_some_and(|pin| pin.fingerprint != notice.fingerprint)
-        })
+        self.stop_on_change
+            && self
+                .notices
+                .get(account)
+                .is_some_and(|notice| notice.changes_key() && !notice.listed)
     }
 
     /// The epoch of the last header of `group` this account checked: ask the server for the
@@ -311,16 +382,22 @@ impl Trust {
     /// for an account that the server can open ([`Access::Server`]).
     pub(crate) fn accept_listed(&mut self, member: &Member) {
         let pin = self.people.get(&member.account);
-        if pin.is_some_and(|pin| pin.fingerprint == member.fingerprint) {
-            return;
+        if pin.is_none_or(|pin| pin.fingerprint != member.fingerprint) {
+            self.put_key(&member.account, &member.fingerprint, &member.signing);
         }
-        let pin = Pin {
-            fingerprint: member.fingerprint.clone(),
-            signing: member.signing.clone(),
-            verified: false,
-            open: pin.and_then(|pin| pin.open),
-        };
-        self.people.insert(member.account.clone(), pin);
+    }
+
+    /// Holds back everything for `member`, for whom the account knows more than one key, until the
+    /// codes are compared.
+    pub(crate) fn hold_listed(&mut self, member: &Member) {
+        self.notices.insert(
+            member.account.clone(),
+            Notice::changed(
+                KeyChange::NotConfirmed,
+                &member.fingerprint,
+                &member.signing,
+            ),
+        );
     }
 
     /// The accounts whose key was accepted without comparing the code. Show them to a person whose
