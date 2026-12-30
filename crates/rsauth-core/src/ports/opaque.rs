@@ -64,7 +64,8 @@ pub trait OpaqueServer: Send + Sync {
 /// (`auth.opaque_enrollments`).
 ///
 /// Every write that changes an account's credentials runs in one transaction that first locks
-/// the account's row, so concurrent changes queue.
+/// the account's row, so concurrent changes queue. The one that stores a new password
+/// (`save`, `enroll`) also starts [`Lockout::streak`](crate::Lockout::streak) again.
 #[async_trait]
 pub trait OpaqueRepository: Send + Sync {
     /// The account and its OPAQUE record (if any), matched case-insensitively.

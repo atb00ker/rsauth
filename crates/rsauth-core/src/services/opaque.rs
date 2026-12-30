@@ -19,6 +19,7 @@
 //! ([`OpaqueSignIn::rekey`]), with which the signed-in client registers the same password under
 //! the current setup ([`OpaqueService::rekey_start`], [`OpaqueService::rekey_finish`]).
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
@@ -31,7 +32,7 @@ use crate::entities::{
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{OpaqueRepository, OpaqueServer, Ports};
-use crate::services::guard::LoginGuard;
+use crate::services::guard::{LoginGuard, Slot, name};
 use crate::services::inputs::{
     AccessLeft, OpaqueChange, OpaqueSignIn, OpaqueStep, SignIn, SignedIn,
 };
@@ -140,6 +141,32 @@ impl OpaqueService {
         self.server.suite()
     }
 
+    /// Counts a password check of `subject` before it is answered: against the client IP (`slot`),
+    /// the lockout, and the limit of wrong passwords in a row. The answer alone tests a password,
+    /// so every start that answers with an account's record comes through here and heeds
+    /// [`Attempt::exhausted`]. `NotFound` for an account that was deleted meanwhile.
+    async fn attempt(&self, slot: Slot<'_>, subject: &Subject) -> AuthResult<Attempt> {
+        let seen = match self.guard.begin(subject).await {
+            Err(error @ AuthError::NotFound { .. }) => {
+                slot.keep();
+                return Err(error);
+            }
+            other => other?,
+        };
+        let ip = slot.defer();
+        let locked_until = self.guard.hold(subject, seen).await?;
+        let exhausted = matches!(subject, Subject::User(_)) && seen.streak > Lockout::LIMIT;
+        if exhausted {
+            tracing::warn!(user_id = name(subject), "rsauth.login.password-exhausted");
+        }
+        Ok(Attempt {
+            failures: seen.failed_count,
+            locked_until,
+            ip,
+            exhausted,
+        })
+    }
+
     /// Starts a sign-in with the client's credential request. Every username gets an answer of
     /// the same shape and cost: one without an account or an OPAQUE record gets a fake record
     /// no password opens. The attempt counts as a failure of the account (or username) and the
@@ -170,22 +197,11 @@ impl OpaqueService {
             Some((user, _)) => account(user.id, device),
             None => Subject::Name(username.clone()),
         };
-        let seen = match self.guard.begin(&subject).await {
-            Err(AuthError::NotFound { .. }) => {
-                slot.keep();
-                return Err(AuthError::InvalidCredentials);
-            }
+        let attempt = match self.attempt(slot, &subject).await {
+            Err(AuthError::NotFound { .. }) => return Err(AuthError::InvalidCredentials),
             other => other?,
         };
-        let counted = slot.defer();
-        let locked_until = self.guard.hold(&subject, seen).await?;
         let user_id = found.as_ref().map(|(user, _)| user.id);
-        // Past the limit a new device gets an answer that no password opens, made with the OPRF key
-        // of the account's own record.
-        let exhausted = matches!(subject, Subject::User(_)) && seen.streak > Lockout::LIMIT;
-        if exhausted {
-            tracing::warn!(user_id = ?user_id, "rsauth.login.password-exhausted");
-        }
         let stored = found
             .as_ref()
             .and_then(|(_, record)| record.as_ref())
@@ -194,7 +210,11 @@ impl OpaqueService {
             Some((record, keyed)) => (record.identifier.clone(), keyed),
             None => (unknown(&username), self.setups.current()),
         };
-        let record = stored.filter(|_| !exhausted).map(|(record, _)| record);
+        // Past the limit a new device gets an answer that no password opens, made with the OPRF key
+        // of the account's own record.
+        let record = stored
+            .filter(|_| !attempt.exhausted)
+            .map(|(record, _)| record);
         let Some((state, response)) = self.server.start(
             keyed.bytes(),
             record.map(|record| record.record.as_slice()),
@@ -209,9 +229,9 @@ impl OpaqueService {
         draft.username = Some(username);
         draft.identifier = record.map(|record| record.identifier.clone());
         draft.state = Some(state);
-        draft.failures = seen.failed_count;
-        draft.locked_until = locked_until;
-        draft.ip = counted;
+        draft.failures = attempt.failures;
+        draft.locked_until = attempt.locked_until;
+        draft.ip = attempt.ip;
         draft.device = device;
         self.records.start(&draft).await?;
         Ok(OpaqueStep {
@@ -603,7 +623,8 @@ impl OpaqueService {
     /// (`StepUpRequired`). An account without a usable OPAQUE record (an invited account that
     /// has not enrolled yet, or a record of another suite or of a setup this server no longer
     /// has) fails at once with a validation error on `current`, before anything counts: the
-    /// caller is signed in, so this reveals nothing. A record under the previous setup is proven
+    /// caller is signed in, so this reveals nothing. So does an account past the limit of wrong
+    /// passwords in a row ([`Lockout::LIMIT`]) from a device that it does not know. A record under the previous setup is proven
     /// with that setup, and the new one is made under the current setup.
     pub async fn change_start(
         &self,
@@ -629,9 +650,14 @@ impl OpaqueService {
         let slot = self.guard.admit(client)?;
         let device = self.device(Some((user.id, &record)), client).await?;
         let subject = account(user.id, device);
-        let seen = self.guard.begin(&subject).await.map_err(stale)?;
-        let counted = slot.defer();
-        let locked_until = self.guard.hold(&subject, seen).await?;
+        let attempt = self.attempt(slot, &subject).await.map_err(stale)?;
+        if attempt.exhausted {
+            self.guard.forgive(attempt.ip);
+            return Err(AuthError::validation(
+                "current",
+                "Too many wrong passwords in a row. Change the password on a device you have signed in with before, or reset it.",
+            ));
+        }
         let Some((state, credential_response)) = self.server.start(
             keyed.bytes(),
             Some(record.record.as_slice()),
@@ -656,9 +682,9 @@ impl OpaqueService {
         draft.identifier = Some(identifier);
         draft.proved = Some(record.identifier.clone());
         draft.state = Some(state);
-        draft.failures = seen.failed_count;
-        draft.locked_until = locked_until;
-        draft.ip = counted;
+        draft.failures = attempt.failures;
+        draft.locked_until = attempt.locked_until;
+        draft.ip = attempt.ip;
         draft.device = device;
         self.records.start(&draft).await?;
         Ok(OpaqueChange {
@@ -1040,6 +1066,19 @@ fn account(user: UserId, device: Option<TokenHash>) -> Subject {
         Some(hash) => Subject::Device(user, hash),
         None => Subject::User(user),
     }
+}
+
+/// A password check that [`OpaqueService::attempt`] counted.
+struct Attempt {
+    /// The failures in the window, this one included.
+    failures: u32,
+    /// The end of the lock that this attempt set.
+    locked_until: Option<Timestamp>,
+    /// What the client IP gets back when the password proves right.
+    ip: Option<(IpAddr, Timestamp)>,
+    /// The account is past [`Lockout::LIMIT`] and the device is not known: no answer may test the
+    /// password.
+    exhausted: bool,
 }
 
 /// The answer to an unproven attempt: `AccountLocked` while the lock its reservation set

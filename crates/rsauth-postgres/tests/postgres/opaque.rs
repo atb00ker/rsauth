@@ -517,6 +517,43 @@ async fn deleting_an_account_takes_its_record_and_states(pool: PgPool) {
     assert_eq!(states(&pool).await, 0);
 }
 
+/// Wrong passwords before a new password say nothing about it, however it is stored.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_new_password_starts_the_count_of_wrong_ones_again(pool: PgPool) {
+    let records = SqlxOpaqueRepository::new(pool.clone(), crate::support::names());
+    let root = operator(&pool).await;
+    let invited = new_user("Bob", Role::User);
+    let id = invited.id;
+    records
+        .invite(&root, invited, &enrollment(1, id, 60))
+        .await
+        .expect("invited");
+    let guessed = async || {
+        sqlx::query("UPDATE auth.users SET failed_streak = 101")
+            .execute(&pool)
+            .await
+            .expect("guessed");
+    };
+    let streak = async |user: UserId| -> i32 {
+        sqlx::query_scalar("SELECT failed_streak FROM auth.users WHERE id = $1")
+            .bind(user.as_uuid())
+            .fetch_one(&pool)
+            .await
+            .expect("reads")
+    };
+    guessed().await;
+    let first = TokenHash::new([1; TokenHash::LEN]);
+    let enrolled = records.enroll(id, &first, record(1, 5)).await;
+    assert!(enrolled.expect("stored").is_some());
+    assert_eq!(streak(id).await, 0, "an enrollment");
+    assert_eq!(streak(root.user_id).await, 101, "another account");
+    guessed().await;
+    let changed = records.save(&owner(id), &[1; 43], record(2, 9), None).await;
+    assert!(changed.expect("stored").is_some());
+    assert_eq!(streak(id).await, 0, "a change");
+}
+
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn enrollments_are_spent_once_and_replaced_by_newer_ones(pool: PgPool) {
