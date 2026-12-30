@@ -7,4 +7,9 @@ export type SharingMember = { account: string, accepted: boolean,
 /**
  * Whether the server can open this member's account vault.
  */
-open: boolean, signing: string, };
+open: boolean, signing: string, 
+/**
+ * The member's earlier signing key's signature over their current key, when they turned on
+ * end-to-end encryption.
+ */
+vouch?: string, };

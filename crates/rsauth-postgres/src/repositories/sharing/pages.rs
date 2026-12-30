@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use rsauth_core::{
     AuthResult, GroupAccess, GroupId, GroupItem, GroupPage, GroupPerson, Kid, OwnSlot, PageEntry,
-    SealedGrant, SealedOwnSlot, SealedParentSlot, SigningKey, Since, UserId,
+    SealedGrant, SealedOwnSlot, SealedParentSlot, Signature, SigningKey, Since, UserId,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -393,6 +393,7 @@ struct PersonRow {
     user_id: Uuid,
     accepted: bool,
     signing: String,
+    vouch: Option<String>,
     open: bool,
 }
 
@@ -402,7 +403,7 @@ async fn add_members(
     ids: &[Uuid],
 ) -> AuthResult<()> {
     let rows: Vec<PersonRow> = sqlx::query_as(
-        "SELECT m.group_id, m.user_id, m.accepted, k.signing, EXISTS (
+        "SELECT m.group_id, m.user_id, m.accepted, k.signing, k.vouch, EXISTS (
            SELECT 1 FROM auth.vault_slots AS s WHERE s.user_id = m.user_id AND s.kind = 'server'
          ) AS open
            FROM auth.sharing_members AS m JOIN auth.sharing_keys AS k ON k.user_id = m.user_id
@@ -421,6 +422,11 @@ async fn add_members(
                 accepted: row.accepted,
                 open: row.open,
                 signing: SigningKey::parse(&row.signing, "signing").map_err(decode)?,
+                vouch: row
+                    .vouch
+                    .map(|vouch| Signature::parse(&vouch, "vouch"))
+                    .transpose()
+                    .map_err(decode)?,
             });
         }
     }

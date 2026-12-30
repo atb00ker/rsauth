@@ -210,7 +210,7 @@ fn take_listed(trust: &mut Trust, account: &str, header: &GroupHeader, members: 
         if let Some(member) = header.member(&person.account)
             && member.signing == person.signing
         {
-            trust.take_listed(member);
+            trust.take_listed(member, person.vouch.as_deref());
         }
     }
 }
@@ -228,7 +228,7 @@ fn take_signer(trust: &mut Trust, state: &GroupState, signer: &str) -> bool {
     let reported = state.members.iter().find(|person| person.account == signer);
     match (header.member(signer), reported) {
         (Some(member), Some(person)) if member.signing == person.signing => {
-            trust.take_listed(member)
+            trust.take_listed(member, person.vouch.as_deref())
         }
         _ => false,
     }

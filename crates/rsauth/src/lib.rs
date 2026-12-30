@@ -248,7 +248,7 @@ pub use rsauth_core::{
     Changed, ChangesInput, GROUPS_PAGE, GROUPS_PAGE_BYTES, GrantInput, GroupAccess,
     GroupChangeInput, GroupChanges, GroupId, GroupItem, GroupPage, GroupPerson, HeaderInput,
     JobSharing, MANAGERS_PAGE, MAX_MEMBERS, Membership, OwnSlot, OwnSlotInput, PastInput, PastKey,
-    PublicKey, PublicKeyInput, SHARING_SCHEME, SharingInput, SharingKey, SharingService,
+    PersonKey, PublicKey, PublicKeyInput, SHARING_SCHEME, SharingInput, SharingKey, SharingService,
     SignedHeader, Since, TrustInput,
 };
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
@@ -501,6 +501,7 @@ pub mod vault {
                     accepted: person.accepted,
                     open: person.open,
                     signing: person.signing.to_string(),
+                    vouch: person.vouch.as_ref().map(|vouch| vouch.as_str().to_owned()),
                 })
                 .collect(),
         }
@@ -511,18 +512,22 @@ pub mod vault {
         Sharing {
             revision: key.revision,
             kid: key.kid.to_string(),
-            public_key: to_public_key(&key.public_key),
+            public_key: to_public_key(&key.public_key, key.vouch.as_ref()),
             sealed: key.sealed.to_string(),
             trust: key.trust.to_string(),
         }
     }
 
-    /// A public key from the sharing service, in the planner lookup format.
-    pub fn to_public_key(key: &crate::PublicKey) -> PublicKey {
+    /// A public key from the sharing service, with the earlier key's signature for it, in the planner lookup format.
+    pub fn to_public_key(
+        key: &crate::PublicKey,
+        vouch: Option<&crate::ports::Signature>,
+    ) -> PublicKey {
         PublicKey {
             scheme: key.scheme.clone(),
             encryption: key.encryption.to_string(),
             signing: key.signing.to_string(),
+            vouch: vouch.map(ToString::to_string),
         }
     }
 

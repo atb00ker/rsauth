@@ -13,8 +13,8 @@ use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt,
     RETIRED_KEYS_PAGE, Replaced, RetiredKey, RetiredWrap, RpId, STARTED_OVER_PAGE, Salt, Scheme,
-    Seal, ServerCopy, SharingKey, SlotId, SlotKind, StartedOver, StoredVault, Successor, UserId,
-    Vault, VaultRepository, VaultScheme, VaultStatus, VaultTransferOp, VaultTransferReply,
+    Seal, ServerCopy, SharingKey, Signature, SlotId, SlotKind, StartedOver, StoredVault, Successor,
+    UserId, Vault, VaultRepository, VaultScheme, VaultStatus, VaultTransferOp, VaultTransferReply,
     VaultTransferSession, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
@@ -368,7 +368,7 @@ fn in_use(key: &'static str) -> impl Fn(sqlx::Error) -> AuthError {
 async fn replace_sharing(conn: &mut PgConnection, sharing: &SharingKey) -> AuthResult<bool> {
     let updated = sqlx::query(
         "UPDATE auth.sharing_keys SET updated_at = $2, revision = $3, kid = $4, scheme = $5, \
-         encryption = $6, signing = $7, sealed = $8, trust = $9 \
+         encryption = $6, signing = $7, sealed = $8, trust = $9, vouch = $10 \
          WHERE user_id = $1 AND revision = $3 - 1",
     )
     .bind(sharing.user_id.as_uuid())
@@ -380,6 +380,7 @@ async fn replace_sharing(conn: &mut PgConnection, sharing: &SharingKey) -> AuthR
     .bind(sharing.public_key.signing.as_str())
     .bind(sharing.sealed.as_str())
     .bind(sharing.trust.as_str())
+    .bind(sharing.vouch.as_ref().map(Signature::as_str))
     .execute(conn)
     .await
     .map_err(internal("rsauth.vaults.save.failed"))?;
@@ -394,7 +395,8 @@ async fn insert_sharing(
 ) -> AuthResult<()> {
     sqlx::query(
         "INSERT INTO auth.sharing_keys (created_at, updated_at, revision, user_id, kid, scheme, \
-         encryption, signing, sealed, trust) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+         encryption, signing, sealed, trust, vouch) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
     )
     .bind(sharing.created_at.sql())
     .bind(sharing.updated_at.sql())
@@ -406,6 +408,7 @@ async fn insert_sharing(
     .bind(sharing.public_key.signing.as_str())
     .bind(sharing.sealed.as_str())
     .bind(sharing.trust.as_str())
+    .bind(sharing.vouch.as_ref().map(Signature::as_str))
     .execute(conn)
     .await
     .map_err(internal(key))?;

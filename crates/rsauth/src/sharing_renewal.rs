@@ -249,8 +249,9 @@ async fn plan_for(
                         })
                         .collect::<AuthResult<Vec<_>>>()?;
                     people.extend(batch.iter().cloned().map(|account| (account, None)));
-                    for (id, key) in job.people(&ids).await? {
-                        people.insert(id.to_string(), Some(to_public_key(&key)));
+                    for person in job.people(&ids).await? {
+                        let key = to_public_key(&person.public_key, person.vouch.as_ref());
+                        people.insert(person.account.to_string(), Some(key));
                     }
                 }
             }

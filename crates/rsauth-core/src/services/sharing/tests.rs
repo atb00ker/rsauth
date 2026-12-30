@@ -62,6 +62,7 @@ fn key(revision: i64, byte: u8) -> SharingInput {
             scheme: SHARING_SCHEME.into(),
             encryption: encode(&[byte; 1216]),
             signing: encode(&[byte; 32]),
+            vouch: None,
         },
         encode(&[byte; 73]),
         encode(&[byte; 80]),
@@ -211,6 +212,52 @@ async fn a_sharing_key_needs_the_vault_proof_and_the_revision() {
 }
 
 #[tokio::test]
+async fn a_vouch_stays_with_its_key() {
+    let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
+    let caller = harness.root().await;
+    let mut first = vault(1);
+    first.sharing.public_key.vouch = Some(encode(&[9; 64]));
+    let error = harness.auth.vault().create(&caller, first).await;
+    assert_eq!(
+        field(&error.expect_err("no earlier key")),
+        "publicKey.vouch"
+    );
+
+    let setup = setup().await;
+    let mut signed = key(1, 7);
+    signed.public_key.vouch = Some(encode(&[9; 64]));
+    setup
+        .sharing
+        .save(&setup.ann, signed)
+        .await
+        .expect("signed");
+    let vouch = |key: SharingKey| key.vouch.map(|vouch| vouch.to_string());
+    let stored = setup.sharing.get(&setup.ann).await.expect("stored");
+    assert_eq!(vouch(stored), Some(encode(&[9; 64])));
+
+    // Saving the same key again keeps the signature; another key without one drops it.
+    setup
+        .sharing
+        .save(&setup.ann, key(2, 7))
+        .await
+        .expect("same key");
+    let stored = setup.sharing.get(&setup.ann).await.expect("kept");
+    assert_eq!(vouch(stored), Some(encode(&[9; 64])));
+    setup
+        .sharing
+        .save(&setup.ann, key(3, 8))
+        .await
+        .expect("other key");
+    let stored = setup.sharing.get(&setup.ann).await.expect("dropped");
+    assert_eq!(vouch(stored), None);
+
+    let mut short = key(4, 9);
+    short.public_key.vouch = Some(encode(&[9; 32]));
+    let error = setup.sharing.save(&setup.ann, short).await;
+    assert_eq!(field(&error.expect_err("short")), "publicKey.vouch");
+}
+
+#[tokio::test]
 async fn a_sharing_key_needs_a_vault() {
     let harness = Harness::with(AuthConfig::builder().public_url(SERVER)).await;
     let caller = harness.root().await;
@@ -232,7 +279,10 @@ async fn people_are_returned_sorted_and_once() {
         .people(&setup.ann, &accounts)
         .await
         .expect("keys");
-    assert_eq!(keys.into_iter().map(|(id, _)| id).collect::<Vec<_>>(), ids);
+    assert_eq!(
+        keys.into_iter().map(|key| key.account).collect::<Vec<_>>(),
+        ids
+    );
 }
 
 #[tokio::test]
@@ -256,7 +306,7 @@ async fn people_without_an_active_key_are_left_out() {
         .await
         .expect("keys");
     assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0].0, setup.cy.user_id);
+    assert_eq!(keys[0].account, setup.cy.user_id);
 }
 
 #[tokio::test]
@@ -307,7 +357,7 @@ async fn a_job_reads_people_only_while_it_may() {
             let sharing = harness.auth.sharing().for_job(opened);
             let keys = sharing.people(&[bob.user_id, bob.user_id]).await?;
             assert_eq!(keys.len(), 1);
-            assert_eq!(keys[0].0, bob.user_id);
+            assert_eq!(keys[0].account, bob.user_id);
             let error = sharing.people(&[]).await.expect_err("empty");
             assert_eq!(field(&error), "accounts");
             let error = sharing
@@ -339,7 +389,7 @@ async fn pending_accounts_and_disabled_people_are_left_out() {
     let bob = setup.bob.user_id;
     let accounts = [bob.to_string()];
     let keys = setup.sharing.people(&setup.ann, &accounts).await.unwrap();
-    assert_eq!(keys[0].1.signing.as_str(), encode(&[2; 32]));
+    assert_eq!(keys[0].public_key.signing.as_str(), encode(&[2; 32]));
     let patch = UserChanges::new().disabled(true);
     setup
         .harness

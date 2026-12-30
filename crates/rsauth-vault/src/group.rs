@@ -213,6 +213,10 @@ pub struct Person {
     /// Whether the server can open this member's account vault.
     pub open: bool,
     pub signing: String,
+    /// The member's earlier signing key's signature over their current key, when they turned on
+    /// end-to-end encryption.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<String>,
 }
 
 /// The account that makes or changes a group.

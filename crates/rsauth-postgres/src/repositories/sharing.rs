@@ -6,8 +6,8 @@ mod pages;
 use async_trait::async_trait;
 use rsauth_core::{
     AuthError, AuthResult, Changed, EncryptionKey, GroupChanges, GroupId, GroupItem, GroupPage,
-    Kid, MANAGERS_PAGE, Membership, PastKey, PublicKey, RetiredWrap, SealedIdentity, SealedTrust,
-    SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Since, UserId,
+    Kid, MANAGERS_PAGE, Membership, PastKey, PersonKey, PublicKey, RetiredWrap, SealedIdentity,
+    SealedTrust, SharingKey, SharingRepository, Signature, SignedHeader, SigningKey, Since, UserId,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -41,6 +41,7 @@ struct KeyRow {
     signing: String,
     sealed: String,
     trust: String,
+    vouch: Option<String>,
     created_at: jiff_sqlx::Timestamp,
     updated_at: jiff_sqlx::Timestamp,
 }
@@ -51,6 +52,7 @@ struct PublicRow {
     scheme: String,
     encryption: String,
     signing: String,
+    vouch: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -78,6 +80,12 @@ fn public(scheme: String, encryption: &str, signing: &str) -> AuthResult<PublicK
     })
 }
 
+fn vouch(text: Option<String>) -> AuthResult<Option<Signature>> {
+    text.map(|vouch| Signature::parse(&vouch, "vouch"))
+        .transpose()
+        .map_err(decode)
+}
+
 impl TryFrom<KeyRow> for SharingKey {
     type Error = AuthError;
 
@@ -87,6 +95,7 @@ impl TryFrom<KeyRow> for SharingKey {
             revision: row.revision,
             kid: Kid::parse(&row.kid, "kid").map_err(decode)?,
             public_key: public(row.scheme, &row.encryption, &row.signing)?,
+            vouch: vouch(row.vouch)?,
             sealed: SealedIdentity::parse(&row.sealed, "sealed").map_err(decode)?,
             trust: SealedTrust::parse(&row.trust, "trust").map_err(decode)?,
             created_at: row.created_at.jiff(),
@@ -187,7 +196,7 @@ impl SharingRepository for SqlxSharingRepository {
 
     async fn find(&self, user: UserId) -> AuthResult<Option<SharingKey>> {
         let row: Option<KeyRow> = sqlx::query_as(
-            "SELECT user_id, revision, kid, scheme, encryption, signing, sealed, trust, \
+            "SELECT user_id, revision, kid, scheme, encryption, signing, sealed, trust, vouch, \
              created_at, updated_at FROM auth.sharing_keys WHERE user_id = $1",
         )
         .bind(user.as_uuid())
@@ -212,7 +221,7 @@ impl SharingRepository for SqlxSharingRepository {
         }
         let saved = sqlx::query(
             "UPDATE auth.sharing_keys AS stored SET updated_at = $2, revision = $3, kid = $5, \
-             scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10 \
+             scheme = $6, encryption = $7, signing = $8, sealed = $9, trust = $10, vouch = $11 \
              FROM auth.vaults AS vault WHERE stored.user_id = $4 AND stored.revision = $3 - 1 \
              AND stored.created_at = $1 AND vault.user_id = stored.user_id AND vault.kid = $5",
         )
@@ -226,6 +235,7 @@ impl SharingRepository for SqlxSharingRepository {
         .bind(key.public_key.signing.as_str())
         .bind(key.sealed.as_str())
         .bind(key.trust.as_str())
+        .bind(key.vouch.as_ref().map(Signature::as_str))
         .execute(&mut *tx)
         .await
         .map_err(internal(LOG))?
@@ -241,10 +251,10 @@ impl SharingRepository for SqlxSharingRepository {
         Ok(true)
     }
 
-    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
+    async fn public_keys(&self, users: &[UserId]) -> AuthResult<Vec<PersonKey>> {
         let users: Vec<Uuid> = users.iter().map(UserId::as_uuid).collect();
         let rows: Vec<PublicRow> = sqlx::query_as(
-            "SELECT keys.user_id, keys.scheme, keys.encryption, keys.signing \
+            "SELECT keys.user_id, keys.scheme, keys.encryption, keys.signing, keys.vouch \
              FROM auth.sharing_keys AS keys JOIN auth.users AS users ON users.id = keys.user_id \
              WHERE keys.user_id = ANY($1) AND users.disabled_at IS NULL \
              AND users.pending_since IS NULL ORDER BY keys.user_id",
@@ -255,8 +265,11 @@ impl SharingRepository for SqlxSharingRepository {
         .map_err(internal("rsauth.sharing.public-keys.failed"))?;
         rows.into_iter()
             .map(|row| {
-                let key = public(row.scheme, &row.encryption, &row.signing)?;
-                Ok((UserId::from(row.user_id), key))
+                Ok(PersonKey {
+                    account: UserId::from(row.user_id),
+                    public_key: public(row.scheme, &row.encryption, &row.signing)?,
+                    vouch: vouch(row.vouch)?,
+                })
             })
             .collect()
     }

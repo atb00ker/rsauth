@@ -146,6 +146,7 @@ impl Server {
                 accepted: true,
                 open: false,
                 signing: member.signing.clone(),
+                vouch: None,
             })
             .collect();
         self.grants.extend(

@@ -31,6 +31,7 @@ const ENCRYPTION: &str = "rsauth/sharing/encryption/v1";
 const SIGNING: &str = "rsauth/sharing/signing/v1";
 const SEED: &str = "rsauth/sharing/seed/v1";
 const BOX: &str = "rsauth/sharing/box/v1";
+const VOUCH: &str = "rsauth/sharing/vouch/v1";
 
 /// An account's public sharing key. The server hands it out, so it could hand out another one:
 /// compare [`PublicKey::code`] with the person, and pin the key in [`Trust`].
@@ -43,9 +44,20 @@ pub struct PublicKey {
     pub encryption: String,
     /// Ed25519 public key, 32 bytes, base64url.
     pub signing: String,
+    /// The account's earlier signing key's signature over this key, as the server serves it: set
+    /// when the account turned on end-to-end encryption ([`Identity::vouch_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vouch: Option<String>,
 }
 
 impl PublicKey {
+    /// Whether both name the same key, whatever signature for it either carries.
+    pub(crate) fn same_key(&self, other: &Self) -> bool {
+        self.scheme == other.scheme
+            && self.encryption == other.encryption
+            && self.signing == other.signing
+    }
+
     fn parts(&self) -> Result<(EncapsulationKey, [u8; KEY_BYTES]), VaultError> {
         if self.scheme != SHARING_SCHEME {
             return Err(VaultError::UnknownScheme(self.scheme.clone()));
@@ -150,6 +162,17 @@ pub(crate) fn signed_by(signing: &str, message: &[u8], signature: &str) -> bool 
     check().is_some()
 }
 
+/// What an account's earlier signing key signs for its next sharing key, by its fingerprint.
+fn vouch_message(account: &str, fingerprint: &str) -> Vec<u8> {
+    frame(VOUCH, &[account.as_bytes(), fingerprint.as_bytes()])
+}
+
+/// Whether `vouch` is the signature of `account`'s earlier signing key `earlier` over the key with
+/// `fingerprint` ([`Identity::vouch_for`]).
+pub(crate) fn vouched(account: &str, earlier: &str, fingerprint: &str, vouch: &str) -> bool {
+    signed_by(earlier, &vouch_message(account, fingerprint), vouch)
+}
+
 /// The private half of an account's sharing key. A secret, like [`Keys`].
 #[derive(Clone)]
 pub struct Identity {
@@ -217,12 +240,21 @@ impl Identity {
             scheme: SHARING_SCHEME.to_owned(),
             encryption: encode(&encryption),
             signing: encode(self.signing().verifying_key().as_bytes()),
+            vouch: None,
         }
     }
 
     pub(crate) fn sign(&self, message: &[u8]) -> String {
         use ed25519_dalek::ed25519::signature::Signer;
         encode(&self.signing().sign(message).to_bytes())
+    }
+
+    /// Signs `next`, this account's new sharing key, with this one, so that the people it shares
+    /// with see that the key they accepted confirmed the new one. Only a device that holds this key
+    /// can make it.
+    pub fn vouch_for(&self, next: &PublicKey) -> Result<String, VaultError> {
+        let fingerprint = next.fingerprint(&self.account)?;
+        Ok(self.sign(&vouch_message(&self.account, &fingerprint)))
     }
 
     /// Opens what [`PublicKey::seal`] made for this key with the same label and fields.
@@ -325,7 +357,7 @@ impl Sharing {
                 .map_err(|_| VaultError::Damaged)?,
         );
         let identity = Identity::new(account.to_owned(), seed);
-        if identity.public() != self.public_key {
+        if !identity.public().same_key(&self.public_key) {
             return Err(VaultError::Damaged);
         }
         let revision = self.revision.to_be_bytes();

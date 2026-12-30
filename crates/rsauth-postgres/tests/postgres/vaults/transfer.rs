@@ -36,6 +36,7 @@ async fn relay_limits_requests_and_ends_them_with_the_session(pool: PgPool) {
             scheme: SHARING_SCHEME.to_owned(),
             encryption: encode(&[1; 1216]),
             signing: encode(&[1; 32]),
+            vouch: None,
         },
         account: user.to_string(),
         origin: origin.to_owned(),

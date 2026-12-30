@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use crate::config::AuthConfig;
 use crate::entities::{
-    GROUPS_PAGE, GroupItem, GroupPage, MAX_MEMBERS, Membership, Principal, PublicKey, SharingInput,
+    GROUPS_PAGE, GroupItem, GroupPage, MAX_MEMBERS, Membership, PersonKey, Principal, SharingInput,
     SharingKey, Since,
 };
 use crate::error::{AuthError, AuthResult};
@@ -109,7 +109,13 @@ impl SharingService {
         let now = self.clock.now();
         let stored = self.sharing.find(principal.user_id).await?;
         let stored = stored.ok_or(AuthError::SharingConflict)?;
-        let key = input.stored(principal.user_id, kid, stored.created_at, now)?;
+        let key = input.stored(
+            principal.user_id,
+            kid,
+            Some(&stored),
+            stored.created_at,
+            now,
+        )?;
         let known = stored.public_key == key.public_key;
         if !known {
             self.step.check(principal).await?;
@@ -132,7 +138,7 @@ impl SharingService {
         &self,
         principal: &Principal,
         accounts: &[String],
-    ) -> AuthResult<Vec<(UserId, PublicKey)>> {
+    ) -> AuthResult<Vec<PersonKey>> {
         principal.require_sign_in()?;
         approved(principal)?;
         people_limit(accounts.len())?;
@@ -143,11 +149,11 @@ impl SharingService {
         self.people_for(users).await
     }
 
-    async fn people_for(&self, users: BTreeSet<UserId>) -> AuthResult<Vec<(UserId, PublicKey)>> {
+    async fn people_for(&self, users: BTreeSet<UserId>) -> AuthResult<Vec<PersonKey>> {
         let users: Vec<_> = users.into_iter().collect();
         let mut keys = self.sharing.public_keys(&users).await?;
         // Custom repositories need not return their results in account order.
-        keys.sort_unstable_by_key(|(id, _)| *id);
+        keys.sort_unstable_by_key(|key| key.account);
         Ok(keys)
     }
 
@@ -307,7 +313,7 @@ impl JobSharing<'_> {
     }
 
     /// The public keys of the requested active accounts, sorted by account.
-    pub async fn people(&self, users: &[UserId]) -> AuthResult<Vec<(UserId, PublicKey)>> {
+    pub async fn people(&self, users: &[UserId]) -> AuthResult<Vec<PersonKey>> {
         self.check().await?;
         people_limit(users.len())?;
         let keys = self

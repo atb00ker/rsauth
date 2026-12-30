@@ -746,8 +746,11 @@ export async function openFile(
 /** The private half of an account's sharing key, as `account.seed` (ADR-024). A secret. */
 export type Identity = string;
 
-/** An account's public sharing key, returned by `POST /auth/sharing/people`. */
-export type PublicKey = { scheme: string; encryption: string; signing: string };
+/**
+ * An account's public sharing key, returned by `POST /auth/sharing/people`. `vouch`: the earlier
+ * key's signature over it, when the account turned on end-to-end encryption.
+ */
+export type PublicKey = { scheme: string; encryption: string; signing: string; vouch?: string };
 
 /**
  * What an account knows about others: accepted keys, the last header of each group, and its own
@@ -770,10 +773,11 @@ export type Trust = {
 
 /**
  * Why somebody's key needs a notice. `not_confirmed`: another key, which the old one did not
- * confirm. `server_can_open`: the same key, but they turned off end-to-end encryption, so the
- * server can open what is shared with them.
+ * confirm. `end_to_end`: another key, which the accepted one signed when they turned on
+ * end-to-end encryption. `server_can_open`: the same key, but they turned off end-to-end
+ * encryption, so the server can open what is shared with them.
  */
-export type KeyChange = "not_confirmed" | "server_can_open";
+export type KeyChange = "not_confirmed" | "end_to_end" | "server_can_open";
 
 /** A changed key to show until the person dismisses it. `held`: nothing more goes to them. */
 export type KeyNotice = { account: string; change: KeyChange; code: string; held: boolean };
@@ -885,7 +889,8 @@ export function acceptKey(trust: Trust, account: string, key: PublicKey, verifie
 /**
  * Takes `key`, which the server reports for `account`, in place of the accepted one. With "Stop
  * Sharing When a Key Changes" off it counts as accepted without comparing; either way the person
- * gets a notice. `taken` says whether the key now counts. Save the trust.
+ * gets a notice, which says `end_to_end` when `key.vouch` holds the earlier key's signature.
+ * `taken` says whether the key now counts. Save the trust.
  */
 export function takeKey(
   trust: Trust,

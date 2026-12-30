@@ -62,7 +62,8 @@ pub use crate::entities::{
 };
 pub use crate::entities::{
     Changed, GroupAccess, GroupItem, GroupPage, GroupPerson, Leaving, MAX_MEMBERS, Membership,
-    OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since, check_setup_open,
+    OwnSlot, PastKey, PersonKey, PublicKey, SHARING_SCHEME, SharingKey, SignedHeader, Since,
+    check_setup_open,
 };
 pub use crate::entities::{GroupChanges, OwnSlotInput, PublicKeyInput, SharingInput};
 pub use crate::entities::{code_tag, read_tagged_code};

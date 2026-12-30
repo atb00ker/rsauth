@@ -1,8 +1,9 @@
 //! A changed key of somebody the account shares with: a notice by default, and nothing more for
 //! them while "Stop Sharing When a Key Changes" is on.
-use rsauth::vault::{Access, KeyChange, People, VaultError, to_sharing};
+use rsauth::vault::{Access, Identity, KeyChange, OsRandom, People, VaultError, to_sharing};
 
 use crate::ring::device::{Device, Team};
+use crate::ring::rotation::rotate_with;
 use crate::ring::{OTHER, ROOT, kid, make_shared, renew};
 
 fn notices(device: &Device) -> Vec<(String, KeyChange, String)> {
@@ -149,4 +150,91 @@ async fn an_older_copy_cannot_turn_the_switch_off() {
     a.save(&auth).await;
     let opened = to_sharing(&older).open(&a.keys, &a.id(), a.revision, Access::EndToEnd);
     assert!(matches!(opened, Err(VaultError::Rollback)));
+}
+
+#[tokio::test]
+async fn turning_on_end_to_end_encryption_gives_the_confirmed_notice() {
+    let access = [
+        Access::EndToEnd,
+        Access::Server,
+        Access::EndToEnd,
+        Access::EndToEnd,
+    ];
+    let Team {
+        auth, mut a, mut b, ..
+    } = Team::with_source(access, &mut OsRandom).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    assert!(b.read(&auth).await.is_empty());
+    let before = kid(&a, ROOT);
+
+    rotate_with(&auth, &mut b, true, &mut OsRandom)
+        .await
+        .unwrap();
+    let new_key = b.identity.public();
+
+    assert!(a.read(&auth).await.is_empty());
+    chores(&auth, &mut a).await;
+    assert_eq!(
+        notices(&a),
+        [(b.id(), KeyChange::EndToEnd, new_key.code(&b.id()).unwrap())]
+    );
+    assert_eq!(listed_signing(&a, ROOT, &b.id()), new_key.signing);
+    assert_ne!(kid(&a, ROOT), before);
+}
+
+#[tokio::test]
+async fn a_key_signed_by_another_key_is_not_confirmed() {
+    let Team {
+        auth, mut a, mut b, ..
+    } = Team::new(Access::EndToEnd).await;
+    make_shared(&auth, &mut a, ROOT, vec![b.id()]).await;
+    b.accept(&auth, ROOT).await;
+    assert!(b.read(&auth).await.is_empty());
+
+    // A server that hands out a key of its own can sign it only with a key of its own.
+    let forger = Identity::generate(&mut OsRandom, &b.id()).unwrap();
+    let new_key = b.replace_sharing_key_signed(&auth, Some(&forger)).await;
+
+    assert!(a.read(&auth).await.is_empty());
+    chores(&auth, &mut a).await;
+    assert_eq!(
+        notices(&a),
+        [(
+            b.id(),
+            KeyChange::NotConfirmed,
+            new_key.code(&b.id()).unwrap()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn a_signed_key_is_still_held_with_the_switch_on() {
+    let Team {
+        auth,
+        mut a,
+        mut b,
+        mut c,
+        ..
+    } = Team::new(Access::EndToEnd).await;
+    a.trust.stop_on_change(true);
+    a.save(&auth).await;
+    make_shared(&auth, &mut c, OTHER, vec![a.id(), b.id()]).await;
+    a.accept(&auth, OTHER).await;
+    b.accept(&auth, OTHER).await;
+    assert!(a.read(&auth).await.is_empty());
+    let earlier = b.identity.clone();
+    let new_key = b.replace_sharing_key_signed(&auth, Some(&earlier)).await;
+
+    // The list another account manages names the new key with the earlier key's signature.
+    c.read(&auth).await;
+    chores(&auth, &mut c).await;
+    assert_eq!(listed_signing(&c, OTHER, &b.id()), new_key.signing);
+    assert!(a.read(&auth).await.is_empty());
+    assert_eq!(
+        notices(&a),
+        [(b.id(), KeyChange::EndToEnd, new_key.code(&b.id()).unwrap())]
+    );
+    assert!(a.trust.held(&b.id()));
+    assert!(a.ring.writing(&a.keys, &a.trust, OTHER).is_none());
 }

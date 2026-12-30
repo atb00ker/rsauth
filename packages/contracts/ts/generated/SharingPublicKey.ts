@@ -15,4 +15,9 @@ encryption: string,
 /**
  * Ed25519 public key, 32 bytes.
  */
-signing: string, };
+signing: string, 
+/**
+ * The earlier signing key's Ed25519 signature over this key, made by the device that turned on
+ * end-to-end encryption.
+ */
+vouch?: string, };

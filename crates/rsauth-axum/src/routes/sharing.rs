@@ -12,18 +12,19 @@ use rsauth_contracts::{
 };
 use rsauth_core::{
     ChangesInput, GrantInput, GroupChangeInput, GroupId, GroupItem, HeaderInput, OwnSlotInput,
-    PastInput, PublicKey, PublicKeyInput, SharingInput, SharingKey, Since, TrustInput,
+    PastInput, PublicKey, PublicKeyInput, SharingInput, SharingKey, Signature, Since, TrustInput,
 };
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody, QueryParams};
 use crate::state::AuthState;
 
-fn to_public(key: PublicKey) -> SharingPublicKey {
+fn to_public(key: PublicKey, vouch: Option<Signature>) -> SharingPublicKey {
     SharingPublicKey {
         scheme: key.scheme,
         encryption: key.encryption.as_str().to_owned(),
         signing: key.signing.as_str().to_owned(),
+        vouch: vouch.map(|vouch| vouch.as_str().to_owned()),
     }
 }
 
@@ -32,7 +33,7 @@ fn to_sharing(key: SharingKey) -> Json<DetailsResponse<SharingResponse>> {
         data: SharingResponse {
             revision: key.revision,
             kid: key.kid.as_str().to_owned(),
-            public_key: to_public(key.public_key),
+            public_key: to_public(key.public_key, key.vouch),
             sealed: key.sealed.as_str().to_owned(),
             trust: key.trust.as_str().to_owned(),
         },
@@ -92,6 +93,7 @@ pub(crate) fn sharing_input(body: SaveSharingRequest) -> SharingInput {
             scheme: key.scheme,
             encryption: key.encryption,
             signing: key.signing,
+            vouch: key.vouch,
         },
         body.sealed,
         body.trust,
@@ -128,6 +130,7 @@ fn to_group(view: GroupItem) -> SharingGroup {
                 accepted: member.accepted,
                 open: member.open,
                 signing: member.signing.to_string(),
+                vouch: member.vouch.map(|vouch| vouch.as_str().to_owned()),
             })
             .collect(),
     }
@@ -204,9 +207,9 @@ pub(crate) async fn people(
     let total = people.len() as u64;
     let items = people
         .into_iter()
-        .map(|(account, key)| SharingPerson {
-            account: account.to_string(),
-            public_key: to_public(key),
+        .map(|person| SharingPerson {
+            account: person.account.to_string(),
+            public_key: to_public(person.public_key, person.vouch),
         })
         .collect();
     Ok(Json(ListResponse { items, total }))

@@ -125,6 +125,7 @@ fn sharing(vault: &Vault, revision: i64) -> SharingKey {
             encryption: EncryptionKey::parse(&encode(&[1; 1216]), "key").expect("key"),
             signing: SigningKey::parse(&encode(&[1; 32]), "key").expect("key"),
         },
+        vouch: None,
         sealed: SealedIdentity::parse(&encode(&[1; 73]), "sealed").expect("sealed"),
         trust: SealedTrust::parse(&encode(&[1; 90]), "trust").expect("trust"),
         created_at: vault.created_at,

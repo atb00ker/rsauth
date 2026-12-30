@@ -338,11 +338,10 @@ impl Device {
                         for id in chunk {
                             people.insert(id.clone(), None);
                         }
-                        people.extend(
-                            found
-                                .into_iter()
-                                .map(|(id, key)| (id.to_string(), Some(to_public_key(&key)))),
-                        );
+                        people.extend(found.into_iter().map(|person| {
+                            let key = to_public_key(&person.public_key, person.vouch.as_ref());
+                            (person.account.to_string(), Some(key))
+                        }));
                     }
                 }
                 _ => panic!("unknown plan variant"),
@@ -386,8 +385,28 @@ impl Device {
     }
 
     pub(super) async fn replace_sharing_key(&mut self, auth: &RsAuth) -> PublicKey {
+        self.replace_sharing_key_signed(auth, None).await
+    }
+
+    /// Replaces the sharing key and stores `signer`'s signature over the new one with it.
+    pub(super) async fn replace_sharing_key_signed(
+        &mut self,
+        auth: &RsAuth,
+        signer: Option<&Identity>,
+    ) -> PublicKey {
         self.identity = self.trust.replace(&mut OsRandom, &self.identity).unwrap();
-        self.save(auth).await;
+        let mut data = self
+            .identity
+            .save(&mut OsRandom, &self.keys, &self.trust, self.revision)
+            .unwrap();
+        data.public_key.vouch =
+            signer.map(|signer| signer.vouch_for(&self.identity.public()).unwrap());
+        let saved = auth
+            .sharing()
+            .save(&self.principal, sharing_input(data))
+            .await
+            .unwrap();
+        self.revision = saved.revision;
         self.identity.public()
     }
 }
@@ -405,6 +424,7 @@ fn sharing_input(save: SaveSharing) -> SharingInput {
             scheme: save.public_key.scheme,
             encryption: save.public_key.encryption,
             signing: save.public_key.signing,
+            vouch: save.public_key.vouch,
         },
         save.sealed,
         save.trust,

@@ -1020,6 +1020,7 @@ async fn password_vault_slots_need_password_sign_in() {
                     scheme: crate::entities::SHARING_SCHEME.into(),
                     encryption: encode(&[1; 1216]),
                     signing: encode(&[1; 32]),
+                    vouch: None,
                 },
                 encode(&[1; 73]),
                 encode(&[1; 80]),

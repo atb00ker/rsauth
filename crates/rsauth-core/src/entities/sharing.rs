@@ -44,10 +44,22 @@ pub struct SharingKey {
     /// The data key that seals `sealed`: the vault's key when it was saved.
     pub kid: Kid,
     pub public_key: PublicKey,
+    /// The earlier signing key's signature over this key, made on the device when the account
+    /// turned on end-to-end encryption. `None` after a fresh start or a replacement.
+    pub vouch: Option<Signature>,
     pub sealed: SealedIdentity,
     pub trust: SealedTrust,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+/// An account's public sharing key as other accounts read it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PersonKey {
+    pub account: UserId,
+    pub public_key: PublicKey,
+    /// The earlier key's signature over this one ([`SharingKey::vouch`]).
+    pub vouch: Option<Signature>,
 }
 
 /// A group header as its manager signed it: the exact JSON text.
@@ -249,7 +261,14 @@ impl GroupItem {
         let members: usize = self
             .members
             .iter()
-            .map(|person| person.signing.as_str().len() + 96)
+            .map(|person| {
+                person.signing.as_str().len()
+                    + person
+                        .vouch
+                        .as_ref()
+                        .map_or(0, |vouch| vouch.as_str().len() + 12)
+                    + 96
+            })
             .sum();
         128 + own + headers + grant + slot + past + members
     }
@@ -271,6 +290,8 @@ pub struct GroupPerson {
     /// Whether the server can open this account's vault.
     pub open: bool,
     pub signing: SigningKey,
+    /// The earlier key's signature over the current one ([`SharingKey::vouch`]).
+    pub vouch: Option<Signature>,
 }
 
 /// One account's place in a group, or its invitation to one.

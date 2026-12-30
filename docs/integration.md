@@ -1944,7 +1944,7 @@ On `OtherKey` from the group round, unlock with the current account key before s
 
 ##### Changed Keys
 
-When the key of somebody the account shares with changes, sharing goes on and the app shows a notice. List them with `trust.notices()` (`keyNotices` in `@rsauth/vault`): the account, the reason (`KeyChange::NotConfirmed` for another key, `KeyChange::ServerCanOpen` when they turned off end-to-end encryption) and the new code. Remove one with `trust.dismiss` once the person saw it, and save the trust. The ring takes a changed key from a checked header or a fetched key only when the server reports it as the current one, and `chores` then renews the lists the account manages with it. For a changed key that only `ring.changed()` reports, fetch it with `POST /auth/sharing/people` and call `trust.take`.
+When the key of somebody the account shares with changes, sharing goes on and the app shows a notice. List them with `trust.notices()` (`keyNotices` in `@rsauth/vault`): the account, the reason (`KeyChange::NotConfirmed` for another key, `KeyChange::EndToEnd` when their earlier key signed the new one as they turned on end-to-end encryption, `KeyChange::ServerCanOpen` when they turned off end-to-end encryption) and the new code. Remove one with `trust.dismiss` once the person saw it, and save the trust. The ring takes a changed key from a checked header or a fetched key only when the server reports it as the current one, and `chores` then renews the lists the account manages with it. For a changed key that only `ring.changed()` reports, fetch it with `POST /auth/sharing/people` and call `trust.take`.
 
 Every application shows the same switch for people who want more protection:
 
