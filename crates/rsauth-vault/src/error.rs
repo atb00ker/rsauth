@@ -60,7 +60,7 @@ pub enum VaultError {
     #[error(
         "Only your devices can open this account. Unlock it with your passkey, password, recovery key, or passphrase."
     )]
-    OnlyMyDevices,
+    EndToEnd,
 
     /// A record is encrypted under another key than the one it was opened with.
     #[error("The record is encrypted with another key.")]

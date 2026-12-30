@@ -1,4 +1,4 @@
-//! Open an Only My Devices vault by scanning the new device's QR code (ADR-032).
+//! Open a vault with end-to-end encryption by scanning the new device's QR code (ADR-032).
 
 use std::fmt;
 
@@ -87,7 +87,7 @@ impl TransferContext<'_> {
     fn ready(self, keys: &Keys) -> Result<Memory, VaultError> {
         let state = standing(Some(keys), self.memory, Some(self.header), self.retired)?;
         match state {
-            Standing::Ready(memory) if memory.access() == Some(Access::OnlyMyDevices) => Ok(memory),
+            Standing::Ready(memory) if memory.access() == Some(Access::EndToEnd) => Ok(memory),
             _ => Err(VaultError::Unproven),
         }
     }
@@ -113,9 +113,9 @@ impl VaultTransfer {
         check_origin(local.origin)?;
         let header = local.header;
         Kid::parse(&header.kid)?;
-        if header.epoch < 1 || header.access() != Access::OnlyMyDevices {
+        if header.epoch < 1 || header.access() != Access::EndToEnd {
             return Err(VaultError::invalid(
-                "This transfer requires Only My Devices.",
+                "This transfer requires end-to-end encryption.",
             ));
         }
         standing(None, local.memory, Some(header), local.retired)?;

@@ -17,7 +17,7 @@ use crate::ring::{CHILD, OTHER, ROOT, add, create, renew, share};
 
 const SEED: u64 = 234;
 const LABEL: &str = "rs-auth/sync-test/v1";
-const MODES: [Access; 2] = [Access::OnlyMyDevices, Access::Server];
+const MODES: [Access; 2] = [Access::EndToEnd, Access::Server];
 
 type Problems = BTreeMap<String, VaultError>;
 
@@ -494,7 +494,7 @@ async fn from_the_start(scene: &Scene) -> GroupState {
 
 #[tokio::test]
 async fn a_chain_signed_by_somebody_else_does_not_replace_a_group() {
-    let mut scene = Scene::flat(Access::OnlyMyDevices).await;
+    let mut scene = Scene::flat(Access::EndToEnd).await;
     scene.renew_each(&[ROOT]).await;
     scene.current_sync().await;
     let victim = scene.reader.id();
@@ -538,7 +538,7 @@ async fn a_chain_signed_by_somebody_else_does_not_replace_a_group() {
 
 #[tokio::test]
 async fn a_stolen_device_does_not_go_on_from_before_a_renewal() {
-    let mut scene = Scene::flat(Access::OnlyMyDevices).await;
+    let mut scene = Scene::flat(Access::EndToEnd).await;
     let victim = scene.reader.id();
     let stolen = scene.owner.clone();
     let earlier = from_the_start(&scene).await;
@@ -563,7 +563,7 @@ async fn a_stolen_device_does_not_go_on_from_before_a_renewal() {
 
 #[tokio::test]
 async fn a_new_header_needs_its_own_signature() {
-    let mut scene = Scene::flat(Access::OnlyMyDevices).await;
+    let mut scene = Scene::flat(Access::EndToEnd).await;
     let ring = scene.reader.ring.clone();
     let trust = scene.reader.trust.clone();
     scene.renew_each(&[ROOT]).await;
@@ -583,7 +583,7 @@ async fn a_new_header_needs_its_own_signature() {
 /// A left out header behind the one that introduces the group is no reason for a false alarm.
 #[tokio::test]
 async fn the_newest_header_with_an_accepted_key_introduces_a_group() {
-    let mut scene = Scene::flat(Access::OnlyMyDevices).await;
+    let mut scene = Scene::flat(Access::EndToEnd).await;
     std::mem::swap(&mut scene.reader, &mut scene.others[0]);
     let reader = scene.reader.id();
     scene.edit(&[add(ROOT, vec![reader])]).await;

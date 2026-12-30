@@ -11,7 +11,7 @@ use crate::values::base64;
 
 const LIFETIME: SignedDuration = SignedDuration::from_secs(300);
 impl VaultService {
-    /// Accepts an offer from an authenticated device for its current Only My Devices vault.
+    /// Accepts an offer from an authenticated device for its current vault with end-to-end encryption.
     pub async fn begin_transfer(
         &self,
         principal: &Principal,

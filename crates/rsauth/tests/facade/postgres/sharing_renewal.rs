@@ -20,7 +20,7 @@ const OPENED: &str = "rsauth.vault.opened-for-job";
 async fn setup(pool: PgPool, owner: Access) -> (RsAuth, Device, Device) {
     let (auth, mut ann, router, admin) = setup_owner(pool, owner).await;
     let bob = add_user(&auth, &router, &admin, "bob").await;
-    if owner == Access::OnlyMyDevices {
+    if owner == Access::EndToEnd {
         ann.trust
             .accept(&bob.id(), &bob.identity.public(), true)
             .unwrap();
@@ -57,7 +57,7 @@ async fn add_user(auth: &RsAuth, router: &Router, admin: &str, name: &str) -> De
 }
 
 async fn setup_child(pool: PgPool) -> (RsAuth, Device, Device, Device) {
-    let (auth, mut ann, router, admin) = setup_owner(pool, Access::OnlyMyDevices).await;
+    let (auth, mut ann, router, admin) = setup_owner(pool, Access::EndToEnd).await;
     let bob = add_user(&auth, &router, &admin, "bob").await;
     let carol = add_user(&auth, &router, &admin, "carol").await;
     for device in [&bob, &carol] {
@@ -176,7 +176,7 @@ async fn a_deleted_account_is_renewed_away(pool: PgPool) {
 #[sqlx::test(migrations = false)]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn a_closed_manager_is_left_alone(pool: PgPool) {
-    let (auth, mut ann, bob) = setup(pool, Access::OnlyMyDevices).await;
+    let (auth, mut ann, bob) = setup(pool, Access::EndToEnd).await;
     share(&auth, &mut ann, &bob, false).await;
     let before = latest_header(&auth, &ann, ROOT).await;
     leave(&auth, &bob).await;

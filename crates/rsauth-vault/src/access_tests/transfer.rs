@@ -77,7 +77,7 @@ fn confirmation_opens_and_remembers_the_epoch() {
     assert_eq!(approval.len(), 1644);
     let (keys, memory) = transfer.finish(account.new_device(), &approval).unwrap();
     assert_eq!(keys.verifier(), account.keys.verifier());
-    assert_eq!(memory.access(), Some(Access::OnlyMyDevices));
+    assert_eq!(memory.access(), Some(Access::EndToEnd));
     assert_eq!(memory.seen(), Some(42));
     let earlier = keys.header(vec![recovery_slot(&keys, 40)], 41).unwrap();
     assert_eq!(

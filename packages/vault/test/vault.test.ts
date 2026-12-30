@@ -14,6 +14,7 @@ import {
   decrypt,
   deposit,
   type Envelope,
+  enableEndToEnd,
   encrypt,
   FILE_CHUNK_BYTES,
   type FileSource,
@@ -29,7 +30,6 @@ import {
   newRecoveryKey,
   newSlotId,
   newTrust,
-  onlyMyDevices,
   open,
   openFile,
   openRetired,
@@ -69,7 +69,7 @@ type Vectors = {
 
 const ACCOUNT = "0195a2b4-7c1d-7e3f-8a9b-00000000000a";
 
-/** The sharing state of a new account, for `rotate` and `onlyMyDevices`. */
+/** The sharing state of a new account, for `rotate` and `enableEndToEnd`. */
 function state(revision = 1) {
   return { identity: generateIdentity(ACCOUNT), trust: newTrust(), revision };
 }
@@ -423,7 +423,7 @@ describe("records and files", () => {
 
     // The switch: new keys, the server slot goes, and the device remembers it.
     const next = generateKeys();
-    const closing = onlyMyDevices(next, keys, open, slots(next), 1, state());
+    const closing = enableEndToEnd(next, keys, open, slots(next), 1, state());
     assert.equal(closing.rotation.serverKey, undefined);
     assert.deepEqual(closing.rotation.own, []);
     assert.ok(closing.header.slots.every((slot) => slot.kind !== "server"));
@@ -440,7 +440,7 @@ describe("records and files", () => {
     const closed = standing(next, memory, closing.header, retired);
     assert.equal(closed.standing, "ready");
     const seen: Memory = closed.standing === "ready" ? closed.memory : null;
-    assert.equal(seen?.access, "only_my_devices");
+    assert.equal(seen?.access, "end_to_end");
 
     // A server that lies: its old header, no vault, its own slot for a new device.
     assert.throws(
@@ -455,7 +455,7 @@ describe("records and files", () => {
     assert.ok(device.publicKey().length > 1600);
     assert.throws(
       () => device.open(seen, open, account, "AAAA"),
-      (error) => isVaultError(error, "OnlyMyDevices")
+      (error) => isVaultError(error, "EndToEnd")
     );
     device.free();
 
@@ -481,7 +481,7 @@ describe("records and files", () => {
     const unproven = (error: unknown) => isVaultError(error, "Unproven");
     const ready = standing(keys, null, header);
     const memory: Memory = ready.standing === "ready" ? ready.memory : null;
-    assert.equal(memory?.access, "only_my_devices");
+    assert.equal(memory?.access, "end_to_end");
     assert.throws(() => standing(keys, memory, null), unproven);
 
     const next = generateKeys();

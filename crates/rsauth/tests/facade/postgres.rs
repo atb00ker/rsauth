@@ -1120,7 +1120,7 @@ async fn encrypted_accounts_share_on_postgres(pool: PgPool) {
     let bob_id = create(&router, root_token, "bob").await;
     let mut ann = sharing_person(&router, ann_id, "ann", None).await;
     let mut bob = sharing_person(&router, &bob_id, "bob", None).await;
-    let access = Access::OnlyMyDevices;
+    let access = Access::EndToEnd;
     let source = &mut OsRandom;
 
     let key = sharing_person_key(&router, &ann.token, &bob_id).await;
@@ -1580,7 +1580,7 @@ async fn server_job_shares_on_postgres(pool: PgPool) {
         [ann_id],
     );
     let mut bob_ring = KeyRing::new();
-    bob.read_ring(&router, Access::OnlyMyDevices, &mut bob_ring)
+    bob.read_ring(&router, Access::EndToEnd, &mut bob_ring)
         .await;
     let note = bob_ring
         .group(&id)

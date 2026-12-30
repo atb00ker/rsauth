@@ -49,7 +49,7 @@ The [vault](adr/007-e2ee-vault.md) is the part that is end to end. It holds the 
 
 ## Vault and Sharing
 
-The server stores these for data that the application encrypts end to end. It cannot open any of it, except the accounts whose person lets it ("The server can open my data", [ADR-029](adr/029-server-vault-slot.md)): for those it keeps a copy of the key, sealed under `AUTH_ENCRYPTION_KEY`.
+The server stores these for data that the application encrypts end to end. It cannot open any of it, except the accounts whose person lets it (end-to-end encryption off, [ADR-029](adr/029-server-vault-slot.md)): for those it keeps a copy of the key, sealed under `AUTH_ENCRYPTION_KEY`.
 
 | Table | End to end | Readable |
 | --- | --- | --- |

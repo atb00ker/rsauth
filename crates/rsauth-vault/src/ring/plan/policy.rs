@@ -171,7 +171,7 @@ fn key_is_due(
     if asked.is_some_and(Option::is_none) {
         return Ok(true);
     }
-    if caller.access == Access::OnlyMyDevices {
+    if caller.access == Access::EndToEnd {
         return Ok(trust.pin(account).is_some_and(|pin| {
             pin.signing != member.signing || pin.fingerprint != member.fingerprint
         }));

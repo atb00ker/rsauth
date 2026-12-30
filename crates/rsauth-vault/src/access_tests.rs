@@ -164,7 +164,7 @@ fn opened() -> (World, Device, Identity) {
     (world, device, identity)
 }
 
-/// Switches to Only My Devices; the server keeps every key it had.
+/// Turns on end-to-end encryption; the server keeps every key it had.
 fn close(world: &mut World, device: &mut Device, identity: &Identity) -> Identity {
     let fresh = Keys::generate(&mut stream(60));
     let slot = recovery_slot(&fresh, 70);
@@ -179,13 +179,13 @@ fn close(world: &mut World, device: &mut Device, identity: &Identity) -> Identit
         revision: 1,
     };
     let closing = fresh
-        .only_my_devices(&mut stream(90), current, vec![slot], state, &KeyRing::new())
+        .enable_end_to_end(&mut stream(90), current, vec![slot], state, &KeyRing::new())
         .expect("closed");
     assert!(closing.rotation.server_key.is_none());
     assert_ne!(closing.identity.public(), identity.public());
     world.take(&closing.rotation, closing.header);
     device.keys = Some(fresh);
-    assert_eq!(ready(device.sync(world)), Access::OnlyMyDevices);
+    assert_eq!(ready(device.sync(world)), Access::EndToEnd);
     closing.identity
 }
 
@@ -258,7 +258,7 @@ fn both_devices_follow_a_switch_and_back() {
         .expect("sealed");
     close(&mut world, &mut first, &identity);
     assert_eq!(second.sync(&world), Ok(Standing::Locked));
-    assert_eq!(ready(second.unlock(&world)), Access::OnlyMyDevices);
+    assert_eq!(ready(second.unlock(&world)), Access::EndToEnd);
     // Nothing is lost: the old key is within reach until the record is encrypted again.
     let old = second
         .keys()
@@ -334,7 +334,7 @@ fn a_closed_account_does_not_open_on_the_servers_word() {
         request
             .open(&signed_out.memory, offered.header(), ALICE, &sealed)
             .unwrap_err(),
-        VaultError::OnlyMyDevices
+        VaultError::EndToEnd
     );
     signed_out.keys = Some(old.clone());
     assert_eq!(signed_out.sync(&offered), Err(VaultError::Unproven));
@@ -369,8 +369,8 @@ fn a_closed_account_does_not_open_on_the_servers_word() {
     }
 
     // The device still opens the real one.
-    assert_eq!(ready(device.sync(&world)), Access::OnlyMyDevices);
-    assert_eq!(ready(signed_out.unlock(&world)), Access::OnlyMyDevices);
+    assert_eq!(ready(device.sync(&world)), Access::EndToEnd);
+    assert_eq!(ready(signed_out.unlock(&world)), Access::EndToEnd);
 }
 
 #[test]
@@ -414,12 +414,12 @@ fn a_closed_account_can_replace_its_key_again() {
             .expect("rotated");
         world.take(&rotation, header);
         first.keys = Some(fresh);
-        assert_eq!(ready(first.sync(&world)), Access::OnlyMyDevices);
+        assert_eq!(ready(first.sync(&world)), Access::EndToEnd);
     }
     // Two keys behind, with the old key and without one.
     for device in [&mut second, &mut away] {
         assert_eq!(device.sync(&world), Ok(Standing::Locked));
-        assert_eq!(ready(device.unlock(&world)), Access::OnlyMyDevices);
+        assert_eq!(ready(device.unlock(&world)), Access::EndToEnd);
     }
 }
 
@@ -699,9 +699,9 @@ fn a_renewed_group_is_closed_to_the_server() {
         revision: 1,
     };
     let closing = fresh
-        .only_my_devices(&mut stream(90), current, vec![slot], state, &ring)
+        .enable_end_to_end(&mut stream(90), current, vec![slot], state, &ring)
         .expect("closed");
-    assert_eq!(closing.trust.epoch(GROUP, Access::OnlyMyDevices), Some(1));
+    assert_eq!(closing.trust.epoch(GROUP, Access::EndToEnd), Some(1));
     assert_eq!(closing.trust.position(), 1);
     assert!(closing.ring.group(GROUP).is_some());
     world.take(&closing.rotation, closing.header);
@@ -709,7 +709,7 @@ fn a_renewed_group_is_closed_to_the_server() {
     alice = Person {
         identity: closing.identity,
         trust: closing.trust,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     assert_eq!(
         alice.trust.uncompared(),

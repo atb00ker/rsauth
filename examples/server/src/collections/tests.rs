@@ -74,7 +74,7 @@ impl Device {
     }
 
     async fn read(&mut self, router: &Router) {
-        let mut round = self.ring.begin(Access::OnlyMyDevices, &self.trust);
+        let mut round = self.ring.begin(Access::EndToEnd, &self.trust);
         loop {
             let path = format!("/api/auth/sharing/groups?{}", round.query());
             let (status, reply) = send(router, "GET", &path, &self.token, None).await;
@@ -87,7 +87,7 @@ impl Device {
         let caller = Caller {
             identity: &self.identity,
             keys: &self.keys,
-            access: Access::OnlyMyDevices,
+            access: Access::EndToEnd,
         };
         assert!(
             self.ring
@@ -101,7 +101,7 @@ impl Device {
         let caller = Caller {
             identity: &self.identity,
             keys: &self.keys,
-            access: Access::OnlyMyDevices,
+            access: Access::EndToEnd,
         };
         let Planned::Ready(plan) = self
             .ring
@@ -304,7 +304,7 @@ async fn records_follow_a_collection_without_resealing(pool: PgPool) {
     let caller = Caller {
         identity: &owner.identity,
         keys: &owner.keys,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     let Planned::Ready(plan) = owner
         .ring

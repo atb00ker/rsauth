@@ -1208,7 +1208,7 @@ pub(crate) mod agreement {
 
     /// The whole life of an account under ADR-029: the server opens it without a question, a new
     /// device gets the key from the server, replacing the server's secret changes nothing anyone
-    /// sees, the switch to "Only my devices" shuts the server out, a device that saw the switch
+    /// sees, turning on end-to-end encryption shuts the server out, a device that saw the switch
     /// refuses the old header, the switch back needs no new encryption, and starting over ends.
     #[tokio::test]
     async fn an_account_lives_through_every_setting() {
@@ -1288,7 +1288,7 @@ pub(crate) mod agreement {
         let auth = replaced;
         let server = auth.vault().server_key().to_owned();
 
-        // The switch to "Only my devices": new data key and sharing key, the slot goes.
+        // Turning on end-to-end encryption: new data key and sharing key, the slot goes.
         let next = Keys::generate(&mut random);
         let recovery = RecoveryKey::generate(&mut random);
         let id = new_id(&mut random);
@@ -1310,7 +1310,7 @@ pub(crate) mod agreement {
         .open(&keys, &account, 0, Access::Server)
         .expect("sharing opens");
         let closing = next
-            .only_my_devices(
+            .enable_end_to_end(
                 &mut random,
                 Current {
                     keys: &keys,
@@ -1355,7 +1355,7 @@ pub(crate) mod agreement {
         else {
             panic!("the device holds the new key");
         };
-        assert_eq!(memory.access(), Some(Access::OnlyMyDevices));
+        assert_eq!(memory.access(), Some(Access::EndToEnd));
 
         // A server that lies: the old header with its server slot, a server slot handed to the
         // device, no vault at all.
@@ -1364,7 +1364,7 @@ pub(crate) mod agreement {
         let refused = device
             .open(&memory, &first, &account, &sealed)
             .expect_err("never from the server again");
-        assert!(matches!(refused, VaultError::OnlyMyDevices), "{refused:?}");
+        assert!(matches!(refused, VaultError::EndToEnd), "{refused:?}");
         let refused = standing(Some(&next), &memory, None, &gone).expect_err("no vault");
         assert!(!matches!(refused, VaultError::StartedOver), "{refused:?}");
 

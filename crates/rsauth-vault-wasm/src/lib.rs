@@ -47,7 +47,7 @@ fn thrown(error: VaultError) -> JsValue {
         VaultError::Untrusted(_) => "Untrusted",
         VaultError::KeyChanged(_) => "KeyChanged",
         VaultError::StartedOver => "StartedOver",
-        VaultError::OnlyMyDevices => "OnlyMyDevices",
+        VaultError::EndToEnd => "EndToEnd",
         _ => "Invalid",
     };
     let thrown = Error::new(&error.to_string());
@@ -517,7 +517,7 @@ struct Rotated {
     header: Header,
 }
 
-/// The account's sharing state as `rotate` and `onlyMyDevices` carry it over.
+/// The account's sharing state as `rotate` and `enableEndToEnd` carry it over.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Carried {
@@ -576,12 +576,12 @@ struct Closed {
     trust: Trust,
 }
 
-/// The switch to "Only my devices can open it" (ADR-029): the `POST /auth/vault/rotate` body
+/// The switch "Enable End-to-End Encryption" (ADR-029): the `POST /auth/vault/rotate` body
 /// (`rotation`) that replaces the data key and the sharing key and removes the server slot, the
 /// header the server will store, and the new sharing key and trust to keep once the server took
 /// it. Applications with groups use `rsauth-vault` from their own WebAssembly module.
-#[wasm_bindgen(js_name = onlyMyDevices)]
-pub fn only_my_devices(
+#[wasm_bindgen(js_name = enableEndToEnd)]
+pub fn enable_end_to_end(
     next: &str,
     current: &str,
     header: JsValue,
@@ -596,7 +596,7 @@ pub fn only_my_devices(
     let identity = identity(&state.identity)?;
     let current = keys(current)?;
     let closing = keys(next)?
-        .only_my_devices(
+        .enable_end_to_end(
             &mut system,
             Current {
                 keys: &current,
@@ -669,7 +669,7 @@ impl WasmDeviceKey {
         self.0.public().to_owned()
     }
 
-    /// The keys from the server's answer, checked against `header`. Throws `OnlyMyDevices` when
+    /// The keys from the server's answer, checked against `header`. Throws `EndToEnd` when
     /// `memory` says that this device saw the account closed to the server.
     pub fn open(
         &self,

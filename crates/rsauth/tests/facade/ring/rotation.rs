@@ -34,7 +34,7 @@ pub(super) async fn rotate_with(
         revision: device.revision,
     };
     let closed = if closes {
-        Some(keys.only_my_devices(source, current, vec![slot.clone()], state, &device.ring)?)
+        Some(keys.enable_end_to_end(source, current, vec![slot.clone()], state, &device.ring)?)
     } else {
         None
     };
@@ -55,7 +55,7 @@ pub(super) async fn rotate_with(
         device.identity = closed.identity;
         device.trust = closed.trust;
         device.ring = closed.ring;
-        device.access = Access::OnlyMyDevices;
+        device.access = Access::EndToEnd;
     }
     device.keys = keys;
     device.revision = auth
@@ -80,7 +80,7 @@ async fn finish_chores(auth: &RsAuth, device: &mut Device) {
 
 #[tokio::test]
 async fn a_rotation_makes_all_private_groups_due_and_chores_renew_them() {
-    let Team { auth, mut a, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None), create(CHILD, Some(ROOT))])
         .await;
     let previous = [kid(&a, ROOT), kid(&a, CHILD)];
@@ -100,7 +100,7 @@ async fn a_rotation_makes_all_private_groups_due_and_chores_renew_them() {
 
 #[tokio::test]
 async fn the_old_account_key_opens_no_renewed_group() {
-    let Team { auth, mut a, .. } = Team::new(Access::OnlyMyDevices).await;
+    let Team { auth, mut a, .. } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(ROOT, None), create(CHILD, Some(ROOT))])
         .await;
     let old_account = a.keys.clone();
@@ -141,16 +141,16 @@ async fn closing_the_account_remembers_every_shared_group() {
     rotate(&auth, &mut a, true).await.unwrap();
     let stored = auth.sharing().get(&a.principal).await.unwrap();
     let (identity, mut trust) = sharing_of(&stored)
-        .open(&a.keys, &a.id(), old_revision, Access::OnlyMyDevices)
+        .open(&a.keys, &a.id(), old_revision, Access::EndToEnd)
         .unwrap();
     let caller = Caller {
         identity: &identity,
         keys: &a.keys,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     for (group, state) in before {
         let mut second = KeyRing::new();
-        second.begin(Access::OnlyMyDevices, &trust);
+        second.begin(Access::EndToEnd, &trust);
         let refused = second
             .retry(caller, &mut trust, vec![(group.clone(), state)])
             .unwrap();
@@ -208,7 +208,7 @@ async fn the_other_device_reads_again_after_the_account_was_closed() {
     );
 
     other.keys = a.keys.clone();
-    other.access = Access::OnlyMyDevices;
+    other.access = Access::EndToEnd;
     let stored = auth.sharing().get(&other.principal).await.unwrap();
     (other.identity, other.trust) = sharing_of(&stored)
         .open(&other.keys, &other.id(), other.revision, other.access)

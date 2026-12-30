@@ -33,7 +33,7 @@ pub(crate) fn person(account: &str, seed: u8) -> Person {
     Person {
         identity: Identity::generate(&mut stream(seed), account).expect("identity"),
         trust: Trust::new(),
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     }
 }
 
@@ -299,38 +299,26 @@ fn the_sharing_key_is_stored_sealed() {
         trust: body.trust,
     };
     let (opened, book) = stored
-        .open(&keys, ALICE, 5, Access::OnlyMyDevices)
+        .open(&keys, ALICE, 5, Access::EndToEnd)
         .expect("opened");
     assert_eq!(opened.export(), identity.export());
     assert_eq!(&book, trust);
     assert_eq!(
-        stored
-            .open(&keys, ALICE, 6, Access::OnlyMyDevices)
-            .unwrap_err(),
+        stored.open(&keys, ALICE, 6, Access::EndToEnd).unwrap_err(),
         VaultError::Rollback
     );
-    assert!(stored.open(&keys, BOB, 5, Access::OnlyMyDevices).is_err());
+    assert!(stored.open(&keys, BOB, 5, Access::EndToEnd).is_err());
     let other = Keys::generate(&mut stream(21));
     assert_eq!(
-        stored
-            .open(&other, ALICE, 5, Access::OnlyMyDevices)
-            .unwrap_err(),
+        stored.open(&other, ALICE, 5, Access::EndToEnd).unwrap_err(),
         VaultError::OtherKey
     );
     let mut relabeled = stored.clone();
     relabeled.revision = 7;
-    assert!(
-        relabeled
-            .open(&keys, ALICE, 5, Access::OnlyMyDevices)
-            .is_err()
-    );
+    assert!(relabeled.open(&keys, ALICE, 5, Access::EndToEnd).is_err());
     let mut swapped = stored;
     swapped.public_key = shared.bob.public();
-    assert!(
-        swapped
-            .open(&keys, ALICE, 5, Access::OnlyMyDevices)
-            .is_err()
-    );
+    assert!(swapped.open(&keys, ALICE, 5, Access::EndToEnd).is_err());
     let import = Identity::import(&identity.export()).expect("imported");
     assert_eq!(import.public(), identity.public());
 }
@@ -613,7 +601,7 @@ fn matches_the_sharing_vectors() {
     let keys = Keys::import(expected["keys"].as_str().expect("keys")).expect("vault keys");
     let stored: Sharing = serde_json::from_value(expected["sharing"].clone()).expect("sharing");
     let (identity, trust) = stored
-        .open(&keys, CAROL, 0, Access::OnlyMyDevices)
+        .open(&keys, CAROL, 0, Access::EndToEnd)
         .expect("opened");
     assert_eq!(
         identity.export().as_str(),
@@ -627,7 +615,7 @@ fn matches_the_sharing_vectors() {
     let mut carol = Person {
         identity,
         trust,
-        access: Access::OnlyMyDevices,
+        access: Access::EndToEnd,
     };
     let mut state: GroupState = serde_json::from_value(expected["state"].clone()).expect("state");
     state.id = GROUP.to_owned();
@@ -740,7 +728,7 @@ fn a_replaced_data_key_writes_no_state() {
     // The rotation stored the state under the new key, revision 6.
     let current = save(&fresh, &shared.alice.trust, 5);
     current
-        .open(&fresh, ALICE, 6, Access::OnlyMyDevices)
+        .open(&fresh, ALICE, 6, Access::EndToEnd)
         .expect("opened");
 
     // The holder of the old key puts a key of their own in Bob's place, with a higher revision.
@@ -751,7 +739,7 @@ fn a_replaced_data_key_writes_no_state() {
         .expect("forged pin");
     let forged = save(&old, &trust, 6);
     assert_eq!(
-        forged.open(&fresh, ALICE, 6, Access::OnlyMyDevices).err(),
+        forged.open(&fresh, ALICE, 6, Access::EndToEnd).err(),
         Some(VaultError::OtherKey)
     );
     let relabelled = Sharing {
@@ -759,9 +747,7 @@ fn a_replaced_data_key_writes_no_state() {
         ..forged.clone()
     };
     assert_eq!(
-        relabelled
-            .open(&fresh, ALICE, 6, Access::OnlyMyDevices)
-            .err(),
+        relabelled.open(&fresh, ALICE, 6, Access::EndToEnd).err(),
         Some(VaultError::Damaged)
     );
     // They also know the sharing key, which the person did not replace: the genuine seal of it
@@ -772,7 +758,7 @@ fn a_replaced_data_key_writes_no_state() {
         ..current
     };
     assert_eq!(
-        mixed.open(&fresh, ALICE, 6, Access::OnlyMyDevices).err(),
+        mixed.open(&fresh, ALICE, 6, Access::EndToEnd).err(),
         Some(VaultError::Damaged)
     );
 }

@@ -147,7 +147,7 @@ pub struct State<'a> {
     pub revision: i64,
 }
 
-/// What [`Keys::only_my_devices`] makes. Send `rotation`; once the server took it, use the rest in
+/// What [`Keys::enable_end_to_end`] makes. Send `rotation`; once the server took it, use the rest in
 /// place of what the device had.
 #[derive(Clone, Debug)]
 pub struct Closing {
@@ -547,7 +547,7 @@ impl Keys {
     /// Complete a group read immediately before calling so the ring includes every private group.
     ///
     /// Who can open the account stays as it is: `server` is the server's public key exactly when
-    /// the vault has a server slot. [`Keys::only_my_devices`] takes the server's access away.
+    /// the vault has a server slot. [`Keys::enable_end_to_end`] takes the server's access away.
     pub fn rotate(
         &self,
         source: &mut dyn Random,
@@ -576,7 +576,7 @@ impl Keys {
     /// every group the account manages ([`crate::KeyRing::chores`]), encrypt every record
     /// again, and say so in the setting until that is done. The accepted sharing keys count as not
     /// compared any more ([`Trust::uncompared`]).
-    pub fn only_my_devices(
+    pub fn enable_end_to_end(
         &self,
         source: &mut dyn Random,
         current: Current<'_>,
@@ -829,7 +829,7 @@ impl Changes<'_> {
     /// Lets the server open `account` again: adds a server slot, with the data key sealed to the
     /// server's public key `server` (`GET /auth/vault/server`). Nothing is encrypted again. The
     /// server can read everything under this key from the moment it gets the request, also when it
-    /// refuses it, so only a new key ([`Keys::only_my_devices`]) takes that back.
+    /// refuses it, so only a new key ([`Keys::enable_end_to_end`]) takes that back.
     pub fn open_to_server(
         mut self,
         source: &mut dyn Random,

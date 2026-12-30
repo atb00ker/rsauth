@@ -431,7 +431,7 @@ async fn rotation(
     let request = if closes {
         sharing_json(
             fresh
-                .only_my_devices(source, current, vec![slot], state, ring)
+                .enable_end_to_end(source, current, vec![slot], state, ring)
                 .expect("close")
                 .rotation,
         )

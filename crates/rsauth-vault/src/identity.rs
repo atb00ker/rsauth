@@ -315,7 +315,7 @@ impl Sharing {
         access: Access,
     ) -> Result<(Identity, Trust), VaultError> {
         check_id(account)?;
-        if access == Access::OnlyMyDevices && self.revision < seen {
+        if access == Access::EndToEnd && self.revision < seen {
             return Err(VaultError::Rollback);
         }
         if self.kid != keys.kid().to_string() {

@@ -41,7 +41,7 @@ async fn initial_shares_and_removal() {
         b,
         c,
         d,
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     a.act(&auth, &[create(OTHER, None)]).await;
     measure_and_send(
         &mut a,
@@ -57,7 +57,7 @@ async fn initial_shares_and_removal() {
         let peer = Device::new(
             &auth,
             &format!("peer{index}"),
-            Access::OnlyMyDevices,
+            Access::EndToEnd,
             &mut OsRandom,
         )
         .await;
@@ -94,7 +94,7 @@ async fn initial_shares_and_removal() {
 async fn move_and_page() {
     let Team {
         auth, mut a, b, c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     nested(&auth, &mut a, vec![b.id()]).await;
     make_shared(&auth, &mut a, OTHER, vec![c.id()]).await;
     measure_and_send(
@@ -108,7 +108,7 @@ async fn move_and_page() {
 
     let Team {
         auth, mut a, b, c, ..
-    } = Team::new(Access::OnlyMyDevices).await;
+    } = Team::new(Access::EndToEnd).await;
     let operations = (0..50)
         .flat_map(|index| {
             let id = numbered_group(index);
