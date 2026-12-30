@@ -1145,6 +1145,35 @@ fn submitted_headers_use_the_vaults_wire_shape() {
     validate(&input, "header");
 }
 
+/// Everything in a header that has fields is an object, however a reader would take its values.
+#[test]
+fn a_submitted_header_and_its_parts_are_json_objects() {
+    let valid = child_header(1, 2, 1);
+    let mut input = request(vec![shared(&valid, true, &[])]);
+    parse(&input).unwrap();
+    let fields: [(&str, &[&str]); 3] = [
+        (
+            "",
+            &[
+                "scheme", "group", "epoch", "kid", "check", "previous", "parent", "signer",
+                "members",
+            ],
+        ),
+        ("/parent", &["group", "kid"]),
+        (
+            "/members/0",
+            &["account", "manager", "inherited", "fingerprint", "signing"],
+        ),
+    ];
+    for (pointer, names) in fields {
+        let mut altered = valid.clone();
+        let part = altered.pointer_mut(pointer).unwrap();
+        *part = names.iter().map(|name| part[*name].clone()).collect();
+        input.groups[0].headers[0] = signed(&altered);
+        validate(&input, "header");
+    }
+}
+
 #[test]
 fn header_values_are_base64url_of_their_size() {
     let mut valid = child_header(1, 2, 1);

@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 use crate::entities::{Head, Listed, MAX_MEMBERS, ParsedHeader, SignedHeader};
 use crate::error::{AuthError, AuthResult};
@@ -49,9 +52,33 @@ struct SubmittedHeader {
     kid: String,
     check: String,
     previous: Option<String>,
-    parent: Option<Parent>,
+    parent: Option<Object<Parent>>,
     signer: String,
-    members: Vec<Entry>,
+    members: Vec<Object<Entry>>,
+}
+
+/// A part of a submitted header that must be a JSON object. Without this, a derived struct also
+/// reads an array of its values, which is stored as sent and which SQL cannot read by name.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
+            type Value = T;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map))
+            }
+        }
+
+        deserializer.deserialize_map(Fields(PhantomData)).map(Self)
+    }
 }
 
 impl From<SubmittedHeader> for Header {
@@ -61,9 +88,13 @@ impl From<SubmittedHeader> for Header {
             group: header.group,
             epoch: header.epoch,
             kid: header.kid,
-            parent: header.parent,
+            parent: header.parent.map(|Object(parent)| parent),
             signer: header.signer,
-            members: header.members,
+            members: header
+                .members
+                .into_iter()
+                .map(|Object(member)| member)
+                .collect(),
         }
     }
 }
@@ -174,11 +205,11 @@ impl ParsedHeader {
             header: text,
             signature,
         } = input;
-        let header = read_header::<SubmittedHeader>(text)?;
+        let Object(header) = read_header::<Object<SubmittedHeader>>(text)?;
         if header
             .members
             .windows(2)
-            .any(|entries| entries[0].account > entries[1].account)
+            .any(|entries| entries[0].0.account > entries[1].0.account)
         {
             return Err(header_error("List members in account order."));
         }
