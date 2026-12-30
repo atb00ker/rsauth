@@ -19,6 +19,7 @@ mod device;
 mod email;
 mod envelopes;
 mod error;
+mod lists;
 mod mfa;
 pub mod opaque;
 mod sharing;

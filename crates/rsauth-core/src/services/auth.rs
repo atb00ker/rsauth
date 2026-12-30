@@ -15,6 +15,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, UserRepository};
 use crate::services::access_tokens::AccessTokenService;
+use crate::services::bodies::{HeldBodies, HeldBody};
 #[cfg(feature = "email")]
 use crate::services::email::EmailService;
 #[cfg(all(feature = "email", feature = "password"))]
@@ -71,6 +72,7 @@ pub struct AuthService {
     signup: Option<Arc<SignupService>>,
     vault: Arc<VaultService>,
     sharing: Arc<SharingService>,
+    bodies: Arc<HeldBodies>,
     access_tokens: Option<Arc<AccessTokenService>>,
     mfa: Option<Arc<MfaService>>,
     #[cfg(feature = "passkey")]
@@ -235,6 +237,7 @@ impl AuthService {
             signup,
             vault,
             sharing,
+            bodies: Arc::default(),
             access_tokens,
             mfa,
             #[cfg(feature = "passkey")]
@@ -327,6 +330,13 @@ impl AuthService {
     /// Sharing between accounts (ADR-024).
     pub fn sharing(&self) -> &Arc<SharingService> {
         &self.sharing
+    }
+
+    /// Counts the body of one request of `user` against the [`MAX_HELD_BYTES`](crate::MAX_HELD_BYTES)
+    /// that an account holds at once. The axum guard does it; an application without it calls this
+    /// after it knows the caller and before it reads the body.
+    pub fn hold_body(&self, user: UserId) -> HeldBody {
+        self.bodies.begin(user)
     }
 
     /// Personal access tokens for service clients, while they are on (`AUTH_ACCESS_TOKENS`,

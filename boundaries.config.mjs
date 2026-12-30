@@ -172,6 +172,8 @@ export default {
     comment: "Talks to core services only; the facade wires the storage and crypto adapters.",
     only: [
       "axum",
+      "http-body",
+      "http-body-util",
       "rsauth-contracts",
       "rsauth-core",
       "serde",

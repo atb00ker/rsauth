@@ -460,6 +460,8 @@ let imports = OpenApiRouter::new()
     .layer(DefaultBodyLimit::max(16 * 1024 * 1024)); // added after the guard, so outside it
 ```
 
+The bodies of one account hold at most 32 MiB of memory together (`MAX_HELD_BYTES`), over all routes behind a guard, so one account cannot take what the others need. The next one gets `429 RATE_LIMITED` with `Retry-After`; a request that is the account's only one may be as large as its route allows. Lists in an application's own bodies need a maximum too, best while they are read. An application without axum calls `auth.service().hold_body(user_id)` once it knows the caller, `take(bytes)` for each part of the body, and keeps the value until the request is done.
+
 These routes need the second check in the application's own code, with the token of the request (`auth.service().identify(token)` plus its `pending` and role checks, `auth.service().verify(token)`, or `auth.access_tokens()?.verify(token, scope)`):
 
 - A route behind `auth.guard().stream()`, which hands the body to the handler as it arrives (large uploads). Read the body under a deadline, check, then change something.
@@ -2039,7 +2041,7 @@ sqlx::query("INSERT INTO collections (group_id) VALUES ($1)")
 # }
 ```
 
-Use the application's transaction endpoint for requests that change collection rows. The example receives a batch at `POST /api/collections/changes` and mirrors it to its application rows, including a changed sharing position after a share or move. It routes collection changes through this endpoint. For application-authorized removal of a shared collection, call `sharing_on(&mut tx).remove(&groups)` in the same transaction as the application deletion and include every descendant. Roll back on any failure. A deadlock or serialization failure is a sharing conflict that the device retries after a read. [Collection handlers](../examples/server/src/collections.rs)
+Use the application's transaction endpoint for requests that change collection rows. Read its body as `rsauth::contracts::SharingChangesRequest` behind `auth.guard()`, as the example does: its lists end at their maximum, and `into()` gives the `ChangesInput`. The example receives a batch at `POST /api/collections/changes` and mirrors it to its application rows, including a changed sharing position after a share or move. It routes collection changes through this endpoint. For application-authorized removal of a shared collection, call `sharing_on(&mut tx).remove(&groups)` in the same transaction as the application deletion and include every descendant. Roll back on any failure. A deadlock or serialization failure is a sharing conflict that the device retries after a read. [Collection handlers](../examples/server/src/collections.rs)
 
 **Storing records.** Lock the groups before reading `memberships`. Use the current key from the returned place to check the envelope with `rsauth::admit`. Store the record in that same transaction after these checks. A concurrent key replacement must commit before the membership read proceeds, or wait until the record write commits. The test below runs the check while another transaction replaces the key and verifies that the stale write is refused. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
 

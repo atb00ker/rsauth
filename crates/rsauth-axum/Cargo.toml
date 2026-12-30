@@ -29,6 +29,8 @@ id-token = []
 axum = { workspace = true }
 # The request body that tells when it has arrived; axum exports the trait without its types.
 http-body = { workspace = true }
+# Reads a guarded body part by part.
+http-body-util = { workspace = true }
 rsauth-contracts = { workspace = true }
 rsauth-core = { workspace = true }
 serde = { workspace = true }
@@ -46,7 +48,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 async-trait = { workspace = true }
 jiff = { workspace = true }
-http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tower = { workspace = true, features = ["util"] }

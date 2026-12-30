@@ -17,6 +17,7 @@
 mod access_tokens;
 mod admin;
 mod auth;
+mod bodies;
 mod device_exchange;
 mod devices;
 #[cfg(feature = "email")]
@@ -67,6 +68,7 @@ mod vault;
 pub use crate::services::access_tokens::{AccessTokenService, CreatedAccessToken, NewAccessToken};
 pub use crate::services::admin::AdminService;
 pub use crate::services::auth::AuthService;
+pub use crate::services::bodies::{HeldBody, MAX_HELD_BYTES};
 pub use crate::services::device_exchange::{DeviceExchange, DeviceGrant, DeviceOffer};
 pub use crate::services::devices::{DEVICE_CODE_SECS, DEVICE_POLL_SECS, DeviceCode, DeviceService};
 #[cfg(all(feature = "email", feature = "password"))]
