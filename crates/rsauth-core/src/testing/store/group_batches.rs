@@ -65,9 +65,13 @@ impl State {
             })
             .collect();
         let mut invited = BTreeMap::new();
+        let mut invited_by_caller = BTreeMap::new();
         for (user, member) in self.groups.values().flat_map(|group| &group.members) {
-            if !member.accepted {
+            if let Some(inviter) = member.invited_by {
                 *invited.entry(*user).or_default() += 1;
+                if inviter == actor {
+                    *invited_by_caller.entry(*user).or_default() += 1;
+                }
             }
         }
         let replaced = changes
@@ -93,6 +97,7 @@ impl State {
             replaced,
             active,
             invited,
+            invited_by_caller,
             owned: self
                 .groups
                 .values()
@@ -154,6 +159,7 @@ impl State {
             }
             if row.user == actor && !member.accepted {
                 member.accepted = true;
+                member.invited_by = None;
                 member.position = position;
             }
         }
@@ -165,6 +171,7 @@ impl State {
                 row.user,
                 StoredMember {
                     accepted: row.user == actor,
+                    invited_by: (row.user != actor).then_some(actor),
                     manager: row.manager,
                     joined: row.epoch,
                     position,

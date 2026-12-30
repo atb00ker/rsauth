@@ -276,6 +276,16 @@ impl SharingService {
         let changed = self.sharing.leave(id, user).await?;
         Self::member_changed(MemberAction::Leave, user, id, changed)
     }
+
+    /// Declines every open invitation of the caller and returns how many there were. As after
+    /// [`SharingService::leave`], they can only be invited to those groups again after calling
+    /// [`SharingService::rejoin`]; other groups can invite them at once.
+    pub async fn decline_all(&self, principal: &Principal) -> AuthResult<usize> {
+        let user = Self::authorize_member_action(principal)?;
+        let declined = self.sharing.decline_all(user).await?;
+        tracing::info!(user_id = %user, groups = declined, "rsauth.sharing.invitations-declined");
+        Ok(declined)
+    }
 }
 
 /// What an account does with its own place in a group.

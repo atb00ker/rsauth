@@ -261,7 +261,7 @@ impl SqlxUserRepository {
         if !locked.is_empty() {
             let position = tick(&mut tx, KEY).await?;
             stamp(&mut tx, position, account, KEY).await?;
-            delete_unreachable(&mut tx, &locked, account)
+            delete_unreachable(&mut tx, &locked, Some(account), position)
                 .await
                 .map_err(in_use)?;
         }

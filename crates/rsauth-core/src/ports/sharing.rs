@@ -67,8 +67,13 @@ pub trait SharingRepository: Send + Sync {
     /// Takes `user` out of the group, declining an invitation too, remembers that they left, and
     /// deletes an unmanaged group with its last member. `LastManager` when `user` is the only
     /// accepted manager of a standalone group, `false` when `user` is not in it. Anybody else can always
-    /// leave, also a group whose managers' accounts are gone.
+    /// leave, also a group whose managers' accounts are gone. A group goes when nobody is left who
+    /// accepted it or is invited to manage it, and the others who were invited lose it.
     async fn leave(&self, group: GroupId, user: UserId) -> AuthResult<bool>;
+
+    /// Declines every open invitation of `user` in one write, each as [`Self::leave`] does, and
+    /// returns how many there were.
+    async fn decline_all(&self, user: UserId) -> AuthResult<usize>;
 
     /// Forgets that `user` left the group, so that a manager may invite them again; `false` when
     /// they did not leave it.

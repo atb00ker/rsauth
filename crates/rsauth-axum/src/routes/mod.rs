@@ -126,7 +126,8 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - Sharing between encrypted accounts (signed in): `GET` and `PUT /auth/sharing`,
 ///   `POST /auth/sharing/people`, `GET /auth/sharing/groups` and `/auth/sharing/groups/{id}`,
 ///   `POST /auth/sharing/changes`, and
-///   `POST /auth/sharing/groups/{id}/accept`, `/leave`, and `/rejoin`.
+///   `POST /auth/sharing/groups/{id}/accept`, `/leave`, and `/rejoin`, and
+///   `DELETE /auth/sharing/invitations`.
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
 ///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
 ///   routes admit the tokens with `auth.guard().scope(...)`.
@@ -426,6 +427,7 @@ fn vault_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(sharing::accept))
         .routes(routes!(sharing::leave))
         .routes(routes!(sharing::rejoin))
+        .routes(routes!(sharing::decline_all))
 }
 
 fn large_routes() -> OpenApiRouter<AuthState> {

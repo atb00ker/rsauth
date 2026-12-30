@@ -63,7 +63,7 @@ The server stores these for data that the application encrypts end to end. It ca
 | `vault_retired_keys` | Earlier keys, wrapped under the next one | Key ids and versions, and when a person started over |
 | `sharing_keys` | Private sharing key, and the list of accepted people | Public keys and revision |
 | `sharing_groups`, `sharing_headers` | Private own slots and shared parent slots hold sealed group keys | Group IDs, private owners, parent and child relationships, change positions, and the signed shared membership |
-| `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in or invited to the group, who accepted, who manages it, and since when |
+| `sharing_members`, `sharing_past_keys` | The group's key, wrapped for each member | Who is in or invited to the group, who accepted, who sent an open invitation, who manages it, and since when |
 | `sharing_departures` | | Who left which group, and when |
 | `sharing_clock`, `sharing_gone` | | Database history, the current sharing position, and whose access ended at each position |
 

@@ -27,8 +27,11 @@ pub const MAX_GROUPS_INSIDE: usize = 1_000;
 /// The most people a shared group and the groups inside it list in their headers together, so that
 /// one request can give all of them new keys. A manager of the parent counts in every group.
 pub const MAX_LISTED: usize = 3_000;
-/// The most invitations an account has open: enough for a place in every group of a full parent.
+/// The most invitations an account has open, from everybody together.
 pub const MAX_INVITATIONS: usize = 1_000;
+/// The most open invitations an account has from one other account, so that nobody takes the room
+/// that the invitations of others need.
+pub const MAX_INVITATIONS_FROM_ONE: usize = 100;
 
 /// What other accounts need to encrypt for an account and to check its signatures.
 #[derive(Clone, Debug, Eq, PartialEq)]

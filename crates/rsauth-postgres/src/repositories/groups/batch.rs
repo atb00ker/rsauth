@@ -101,11 +101,13 @@ async fn snapshot(
     .fetch_one(&mut *conn)
     .await
     .map_err(database_error)?;
-    let invited: Vec<(Uuid, i64)> = sqlx::query_as(
-        "SELECT user_id, count(*) FROM auth.sharing_members
+    let invited: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+        "SELECT user_id, count(invited_by), count(*) FILTER (WHERE invited_by = $2)
+           FROM auth.sharing_members
          WHERE user_id = ANY($1) AND NOT accepted GROUP BY user_id",
     )
     .bind(accounts)
+    .bind(actor)
     .fetch_all(&mut *conn)
     .await
     .map_err(database_error)?;
@@ -124,8 +126,12 @@ async fn snapshot(
         replaced,
         active: active.into_iter().map(UserId::from).collect(),
         invited: invited
-            .into_iter()
-            .map(|(user, count)| Ok((UserId::from(user), size(count)?)))
+            .iter()
+            .map(|&(user, all, _)| Ok((UserId::from(user), size(all)?)))
+            .collect::<AuthResult<_>>()?,
+        invited_by_caller: invited
+            .iter()
+            .map(|&(user, _, own)| Ok((UserId::from(user), size(own)?)))
             .collect::<AuthResult<_>>()?,
         owned: size(owned)?,
         managed: size(managed)?,

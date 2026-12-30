@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::entities::{
-    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_LISTED,
-    MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS, Next, SharedChange,
+    GroupChange, GroupChanges, Head, MAX_GROUPS_INSIDE, MAX_INVITATIONS, MAX_INVITATIONS_FROM_ONE,
+    MAX_LISTED, MAX_MANAGED_GROUPS, MAX_PRIVATE_GROUPS, Next, SharedChange,
 };
 use crate::error::{AuthError, AuthResult};
 use crate::services::sharing::changes::header::header_error;
@@ -312,6 +312,14 @@ impl Snapshot<'_> {
                 format!("You manage {MAX_MANAGED_GROUPS} groups already."),
             ));
         }
+        if self.over_invited_by_caller() {
+            return Err(AuthError::validation(
+                "groups",
+                format!(
+                    "Somebody has {MAX_INVITATIONS_FROM_ONE} open invitations from you. Ask them to answer some first."
+                ),
+            ));
+        }
         if self.over_invited() {
             return Err(AuthError::validation(
                 "groups",
@@ -357,6 +365,23 @@ impl Snapshot<'_> {
                 .map(|head| head.members.len())
                 .sum();
             after > before && after > MAX_LISTED
+        })
+    }
+
+    /// Counts only what the batch adds: a place it takes away may be somebody else's invitation.
+    fn over_invited_by_caller(&self) -> bool {
+        let mut sent = BTreeMap::<UserId, usize>::new();
+        for (id, people) in &self.after_people {
+            let before = self.stored.groups.get(id);
+            for (&user, &(_, accepted)) in people {
+                if !accepted && before.is_none_or(|row| !row.members.contains_key(&user)) {
+                    *sent.entry(user).or_default() += 1;
+                }
+            }
+        }
+        sent.iter().any(|(user, &added)| {
+            let open = self.stored.invited_by_caller.get(user).copied();
+            grows_over(open.unwrap_or_default(), 0, added, MAX_INVITATIONS_FROM_ONE)
         })
     }
 

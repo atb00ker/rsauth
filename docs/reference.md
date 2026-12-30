@@ -261,6 +261,7 @@ Only the routes of the enabled sign-in methods exist (the Method column).
 | `POST /auth/sharing/groups/{id}/accept` | vault | invited | Accept the invitation |
 | `POST /auth/sharing/groups/{id}/leave` | vault | member or invited | Leave the group, or decline the invitation |
 | `POST /auth/sharing/groups/{id}/rejoin` | vault | user who left | Allow being invited again |
+| `DELETE /auth/sharing/invitations` | vault | user | Decline every open invitation |
 | `GET /auth/tokens` | tokens | user, session | The caller's unexpired personal access tokens, without the secret |
 | `POST /auth/tokens` | tokens | user, session, recent sign-in | Create a token with a name, scopes, and `expiresInDays`; returns the token once |
 | `DELETE /auth/tokens/{id}` | tokens | user, session | Revoke one of the caller's tokens |

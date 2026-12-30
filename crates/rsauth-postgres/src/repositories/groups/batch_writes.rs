@@ -306,6 +306,7 @@ async fn members(
         sqlx::query(
             "UPDATE auth.sharing_members AS m SET manager = stay.manager, sealed = COALESCE(stay.sealed, m.sealed),
                  accepted = m.accepted OR m.user_id = $1,
+                 invited_by = CASE WHEN m.user_id <> $1 THEN m.invited_by END,
                  position = CASE WHEN m.user_id = $1 AND NOT m.accepted THEN $2 ELSE m.position END
              FROM unnest($3::uuid[], $4::uuid[], $5::boolean[], $6::text[])
                  AS stay (group_id, user_id, manager, sealed)
@@ -324,8 +325,8 @@ async fn members(
     if !add.groups.is_empty() {
         sqlx::query(
             "INSERT INTO auth.sharing_members
-                 (joined_at, joined_epoch, position, group_id, user_id, manager, accepted, sealed)
-             SELECT $1, new.epoch, $2, new.group_id, new.user_id, new.manager, new.user_id = $3, new.sealed
+                 (joined_at, joined_epoch, position, group_id, user_id, invited_by, manager, accepted, sealed)
+             SELECT $1, new.epoch, $2, new.group_id, new.user_id, NULLIF($3, new.user_id), new.manager, new.user_id = $3, new.sealed
              FROM unnest($4::bigint[], $5::uuid[], $6::uuid[], $7::boolean[], $8::text[])
                  AS new (epoch, group_id, user_id, manager, sealed)",
         )

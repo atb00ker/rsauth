@@ -4,7 +4,7 @@ use rsauth_core::{AuthError, AuthResult, GroupId, Kid, Leaving, Membership, User
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::repositories::groups::{lock_groups, require_transaction, tick};
+use crate::repositories::groups::{delete_unreachable, lock_groups, require_transaction, tick};
 use crate::repositories::shared::{retry_auth, retryable};
 
 /// Accepts an invitation in the caller's transaction.
@@ -32,7 +32,7 @@ pub async fn accept(conn: &mut PgConnection, group: GroupId, user: UserId) -> Au
     }
     let position = tick(conn, key).await.map_err(retry_auth)?;
     sqlx::query(
-            "UPDATE auth.sharing_members SET accepted = true, position = $3 WHERE group_id = $1 AND user_id = $2",
+            "UPDATE auth.sharing_members SET accepted = true, invited_by = NULL, position = $3 WHERE group_id = $1 AND user_id = $2",
         )
         .bind(group)
         .bind(user)
@@ -40,7 +40,7 @@ pub async fn accept(conn: &mut PgConnection, group: GroupId, user: UserId) -> Au
         .execute(&mut *conn)
         .await
         .map_err(retryable(key))?;
-    mark_position(conn, group, position, key)
+    mark_position(conn, &[group], position, key)
         .await
         .map_err(retry_auth)?;
     sqlx::query(
@@ -103,72 +103,108 @@ pub async fn leave(conn: &mut PgConnection, group: GroupId, user: UserId) -> Aut
         successor,
     }
     .check()?;
-    let position = tick(conn, key).await.map_err(retry_auth)?;
-    sqlx::query(
-            "INSERT INTO auth.sharing_gone (position, user_id, group_id)
-             SELECT $3, $2, g.id FROM auth.sharing_groups AS g
-             WHERE g.id = $1 OR (g.parent_id = $1 AND EXISTS (
-                 SELECT 1 FROM auth.sharing_members AS m WHERE m.group_id = $1 AND m.user_id = $2 AND m.accepted))
-             ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",
-        )
-        .bind(group)
+    depart(conn, &locked, &[group], user, key).await?;
+    Ok(true)
+}
+
+/// Declines every open invitation in the caller's transaction and returns how many there were.
+pub async fn decline_all(conn: &mut PgConnection, user: UserId) -> AuthResult<usize> {
+    const OPEN: &str =
+        "SELECT group_id FROM auth.sharing_members WHERE user_id = $1 AND NOT accepted
+           AND ($2::uuid[] IS NULL OR group_id = ANY($2))";
+    let key = "rsauth.sharing.decline.failed";
+    require_transaction(conn, key)?;
+    let user = user.as_uuid();
+    let found: Vec<Uuid> = sqlx::query_scalar(OPEN)
         .bind(user)
-        .bind(position)
-        .execute(&mut *conn)
+        .bind(None::<Vec<Uuid>>)
+        .fetch_all(&mut *conn)
         .await
         .map_err(retryable(key))?;
-    sqlx::query("DELETE FROM auth.sharing_members WHERE group_id = $1 AND user_id = $2")
-        .bind(group)
+    let locked = lock_groups(conn, &found, key).await.map_err(retry_auth)?;
+    // One of them can have been answered or withdrawn before the lock.
+    let open: Vec<Uuid> = sqlx::query_scalar(OPEN)
+        .bind(user)
+        .bind(&locked)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(retryable(key))?;
+    if !open.is_empty() {
+        depart(conn, &locked, &open, user, key).await?;
+    }
+    Ok(open.len())
+}
+
+/// Takes `user` out of `groups`, all of them locked with the groups inside them.
+async fn depart(
+    conn: &mut PgConnection,
+    locked: &[Uuid],
+    groups: &[Uuid],
+    user: Uuid,
+    key: &'static str,
+) -> AuthResult<()> {
+    let position = tick(conn, key).await.map_err(retry_auth)?;
+    sqlx::query(
+        "INSERT INTO auth.sharing_gone (position, user_id, group_id)
+         SELECT $3, $2, g.id FROM auth.sharing_groups AS g
+         WHERE g.id = ANY($1) OR (g.parent_id = ANY($1) AND EXISTS (
+             SELECT 1 FROM auth.sharing_members AS m
+             WHERE m.group_id = g.parent_id AND m.user_id = $2 AND m.accepted))
+         ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",
+    )
+    .bind(groups)
+    .bind(user)
+    .bind(position)
+    .execute(&mut *conn)
+    .await
+    .map_err(retryable(key))?;
+    sqlx::query("DELETE FROM auth.sharing_members WHERE group_id = ANY($1) AND user_id = $2")
+        .bind(groups)
         .bind(user)
         .execute(&mut *conn)
         .await
         .map_err(retryable(key))?;
     sqlx::query(
         "INSERT INTO auth.sharing_departures (left_at, group_id, user_id)
-             VALUES (now(), $1, $2) ON CONFLICT (group_id, user_id) DO NOTHING",
+         SELECT now(), id, $2 FROM unnest($1::uuid[]) AS id
+         ON CONFLICT (group_id, user_id) DO NOTHING",
     )
-    .bind(group)
+    .bind(groups)
     .bind(user)
     .execute(&mut *conn)
     .await
     .map_err(retryable(key))?;
-    mark_position(conn, group, position, key)
+    mark_position(conn, groups, position, key)
         .await
         .map_err(retry_auth)?;
     sqlx::query(
-            "DELETE FROM auth.sharing_gone AS gone USING (
-                SELECT group_id, user_id FROM auth.sharing_members WHERE group_id = ANY($1)
-                UNION
-                SELECT g.id, m.user_id FROM auth.sharing_groups AS g
-                JOIN auth.sharing_members AS m ON m.group_id = g.parent_id AND m.accepted
-                WHERE g.id = ANY($1)
-             ) AS sees
-             WHERE gone.user_id = $2 AND gone.user_id = sees.user_id AND gone.group_id = sees.group_id",
-        )
-        .bind(&locked)
-        .bind(user)
-        .execute(&mut *conn)
+        "DELETE FROM auth.sharing_gone AS gone USING (
+            SELECT group_id, user_id FROM auth.sharing_members WHERE group_id = ANY($1)
+            UNION
+            SELECT g.id, m.user_id FROM auth.sharing_groups AS g
+            JOIN auth.sharing_members AS m ON m.group_id = g.parent_id AND m.accepted
+            WHERE g.id = ANY($1)
+         ) AS sees
+         WHERE gone.user_id = $2 AND gone.user_id = sees.user_id AND gone.group_id = sees.group_id",
+    )
+    .bind(locked)
+    .bind(user)
+    .execute(&mut *conn)
+    .await
+    .map_err(retryable(key))?;
+    delete_unreachable(conn, locked, None, position)
         .await
-        .map_err(retryable(key))?;
-    sqlx::query(
-            "DELETE FROM auth.sharing_groups AS g WHERE g.id = ANY($1) AND g.epoch > 0 AND NOT EXISTS (
-                 SELECT 1 FROM auth.sharing_members AS m WHERE m.group_id = g.id OR m.group_id = g.parent_id)",
-        )
-        .bind(&locked)
-        .execute(&mut *conn)
-        .await
-        .map_err(retryable(key))?;
-    Ok(true)
+        .map_err(retryable(key))
 }
 
 async fn mark_position(
     conn: &mut PgConnection,
-    group: Uuid,
+    groups: &[Uuid],
     position: i64,
     key: &'static str,
 ) -> AuthResult<()> {
-    sqlx::query("UPDATE auth.sharing_groups SET position = $2 WHERE id = $1")
-        .bind(group)
+    sqlx::query("UPDATE auth.sharing_groups SET position = $2 WHERE id = ANY($1)")
+        .bind(groups)
         .bind(position)
         .execute(conn)
         .await

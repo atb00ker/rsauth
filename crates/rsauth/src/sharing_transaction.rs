@@ -90,6 +90,15 @@ impl<'a> SharingTransaction<'a> {
         SharingService::member_changed(MemberAction::Leave, user, group, changed)
     }
 
+    /// Declines every open invitation of the principal and returns how many there were.
+    pub async fn decline_all(&mut self, principal: &Principal) -> AuthResult<usize> {
+        self.require_pool()?;
+        let user = SharingService::authorize_member_action(principal)?;
+        let declined = rsauth_postgres::decline_all(self.conn, user).await?;
+        tracing::info!(user_id = %user, groups = declined, "rsauth.sharing.invitations-declined");
+        Ok(declined)
+    }
+
     /// Allows a manager to invite the principal again after they left.
     pub async fn rejoin(&mut self, principal: &Principal, group: GroupId) -> AuthResult<()> {
         self.require_pool()?;

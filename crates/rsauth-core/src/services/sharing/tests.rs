@@ -671,6 +671,60 @@ async fn nobody_is_invited_again_after_leaving_until_they_ask() {
 }
 
 #[tokio::test]
+async fn declining_all_leaves_the_accepted_groups_alone() {
+    let setup = setup().await;
+    let (ann, bob) = (&setup.ann, &setup.bob);
+    assert_eq!(setup.sharing.decline_all(bob).await.expect("none"), 0);
+    setup.group().await;
+    assert_eq!(setup.sharing.decline_all(bob).await.expect("none"), 0);
+
+    let other = GroupId::parse(OTHER_GROUP, "group").expect("group id");
+    let invite = crate::testing::sharing_batches::shared(
+        other,
+        true,
+        ann.user_id,
+        (1, 10),
+        None,
+        [(ann, true), (bob, false)]
+            .map(|(who, manager)| {
+                crate::testing::sharing_batches::member(who.user_id, manager, false)
+            })
+            .to_vec(),
+        &[ann.user_id, bob.user_id],
+    );
+    setup.add(ann, invite).await.expect("invited");
+    let since = setup
+        .sharing
+        .page(bob, Since::default())
+        .await
+        .expect("read");
+    assert_eq!(setup.sharing.decline_all(bob).await.expect("declined"), 1);
+    let page = Since {
+        since: since.position,
+        ..Since::default()
+    };
+    let page = setup.sharing.page(bob, page).await.expect("read");
+    assert_eq!((page.groups, page.gone), (Vec::new(), vec![other]));
+    let place = setup.sharing.membership(id(), bob.user_id).await;
+    assert!(place.expect("read").is_some());
+    setup.sharing.rejoin(bob, other).await.expect("asked");
+}
+
+#[tokio::test]
+async fn an_invitation_ends_with_the_last_member() {
+    let setup = setup().await;
+    let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);
+    let new = input(header(1, 10, bob, &[(bob, true), (cy, false)]), &[bob, cy]);
+    setup.add(bob, new).await.expect("created");
+    let admin = &setup.harness.admin;
+    admin.delete(ann, bob.user_id).await.expect("deleted");
+
+    let page = setup.sharing.page(cy, Since::default()).await;
+    let page = page.expect("read");
+    assert_eq!((page.groups, page.gone), (Vec::new(), vec![id()]));
+}
+
+#[tokio::test]
 async fn a_member_can_leave_after_the_last_manager_is_gone() {
     let setup = setup().await;
     let (ann, bob, cy) = (&setup.ann, &setup.bob, &setup.cy);

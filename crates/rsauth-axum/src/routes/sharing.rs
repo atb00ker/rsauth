@@ -353,3 +353,23 @@ pub(crate) async fn leave(
     state.sharing().leave(&user, GroupId::from(id)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Declines every open invitation of the caller.
+#[utoipa::path(
+    delete,
+    path = "/auth/sharing/invitations",
+    operation_id = "rsauth_sharing_invitations_decline",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 204, description = "No invitation is open now"),
+        (status = 401, description = "Missing, expired, or revoked token (`UNAUTHORIZED`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn decline_all(
+    State(state): State<AuthState>,
+    user: AuthUser,
+) -> Result<StatusCode, HttpError> {
+    state.sharing().decline_all(&user).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

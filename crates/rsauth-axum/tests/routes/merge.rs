@@ -291,6 +291,7 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         "/api/admin/users/{id}/unlock",
         "/api/auth/sharing/people",
         "/api/auth/sharing/changes",
+        "/api/auth/sharing/invitations",
         "/api/auth/sharing",
         "/api/auth/vault/rotate",
         "/api/auth/vault/transfer",
@@ -347,7 +348,7 @@ async fn the_document_holds_both_route_sets_with_namespaced_schemas() {
         .flat_map(|(_, item)| item.as_object().expect("path item").values())
         .map(|operation| operation["operationId"].as_str().expect("operation id"))
         .collect();
-    assert_eq!(operations.len(), 52);
+    assert_eq!(operations.len(), 53);
     for retired in [
         "rsauth_sharing_person",
         "rsauth_sharing_group_create",

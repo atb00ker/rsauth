@@ -328,8 +328,11 @@ pub struct StoredGroups {
     /// Accounts from [`GroupChanges::accounts`] with a sharing key and an active account.
     pub active: BTreeSet<UserId>,
     /// How many invitations each account from [`GroupChanges::accounts`] has not answered yet.
-    /// Accounts without one may be left out.
+    /// Accounts without one may be left out, and so may the invitations whose sender's account is
+    /// deleted.
     pub invited: BTreeMap<UserId, usize>,
+    /// How many of these the caller sent.
+    pub invited_by_caller: BTreeMap<UserId, usize>,
     /// Private groups of the caller.
     pub owned: usize,
     /// The caller's accepted memberships as a manager.
@@ -369,7 +372,8 @@ pub struct GroupWrites {
     /// Replaced keys by group.
     pub past: Vec<(GroupId, PastKey)>,
     /// Complete set of retained membership rows for the changed groups. The actor is accepted
-    /// on both retained and new rows; other accounts keep their status or start invited.
+    /// on both retained and new rows; other accounts keep their status or start invited by the
+    /// actor.
     pub keep: Vec<MemberRow>,
     pub add: Vec<MemberRow>,
     pub gone: Vec<(UserId, GroupId)>,
