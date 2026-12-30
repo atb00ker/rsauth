@@ -23,7 +23,7 @@ One library for authentication and authorization on sqlx and Postgres, so securi
 - **Sessions you can revoke**: opaque bearer tokens stored only as hashes, so a sign-out, a disabled account, or a revoked device loses access at once. People can list and revoke their own sessions.
 - **Roles and administration**: administrator, manager, and user roles; invitations, approvals of new accounts, password resets, lockouts, and a guard against removing the last administrator.
 - **Two-factor authentication**: authenticator apps (TOTP), recovery codes, security keys and passkeys, and step-up for sensitive operations.
-- **End-to-end encryption**: an optional key vault where clients keep the data key wrapped by a passphrase, a recovery key, or a security key, and the server stores only what it cannot read.
+- **Encrypted accounts**: every account has a key vault. By default the server keeps a copy of its key and can open the data. A person who turns on end-to-end encryption keeps the server out, and unlocks with a passphrase, a recovery key, a security key or the sign-in password.
 - **Email built in**: password recovery and sign-in mail through your own mailer or the optional SMTP mailer.
 - **Brute-force protection**: account lockout, per-IP failure limits, and rate limits on public operations, with trusted-proxy handling.
 - **Any framework**: call the services from axum, another HTTP framework, or no server at all. Axum applications can turn on ready routes and a guard layer.
