@@ -476,7 +476,7 @@ impl VaultService {
     /// lost its copy of the key.
     pub async fn server_can_open(&self, user: UserId) -> AuthResult<bool> {
         let copy = self.vaults.server_copy(user).await?;
-        Ok(copy.is_some_and(|copy| self.keys.open(user, &copy).is_ok()))
+        Ok(copy.is_some_and(|copy| self.keys.opens(user, &copy)))
     }
 
     /// Gives the caller's device the data key, sealed to `device_key`, which the device made for
@@ -674,7 +674,7 @@ impl VaultService {
             let copy = self.vaults.server_copy(vault.user_id).await?;
             // Another key than the one read: the vault changed in between.
             let copy = copy.filter(|copy| copy.kid == vault.kid);
-            copy.is_some_and(|copy| self.keys.open(vault.user_id, &copy).is_err())
+            copy.is_some_and(|copy| !self.keys.opens(vault.user_id, &copy))
         } else {
             false
         };
