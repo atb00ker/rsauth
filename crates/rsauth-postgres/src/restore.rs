@@ -1,5 +1,7 @@
 //! Invalidates temporary access in a restored database before listeners start.
 
+#[cfg(doc)]
+use rsauth_core::User;
 use rsauth_core::{AuthError, AuthResult};
 use sqlx::{PgConnection, Postgres, Transaction};
 
@@ -17,7 +19,9 @@ pub struct RestoredAccess {
 ///
 /// Run while every listener and job that uses this database is stopped. Commit before opening
 /// the service. An application can include its own cleanup in the same transaction. Repeating
-/// a committed operation is safe. Pending signup details and durable account credentials remain.
+/// a committed operation is safe. Pending signup details and what people sign in with (passwords,
+/// passkeys, second factors) remain. Every account's access ends now ([`User::access_ended_at`]),
+/// so the lasting credentials of an application from before the restore end too ([`User::admits`]).
 /// In-use OIDC replay markers stay until expiry so a token already used cannot be exchanged again.
 /// The sharing clock gets a new history, so every device reads its groups again
 /// (`VaultError::Restored`) instead of missing the changes after the backup.
@@ -41,6 +45,14 @@ pub async fn end_restored_access(
     ] {
         unfinished += invalidate(connection, statement).await?;
     }
+    // The backup does not know which access ended after it was made. A later end stays.
+    sqlx::query(
+        "UPDATE auth.users
+         SET access_ended_at = GREATEST(access_ended_at, transaction_timestamp())",
+    )
+    .execute(&mut *connection)
+    .await
+    .map_err(|error| AuthError::internal("rsauth.restore.access.failed", error))?;
     sqlx::query("UPDATE auth.sharing_clock SET history = gen_random_uuid()")
         .execute(&mut *connection)
         .await
