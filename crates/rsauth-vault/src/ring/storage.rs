@@ -11,7 +11,7 @@ use crate::group::{GroupHeader, PastKey, Person};
 use crate::key::Kid;
 use crate::keys::Keys;
 use crate::memory::Access;
-use crate::ring::{HeldGroup, KeyRing, Place};
+use crate::ring::{HeldGroup, KeyRing, Place, Waiting};
 use crate::slot::check_id;
 
 const RING: &str = "rsauth/ring/v1";
@@ -40,7 +40,7 @@ struct StoredRing {
     history: Option<String>,
     position: i64,
     groups: BTreeMap<String, StoredGroup>,
-    waiting: BTreeMap<String, Option<i64>>,
+    waiting: BTreeMap<String, Waiting>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -192,9 +192,9 @@ impl KeyRing {
         if let Some(history) = stored.history.as_deref() {
             check_id(history)?;
         }
-        for (id, epoch) in &stored.waiting {
+        for (id, waiting) in &stored.waiting {
             check_id(id)?;
-            if epoch.is_some_and(|epoch| epoch < 0) {
+            if waiting.ask.is_some_and(|epoch| epoch < 0) {
                 return Err(VaultError::Seal);
             }
         }

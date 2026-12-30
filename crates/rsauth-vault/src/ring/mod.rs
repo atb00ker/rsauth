@@ -31,7 +31,17 @@ pub struct KeyRing {
     history: Option<String>,
     position: i64,
     groups: BTreeMap<String, HeldGroup>,
-    waiting: BTreeMap<String, Option<i64>>,
+    waiting: BTreeMap<String, Waiting>,
+}
+
+/// A group that did not open and is read again on its own.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Waiting {
+    /// The epoch to read from, when the group asked for an older one.
+    ask: Option<i64>,
+    /// Whether the account accepted its place, so that an open invitation never holds anything.
+    accepted: bool,
 }
 
 impl fmt::Debug for KeyRing {
@@ -187,26 +197,49 @@ impl KeyRing {
             .collect()
     }
 
+    /// Closes the ring to the server. Only groups the account accepted count: an open invitation
+    /// trusts nobody and is read again under the account's sealed trust, where it can still be
+    /// accepted. Of the keys a group lists, only the one the server reports as a member's current
+    /// key is taken.
     pub(crate) fn close(&self, account: &str, trust: &mut Trust) -> Result<Self, VaultError> {
-        if !self.waiting.is_empty() {
+        if self.waiting.values().any(|waiting| waiting.accepted) {
             return Err(VaultError::invalid(
                 "Open every group before the account is closed to the server.",
             ));
         }
+        let mut closed = self.clone();
         for (id, group) in &self.groups {
-            if let Place::Shared { header, digest, .. } = &group.place {
-                trust.see(id, header.epoch, digest.clone());
-                for member in header
-                    .members
-                    .iter()
-                    .filter(|member| member.account != account)
-                {
-                    trust.accept_listed(member);
-                }
+            let Place::Shared {
+                header,
+                digest,
+                accepted,
+                members,
+            } = &group.place
+            else {
+                continue;
+            };
+            if !accepted {
+                closed.groups.remove(id);
+                closed.waiting.insert(
+                    id.clone(),
+                    Waiting {
+                        ask: None,
+                        accepted: false,
+                    },
+                );
+                continue;
+            }
+            trust.see(id, header.epoch, digest.clone());
+            for member in header.members.iter().filter(|member| {
+                member.account != account
+                    && members.iter().any(|person| {
+                        person.account == member.account && person.signing == member.signing
+                    })
+            }) {
+                trust.accept_listed(member);
             }
         }
         trust.closed_at(self.position);
-        let mut closed = self.clone();
         closed.access = Access::OnlyMyDevices;
         Ok(closed)
     }
@@ -255,11 +288,14 @@ impl KeyRing {
         Ok(self
             .waiting
             .iter()
-            .map(|(id, ask)| {
+            .map(|(id, waiting)| {
                 let from = if self.access == Access::Server {
                     0
                 } else {
-                    ask.or_else(|| trust.epoch(id, self.access)).unwrap_or(0)
+                    waiting
+                        .ask
+                        .or_else(|| trust.epoch(id, self.access))
+                        .unwrap_or(0)
                 };
                 (id.clone(), from)
             })
