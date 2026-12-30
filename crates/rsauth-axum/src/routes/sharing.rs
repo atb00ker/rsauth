@@ -11,8 +11,7 @@ use rsauth_contracts::{
     SharingPeopleRequest, SharingPerson, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{
-    ChangesInput, GrantInput, GroupChangeInput, GroupId, GroupItem, HeaderInput, OwnSlotInput,
-    PastInput, PublicKey, PublicKeyInput, SharingInput, SharingKey, Signature, Since, TrustInput,
+    GroupId, GroupItem, PublicKey, PublicKeyInput, SharingInput, SharingKey, Signature, Since,
 };
 
 use crate::error::HttpError;
@@ -38,49 +37,6 @@ fn to_sharing(key: SharingKey) -> Json<DetailsResponse<SharingResponse>> {
             trust: key.trust.as_str().to_owned(),
         },
     })
-}
-
-fn batch_input(body: SharingChangesRequest) -> ChangesInput {
-    let groups = body
-        .groups
-        .into_iter()
-        .map(|group| {
-            let mut input = GroupChangeInput::new(group.id, group.new);
-            input.own = group.own.map(|own| OwnSlotInput {
-                kid: own.kid,
-                sealed: own.sealed,
-                parent: own.parent,
-            });
-            input.headers = group
-                .headers
-                .into_iter()
-                .map(|header| HeaderInput {
-                    header: header.header,
-                    signature: header.signature,
-                })
-                .collect();
-            input.grants = group
-                .grants
-                .into_iter()
-                .map(|grant| GrantInput {
-                    account: grant.account,
-                    sealed: grant.sealed,
-                })
-                .collect();
-            input.slot = group.slot;
-            input.past = group.past.map(|past| PastInput {
-                kid: past.kid,
-                wrap: past.wrap,
-            });
-            input
-        })
-        .collect();
-    let mut input = ChangesInput::new(body.proof, groups, body.delete);
-    input.trust = body.trust.map(|trust| TrustInput {
-        revision: trust.revision,
-        sealed: trust.sealed,
-    });
-    input
 }
 
 pub(crate) fn sharing_input(body: SaveSharingRequest) -> SharingInput {
@@ -317,10 +273,7 @@ pub(crate) async fn changes(
     user: AuthUser,
     JsonBody(body): JsonBody<SharingChangesRequest>,
 ) -> Result<Json<DetailsResponse<SharingChanged>>, HttpError> {
-    let changed = state
-        .sharing()
-        .change_groups(&user, &batch_input(body))
-        .await?;
+    let changed = state.sharing().change_groups(&user, &body.into()).await?;
     Ok(Json(DetailsResponse {
         data: SharingChanged {
             history: changed.history.to_string(),

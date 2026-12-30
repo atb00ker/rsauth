@@ -8,9 +8,11 @@
 use std::fmt;
 
 use jiff::Timestamp;
+use rsauth_core::{MAX_PRIVATE_GROUPS, MAX_SLOTS};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::lists::at_most;
 use crate::sharing::SaveSharingRequest;
 
 /// What `Debug` prints instead of a proof.
@@ -169,6 +171,8 @@ pub struct CreateVaultRequest {
     pub kid: String,
     pub verifier: String,
     pub seal: String,
+    #[serde(deserialize_with = "at_most::<_, _, MAX_SLOTS>")]
+    #[schema(max_items = 24)]
     pub slots: Vec<VaultSlotRequest>,
     /// The epoch the vault starts at and is sealed for (`GET /auth/vault/next`). Must be above
     /// the epoch of the account's last vault.
@@ -213,16 +217,19 @@ pub struct ChangeVaultRequest {
     /// The proof of key possession.
     pub proof: String,
     pub seal: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SLOTS>")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[schema(max_items = 24)]
     pub add: Vec<VaultSlotRequest>,
     /// Slots that exist, with new wraps or labels; the kind stays.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SLOTS>")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[schema(max_items = 24)]
     pub replace: Vec<VaultSlotRequest>,
     /// Ids of slots to remove.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SLOTS>")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[schema(max_items = 24)]
     pub remove: Vec<String>,
     /// The data key sealed to the server, exactly when `add` has a server slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,6 +266,8 @@ pub struct RotateVaultRequest {
     pub kid: String,
     pub verifier: String,
     pub seal: String,
+    #[serde(deserialize_with = "at_most::<_, _, MAX_SLOTS>")]
+    #[schema(max_items = 24)]
     pub slots: Vec<VaultSlotRequest>,
     /// The old key's MAC that retires it in favor of `kid` (ADR-023).
     pub retired_seal: String,
@@ -267,8 +276,9 @@ pub struct RotateVaultRequest {
     /// The sharing key and trust sealed under the new key, at the stored revision.
     pub sharing: SaveSharingRequest,
     /// All current private group slots, resealed under the new vault key.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_PRIVATE_GROUPS>")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[schema(max_items = 20000)]
     pub own: Vec<VaultOwnSlot>,
     /// The new data key sealed to the server, exactly when `slots` has a server slot.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::lists::at_most;
+
+/// The most scopes a request may list, far above the number that exist.
+const MAX_SCOPES: usize = 16;
+
 /// What a personal access token may do. A service route names the scope it needs. More scopes
 /// may appear in a later release, so clients should skip a value they do not know.
 #[derive(
@@ -69,6 +74,8 @@ pub struct CreateAccessTokenRequest {
     /// 1 to 64 characters, to recognize the token in the list.
     pub name: String,
     /// At least one.
+    #[serde(deserialize_with = "at_most::<_, _, MAX_SCOPES>")]
+    #[schema(max_items = 16)]
     pub scopes: Vec<AccessTokenScope>,
     /// 1 to the server's `AUTH_ACCESS_TOKEN_MAX_DAYS` (365 by default).
     pub expires_in_days: u32,

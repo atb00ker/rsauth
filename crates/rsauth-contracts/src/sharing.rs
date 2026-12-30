@@ -4,8 +4,14 @@
 
 use std::fmt;
 
+use rsauth_core::{
+    ChangesInput, GrantInput, GroupChangeInput, HeaderInput, MAX_CHANGES, MAX_MEMBERS,
+    OwnSlotInput, PastInput, TrustInput,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
+
+use crate::lists::at_most;
 
 /// What `Debug` prints instead of a proof.
 const REDACTED: &str = "***";
@@ -35,6 +41,7 @@ pub struct SharingPublicKey {
 #[schema(as = rsauth::SharingPeopleRequest)]
 pub struct SharingPeopleRequest {
     #[schema(min_items = 1, max_items = 100)]
+    #[serde(deserialize_with = "at_most::<_, _, MAX_MEMBERS>")]
     pub accounts: Vec<String>,
 }
 
@@ -125,11 +132,11 @@ pub struct SharingGrant {
 pub struct SharingChangesRequest {
     /// The vault's proof of key possession.
     pub proof: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_CHANGES>")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SharingGroupChange>>", optional))]
     #[schema(max_items = 2000)]
     pub groups: Vec<SharingGroupChange>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_CHANGES>")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     #[schema(max_items = 2000)]
     pub delete: Vec<String>,
@@ -146,6 +153,52 @@ impl fmt::Debug for SharingChangesRequest {
     }
 }
 
+/// The batch as the core takes it, the same for every framework.
+impl From<SharingChangesRequest> for ChangesInput {
+    fn from(body: SharingChangesRequest) -> Self {
+        let groups = body
+            .groups
+            .into_iter()
+            .map(|group| {
+                let mut input = GroupChangeInput::new(group.id, group.new);
+                input.own = group.own.map(|own| OwnSlotInput {
+                    kid: own.kid,
+                    sealed: own.sealed,
+                    parent: own.parent,
+                });
+                input.headers = group
+                    .headers
+                    .into_iter()
+                    .map(|header| HeaderInput {
+                        header: header.header,
+                        signature: header.signature,
+                    })
+                    .collect();
+                input.grants = group
+                    .grants
+                    .into_iter()
+                    .map(|grant| GrantInput {
+                        account: grant.account,
+                        sealed: grant.sealed,
+                    })
+                    .collect();
+                input.slot = group.slot;
+                input.past = group.past.map(|past| PastInput {
+                    kid: past.kid,
+                    wrap: past.wrap,
+                });
+                input
+            })
+            .collect();
+        let mut input = Self::new(body.proof, groups, body.delete);
+        input.trust = body.trust.map(|trust| TrustInput {
+            revision: trust.revision,
+            sealed: trust.sealed,
+        });
+        input
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -156,11 +209,11 @@ pub struct SharingGroupChange {
     pub new: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<SharingOwnSlot>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, 2>")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SharingHeader>>", optional))]
     #[schema(max_items = 2)]
     pub headers: Vec<SharingHeader>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_MEMBERS>")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<SharingGrant>>", optional))]
     #[schema(max_items = 100)]
     pub grants: Vec<SharingGrant>,

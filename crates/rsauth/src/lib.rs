@@ -186,11 +186,11 @@ pub use rsauth_core::{
     APPLE_ISSUER, AdminService, Assurance, AuthConfig, AuthConfigBuilder, AuthError, AuthMethod,
     AuthResult, AuthService, Caller, ClientInfo, ConfigError, DeviceCode, DevicePoll,
     DeviceService, DisplayName, Email, EmailBuilder, EmailConfig, ForwardBuilder, ForwardConfig,
-    GOOGLE_ISSUER, GOOGLE_KEYS_URL, Ignored, IpRange, Lockout, MAX_SESSIONS, Mail, Mailer,
-    MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts, OIDC_ALGORITHMS, OidcBuilder,
-    OidcConfig, OidcProvider, Page, Password, Principal, Purpose, RESPONSE_HEADERS, RateLimiter,
-    Role, Session, SessionId, SessionService, SessionToken, SetupStatus, SignedIn, Signups, User,
-    UserChanges, UserId, Username, bearer, client_ip,
+    GOOGLE_ISSUER, GOOGLE_KEYS_URL, HeldBody, Ignored, IpRange, Lockout, MAX_HELD_BYTES,
+    MAX_SESSIONS, Mail, Mailer, MicrosoftBuilder, MicrosoftCloud, MicrosoftConfig, NewAccounts,
+    OIDC_ALGORITHMS, OidcBuilder, OidcConfig, OidcProvider, Page, Password, Principal, Purpose,
+    RESPONSE_HEADERS, RateLimiter, Role, Session, SessionId, SessionService, SessionToken,
+    SetupStatus, SignedIn, Signups, User, UserChanges, UserId, Username, bearer, client_ip,
 };
 /// Security keys and passkeys as a second factor (ADR-009), while `AUTH_MFA_WEBAUTHN` is on:
 /// the relying party, the options for the browser, the browser's responses

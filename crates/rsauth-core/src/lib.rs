@@ -99,12 +99,12 @@ pub use crate::services::{
     AccessLeft, AccessTokenService, AdminService, AuthService, ChangesInput, CreatedAccessToken,
     DEVICE_CODE_SECS, DEVICE_POLL_SECS, Decided, DeviceCode, DeviceExchange, DeviceGrant,
     DeviceOffer, DeviceService, Enrollment, GrantInput, GroupChangeInput, GroupRow, GroupWrites,
-    HeaderInput, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MemberAction, MemberRow,
-    MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault, Notice, OidcProvider,
-    OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, PastInput, RateLimiter, RecordCounts,
-    RekeyedSlot, Review, Rotation, SessionService, SetupStatus, SharingService, SignIn, SignedIn,
-    SignupInput, SignupService, Slot, SlotInput, StoredGroup, StoredGroups, StoredVault, TotpSetup,
-    TrustInput, UserChanges, VaultChange, VaultService,
+    HeaderInput, HeldBody, Invitee, JobSharing, JobVault, KdfInput, LoginGuard, MAX_HELD_BYTES,
+    MemberAction, MemberRow, MfaProof, MfaService, MfaStep, MfaSummary, NewAccessToken, NewVault,
+    Notice, OidcProvider, OpaqueChange, OpaqueSignIn, OpaqueStep, PasskeyStart, PastInput,
+    RateLimiter, RecordCounts, RekeyedSlot, Review, Rotation, SessionService, SetupStatus,
+    SharingService, SignIn, SignedIn, SignupInput, SignupService, Slot, SlotInput, StoredGroup,
+    StoredGroups, StoredVault, TotpSetup, TrustInput, UserChanges, VaultChange, VaultService,
 };
 #[cfg(feature = "email")]
 pub use crate::services::{

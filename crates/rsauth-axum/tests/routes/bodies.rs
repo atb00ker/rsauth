@@ -1,6 +1,6 @@
-//! Bodies that never arrive, on every documented route that takes one: the request ends with the
-//! wait for its answer, and by itself after a minute. A request whose body arrived runs to its
-//! end.
+//! Bodies on every documented route that takes one. One that never arrives ends with the wait for
+//! its answer, and by itself after a minute; a request whose body arrived runs to its end. One
+//! account holds only its share of the memory, and every list has a maximum that ends the reading.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use axum::Router;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{Method, Request, StatusCode};
 use http_body::Frame;
+use http_body_util::BodyExt;
 use jiff::Timestamp;
 use rsauth_core::entities::{Caller, Session, User};
 use rsauth_core::ports::{DeviceClient, DevicePoll, DeviceRepository, DeviceTiming};
@@ -25,20 +26,28 @@ use rsauth_core::{
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::support::{App, SETUP, encode, get, post, send};
+use crate::support::{App, SETUP, encode, get, patch, post, send};
 
-/// A body that never ends, and whether anything read from it.
-struct Unfinished(Arc<AtomicBool>);
+/// A body that never ends after its first part, and whether anything waits for the rest.
+#[derive(Default)]
+struct Unfinished {
+    part: Bytes,
+    waiting: Arc<AtomicBool>,
+}
 
 impl HttpBody for Unfinished {
     type Data = Bytes;
     type Error = axum::Error;
 
     fn poll_frame(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
-        self.0.store(true, Ordering::Relaxed);
+        let part = std::mem::take(&mut self.part);
+        if !part.is_empty() {
+            return Poll::Ready(Some(Ok(Frame::data(part))));
+        }
+        self.waiting.store(true, Ordering::Relaxed);
         Poll::Pending
     }
 }
@@ -100,6 +109,7 @@ struct Operation {
     method: Method,
     path: String,
     content_type: String,
+    schema: Value,
 }
 
 impl Operation {
@@ -124,6 +134,8 @@ struct Everything {
     router: Router,
     token: String,
     operations: Vec<Operation>,
+    /// The API description.
+    api: Value,
     background: Background,
 }
 
@@ -188,10 +200,12 @@ async fn everything() -> Everything {
             let Some(content) = operation["requestBody"]["content"].as_object() else {
                 continue;
             };
+            let (content_type, media) = content.iter().next().expect("a content type");
             operations.push(Operation {
                 method: method.to_uppercase().parse().expect("a method"),
                 path: path.replace("{id}", "00000000-0000-4000-8000-000000000001"),
-                content_type: content.keys().next().expect("a content type").clone(),
+                content_type: content_type.clone(),
+                schema: media["schema"].clone(),
             });
         }
     }
@@ -200,6 +214,7 @@ async fn everything() -> Everything {
         router: router.into(),
         token,
         operations,
+        api,
         background,
     }
 }
@@ -219,8 +234,9 @@ async fn settles(done: impl Fn() -> bool) -> bool {
 async fn a_request_without_its_body_ends_with_the_wait_for_it() {
     let app = everything().await;
     for operation in &app.operations {
-        let read = Arc::new(AtomicBool::new(false));
-        let request = operation.request(&app.token, Body::new(Unfinished(read.clone())));
+        let body = Unfinished::default();
+        let read = body.waiting.clone();
+        let request = operation.request(&app.token, Body::new(body));
         let answer = tokio::spawn(app.router.clone().oneshot(request));
         assert!(
             settles(|| read.load(Ordering::Relaxed)).await,
@@ -242,7 +258,7 @@ async fn a_request_without_its_body_ends_with_the_wait_for_it() {
 async fn a_body_that_never_arrives_is_given_up_on_every_route() {
     let app = everything().await;
     for operation in &app.operations {
-        let body = Body::new(Unfinished(Arc::default()));
+        let body = Body::new(Unfinished::default());
         let answer = app
             .router
             .clone()
@@ -307,4 +323,148 @@ async fn a_request_whose_body_arrived_runs_to_its_end() {
     assert!(settles(|| app.fakes.store.all_users().len() == 1).await);
     let reply = send(&app.router, get("/auth/setup")).await;
     assert_eq!(reply.body["data"]["needsSetup"], false);
+}
+
+#[tokio::test]
+async fn one_account_reaches_its_limit_while_another_is_served() {
+    const PART: usize = 11 * 1024 * 1024;
+    let app = App::start().await;
+    let root = app.root().await;
+    app.create(&root, "jane", "user").await;
+    let jane = app.login("jane").await;
+    let changes = |body: Body| {
+        Request::post("/auth/sharing/changes")
+            .header("authorization", format!("Bearer {root}"))
+            .header("content-type", "application/json")
+            .body(body)
+            .expect("valid request")
+    };
+    let full = || Body::from(vec![b' '; PART]);
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let body = Unfinished {
+            part: Bytes::from(vec![b' '; PART]),
+            ..Unfinished::default()
+        };
+        let waiting = body.waiting.clone();
+        held.push(tokio::spawn(
+            app.router.clone().oneshot(changes(Body::new(body))),
+        ));
+        assert!(settles(|| waiting.load(Ordering::Relaxed)).await);
+    }
+    let answer = async |request| {
+        let response = app.router.clone().oneshot(request).await;
+        response.expect("infallible")
+    };
+    let refused = answer(changes(full())).await;
+    assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.headers().contains_key("retry-after"));
+    let small = json!({ "displayName": "Jane" });
+    let reply = app
+        .send(patch("/auth/me").token(&jane).json(small.clone()))
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    let reply = app.send(patch("/auth/me").token(&root).json(small)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+
+    held.pop().expect("held").abort();
+    tokio::task::yield_now().await;
+    let mut status = StatusCode::TOO_MANY_REQUESTS;
+    for _ in 0..100 {
+        status = answer(changes(full())).await.status();
+        if status != StatusCode::TOO_MANY_REQUESTS {
+            break;
+        }
+    }
+    assert_eq!(status, StatusCode::BAD_REQUEST, "read, and no JSON");
+}
+
+/// A value of `schema` with its lists empty, without what it does not require.
+fn sample(api: &Value, schema: &Value) -> Value {
+    let schema = resolve(api, schema);
+    if let Some(first) = schema["enum"].get(0) {
+        return first.clone();
+    }
+    match kind(schema) {
+        "object" => {
+            let required = schema["required"].as_array().cloned().unwrap_or_default();
+            let properties = required.iter().filter_map(Value::as_str);
+            properties
+                .map(|name| (name.to_owned(), sample(api, &schema["properties"][name])))
+                .collect()
+        }
+        "array" => json!([]),
+        "boolean" => json!(false),
+        "integer" | "number" => json!(1),
+        _ => json!("a"),
+    }
+}
+
+fn kind(schema: &Value) -> &str {
+    let kind = &schema["type"];
+    kind.as_str()
+        .or_else(|| kind[0].as_str())
+        .unwrap_or("string")
+}
+
+/// The schema that `schema` names, also as one of a value that may be null.
+fn resolve<'a>(api: &'a Value, schema: &'a Value) -> &'a Value {
+    let named = schema["oneOf"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|choice| choice.get("$ref").is_some())
+        .unwrap_or(schema);
+    match named["$ref"].as_str() {
+        Some(name) => {
+            let name = name.rsplit('/').next().expect("a name");
+            &api["components"]["schemas"][name]
+        }
+        None => named,
+    }
+}
+
+/// Every list in `schema`: its path, and a body in which it has one element too many.
+fn overfull(api: &Value, schema: &Value, path: &str) -> Vec<(String, Value)> {
+    let schema = resolve(api, schema);
+    if kind(schema) == "array" {
+        let maximum = schema["maxItems"].as_u64();
+        let maximum = maximum.unwrap_or_else(|| panic!("{path} names no maximum"));
+        let element = sample(api, &schema["items"]);
+        let too_many = usize::try_from(maximum).expect("a small number") + 1;
+        let mut lists = vec![(path.to_owned(), json!(vec![element; too_many]))];
+        let inner = overfull(api, &schema["items"], &format!("{path}[]"));
+        lists.extend(
+            inner
+                .into_iter()
+                .map(|(path, value)| (path, json!([value]))),
+        );
+        return lists;
+    }
+    let mut lists = Vec::new();
+    for (name, property) in schema["properties"].as_object().into_iter().flatten() {
+        for (path, value) in overfull(api, property, &format!("{path}.{name}")) {
+            let mut body = sample(api, schema);
+            body[name] = value;
+            lists.push((path, body));
+        }
+    }
+    lists
+}
+
+#[tokio::test]
+async fn the_reading_of_every_list_ends_at_its_maximum() {
+    let app = everything().await;
+    let mut lists = 0;
+    for operation in &app.operations {
+        for (path, body) in overfull(&app.api, &operation.schema, &operation.describe()) {
+            let request = operation.request(&app.token, Body::from(body.to_string()));
+            let response = app.router.clone().oneshot(request).await;
+            let bytes = response.expect("infallible").into_body().collect().await;
+            let answer = String::from_utf8_lossy(&bytes.expect("a body").to_bytes()).into_owned();
+            assert!(answer.contains("a list has at most"), "{path}: {answer}");
+            lists += 1;
+        }
+    }
+    assert!(lists > 10, "{lists} lists");
 }

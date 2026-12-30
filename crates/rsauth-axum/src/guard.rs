@@ -3,18 +3,21 @@
 //! request extensions, or answers `401` with the error body.
 
 use std::convert::Infallible;
+use std::error::Error;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use axum::body::{Body, Bytes, HttpBody};
-use axum::extract::{FromRequest, Request};
+use axum::RequestExt;
+use axum::body::{Body, HttpBody};
+use axum::extract::Request;
 use axum::http::header::AUTHORIZATION;
-use axum::http::{Extensions, HeaderMap};
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use rsauth_core::{AuthError, AuthResult, AuthService, Role, Scope, bearer};
+use http_body_util::{BodyExt, LengthLimitError};
+use rsauth_core::{AuthError, AuthResult, AuthService, HeldBody, Role, Scope, bearer};
 use tower::{Layer, Service};
 
 use crate::arrival::in_time;
@@ -55,7 +58,9 @@ use crate::request_id::{request_id, within};
 ///   read, and again once the whole body has arrived, so a caller who held it back and lost
 ///   access meanwhile is refused. The guard buffers the body for this, up to the route's
 ///   `DefaultBodyLimit` (2 MB unless a layer outside the guard sets another), and answers `408`
-///   when it has not arrived within 60 seconds. [`Guard::stream`] leaves the body to the handler.
+///   when it has not arrived within 60 seconds. The bodies of one account hold at most
+///   `MAX_HELD_BYTES` together, the next one gets `429` (`RATE_LIMITED`). [`Guard::stream`] leaves
+///   the body to the handler.
 /// - Handlers read the caller with the [`AuthUser`] or `OptionalAuthUser` extractor, and their
 ///   [`HttpError`] responses echo the `X-Request-Id` header as `requestId`.
 #[derive(Clone)]
@@ -166,7 +171,11 @@ impl Guard {
 
     /// [`Guard::check`] on the headers, then, for a caller with a body still to come, the body
     /// and the check once more: access may have ended while the body was on its way.
-    async fn admit(&self, request: &mut Request) -> Result<Option<AuthUser>, HttpError> {
+    /// The body counts against what the account may hold until the request is done.
+    async fn admit(
+        &self,
+        request: &mut Request,
+    ) -> Result<(Option<AuthUser>, Option<HeldBody>), HttpError> {
         let outer = request.extensions().get::<AuthUser>().cloned();
         if outer.is_some() && request.extensions().get::<Guarded>().is_none() {
             // The application's own middleware inserted this caller: no guard, this one or one
@@ -176,18 +185,23 @@ impl Guard {
         let user = self
             .check(outer, request.headers(), request.extensions())
             .await?;
-        if user.is_none()
-            || self.stream
-            || request.extensions().get::<Received>().is_some()
-            || request.body().is_end_stream()
-        {
-            return Ok(user);
-        }
-        receive(request).await?;
+        let caller = match user {
+            Some(caller)
+                if !self.stream
+                    && request.extensions().get::<Received>().is_none()
+                    && !request.body().is_end_stream() =>
+            {
+                caller
+            }
+            user => return Ok((user, None)),
+        };
+        let mut held = self.auth.hold_body(caller.user_id);
+        in_time(receive(request, &mut held)).await??;
         request.extensions_mut().insert(Received);
-        Ok(self
+        let user = self
             .check(None, request.headers(), request.extensions())
-            .await?)
+            .await?;
+        Ok((user, Some(held)))
     }
 
     async fn verify(&self, headers: &HeaderMap) -> AuthResult<Option<AuthUser>> {
@@ -267,7 +281,7 @@ where
         Box::pin(async move {
             let id = request_id(request.headers());
             match guard.admit(&mut request).await {
-                Ok(user) => {
+                Ok((user, _held)) => {
                     request.extensions_mut().insert(Guarded);
                     match user {
                         Some(user) => {
@@ -294,17 +308,37 @@ where
 #[derive(Clone, Copy)]
 struct Received;
 
-/// Reads the whole body of `request` in time and within the route's body limit, and puts it back
-/// for the handler.
-async fn receive(request: &mut Request) -> Result<(), HttpError> {
-    let mut body = Request::new(std::mem::take(request.body_mut()));
+/// Reads the whole body of `request` within the route's body limit and what the account may hold,
+/// and puts it back for the handler. The parts join one buffer as they come, so that many small
+/// ones take no more memory than a few large ones.
+async fn receive(request: &mut Request, held: &mut HeldBody) -> Result<(), HttpError> {
+    let mut limited = Request::new(std::mem::take(request.body_mut()));
     // Carries the route's `DefaultBodyLimit`.
-    *body.extensions_mut() = request.extensions().clone();
-    let bytes = in_time(Bytes::from_request(body, &()))
-        .await?
-        .map_err(|rejection| unread(rejection.status(), rejection.body_text()))?;
+    *limited.extensions_mut() = request.extensions().clone();
+    let mut body = limited.with_limited_body().into_body();
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|error| unreadable(&error))?;
+        if let Some(part) = frame.data_ref() {
+            held.take(part.len())?;
+            bytes.extend_from_slice(part);
+        }
+    }
     *request.body_mut() = Body::from(bytes);
     Ok(())
+}
+
+/// `413` for a body over the route's limit, else `400`.
+fn unreadable(error: &axum::Error) -> HttpError {
+    let mut status = StatusCode::BAD_REQUEST;
+    let mut cause: Option<&(dyn Error + 'static)> = Some(error);
+    while let Some(error) = cause {
+        if error.is::<LengthLimitError>() {
+            status = StatusCode::PAYLOAD_TOO_LARGE;
+        }
+        cause = error.source();
+    }
+    unread(status, "The request body could not be read.".to_owned())
 }
 
 /// The token of the `Authorization` header ([`bearer`]), or `None` when the header is missing,

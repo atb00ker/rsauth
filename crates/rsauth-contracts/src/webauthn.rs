@@ -28,8 +28,12 @@ use rsauth_core::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::lists::at_most;
 use crate::tokens::AccessTokenChoice;
 use uuid::Uuid;
+
+/// The most transports a browser may list for a key, far above the number that exist.
+const MAX_TRANSPORTS: usize = 32;
 
 /// What `Debug` prints instead of a challenge or a signed response.
 const REDACTED: &str = "***";
@@ -261,8 +265,9 @@ pub struct WebAuthnAttestationResponse {
     #[schema(rename = "clientDataJSON")]
     pub client_data_json: String,
     pub attestation_object: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_TRANSPORTS>")]
     #[cfg_attr(feature = "ts", ts(optional = nullable))]
+    #[schema(max_items = 32)]
     pub transports: Vec<String>,
     /// Sent by browsers, not read: the server takes these from `attestationObject`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
