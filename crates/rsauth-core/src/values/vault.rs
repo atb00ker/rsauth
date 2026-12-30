@@ -36,8 +36,6 @@ pub(crate) const ENCRYPTION_KEY_BYTES: usize = 1216;
 pub(crate) const SIGNING_KEY_BYTES: usize = 32;
 /// Longest WebAuthn credential id in bytes (the WebAuthn limit).
 pub(crate) const CREDENTIAL_BYTES: usize = 1023;
-/// Longest scheme name in characters.
-pub(crate) const SCHEME_CHARS: usize = 64;
 /// Longest slot label in characters.
 pub(crate) const LABEL_CHARS: usize = 64;
 
@@ -348,14 +346,14 @@ impl fmt::Display for GroupId {
     }
 }
 
-/// The scheme of a vault header (ADR-007, ADR-018): how the client derives the key id, the
+/// The scheme of a vault header and of its slots (ADR-007, ADR-018): how the client derives the key id, the
 /// verifier, and the seal from the data key. Stored with every vault (`auth.vaults.scheme`), so
 /// a second scheme can run beside the first; the server refuses schemes it does not know. More
 /// schemes may come.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum VaultScheme {
-    /// `rsauth/v1`: the scheme of the RSAuth client library (`seal/v1`, `proof/v2`, `wrap/v2`).
+    /// `rsauth/v1`: the scheme of the RSAuth client library (`seal/v1`, `proof/v1`, `wrap/v1`).
     RsAuthV1,
 }
 
@@ -373,33 +371,6 @@ impl VaultScheme {
             .into_iter()
             .find(|scheme| scheme.as_str() == text)
             .ok_or_else(|| AuthError::validation(field, "Must be rsauth/v1."))
-    }
-}
-
-/// The format of a wrap: `rsauth/v1`, or a name an application registered for wraps it made
-/// earlier. 1 to 64 characters of `a-z`, `0-9`, `.`, `_`, `/`, `-`.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct Scheme(String);
-
-impl Scheme {
-    /// The scheme of the RSAuth client library.
-    pub const RSAUTH_V1: &'static str = "rsauth/v1";
-
-    pub fn parse(text: &str, field: &str) -> AuthResult<Self> {
-        let allowed = |symbol: char| {
-            symbol.is_ascii_lowercase() || symbol.is_ascii_digit() || "._/-".contains(symbol)
-        };
-        if text.is_empty() || text.len() > SCHEME_CHARS || !text.chars().all(allowed) {
-            return Err(AuthError::validation(
-                field,
-                format!("Must be 1 to {SCHEME_CHARS} characters of a-z, 0-9, ., _, / and -."),
-            ));
-        }
-        Ok(Self(text.to_owned()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
     }
 }
 
@@ -593,12 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn schemes_and_labels_are_bounded() {
-        assert!(Scheme::parse("rsauth/v1", "scheme").is_ok());
-        assert!(Scheme::parse("my-app/keyring/v1", "scheme").is_ok());
-        assert!(Scheme::parse("", "scheme").is_err());
-        assert!(Scheme::parse("Upper", "scheme").is_err());
-        assert!(Scheme::parse(&"a".repeat(65), "scheme").is_err());
+    fn labels_are_bounded() {
         assert_eq!(
             Label::parse("Blue key", "label").expect("valid").as_str(),
             "Blue key"

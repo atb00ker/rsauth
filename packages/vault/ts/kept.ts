@@ -15,7 +15,7 @@ import {
   standing,
 } from "#vault";
 
-const DATABASE = "rsauth";
+const DATABASE = "rsauth-kept";
 const STORE = "kept";
 const CHANNEL = "rsauth/vault/kept";
 const LABEL = "rsauth/vault/kept/v1";
@@ -73,10 +73,8 @@ function serverName(server: string): string {
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 2);
-    request.onupgradeneeded = ({ oldVersion }) => {
-      if (oldVersion === 0) request.result.createObjectStore(STORE);
-    };
+    const request = indexedDB.open(DATABASE, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });

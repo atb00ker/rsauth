@@ -4,8 +4,8 @@
 use jiff::Timestamp;
 
 use crate::values::{
-    CredentialId, KdfParams, Kid, Label, PrfSalt, RetiredWrap, RpId, Salt, Scheme, Seal, SlotId,
-    SlotKind, UserId, VaultScheme, Verifier, Wrap,
+    CredentialId, KdfParams, Kid, Label, PrfSalt, RetiredWrap, RpId, Salt, Seal, SlotId, SlotKind,
+    UserId, VaultScheme, Verifier, Wrap,
 };
 
 /// The most slots one vault holds.
@@ -18,7 +18,7 @@ pub const MAX_SLOTS: usize = 24;
 pub struct KeySlot {
     pub id: SlotId,
     pub kind: SlotKind,
-    pub scheme: Scheme,
+    pub scheme: VaultScheme,
     pub label: Label,
     /// Argon2id parameters; set for passphrase slots only.
     pub kdf: Option<KdfParams>,
@@ -57,7 +57,7 @@ impl KeySlot {
     pub fn new(
         id: SlotId,
         kind: SlotKind,
-        scheme: Scheme,
+        scheme: VaultScheme,
         label: Label,
         wrap: Option<Wrap>,
         at: Timestamp,

@@ -372,6 +372,16 @@ async fn slot_sets_are_checked_on_create() {
             vec![SlotInput::new(
                 RECOVERY_SLOT,
                 "recovery_key",
+                "my-app/keyring/v1",
+                "",
+                wrap(1),
+            )],
+            "slots[0].scheme",
+        ),
+        (
+            vec![SlotInput::new(
+                RECOVERY_SLOT,
+                "recovery_key",
                 "rsauth/v1",
                 "",
                 "x.y",
@@ -475,17 +485,22 @@ async fn security_key_slots_store_their_relying_party() {
 
 #[tokio::test]
 async fn new_passphrase_slots_meet_the_argon2_floor() {
-    let weak = |scheme: &str, m: u32, t: u32| {
-        SlotInput::new(PASSPHRASE_SLOT, "passphrase", scheme, "Passphrase", wrap(1))
-            .kdf(KdfInput::new("argon2id", m, t, 1, encode(&[1; 16])))
+    let weak = |m: u32, t: u32| {
+        SlotInput::new(
+            PASSPHRASE_SLOT,
+            "passphrase",
+            "rsauth/v1",
+            "Passphrase",
+            wrap(1),
+        )
+        .kdf(KdfInput::new("argon2id", m, t, 1, encode(&[1; 16])))
     };
-    // OWASP's weakest settings and stronger pass, whatever the scheme.
+    // OWASP's weakest settings and stronger pass.
     for (slot, accepted) in [
-        (weak("rsauth/v1", 19 * 1024, 2), true),
-        (weak("rsauth/v1", 46 * 1024, 1), true),
-        (weak("rsauth/v1", 46 * 1024 - 1, 1), false),
-        (weak("rsauth/v1", 19 * 1024, 1), false),
-        (weak("example/v1", 19 * 1024, 1), false),
+        (weak(19 * 1024, 2), true),
+        (weak(46 * 1024, 1), true),
+        (weak(46 * 1024 - 1, 1), false),
+        (weak(19 * 1024, 1), false),
     ] {
         let setup = setup().await;
         let result = setup
@@ -512,7 +527,7 @@ async fn new_passphrase_slots_meet_the_argon2_floor() {
     }
     // A change that adds or replaces a passphrase slot is held to the same floor.
     let setup = created().await;
-    let change = VaultChange::new(1, proof(1), seal(2)).replace(weak("rsauth/v1", 19 * 1024, 1));
+    let change = VaultChange::new(1, proof(1), seal(2)).replace(weak(19 * 1024, 1));
     let error = setup
         .vault
         .change(&setup.caller, change)

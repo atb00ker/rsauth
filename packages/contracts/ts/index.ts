@@ -413,7 +413,6 @@ export const AUTH_ERROR_CODES = [
   "VAULT_TRANSFER_PENDING",
   "PROOF_INVALID",
   "LAST_SLOT",
-  "SHARING_MISSING",
   "SHARING_CONFLICT",
   "LEFT_GROUP",
   "VAULT_IN_USE",
@@ -637,13 +636,13 @@ export const setupStatusResponseSchema = z.object({
   /** Password recovery by email is on (`/auth/password/forgot` and `/reset`). */
   passwordRecovery: z.boolean(),
   /** Administrators can issue local password enrollments on this deployment. */
-  administratorPasswordEnrollment: z.boolean().default(false),
+  administratorPasswordEnrollment: z.boolean(),
   /** Administrator MFA reset is explicitly enabled on this deployment. */
-  administratorMfaReset: z.boolean().default(false),
+  administratorMfaReset: z.boolean(),
   /** New accounts start with end-to-end encryption: show the recovery key before the first vault. */
-  endToEndByDefault: z.boolean().default(false),
+  endToEndByDefault: z.boolean(),
   /** Adding or removing a second factor asks the person about `accessTokens`; else leave it out. */
-  accessTokenChoice: z.boolean().default(false),
+  accessTokenChoice: z.boolean(),
 }) satisfies z.ZodType<SetupStatusResponse>;
 
 export const microsoftSetupRequestSchema = z.object({
@@ -1436,12 +1435,15 @@ const relyingPartyId = z
     "Must be a lowercase domain name with at least one dot, or localhost."
   );
 
+/** The scheme the server accepts for a vault header and its slots (ADR-018). */
+const vaultScheme = z.literal("rsauth/v1");
+
 /** A slot as the client sends it. Unknown fields fail, as on the server. */
 export const vaultSlotRequestSchema = z
   .strictObject({
     id: z.uuid(),
     kind: vaultSlotKindSchema,
-    scheme: z.string().regex(/^[a-z0-9._/-]{1,64}$/),
+    scheme: vaultScheme,
     label: z
       .string()
       .max(64)
@@ -1524,9 +1526,6 @@ export const vaultSlotResponseSchema = z.object({
   createdAt: timestamp,
   updatedAt: timestamp,
 }) satisfies z.ZodType<VaultSlotResponse>;
-
-/** The vault header schemes the server accepts (ADR-018). */
-const vaultScheme = z.literal("rsauth/v1");
 
 export const vaultResponseSchema = z.object({
   scheme: z.string(),

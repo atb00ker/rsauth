@@ -13,9 +13,9 @@ use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthResult, CredentialId, KdfParams, KeySlot, Kid, Label, PrfSalt,
     RETIRED_KEYS_PAGE, Replaced, RetiredKey, RetiredSummary, RetiredWrap, RpId, STARTED_OVER_PAGE,
-    Salt, Scheme, Seal, ServerCopy, SharingKey, Signature, SlotId, SlotKind, StartedOver,
-    StoredVault, Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus,
-    VaultTransferOp, VaultTransferReply, VaultTransferSession, Verifier, Wrap,
+    Salt, Seal, ServerCopy, SharingKey, Signature, SlotId, SlotKind, StartedOver, StoredVault,
+    Successor, UserId, Vault, VaultRepository, VaultScheme, VaultStatus, VaultTransferOp,
+    VaultTransferReply, VaultTransferSession, Verifier, Wrap,
 };
 use sqlx::{PgConnection, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -211,7 +211,7 @@ impl TryFrom<SlotRow> for KeySlot {
         let mut slot = Self::new(
             SlotId::from(row.id),
             SlotKind::parse(&row.kind, "kind").map_err(decode)?,
-            Scheme::parse(&row.scheme, "scheme").map_err(decode)?,
+            VaultScheme::parse(&row.scheme, "scheme").map_err(decode)?,
             Label::parse(&row.label, "label").map_err(decode)?,
             row.wrap
                 .as_deref()

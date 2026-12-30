@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use rsauth_core::{
     AuthError, CredentialId, EncryptionKey, KdfParams, KeySlot, Kid, Label, PrfSalt, PublicKey,
-    Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt, Scheme, Seal,
-    SealedIdentity, SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver, Successor,
-    UserId, UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
+    Replaced, RetiredKey, RetiredWrap, Role, RpId, SHARING_SCHEME, Salt, Seal, SealedIdentity,
+    SealedTrust, SharingKey, SigningKey, SlotId, SlotKind, StartedOver, Successor, UserId,
+    UserRepository, Vault, VaultRepository, VaultScheme, Verifier, Wrap,
 };
 use rsauth_postgres::{SqlxUserRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -37,12 +37,12 @@ fn wrap(byte: u8) -> Wrap {
 }
 
 fn slots() -> Vec<KeySlot> {
-    let scheme = Scheme::parse("rsauth/v1", "scheme").expect("scheme");
+    let scheme = VaultScheme::RsAuthV1;
     vec![
         KeySlot::new(
             id(1),
             SlotKind::Passphrase,
-            scheme.clone(),
+            scheme,
             Label::parse("Passphrase", "label").expect("label"),
             Some(wrap(1)),
             at(0),
@@ -51,7 +51,7 @@ fn slots() -> Vec<KeySlot> {
         KeySlot::new(
             id(2),
             SlotKind::SecurityKey,
-            scheme.clone(),
+            scheme,
             Label::parse("Blue key", "label").expect("label"),
             Some(wrap(2)),
             at(0),
@@ -64,7 +64,7 @@ fn slots() -> Vec<KeySlot> {
         KeySlot::new(
             id(3),
             SlotKind::RecoveryKey,
-            Scheme::parse("my-app/keyring/v1", "scheme").expect("scheme"),
+            scheme,
             Label::default(),
             Some(wrap(3)),
             at(0),
@@ -72,7 +72,7 @@ fn slots() -> Vec<KeySlot> {
         KeySlot::new(
             id(4),
             SlotKind::SecurityKey,
-            scheme.clone(),
+            scheme,
             Label::parse("Phone passkey", "label").expect("label"),
             Some(wrap(4)),
             at(0),
@@ -135,7 +135,7 @@ fn sharing(vault: &Vault, revision: i64) -> SharingKey {
 
 /// `vault` with a server slot.
 fn with_server(mut vault: Vault) -> Vault {
-    let scheme = Scheme::parse("rsauth/v1", "scheme").expect("scheme");
+    let scheme = VaultScheme::RsAuthV1;
     let kind = SlotKind::Server;
     let slot = KeySlot::new(id(7), kind, scheme, Label::default(), None, at(0));
     vault.slots.push(slot);
