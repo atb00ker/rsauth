@@ -235,19 +235,21 @@ pub use rsauth_core::{
 /// `auth.vault()`, its inputs, and what it returns. [`VaultService::open_for`] opens an account
 /// that the server can open for one job, with an [`AccountKey`].
 pub use rsauth_core::{
-    AccountKey, JobVault, KdfInput, KeySlot, NewVault, RETIRED_KEYS_PAGE, Refusal, RetiredKey,
-    Rotation, STARTED_OVER_PAGE, SlotInput, SlotKind, StartedOver, Successor, Vault, VaultChange,
-    VaultScheme, VaultService, VaultStatus, VaultTransferOffer, admit,
+    AccountKey, JobVault, KdfInput, KeySlot, NewVault, RETIRED_KEYS_PAGE, Refusal, RekeyedSlot,
+    RetiredKey, Rotation, STARTED_OVER_PAGE, SlotInput, SlotKind, StartedOver, Successor, Vault,
+    VaultChange, VaultScheme, VaultService, VaultStatus, VaultTransferOffer,
+    VaultTransferOfferInput, admit,
 };
 /// Sharing between encrypted accounts (ADR-024): [`SharingService`] at `auth.sharing()`, its
 /// inputs, and what it returns. An application's server asks
 /// [`SharingService::membership`] who is in a group, and checks each shared record with [`admit`]
 /// and [`Membership::status`].
 pub use rsauth_core::{
-    Changed, ChangesInput, GROUPS_PAGE, GROUPS_PAGE_BYTES, GroupAccess, GroupChangeInput,
-    GroupChanges, GroupId, GroupItem, GroupPage, GroupPerson, JobSharing, MANAGERS_PAGE,
-    MAX_MEMBERS, Membership, OwnSlot, PastKey, PublicKey, SHARING_SCHEME, SharingInput, SharingKey,
-    SharingService, SignedHeader, Since,
+    Changed, ChangesInput, GROUPS_PAGE, GROUPS_PAGE_BYTES, GrantInput, GroupAccess,
+    GroupChangeInput, GroupChanges, GroupId, GroupItem, GroupPage, GroupPerson, HeaderInput,
+    JobSharing, MANAGERS_PAGE, MAX_MEMBERS, Membership, OwnSlot, OwnSlotInput, PastInput, PastKey,
+    PublicKey, PublicKeyInput, SHARING_SCHEME, SharingInput, SharingKey, SharingService,
+    SignedHeader, Since, TrustInput,
 };
 /// Encryption at rest (ADR-028) for what the server has to read: the server key
 /// (`AUTH_ENCRYPTION_KEY`, which Postgres storage needs), and the [`Sealer`] that seals an
@@ -317,8 +319,8 @@ pub mod ports {
     pub use rsauth_core::Names;
     pub use rsauth_core::{
         ALGORITHMS, Added, Ceremony, CeremonyPurpose, EDDSA, ES256, Expectation, ML_DSA_44,
-        ML_DSA_65, ML_DSA_87, NewCredential, PasskeyChallenge, PasskeyRepository, PasskeyVerifier,
-        RS256, Rejection, Removal, Verified,
+        ML_DSA_65, ML_DSA_87, MustRemain, NewCredential, PasskeyChallenge, PasskeyRepository,
+        PasskeyVerifier, RS256, Rejection, Removal, Verified,
     };
     pub use rsauth_core::{
         AccessTokenRepository, Admission, Attempt, Challenge, ChallengeId, ChallengeKey, Clock,
@@ -531,24 +533,40 @@ pub mod vault {
             .into_iter()
             .map(|edit| {
                 let mut input = crate::GroupChangeInput::new(edit.id, edit.new);
-                input.own = edit.own.map(|own| (own.kid, own.sealed, own.parent));
+                input.own = edit.own.map(|own| crate::OwnSlotInput {
+                    kid: own.kid,
+                    sealed: own.sealed,
+                    parent: own.parent,
+                });
                 input.headers = edit
                     .headers
                     .into_iter()
-                    .map(|header| (header.header, header.signature))
+                    .map(|header| crate::HeaderInput {
+                        header: header.header,
+                        signature: header.signature,
+                    })
                     .collect();
                 input.grants = edit
                     .grants
                     .into_iter()
-                    .map(|grant| (grant.account, grant.sealed))
+                    .map(|grant| crate::GrantInput {
+                        account: grant.account,
+                        sealed: grant.sealed,
+                    })
                     .collect();
                 input.slot = edit.slot;
-                input.past = edit.past.map(|past| (past.kid, past.wrap));
+                input.past = edit.past.map(|past| crate::PastInput {
+                    kid: past.kid,
+                    wrap: past.wrap,
+                });
                 input
             })
             .collect();
         let mut input = crate::ChangesInput::new(changes.proof.as_str(), groups, changes.delete);
-        input.trust = changes.trust.map(|trust| (trust.revision, trust.sealed));
+        input.trust = changes.trust.map(|trust| crate::TrustInput {
+            revision: trust.revision,
+            sealed: trust.sealed,
+        });
         input
     }
 

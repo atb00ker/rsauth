@@ -11,6 +11,7 @@ use rsauth_contracts::{
 use crate::error::HttpError;
 use crate::extract::{AuthUser, JsonBody};
 use crate::state::AuthState;
+use rsauth_core::{PublicKeyInput, VaultTransferOfferInput};
 
 /// Starts a transfer from the initiating device's signed-in session.
 #[utoipa::path(
@@ -34,17 +35,19 @@ pub(crate) async fn begin(
     user: AuthUser,
     JsonBody(body): JsonBody<VaultTransferOffer>,
 ) -> Result<StatusCode, HttpError> {
-    let offer = rsauth_core::VaultTransferOffer::parse(
-        &body.request_id,
-        &body.recipient_public.scheme,
-        &body.recipient_public.encryption,
-        &body.recipient_public.signing,
-        &body.account,
-        body.origin,
-        &body.kid,
-        body.epoch,
-        body.expires_at,
-    )?;
+    let offer = rsauth_core::VaultTransferOffer::parse(VaultTransferOfferInput {
+        request_id: body.request_id,
+        public_key: PublicKeyInput {
+            scheme: body.recipient_public.scheme,
+            encryption: body.recipient_public.encryption,
+            signing: body.recipient_public.signing,
+        },
+        account: body.account,
+        origin: body.origin,
+        kid: body.kid,
+        epoch: body.epoch,
+        expires_at: body.expires_at,
+    })?;
     state.vault().begin_transfer(&user, &offer).await?;
     Ok(StatusCode::NO_CONTENT)
 }

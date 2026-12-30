@@ -39,7 +39,7 @@ pub use crate::entities::opaque::{
 };
 pub use crate::entities::passkey::{
     ALGORITHMS, Added, Assertion, Attestation, Ceremony, CeremonyPurpose, CreationOptions, EDDSA,
-    ES256, Expectation, KeyDescriptor, MAX_PASSKEYS, ML_DSA_44, ML_DSA_65, ML_DSA_87,
+    ES256, Expectation, KeyDescriptor, MAX_PASSKEYS, ML_DSA_44, ML_DSA_65, ML_DSA_87, MustRemain,
     NewCredential, PUBLIC_KEY, Passkey, PasskeyChallenge, RS256, Rejection, Removal,
     RequestOptions, Verified, check_credential, check_prf,
 };

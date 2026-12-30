@@ -76,8 +76,8 @@ impl MfaRepository for Racing {
     ) -> AuthResult<bool> {
         self.store.advance(seen, step, secret).await
     }
-    async fn remove(&self, user: UserId, keep: bool, keys: bool) -> AuthResult<Removal> {
-        MfaRepository::remove(self.store.as_ref(), user, keep, keys).await
+    async fn remove(&self, user: UserId, required: MustRemain) -> AuthResult<Removal> {
+        MfaRepository::remove(self.store.as_ref(), user, required).await
     }
     async fn replace_codes(
         &self,

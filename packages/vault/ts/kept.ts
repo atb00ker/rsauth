@@ -148,21 +148,17 @@ async function seal(server: string, account: string, keys: Keys): Promise<Sealed
   return { key, iv, data };
 }
 
-/**
- * The kept key of `account` (the id from `GET /auth/me`) at `server` (the address the requests go
- * to). Call it once the person is signed in, at every start too. `onEnd` runs when this
- * account signs out, in this tab or another. Drop its key from memory there.
- *
- * Without usable storage (no IndexedDB, or a page that is not a secure context) nothing is kept,
- * and the person unlocks again after a reload.
- */
-export async function keepUnlocked(
-  server: string,
-  account: string,
-  onEnd?: () => void
-): Promise<KeptKeys> {
-  const name = serverName(server);
-  const place: Place = [name, account];
+/** One account's sign-in, watched across tabs. */
+type SignInWatch = {
+  /** Whether this sign-in began: `false` without usable storage. */
+  started(): boolean;
+  /** Whether `entry` belongs to this sign-in, which has not ended. */
+  current(entry: Entry | undefined): entry is Entry;
+  close(): void;
+};
+
+async function watchSignIn(place: Place, onEnd?: () => void): Promise<SignInWatch> {
+  const [, account] = place;
   const notice = JSON.stringify(place);
   let channel: BroadcastChannel | undefined;
   let signIn: string | undefined;
@@ -199,6 +195,31 @@ export async function keepUnlocked(
     // No usable storage: nothing is kept.
   }
 
+  return { started: () => signIn !== undefined, current, close };
+}
+
+/**
+ * The kept key of `account` (the id from `GET /auth/me`) at `server` (the address the requests go
+ * to). Call it once the person is signed in, at every start too. `onEnd` runs when this
+ * account signs out, in this tab or another. Drop its key from memory there.
+ *
+ * Without usable storage (no IndexedDB, or a page that is not a secure context) nothing is kept,
+ * and the person unlocks again after a reload.
+ */
+export async function keepUnlocked(
+  server: string,
+  account: string,
+  onEnd?: () => void
+): Promise<KeptKeys> {
+  const place: Place = [serverName(server), account];
+  return keptKeys(place, await watchSignIn(place, onEnd));
+}
+
+/** The use of the key kept at `place`, only while `watch` says the sign-in stands. */
+function keptKeys(place: Place, watch: SignInWatch): KeptKeys {
+  const [name, account] = place;
+  const { current, close } = watch;
+
   const load = async (): Promise<Keys | null> => {
     try {
       const entry = await transaction((_, found) => found, place);
@@ -233,7 +254,7 @@ export async function keepUnlocked(
   };
 
   const drop = async (): Promise<void> => {
-    if (signIn === undefined) {
+    if (!watch.started()) {
       return;
     }
     await transaction((store, entry) => {

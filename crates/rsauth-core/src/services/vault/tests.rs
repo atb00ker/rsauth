@@ -8,9 +8,11 @@ use super::*;
 use crate::config::AuthConfig;
 use crate::services::AuthService;
 use crate::services::fixture::Harness;
+use crate::services::{OwnSlotInput, PublicKeyInput};
 use crate::testing::{FakeTokens, Fakes};
 use crate::values::VaultScheme;
 use crate::values::base64::encode;
+use crate::values::{GroupId, RpId, Salt, Wrap};
 
 const PASSPHRASE_SLOT: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000001";
 const RECOVERY_SLOT: &str = "0195a2b4-7c1d-7e3f-8a9b-000000000002";
@@ -60,11 +62,11 @@ fn sharing(revision: i64, byte: u8) -> SharingInput {
         revision,
         proof(byte),
         kid(byte),
-        (
-            crate::entities::SHARING_SCHEME.into(),
-            encode(&[1; 1216]),
-            encode(&[1; 32]),
-        ),
+        PublicKeyInput {
+            scheme: crate::entities::SHARING_SCHEME.into(),
+            encryption: encode(&[1; 1216]),
+            signing: encode(&[1; 32]),
+        },
         encode(&[byte; 73]),
         encode(&[byte; 80]),
     )
@@ -73,8 +75,8 @@ fn sharing(revision: i64, byte: u8) -> SharingInput {
 /// [`sharing`] with another key pair.
 fn new_sharing(revision: i64, byte: u8) -> SharingInput {
     let mut input = sharing(revision, byte);
-    input.encryption = encode(&[byte; 1216]);
-    input.signing = encode(&[byte; 32]);
+    input.public_key.encryption = encode(&[byte; 1216]);
+    input.public_key.signing = encode(&[byte; 32]);
     input
 }
 
@@ -1687,7 +1689,7 @@ async fn closing_the_account_needs_new_keys_and_deletes_the_copy() {
         "sharing.publicKey"
     );
     let mut half = rotation(1, 1, 2);
-    half.vault.sharing.signing = new_sharing(1, 2).signing;
+    half.vault.sharing.public_key.signing = new_sharing(1, 2).public_key.signing;
     let error = setup.vault.rotate(&setup.caller, half).await;
     assert_eq!(field(&error.expect_err("both parts")), "sharing.publicKey");
     assert_eq!(job(&setup).await.expect("unchanged"), [1; 32]);
@@ -1810,17 +1812,24 @@ async fn starting_over_names_the_vault_and_is_listed() {
     assert!(matches!(error, Err(AuthError::VaultMissing)));
 }
 
-async fn create_private_groups(setup: &Setup) -> Vec<(String, String, String, Option<String>)> {
+async fn create_private_groups(setup: &Setup) -> Vec<RekeyedSlot> {
     use crate::services::{ChangesInput, GroupChangeInput};
 
     let slots: Vec<_> = (10..12)
-        .map(|index| (slot_id(index), kid(4), encode(&[8; 105]), None))
+        .map(|index| RekeyedSlot {
+            group: slot_id(index),
+            slot: OwnSlotInput {
+                kid: kid(4),
+                sealed: encode(&[8; 105]),
+                parent: None,
+            },
+        })
         .collect();
     let groups = slots
         .iter()
-        .map(|(id, kid, sealed, parent)| {
-            let mut group = GroupChangeInput::new(id, true);
-            group.own = Some((kid.clone(), sealed.clone(), parent.clone()));
+        .map(|rekeyed| {
+            let mut group = GroupChangeInput::new(rekeyed.group.clone(), true);
+            group.own = Some(rekeyed.slot.clone());
             group
         })
         .collect();
@@ -1842,8 +1851,8 @@ async fn a_rotation_takes_all_own_slots() {
     let setup = created().await;
     let mut next = rotation(1, 1, 2);
     next.own = create_private_groups(&setup).await;
-    for (_, _, slot, _) in &mut next.own {
-        *slot = encode(&[9; 105]);
+    for rekeyed in &mut next.own {
+        rekeyed.slot.sealed = encode(&[9; 105]);
     }
     next.own.reverse();
     let vault = setup
@@ -1852,7 +1861,7 @@ async fn a_rotation_takes_all_own_slots() {
         .await
         .unwrap();
     assert_eq!(vault.epoch, 2);
-    for (id, kid, sealed, _) in next.own {
+    for RekeyedSlot { group: id, slot } in next.own {
         let group = setup
             .harness
             .auth
@@ -1861,8 +1870,8 @@ async fn a_rotation_takes_all_own_slots() {
             .await
             .unwrap();
         let own = group.own.unwrap();
-        assert_eq!(own.kid.as_str(), kid);
-        assert_eq!(own.sealed.as_str(), sealed);
+        assert_eq!(own.kid.as_str(), slot.kid);
+        assert_eq!(own.sealed.as_str(), slot.sealed);
     }
 }
 
@@ -1877,7 +1886,7 @@ async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation() {
     assert!(matches!(missing, Err(AuthError::SharingConflict)));
 
     next.own = slots.clone();
-    next.own[1].1 = kid(99);
+    next.own[1].slot.kid = kid(99);
     let outdated = setup.vault.rotate(&setup.caller, next.clone()).await;
     assert!(matches!(outdated, Err(AuthError::SharingConflict)));
 
@@ -1888,7 +1897,7 @@ async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation() {
 
     let current = setup.vault.get(&setup.caller).await.unwrap();
     assert_eq!(current.epoch, 1);
-    for (id, _, sealed, _) in slots {
+    for RekeyedSlot { group: id, slot } in slots {
         let group = setup
             .harness
             .auth
@@ -1896,7 +1905,7 @@ async fn a_missing_or_an_outdated_own_slot_refuses_the_rotation() {
             .group(&setup.caller, GroupId::parse(&id, "id").unwrap(), None)
             .await
             .unwrap();
-        assert_eq!(group.own.unwrap().sealed.as_str(), sealed);
+        assert_eq!(group.own.unwrap().sealed.as_str(), slot.sealed);
     }
 }
 
@@ -1917,11 +1926,15 @@ async fn moving_a_private_group_without_renewing_refuses_a_stale_rotation() {
     let setup = created().await;
     let mut next = rotation(1, 1, 2);
     next.own = create_private_groups(&setup).await;
-    let (parent, _, _, _) = &next.own[0];
-    let (child, kid, _, _) = &next.own[1];
+    let parent = &next.own[0].group;
+    let RekeyedSlot { group: child, slot } = &next.own[1];
     let moved_slot = encode(&[9; 105]);
     let mut moved = GroupChangeInput::new(child, false);
-    moved.own = Some((kid.clone(), moved_slot.clone(), Some(parent.clone())));
+    moved.own = Some(OwnSlotInput {
+        kid: slot.kid.clone(),
+        sealed: moved_slot.clone(),
+        parent: Some(parent.clone()),
+    });
     setup
         .harness
         .auth
@@ -2003,17 +2016,19 @@ async fn new_accounts_can_start_with_end_to_end_encryption() {
 /// A new device's offer for the vault of the account.
 fn transfer_offer(setup: &Setup, id: &str) -> crate::ports::VaultTransferOffer {
     let expires = setup.harness.fakes.clock.now() + SignedDuration::from_secs(240);
-    crate::ports::VaultTransferOffer::parse(
-        id,
-        crate::entities::SHARING_SCHEME,
-        &encode(&[3; 1216]),
-        &encode(&[3; 32]),
-        &setup.caller.user_id.to_string(),
-        SERVER.to_owned(),
-        &kid(1),
-        1,
-        expires.as_second(),
-    )
+    crate::ports::VaultTransferOffer::parse(crate::ports::VaultTransferOfferInput {
+        request_id: id.to_owned(),
+        public_key: PublicKeyInput {
+            scheme: crate::entities::SHARING_SCHEME.to_owned(),
+            encryption: encode(&[3; 1216]),
+            signing: encode(&[3; 32]),
+        },
+        account: setup.caller.user_id.to_string(),
+        origin: SERVER.to_owned(),
+        kid: kid(1),
+        epoch: 1,
+        expires_at: expires.as_second(),
+    })
     .expect("valid offer")
 }
 

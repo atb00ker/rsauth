@@ -376,8 +376,8 @@ async fn an_invitation_to_the_parent_shows_nothing_inside(pool: PgPool) {
         &[bob],
     );
     let slot = inner.slot.clone().unwrap();
-    let grant = own_reader.grants[0].1.clone();
-    let header = inner.headers[0].0.clone();
+    let grant = own_reader.grants[0].sealed.clone();
+    let header = inner.headers[0].header.clone();
     batch::save(&sharing, ann, vec![root, inner, own_reader])
         .await
         .unwrap();
@@ -427,7 +427,7 @@ async fn a_private_group_shows_only_to_its_owner(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     let sharing = SqlxSharingRepository::new(pool.clone());
     let private = rsauth_core::testing::sharing_batches::private(id(), true, None);
-    let own = private.own.as_ref().unwrap().1.clone();
+    let own = private.own.as_ref().unwrap().sealed.clone();
     batch::save(&sharing, ann, vec![private]).await.unwrap();
     let owner = read_page(&sharing, ann, Since::default(), 2).await;
     assert_eq!(owner.groups.len(), 1);

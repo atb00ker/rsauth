@@ -7,8 +7,8 @@ use rsauth::vault::{
     to_group, to_page, to_public_key, to_sharing,
 };
 use rsauth::{
-    AuthConfig, AuthError, ClientInfo, EncryptionConfig, GroupId, NewVault, Principal, RsAuth,
-    SharingInput, Signups, Since, SlotInput,
+    AuthConfig, AuthError, ClientInfo, EncryptionConfig, GroupId, NewVault, Principal,
+    PublicKeyInput, RsAuth, SharingInput, Signups, Since, SlotInput,
 };
 use rsauth_core::testing::{Fakes, SERVER};
 
@@ -401,11 +401,11 @@ fn sharing_input(save: SaveSharing) -> SharingInput {
         save.revision,
         save.proof.as_str(),
         save.kid,
-        (
-            save.public_key.scheme,
-            save.public_key.encryption,
-            save.public_key.signing,
-        ),
+        PublicKeyInput {
+            scheme: save.public_key.scheme,
+            encryption: save.public_key.encryption,
+            signing: save.public_key.signing,
+        },
         save.sealed,
         save.trust,
     )

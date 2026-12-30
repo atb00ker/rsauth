@@ -156,15 +156,12 @@ describe("security key slots", () => {
       const made = readCreated(credential(id, { prf: { enabled: true } }));
       const evaluation = prfEvaluationOptions(RP, made.credentialId, salt);
       const evaluated = readAsserted(assertion(id, evaluation));
-      const slot = securityKeySlot(
-        keys,
-        newSlotId(),
-        `Key ${byte}`,
-        made.credentialId,
-        salt,
-        evaluated.output,
-        RP
-      );
+      const slot = securityKeySlot(keys, newSlotId(), `Key ${byte}`, {
+        credentialId: made.credentialId,
+        prfSalt: salt,
+        output: evaluated.output,
+        rpId: RP,
+      });
       assert.equal(slot.rpId, RP);
       // Unwrap before save, with a fresh assertion.
       confirmSlot(keys, slot, {
@@ -249,7 +246,12 @@ describe("security key slots", () => {
     const keys = generateKeys();
     const id = new Uint8Array(20).fill(5);
     const salt = newPrfSalt();
-    const slot = securityKeySlot(keys, newSlotId(), "Key", id, salt, prf(id, salt), RP);
+    const slot = securityKeySlot(keys, newSlotId(), "Key", {
+      credentialId: id,
+      prfSalt: salt,
+      output: prf(id, salt),
+      rpId: RP,
+    });
     const created = createVault(keys, generateIdentity(ACCOUNT), [slot], null, 1);
     const server = {
       challenge: "c2VydmVy",
@@ -291,7 +293,12 @@ describe("security key slots", () => {
     const keys = generateKeys();
     const id = new Uint8Array(20).fill(6);
     const salt = newPrfSalt();
-    const slot = securityKeySlot(keys, newSlotId(), "Key", id, salt, prf(id, salt), RP);
+    const slot = securityKeySlot(keys, newSlotId(), "Key", {
+      credentialId: id,
+      prfSalt: salt,
+      output: prf(id, salt),
+      rpId: RP,
+    });
     const created = createVault(keys, generateIdentity(ACCOUNT), [slot], null, 1);
     const hostile = {
       eval: { first: encode(salt) },
@@ -370,7 +377,13 @@ describe("security key slots", () => {
     const salt = newPrfSalt();
     for (const rpId of ["", "Example.com", "intranet", "192.0.2.1", undefined]) {
       assert.throws(
-        () => securityKeySlot(keys, newSlotId(), "Key", id, salt, prf(id, salt), rpId as string),
+        () =>
+          securityKeySlot(keys, newSlotId(), "Key", {
+            credentialId: id,
+            prfSalt: salt,
+            output: prf(id, salt),
+            rpId: rpId as string,
+          }),
         (error) => isVaultError(error, "Invalid"),
         String(rpId)
       );

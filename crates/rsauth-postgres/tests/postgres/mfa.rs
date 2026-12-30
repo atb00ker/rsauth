@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use jiff::SignedDuration;
 use rsauth_core::{
-    Assurance, AuthMethod, Factors, MfaChallenge, MfaPurpose, MfaRepository, Removal, Reservation,
-    Role, SessionRepository, TokenHash, TotpFactor, User, UserId, UserRepository,
+    Assurance, AuthMethod, Factors, MfaChallenge, MfaPurpose, MfaRepository, MustRemain, Removal,
+    Reservation, Role, SessionRepository, TokenHash, TotpFactor, User, UserId, UserRepository,
 };
 use rsauth_postgres::{SqlxMfaRepository, SqlxSessionRepository, SqlxUserRepository};
 use sqlx::PgPool;
@@ -310,11 +310,13 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
     );
     // Removing the authenticator deletes the codes too.
     assert_eq!(
-        repo.remove(user.id, false, true).await.expect("removed"),
+        repo.remove(user.id, MustRemain::Nothing)
+            .await
+            .expect("removed"),
         Removal::Removed
     );
     assert_eq!(
-        repo.remove(user.id, false, true)
+        repo.remove(user.id, MustRemain::Nothing)
             .await
             .expect("nothing left"),
         Removal::Missing

@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use rsauth_core::{
     AuthError, AuthMethod, AuthResult, BoxError, Caller, Factors, Lockout, MfaChallenge,
-    MfaPurpose, MfaRepository, Removal, Reservation, SessionId, TokenHash, TotpFactor, UserId,
+    MfaPurpose, MfaRepository, MustRemain, Removal, Reservation, SessionId, TokenHash, TotpFactor,
+    UserId,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -281,7 +282,7 @@ impl MfaRepository for SqlxMfaRepository {
         Ok(done.rows_affected() > 0)
     }
 
-    async fn remove(&self, user: UserId, keep: bool, keys: bool) -> AuthResult<Removal> {
+    async fn remove(&self, user: UserId, required: MustRemain) -> AuthResult<Removal> {
         const KEY: &str = "rsauth.mfa.remove.failed";
         let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
         lock_factors(&mut tx, user, KEY).await?;
@@ -300,8 +301,12 @@ impl MfaRepository for SqlxMfaRepository {
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(internal(KEY))?;
-        // A stored key counts as the factor that stays only while security keys are on.
-        if keep && !(keys && keyed) {
+        let refused = match required {
+            MustRemain::Nothing => false,
+            MustRemain::SecurityKey => !keyed,
+            MustRemain::OtherFactor => true,
+        };
+        if refused {
             // Dropping the transaction rolls the delete back.
             return Ok(Removal::Last);
         }

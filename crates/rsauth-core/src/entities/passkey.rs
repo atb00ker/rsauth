@@ -535,6 +535,17 @@ pub enum Added {
     Spent,
 }
 
+/// What has to remain when the authenticator is removed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MustRemain {
+    /// No factor has to remain.
+    Nothing,
+    /// A stored security key.
+    SecurityKey,
+    /// A factor, and none can stand in: security keys are off, so a stored key does not count.
+    OtherFactor,
+}
+
 /// The outcome of removing a primary factor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]

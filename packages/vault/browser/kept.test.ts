@@ -23,7 +23,9 @@ type App = typeof Vault &
 declare const app: App;
 
 const PAGE = `<!doctype html>
-<script type="importmap">{"imports":{"#vault":"/ts/index.ts","#pkg/":"/pkg/"}}</script>
+<script type="importmap">
+  {"imports":{"#failure":"/ts/failure.ts","#pkg/":"/pkg/","#vault":"/ts/index.ts","#webauthn":"/ts/webauthn.ts"}}
+</script>
 <script type="module">
   import * as vault from "/ts/index.ts";
   import * as kept from "/ts/kept.ts";

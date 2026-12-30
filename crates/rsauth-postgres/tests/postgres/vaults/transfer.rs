@@ -3,8 +3,9 @@ use std::time::Duration;
 use jiff::SignedDuration;
 use rsauth_core::testing::FakeClock;
 use rsauth_core::{
-    AuthError, AuthMethod, Role, SHARING_SCHEME, SessionRepository, VaultRepository,
-    VaultTransferOffer, VaultTransferOp, VaultTransferReply, VaultTransferSession,
+    AuthError, AuthMethod, PublicKeyInput, Role, SHARING_SCHEME, SessionRepository,
+    VaultRepository, VaultTransferOffer, VaultTransferOfferInput, VaultTransferOp,
+    VaultTransferReply, VaultTransferSession,
 };
 use rsauth_postgres::{SqlxSessionRepository, SqlxVaultRepository};
 use sqlx::PgPool;
@@ -29,17 +30,19 @@ async fn relay_limits_requests_and_ends_them_with_the_session(pool: PgPool) {
     }
     let vault = vault(user, 1);
     assert!(insert(&vaults, &vault, None).await);
-    let offer = VaultTransferOffer::parse(
-        "ad5432c8-2150-407a-ad83-d6f3b58c3da8",
-        SHARING_SCHEME,
-        &encode(&[1; 1216]),
-        &encode(&[1; 32]),
-        &user.to_string(),
-        origin.to_owned(),
-        vault.kid.as_str(),
-        vault.epoch,
-        at(6).as_second(),
-    )
+    let offer = VaultTransferOffer::parse(VaultTransferOfferInput {
+        request_id: "ad5432c8-2150-407a-ad83-d6f3b58c3da8".to_owned(),
+        public_key: PublicKeyInput {
+            scheme: SHARING_SCHEME.to_owned(),
+            encryption: encode(&[1; 1216]),
+            signing: encode(&[1; 32]),
+        },
+        account: user.to_string(),
+        origin: origin.to_owned(),
+        kid: vault.kid.as_str().to_owned(),
+        epoch: vault.epoch,
+        expires_at: at(6).as_second(),
+    })
     .expect("offer");
     let id = offer.request_id;
     let clock = FakeClock::new(at(1));

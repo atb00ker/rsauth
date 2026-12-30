@@ -23,8 +23,8 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::config::{AuthConfig, MfaConfig, WebAuthnConfig};
 use crate::entities::{
-    Assertion, Caller, CeremonyPurpose, Factors, Lockout, MfaChallenge, MfaPurpose, Passkey,
-    Principal, RECOVERY_CODES, Removal, Reservation, TotpFactor, User, display_recovery,
+    Assertion, Caller, CeremonyPurpose, Factors, Lockout, MfaChallenge, MfaPurpose, MustRemain,
+    Passkey, Principal, RECOVERY_CODES, Removal, Reservation, TotpFactor, User, display_recovery,
     read_recovery, recovery_code,
 };
 use crate::error::{AuthError, AuthResult};
@@ -566,7 +566,12 @@ impl MfaService {
         self.prove(user.id, proof.into(), Self::fresh(session), slot, client)
             .await?
             .unlocked()?;
-        match self.repo.remove(user.id, keep, keys).await? {
+        let required = match (keep, keys) {
+            (false, _) => MustRemain::Nothing,
+            (true, true) => MustRemain::SecurityKey,
+            (true, false) => MustRemain::OtherFactor,
+        };
+        match self.repo.remove(user.id, required).await? {
             Removal::Removed => {}
             Removal::Last => return Err(AuthError::LastFactor),
             _ => return Err(AuthError::not_found("Authenticator")),

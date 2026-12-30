@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use rsauth_core::ports::Digest;
 use rsauth_core::testing::sharing_batches::{input, member, private, shared};
 use rsauth_core::{
-    AuthResult, Changed, ChangesInput, GroupChangeInput, GroupChanges, Since, VaultStatus,
+    AuthResult, Changed, ChangesInput, GroupChangeInput, GroupChanges, PastInput, Since,
+    TrustInput, VaultStatus,
 };
 
 use crate::sharing::{
@@ -168,7 +169,10 @@ async fn removing_somebody_replaces_all_keys_and_names_them_gone(pool: PgPool) {
         vec![member(ann, true, false)],
         &[ann],
     );
-    root.past = Some((kid(10).to_string(), past(10, 11).wrap.to_string()));
+    root.past = Some(PastInput {
+        kid: kid(10).to_string(),
+        wrap: past(10, 11).wrap.to_string(),
+    });
     let mut child = shared(
         next(1),
         false,
@@ -178,7 +182,10 @@ async fn removing_somebody_replaces_all_keys_and_names_them_gone(pool: PgPool) {
         vec![member(ann, true, true)],
         &[],
     );
-    child.past = Some((kid(10).to_string(), past(10, 12).wrap.to_string()));
+    child.past = Some(PastInput {
+        kid: kid(10).to_string(),
+        wrap: past(10, 12).wrap.to_string(),
+    });
     let saved = save(&sharing, ann, vec![root, child])
         .await
         .expect("renewed");
@@ -226,7 +233,10 @@ async fn moving_an_inner_group_changes_only_it(pool: PgPool) {
         vec![member(ann, true, false)],
         &[ann],
     );
-    moved.past = Some((kid(10).to_string(), past(10, 11).wrap.to_string()));
+    moved.past = Some(PastInput {
+        kid: kid(10).to_string(),
+        wrap: past(10, 11).wrap.to_string(),
+    });
     let after = save(&sharing, ann, vec![moved]).await.expect("moved");
     let rows: Vec<(i64, i64, bool)> = sqlx::query_as(
         "SELECT position, placed, slot IS NULL FROM auth.sharing_groups ORDER BY id",
@@ -332,7 +342,10 @@ async fn a_stale_trust_saves_nothing(pool: PgPool) {
     let sharing = SqlxSharingRepository::new(pool.clone());
     let before = counter(&pool).await;
     let mut stale = input(vec![private(id(), true, None)]);
-    stale.trust = Some((0, encode(&[1; 90])));
+    stale.trust = Some(TrustInput {
+        revision: 0,
+        sealed: encode(&[1; 90]),
+    });
     let result = sharing.change_groups(&parsed(ann, &stale)).await;
     assert!(matches!(result, Err(AuthError::SharingConflict)));
     assert_eq!(counter(&pool).await, before);
@@ -408,7 +421,10 @@ async fn a_request_with_1000_groups_takes_less_than_two_seconds(pool: PgPool) {
         vec![member(ann, true, false)],
         &[ann],
     );
-    root.past = Some((kid(10).to_string(), past(10, 12).wrap.to_string()));
+    root.past = Some(PastInput {
+        kid: kid(10).to_string(),
+        wrap: past(10, 12).wrap.to_string(),
+    });
     let renewed = std::iter::once(root)
         .chain((1..1_000).map(|offset| {
             let mut child = shared(
@@ -420,7 +436,10 @@ async fn a_request_with_1000_groups_takes_less_than_two_seconds(pool: PgPool) {
                 vec![member(ann, true, true)],
                 &[],
             );
-            child.past = Some((kid(11).to_string(), past(11, 13).wrap.to_string()));
+            child.past = Some(PastInput {
+                kid: kid(11).to_string(),
+                wrap: past(11, 13).wrap.to_string(),
+            });
             child
         }))
         .collect();
@@ -505,8 +524,11 @@ async fn a_waiting_batch_checks_the_group_after_the_lock(pool: PgPool) {
         .expect("created");
     let rotate = |key| {
         let mut group = private(id(), false, None);
-        group.own.as_mut().expect("private").0 = kid(key).to_string();
-        group.past = Some((kid(10).to_string(), past(10, key).wrap.to_string()));
+        group.own.as_mut().expect("private").kid = kid(key).to_string();
+        group.past = Some(PastInput {
+            kid: kid(10).to_string(),
+            wrap: past(10, key).wrap.to_string(),
+        });
         parsed(ann, &input(vec![group]))
     };
     let mut first = pool.begin().await.expect("first transaction");
@@ -568,7 +590,10 @@ async fn a_batch_writer_retries_when_a_waiting_child_becomes_a_parent(pool: PgPo
         vec![member(ann, true, false)],
         &[ann],
     );
-    detached.past = Some((kid(10).to_string(), past(10, 11).wrap.to_string()));
+    detached.past = Some(PastInput {
+        kid: kid(10).to_string(),
+        wrap: past(10, 11).wrap.to_string(),
+    });
     let nested = shared(
         next(2),
         true,

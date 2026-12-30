@@ -28,7 +28,7 @@ async fn broken_invitation(auth: &RsAuth, inviter: &mut Device, invited: &str, g
         .unwrap();
     let mut input = to_changes(plan.request().clone());
     for change in &mut input.groups {
-        for (account, sealed) in &mut change.grants {
+        for rsauth::GrantInput { account, sealed } in &mut change.grants {
             if account == invited {
                 let middle = sealed.len() / 2;
                 let other = if &sealed[middle..=middle] == "A" {

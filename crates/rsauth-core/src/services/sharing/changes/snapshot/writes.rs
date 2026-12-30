@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use crate::entities::PastKey;
 use crate::services::sharing::changes::snapshot::Snapshot;
 use crate::services::sharing::changes::{
     GroupChange, GroupRow, GroupWrites, MemberRow, Next, SharedChange,
@@ -61,9 +62,14 @@ impl Snapshot<'_> {
             writes.change.push(row);
         }
         if let Some((old, wrap)) = &change.past {
-            writes
-                .past
-                .push((id, old.clone(), change.kid().clone(), wrap.clone()));
+            writes.past.push((
+                id,
+                PastKey {
+                    kid: old.clone(),
+                    next_kid: change.kid().clone(),
+                    wrap: wrap.clone(),
+                },
+            ));
         }
     }
 

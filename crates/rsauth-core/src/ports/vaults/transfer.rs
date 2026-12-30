@@ -6,6 +6,7 @@ use crate::entities::{PublicKey, SHARING_SCHEME, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::Clock;
+use crate::services::PublicKeyInput;
 use crate::values::{AuthMethod, EncryptionKey, Kid, SessionId, SigningKey, UserId};
 
 pub(crate) const VAULT_TRANSFER: &str = "vault_transfer";
@@ -27,24 +28,32 @@ pub struct VaultTransferOffer {
     pub expires_at: Timestamp,
 }
 
+/// The public offer as the new device sends it.
+#[derive(Clone, Debug)]
+pub struct VaultTransferOfferInput {
+    pub request_id: String,
+    pub public_key: PublicKeyInput,
+    pub account: String,
+    pub origin: String,
+    pub kid: String,
+    pub epoch: i64,
+    /// Seconds since the Unix epoch.
+    pub expires_at: i64,
+}
+
 impl VaultTransferOffer {
     /// Parses the public offer made by the new device.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "validates the fields of the public wire offer"
-    )]
-    pub fn parse(
-        request_id: &str,
-        scheme: &str,
-        encryption: &str,
-        signing: &str,
-        account: &str,
-        origin: String,
-        kid: &str,
-        epoch: i64,
-        expires_at: i64,
-    ) -> AuthResult<Self> {
-        if scheme != SHARING_SCHEME {
+    pub fn parse(input: VaultTransferOfferInput) -> AuthResult<Self> {
+        let VaultTransferOfferInput {
+            request_id,
+            public_key,
+            account,
+            origin,
+            kid,
+            epoch,
+            expires_at,
+        } = input;
+        if public_key.scheme != SHARING_SCHEME {
             return Err(AuthError::validation(
                 "recipientPublic",
                 "Unsupported key scheme.",
@@ -53,18 +62,21 @@ impl VaultTransferOffer {
         let expires_at = Timestamp::from_second(expires_at)
             .map_err(|_| AuthError::validation("expiresAt", "Invalid expiry."))?;
         Ok(Self {
-            request_id: transfer_id(request_id)?,
+            request_id: transfer_id(&request_id)?,
             recipient_public: PublicKey {
-                scheme: scheme.to_owned(),
-                encryption: EncryptionKey::parse(encryption, "recipientPublic.encryption")?,
-                signing: SigningKey::parse(signing, "recipientPublic.signing")?,
+                scheme: public_key.scheme,
+                encryption: EncryptionKey::parse(
+                    &public_key.encryption,
+                    "recipientPublic.encryption",
+                )?,
+                signing: SigningKey::parse(&public_key.signing, "recipientPublic.signing")?,
             },
-            account: Uuid::parse_str(account)
+            account: Uuid::parse_str(&account)
                 .map(UserId::from)
                 .map_err(|_| AuthError::validation("account", "Expected an account UUID."))?,
             origin,
             status: VaultStatus {
-                kid: Kid::parse(kid, "kid")?,
+                kid: Kid::parse(&kid, "kid")?,
                 epoch,
             },
             expires_at,

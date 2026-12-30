@@ -14,7 +14,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::config::{AuthConfig, EmailConfig, MfaBuilder, MfaConfig, SignupConfig, Signups};
 use crate::entities::{
-    Caller, Factors, Lockout, MfaChallenge, Removal, Reservation, TotpFactor, read_code,
+    Caller, Factors, Lockout, MfaChallenge, MustRemain, Removal, Reservation, TotpFactor, read_code,
 };
 use crate::ports::{Clock, MfaCrypto, MfaRepository};
 use crate::services::fixture::{Harness, PASSWORD, SETUP, client, client_at};
@@ -945,7 +945,7 @@ impl MfaRepository for Sealed {
     async fn advance(&self, _: &TotpFactor, _: i64, _: Option<&[u8]>) -> AuthResult<bool> {
         panic!("{SEALED}")
     }
-    async fn remove(&self, _: UserId, _: bool, _: bool) -> AuthResult<Removal> {
+    async fn remove(&self, _: UserId, _: MustRemain) -> AuthResult<Removal> {
         panic!("{SEALED}")
     }
     async fn replace_codes(&self, _: &Caller, _: &[TokenHash], _: Timestamp) -> AuthResult<bool> {
@@ -1125,7 +1125,14 @@ async fn while_off_there_is_no_service_and_no_port_is_touched() {
     // The vault's writes run past the step-up check to their own validation.
     let vault = auth.vault().clone();
     let input = || {
-        let key = crate::services::SharingInput::new(0, "", "", Default::default(), "", "");
+        let key = crate::services::SharingInput::new(
+            0,
+            "",
+            "",
+            crate::services::PublicKeyInput::default(),
+            "",
+            "",
+        );
         crate::services::NewVault::new("rsauth/v1", "kid", "verifier", "seal", Vec::new(), key)
     };
     let create = vault.create(&jane, input()).await;
@@ -1707,7 +1714,14 @@ async fn every_sensitive_operation_needs_a_recent_step_up() {
         "address change",
     );
     let input = || {
-        let key = crate::services::SharingInput::new(0, "", "", Default::default(), "", "");
+        let key = crate::services::SharingInput::new(
+            0,
+            "",
+            "",
+            crate::services::PublicKeyInput::default(),
+            "",
+            "",
+        );
         crate::services::NewVault::new("rsauth/v1", "kid", "verifier", "seal", Vec::new(), key)
     };
     step_up(

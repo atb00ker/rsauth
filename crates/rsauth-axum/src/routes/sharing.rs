@@ -11,7 +11,8 @@ use rsauth_contracts::{
     SharingPerson, SharingPublicKey, SharingResponse,
 };
 use rsauth_core::{
-    ChangesInput, GroupChangeInput, GroupId, GroupItem, PublicKey, SharingInput, SharingKey, Since,
+    ChangesInput, GrantInput, GroupChangeInput, GroupId, GroupItem, HeaderInput, OwnSlotInput,
+    PastInput, PublicKey, PublicKeyInput, SharingInput, SharingKey, Since, TrustInput,
 };
 
 use crate::error::HttpError;
@@ -44,24 +45,40 @@ fn batch_input(body: SharingChangesRequest) -> ChangesInput {
         .into_iter()
         .map(|group| {
             let mut input = GroupChangeInput::new(group.id, group.new);
-            input.own = group.own.map(|own| (own.kid, own.sealed, own.parent));
+            input.own = group.own.map(|own| OwnSlotInput {
+                kid: own.kid,
+                sealed: own.sealed,
+                parent: own.parent,
+            });
             input.headers = group
                 .headers
                 .into_iter()
-                .map(|header| (header.header, header.signature))
+                .map(|header| HeaderInput {
+                    header: header.header,
+                    signature: header.signature,
+                })
                 .collect();
             input.grants = group
                 .grants
                 .into_iter()
-                .map(|grant| (grant.account, grant.sealed))
+                .map(|grant| GrantInput {
+                    account: grant.account,
+                    sealed: grant.sealed,
+                })
                 .collect();
             input.slot = group.slot;
-            input.past = group.past.map(|past| (past.kid, past.wrap));
+            input.past = group.past.map(|past| PastInput {
+                kid: past.kid,
+                wrap: past.wrap,
+            });
             input
         })
         .collect();
     let mut input = ChangesInput::new(body.proof, groups, body.delete);
-    input.trust = body.trust.map(|trust| (trust.revision, trust.sealed));
+    input.trust = body.trust.map(|trust| TrustInput {
+        revision: trust.revision,
+        sealed: trust.sealed,
+    });
     input
 }
 
@@ -71,7 +88,11 @@ pub(crate) fn sharing_input(body: SaveSharingRequest) -> SharingInput {
         body.revision,
         body.proof,
         body.kid,
-        (key.scheme, key.encryption, key.signing),
+        PublicKeyInput {
+            scheme: key.scheme,
+            encryption: key.encryption,
+            signing: key.signing,
+        },
         body.sealed,
         body.trust,
     )

@@ -6,7 +6,8 @@ mod transfer;
 
 pub use crate::ports::vaults::transfer::{
     HeldSession, StoredTransfer, TRANSFER_ATTEMPTS, TRANSFER_POLL, TransferVault,
-    VaultTransferOffer, VaultTransferOp, VaultTransferReply, VaultTransferSession,
+    VaultTransferOffer, VaultTransferOfferInput, VaultTransferOp, VaultTransferReply,
+    VaultTransferSession,
 };
 pub(crate) use crate::ports::vaults::transfer::{VAULT_TRANSFER, transfer_id};
 

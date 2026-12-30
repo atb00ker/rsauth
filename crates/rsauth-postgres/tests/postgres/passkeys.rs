@@ -10,8 +10,8 @@ use std::sync::Arc;
 use rsauth_core::OpaqueRepository;
 use rsauth_core::{
     Added, AuthError, AuthMethod, Ceremony, CeremonyPurpose, MfaChallenge, MfaPurpose,
-    MfaRepository, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository, Removal, Role,
-    TokenHash, TotpFactor, User, UserId, UserRepository,
+    MfaRepository, MustRemain, Passkey, PasskeyChallenge, PasskeyId, PasskeyRepository, Removal,
+    Role, TokenHash, TotpFactor, User, UserId, UserRepository,
 };
 use rsauth_postgres::{
     SqlxMfaRepository, SqlxOpaqueRepository, SqlxPasskeyRepository, SqlxUserRepository,
@@ -211,12 +211,16 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
         .expect("adds");
     // While security keys are off, a stored key is not the factor that stays.
     assert_eq!(
-        mfa.remove(alice.id, true, false).await.expect("refused"),
+        mfa.remove(alice.id, MustRemain::OtherFactor)
+            .await
+            .expect("refused"),
         Removal::Last
     );
     assert!(mfa.factors(alice.id).await.expect("read").totp);
     assert_eq!(
-        mfa.remove(alice.id, true, true).await.expect("removes"),
+        mfa.remove(alice.id, MustRemain::SecurityKey)
+            .await
+            .expect("removes"),
         Removal::Removed
     );
     assert_eq!(mfa.factors(alice.id).await.expect("read").recovery_codes, 1);
@@ -237,7 +241,9 @@ async fn removal_keeps_the_last_factor_when_asked_and_takes_codes_with_it(pool: 
             .expect("confirms")
     );
     assert_eq!(
-        mfa.remove(alice.id, true, true).await.expect("refused"),
+        mfa.remove(alice.id, MustRemain::SecurityKey)
+            .await
+            .expect("refused"),
         Removal::Last
     );
     assert!(mfa.factors(alice.id).await.expect("read").totp);

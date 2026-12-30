@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
 
-use crate::entities::{MAX_CHANGES, SignedHeader, VaultStatus};
+use crate::entities::{MAX_CHANGES, PastKey, SignedHeader, VaultStatus};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::Digest;
@@ -24,8 +24,43 @@ pub struct ChangesInput {
     pub proof: String,
     pub groups: Vec<GroupChangeInput>,
     pub delete: Vec<String>,
-    /// The revision the device read and its new sealed trust.
-    pub trust: Option<(i64, String)>,
+    pub trust: Option<TrustInput>,
+}
+
+/// New sealed trust, replacing the revision the device read.
+#[derive(Clone, Eq, PartialEq)]
+pub struct TrustInput {
+    pub revision: i64,
+    pub sealed: String,
+}
+
+/// The caller's own slot of a private group.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OwnSlotInput {
+    pub kid: String,
+    pub sealed: String,
+    pub parent: Option<String>,
+}
+
+/// A group header and its signature.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HeaderInput {
+    pub header: String,
+    pub signature: String,
+}
+
+/// The group key sealed to one recipient.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GrantInput {
+    pub account: String,
+    pub sealed: String,
+}
+
+/// A replaced group key, wrapped under the new one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PastInput {
+    pub kid: String,
+    pub wrap: String,
 }
 
 impl ChangesInput {
@@ -43,7 +78,7 @@ impl ChangesInput {
     }
 }
 
-name_only_debug!(ChangesInput);
+name_only_debug!(ChangesInput, TrustInput);
 
 /// A group as sent by a device. Supply either an own slot or signed headers.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -51,15 +86,11 @@ name_only_debug!(ChangesInput);
 pub struct GroupChangeInput {
     pub id: String,
     pub new: bool,
-    /// (Key id, sealed own slot, optional parent id).
-    pub own: Option<(String, String, Option<String>)>,
-    /// (Header text, signature).
-    pub headers: Vec<(String, String)>,
-    /// (Recipient account, sealed grant).
-    pub grants: Vec<(String, String)>,
+    pub own: Option<OwnSlotInput>,
+    pub headers: Vec<HeaderInput>,
+    pub grants: Vec<GrantInput>,
     pub slot: Option<String>,
-    /// (Replaced key id, wrap).
-    pub past: Option<(String, String)>,
+    pub past: Option<PastInput>,
 }
 
 impl GroupChangeInput {
@@ -115,7 +146,11 @@ struct SharedChange {
 impl GroupChange {
     fn parse(input: &GroupChangeInput, id: GroupId, actor: UserId) -> AuthResult<Self> {
         let next = match &input.own {
-            Some((kid, sealed, parent)) => {
+            Some(OwnSlotInput {
+                kid,
+                sealed,
+                parent,
+            }) => {
                 if !input.headers.is_empty() || !input.grants.is_empty() || input.slot.is_some() {
                     return Err(AuthError::validation(
                         "groups",
@@ -149,7 +184,12 @@ impl GroupChange {
         let past = input
             .past
             .as_ref()
-            .map(|(kid, wrap)| Ok((Kid::parse(kid, "past")?, RetiredWrap::parse(wrap, "past")?)))
+            .map(|past| {
+                Ok((
+                    Kid::parse(&past.kid, "past")?,
+                    RetiredWrap::parse(&past.wrap, "past")?,
+                ))
+            })
             .transpose()?;
         Ok(Self {
             id,
@@ -176,10 +216,10 @@ impl GroupChange {
             return Err(header_error("The headers do not fit together."));
         }
         let mut grants = BTreeMap::new();
-        for (user, grant) in &input.grants {
-            let user = account(user, "grants")?;
+        for grant in &input.grants {
+            let user = account(&grant.account, "grants")?;
             if grants
-                .insert(user, SealedGrant::parse(grant, "grants")?)
+                .insert(user, SealedGrant::parse(&grant.sealed, "grants")?)
                 .is_some()
             {
                 return Err(AuthError::validation(
@@ -260,8 +300,8 @@ impl GroupChanges {
         let trust = input
             .trust
             .as_ref()
-            .map(|(revision, sealed)| {
-                SealedTrust::parse(sealed, "trust").map(|sealed| (*revision, sealed))
+            .map(|trust| {
+                SealedTrust::parse(&trust.sealed, "trust").map(|sealed| (trust.revision, sealed))
             })
             .transpose()?;
         Ok(Self {
@@ -364,8 +404,8 @@ pub struct GroupWrites {
     pub delete: Vec<GroupId>,
     /// (Group, epoch, signed header), in epoch order per group.
     pub headers: Vec<(GroupId, i64, SignedHeader)>,
-    /// (Group, replaced key, next key, wrap).
-    pub past: Vec<(GroupId, Kid, Kid, RetiredWrap)>,
+    /// Replaced keys by group.
+    pub past: Vec<(GroupId, PastKey)>,
     /// Complete set of retained membership rows for the changed groups. The actor is accepted
     /// on both retained and new rows; other accounts keep their status or start invited.
     pub keep: Vec<MemberRow>,

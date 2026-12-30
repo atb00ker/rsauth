@@ -170,7 +170,12 @@ const evaluate = async () => {
 };
 // Some platforms give no PRF result at creation: evaluate it with an assertion.
 const output = created.output ?? (await evaluate());
-const slot = securityKeySlot(keys, newSlotId(), "Blue key", created.credentialId, salt, output, rpId);
+const slot = securityKeySlot(keys, newSlotId(), "Blue key", {
+  credentialId: created.credentialId,
+  prfSalt: salt,
+  output,
+  rpId,
+});
 // Unwrap before save, with a fresh touch: some platforms give another output later.
 confirmSlot(keys, slot, { kind: "security_key", output: await evaluate() });
 const { change: body } = change(keys, header, { insert: [slot] }, seenEpoch); // PATCH /auth/vault

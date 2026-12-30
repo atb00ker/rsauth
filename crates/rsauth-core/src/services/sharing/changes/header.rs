@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 
 use crate::entities::{MAX_MEMBERS, SignedHeader};
 use crate::error::{AuthError, AuthResult};
+use crate::services::sharing::changes::HeaderInput;
 use crate::values::{GroupId, Kid, Signature, SlotId, UserId, base64};
 
 pub(in crate::services::sharing) const GROUP_SCHEME: &str = "rsauth/group/v1";
@@ -190,8 +191,11 @@ impl Head {
 }
 
 impl ParsedHeader {
-    pub(super) fn parse(pair: &(String, String), id: GroupId, actor: UserId) -> AuthResult<Self> {
-        let (text, signature) = pair;
+    pub(super) fn parse(input: &HeaderInput, id: GroupId, actor: UserId) -> AuthResult<Self> {
+        let HeaderInput {
+            header: text,
+            signature,
+        } = input;
         let header = read_header::<SubmittedHeader>(text)?;
         if header
             .members

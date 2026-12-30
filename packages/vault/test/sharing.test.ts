@@ -153,7 +153,15 @@ test("a rotation carries the sharing state under the new key", () => {
   const created = createVault(keys, ann.identity, [recovery(keys)], null, 1);
   assert.equal(created.sharing.kid, keyId(keys));
   const state = { identity: ann.identity, trust: ann.trust, revision: 1 };
-  const { rotation } = rotate(next, keys, created, [recovery(next)], 1, state, null);
+  const { rotation } = rotate({
+    next,
+    current: keys,
+    header: created,
+    slots: [recovery(next)],
+    seen: 1,
+    state,
+    server: null,
+  });
   assert.equal(rotation.sharing.kid, keyId(next));
   assert.equal(rotation.sharing.revision, 1);
   assert.deepEqual(rotation.sharing.publicKey, publicKey(ann.identity));
