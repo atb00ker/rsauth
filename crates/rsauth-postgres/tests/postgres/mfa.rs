@@ -13,10 +13,10 @@ use rsauth_core::{
     TotpFactor, User, UserId, UserRepository,
 };
 use rsauth_postgres::{SqlxMfaRepository, SqlxSessionRepository, SqlxUserRepository};
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::task::JoinSet;
 
-use crate::support::{at, by_challenge, create, owner, session};
+use crate::support::{at, blocked, by_challenge, create, owner, session};
 
 fn factor(user: UserId, secret: u8) -> TotpFactor {
     TotpFactor {
@@ -285,12 +285,26 @@ async fn recovery_codes_work_once_and_only_with_an_authenticator(pool: PgPool) {
             .expect("stored")
     );
     assert_eq!(repo.factors(user.id).await.expect("read").recovery_codes, 3);
-    // Parallel redemptions of one code: one wins.
+    // Parallel redemptions of one code: one wins. The rows stay locked until every redemption
+    // waits for them, so that they all meet.
+    let mut gate = PgConnection::connect_with(&pool.connect_options())
+        .await
+        .expect("gate connected");
+    sqlx::raw_sql("BEGIN; SELECT 1 FROM auth.recovery_codes FOR UPDATE")
+        .execute(&mut gate)
+        .await
+        .expect("gate closed");
     let mut tasks = JoinSet::new();
-    for _ in 0..6 {
+    for _ in 0..4 {
         let repo = repo.clone();
         tasks.spawn(async move { repo.redeem_code(user.id, &[hash(9), hash(2)], at(1)).await });
     }
+    blocked(&mut gate, 4).await;
+    sqlx::query("COMMIT")
+        .execute(&mut gate)
+        .await
+        .expect("gate opened");
+    gate.close().await.expect("gate disconnected");
     let mut redeemed = 0;
     while let Some(result) = tasks.join_next().await {
         if result.expect("joined").expect("redeemed") {

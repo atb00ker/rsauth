@@ -7,17 +7,21 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# Each tree is read once, so that a `cargo tree` that fails stops the script and is not taken as
+# "not there".
+tree="$(cargo tree --locked -p rsauth -e normal --prefix none)"
+wasm="$(cargo tree --locked -p rsauth --no-default-features --features opaque,vault -e normal \
+  --target wasm32-unknown-unknown --prefix none)"
+
 failed=0
 for crate in axum http hyper tower utoipa utoipa-axum ts-rs lettre; do
-  # `cargo tree -i` prints nothing when the crate is not in the graph.
-  if [ -n "$(cargo tree -p rsauth -e normal -i "$crate" 2>/dev/null)" ]; then
+  if grep -q "^$crate v" <<<"$tree"; then
     echo "check-defaults: rsauth's default features pull in $crate" >&2
     failed=1
   fi
 done
 
-if [ -n "$(cargo tree -p rsauth --no-default-features --features opaque,vault -e normal \
-  --target wasm32-unknown-unknown -i wasm-bindgen 2>/dev/null)" ]; then
+if grep -q "^wasm-bindgen v" <<<"$wasm"; then
   echo "check-defaults: rsauth's WebAssembly client pulls in wasm-bindgen" >&2
   failed=1
 fi

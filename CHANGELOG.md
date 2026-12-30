@@ -155,6 +155,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - The vault names the real state ([#386](https://github.com/atb00ker/rsauth/issues/386)): a locked device that missed a rotation and then a start over gets `StartedOver`, and `Keys::check` answers `Seal` also for a header with an impossible epoch, verifier or slot. The documents make a new vault under a key the device still holds, and name the inner group case of `KeyChanged`.
 - The guide's steps build and work as copied ([#379](https://github.com/atb00ker/rsauth/issues/379)): native vault clients turn on `vault-os`, registering a key passes the access token choice, the discovery address has one slash, and a restored backup also covers the stored memory of the vault. `AUTH_SIGNUP_PER_HOUR` is described as a limit of mailed requests, and several instances are routed by client address.
 - Documents and comments say what the code does ([#380](https://github.com/atb00ker/rsauth/issues/380)): setup routes, pending accounts, the methods a second factor covers, what the TypeScript schemas do with unknown values, the logged setup token, and amendment notes in the decision records.
+- Rules that no test held have one ([#378](https://github.com/atb00ker/rsauth/issues/378)), and `scripts/check-defaults.sh` stops when `cargo tree` fails instead of reading that as "not there".
 
 ### Upgrade Notes
 

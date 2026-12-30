@@ -1739,3 +1739,38 @@ fn a_group_waits_until_its_whole_answer_is_there() {
     assert!(problems.is_empty());
     assert!(ring.group(OTHER).is_some());
 }
+
+#[test]
+fn a_new_header_is_signed_by_a_manager_of_the_one_before() {
+    let mut shared = Shared::new();
+    let initial = shared.state();
+    let mut ring = KeyRing::new();
+    read(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        1,
+        vec![initial],
+    );
+    let mut renewed = shared.renew();
+    let carol = person(CAROL, 3);
+    // Carol is a manager in the new header only; its number and the digest before it are right.
+    resign(&mut renewed, &carol.identity, |header| {
+        let key = carol.public();
+        let mut member = header.members[0].clone();
+        member.account = CAROL.to_owned();
+        member.fingerprint = key.fingerprint(CAROL).unwrap();
+        member.signing = key.signing;
+        member.manager = true;
+        header.members.push(member);
+        header.members.sort_by(|a, b| a.account.cmp(&b.account));
+        header.signer = CAROL.to_owned();
+    });
+    let problems = retry(
+        &mut ring,
+        &mut shared.bob,
+        &shared.account,
+        vec![(GROUP, Some(renewed))],
+    );
+    assert_eq!(problems.get(GROUP), Some(&VaultError::Seal));
+}

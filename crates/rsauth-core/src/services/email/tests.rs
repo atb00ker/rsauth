@@ -1121,3 +1121,42 @@ async fn the_last_administrator_keeps_the_only_way_in() {
     let removed = admin.update(&jane, jane.user_id, remove).await;
     assert_eq!(removed.expect("bob is left").email, None);
 }
+
+#[tokio::test]
+async fn a_disabled_account_cannot_redeem_a_mailed_code() {
+    let fakes = Fakes::new();
+    let auth = start(&fakes, Signups::Open).await;
+    let email = auth.email().expect("enabled").clone();
+    let request = start_mail(&email, JANE).await;
+    let signed = by_code(
+        &email,
+        JANE,
+        &code(&last(&fakes, JANE)),
+        &request,
+        &client(),
+    )
+    .await
+    .expect("created");
+    // The code is mailed while the account is still enabled.
+    let request = start_mail(&email, JANE).await;
+    let patch = UserPatch {
+        disabled: Some(true),
+        ..Default::default()
+    };
+    let now = crate::ports::Clock::now(fakes.clock.as_ref());
+    fakes
+        .store
+        .update(None, signed.user.id, &patch, now, &AcceptedWays::default())
+        .await
+        .expect("disabled");
+    let error = by_code(
+        &email,
+        JANE,
+        &code(&last(&fakes, JANE)),
+        &request,
+        &client(),
+    )
+    .await
+    .expect_err("disabled");
+    assert_eq!(error.code(), "FORBIDDEN");
+}

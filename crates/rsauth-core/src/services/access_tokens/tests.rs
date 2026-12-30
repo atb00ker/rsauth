@@ -518,3 +518,15 @@ async fn a_token_from_before_the_access_ended_is_refused() {
         Err(AuthError::Unauthorized)
     ));
 }
+
+#[tokio::test]
+async fn a_pending_account_makes_no_token() {
+    let setup = setup().await;
+    let pending = setup.root.clone().pending(true);
+    let error = setup
+        .tokens
+        .create(&pending, read(30))
+        .await
+        .expect_err("pending");
+    assert!(matches!(error, AuthError::AccountPending), "{error:?}");
+}

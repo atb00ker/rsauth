@@ -339,6 +339,19 @@ mod tests {
     }
 
     #[test]
+    fn the_write_scope_does_not_include_read() {
+        let token = Principal::access_token(
+            UserId::generate(),
+            Username::new("alice").expect("valid"),
+            Role::User,
+            AccessTokenId::generate(),
+            vec![Scope::Write],
+        );
+        let error = token.require_scope(Scope::Read).expect_err("no read");
+        assert_eq!(error.code(), "FORBIDDEN");
+    }
+
+    #[test]
     fn require_fails_with_forbidden() {
         assert!(
             principal(Role::Administrator)

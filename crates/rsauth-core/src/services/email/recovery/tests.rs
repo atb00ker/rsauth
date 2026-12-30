@@ -769,3 +769,28 @@ async fn an_enrollment_of_a_recovery_ends_with_the_address() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_disabled_account_cannot_redeem_a_recovery_mail() {
+    let fakes = Fakes::new();
+    let (auth, recovery) = both(&fakes).await;
+    register(&auth, "root").await;
+    let (jane, _) = account(&fakes, &auth, "jane", JANE).await;
+    forgot(&recovery, JANE).await;
+    let mail = last(&fakes, JANE);
+    let patch = UserPatch {
+        disabled: Some(true),
+        ..Default::default()
+    };
+    let now = Clock::now(fakes.clock.as_ref());
+    fakes
+        .store
+        .update(None, jane.user_id, &patch, now, &AcceptedWays::default())
+        .await
+        .expect("disabled");
+    let error = recovery
+        .reset_token(&token(&mail), &client())
+        .await
+        .expect_err("disabled");
+    assert_eq!(error.code(), "FORBIDDEN");
+}
