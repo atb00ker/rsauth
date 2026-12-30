@@ -95,7 +95,11 @@ async fn an_invitation_that_does_not_open_stops_no_renewal() {
         (before.0 + 1, before.1 + 1),
         "both groups got a new key"
     );
-    // Bob's groups are no longer due, so the next call leaves his account alone.
+    // The account with the failed group is tried on the next two calls, then left alone.
+    for _ in 0..2 {
+        let renewal = auth.renew_shared_groups().await.expect("the job goes on");
+        assert_eq!((renewal.saved, renewal.failed), (0, 1));
+    }
     let renewal = auth.renew_shared_groups().await.expect("the job goes on");
     assert_eq!((renewal.saved, renewal.failed), (0, 0));
 }
