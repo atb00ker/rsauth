@@ -37,6 +37,7 @@ mod notices;
 mod oidc;
 #[cfg(feature = "password")]
 mod opaque;
+mod opaque_setups;
 #[cfg(feature = "passkey")]
 mod passkey;
 #[cfg(any(feature = "forward", feature = "id-token", feature = "microsoft"))]
@@ -50,7 +51,6 @@ mod sessions;
     feature = "password"
 ))]
 mod setup;
-mod setups;
 mod shared;
 mod sharing;
 mod signup;

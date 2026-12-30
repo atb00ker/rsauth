@@ -599,7 +599,15 @@ pub mod vault {
 struct ReferenceExample;
 
 /// The Rust examples of `docs/integration.md`. A block marked `rust,ignore` is a fragment of a
-/// larger program; the others are compiled and run.
-#[cfg(all(doctest, feature = "axum", feature = "testing"))]
+/// larger program; the others are compiled and run. The vault and sharing examples compile inside
+/// hidden functions, so this needs every feature they use (`cargo test -p rsauth --all-features
+/// --doc`).
+#[cfg(all(
+    doctest,
+    feature = "axum",
+    feature = "testing",
+    feature = "vault-ctap",
+    feature = "vault-os"
+))]
 #[doc = include_str!("../../../docs/integration.md")]
 struct GuideExamples;

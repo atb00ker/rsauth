@@ -1554,7 +1554,8 @@ The first vault needs only a sign-in, for every method. Every later write needs 
 
 Ask `standing` on every read of the vault, before anything is sent. A device keeps a `Memory` of each account at `Memory::place(server, username)`, from the server address and the username as the person typed them, outside of what a sign-out or the server deletes:
 
-```rust,ignore
+```rust
+# fn example(held: Option<rsauth::vault::Keys>, memory: rsauth::vault::Memory, header: Option<rsauth::vault::Header>, retired: Vec<rsauth::vault::RetiredKey>) -> Result<(), Box<dyn std::error::Error>> {
 use rsauth::vault::{Memory, Standing, VaultError, standing};
 
 // `header`: `None` for VAULT_MISSING. `retired`: the `items` of GET /auth/vault/retired (all pages:
@@ -1569,6 +1570,8 @@ match standing(held.as_ref(), &memory, header.as_ref(), &retired) {
     Err(VaultError::StartedOver) => { /* the person started over: stop, say so, forget the key */ }
     Err(error) => { /* the server changed, withheld, or rolled back the vault: send nothing, show it */ }
 }
+# Ok(())
+# }
 ```
 
 While the memory says that the server can open the account, or is empty, nothing here asks the person anything. Once this device saw the account closed to the server, a header without the device's key's seal, an older header, a missing vault, or a key the server offers is refused. Forget the memory only when the person says so on this device.
@@ -1579,7 +1582,8 @@ Keep the key in the platform's secret store, never in a file or a database. [ADR
 
 `rsauth::vault` does everything on the client. Randomness is passed in as a closure or any `Random`; the library does no IO. Slot ids are UUIDs that the client chooses with `new_id`, so it can seal the header before sending it.
 
-```rust,ignore
+```rust
+# fn example(account: &str, server: &str, next: i64, memory: rsauth::vault::Memory) -> Result<(), Box<dyn std::error::Error>> {
 use rsauth::vault::{Identity, Keys, NewVault, new_id};
 
 let mut random = rsauth::vault::OsRandom; // feature `vault-os`: the operating system's generator; never a fixed stream
@@ -1596,16 +1600,23 @@ let body = serde_json::to_string(&request)?; // POST /auth/vault, with the first
 
 // Keep the keys on this device if it should stay unlocked: `kid.key` in base64url, for the secret store.
 let exported = keys.export(); // Keys::import(&text) reads it back
+# Ok(())
+# }
 ```
 
 For an account that starts with end-to-end encryption ([below](#start-new-accounts-with-end-to-end-encryption)), pass slots and `None`:
 
-```rust,ignore
+```rust
+# use rsauth::vault::{OsRandom, RecoveryKey, new_id};
+# fn example(keys: rsauth::vault::Keys, identity: rsauth::vault::Identity, start: i64) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = OsRandom;
 let id = new_id(&mut random);
 let recovery = RecoveryKey::generate(&mut random);
 let slot = keys.recovery(&mut random, &id, "Recovery key", &recovery)?;
 // Show `recovery.format()` once, and ask the person to store it. It cannot be shown again.
 let request = keys.create(&mut random, &identity, vec![slot], None, start)?;
+# Ok(())
+# }
 ```
 
 A passphrase slot uses Argon2id with the library's defaults (64 MiB, 10 passes, one lane, about a second in a laptop browser) and a fresh salt. Native clients that calibrate the cost to the machine pass their own parameters within the library's bounds (19 to 128 MiB, 1 to 16 passes, 1 to 4 lanes) with `keys.passphrase_with(&mut random, &id, "Passphrase", &passphrase, kdf)`, starting from `KdfParams::generate` for the fresh salt. With end-to-end encryption, encourage at least two slots of different kinds: losing every secret makes the data unreadable for everyone, and RSAuth cannot recover it. Security keys add a slot with the credential's WebAuthn PRF output, bound to the credential's relying party id: `keys.security_key(&mut random, &id, "Blue key", &prf::Target::new(&credential_id, &prf_salt)?, &output, "example.com")`, with `prf_salt` from `rsauth::vault::new_prf_salt` (see "Security Keys and Passkeys" below).
@@ -1624,12 +1635,16 @@ What stops working for such an account, and the limits of the setting, are in [S
 
 While the server can open the account, a new device asks it for the key, sealed to a key pair the device makes for this one request:
 
-```rust,ignore
+```rust
+# fn example(memory: rsauth::vault::Memory, header: rsauth::vault::Header, account: &str, sealed: &str) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = rsauth::vault::OsRandom;
 use rsauth::vault::DeviceKey;
 
 let device = DeviceKey::generate(&mut random);
 // POST /auth/vault/open with { "deviceKey": device.public() } answers { kid, sealed }.
 let keys = device.open(&memory, &header, account, &sealed)?; // checked against the header
+# Ok(())
+# }
 ```
 
 Only a full sign-in gets the key: a personal access token (`401`), a pending account (`403 ACCOUNT_PENDING`), and a session that owes a second factor (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`) do not. `409 VAULT_CLOSED` means that only the person's devices open it; `409 SERVER_KEY_LOST` that the server lost its copy (its secret was lost or replaced without the previous one): an unlocked device sends `keys.repair(&mut random, &header, &server, account)?` to `PUT /auth/vault/server`, which changes nothing that other devices check. `server_can_open` answers `false` until then. Command-line clients and plugins use the same call. `DeviceKey::open` refuses (`EndToEnd`) when the memory says that this device saw the account closed to the server.
@@ -1638,7 +1653,8 @@ Only a full sign-in gets the key: a personal access token (`401`), a pending acc
 
 For an account that only the person's devices open:
 
-```rust,ignore
+```rust
+# fn example(response_text: &str, typed: &str, seen: Option<i64>) -> Result<(), Box<dyn std::error::Error>> {
 use rsauth::vault::{Header, RecoveryKey, Secret, SlotKind, unlock};
 
 #[derive(serde::Deserialize)]
@@ -1656,13 +1672,18 @@ let keys = unlock(&header, &slot.id, &Secret::Passphrase(&typed), seen)?;
 // With a recovery key (`RecoveryKey::parse` reports a typo before any decryption):
 //   let key = RecoveryKey::parse(&typed)?;
 //   let keys = unlock(&header, &slot.id, &Secret::RecoveryKey(&key), seen)?;
+# Ok(())
+# }
 ```
 
 `unlock` checks the seal with the key it opened, so a vault whose slots the server changed, dropped, or relabeled never unlocks (`VaultError::Seal`). Afterwards, `POST /auth/vault/slots/{id}/used` records that the slot was used, so a settings page can show stale keys; it needs no proof.
 
 ### Add, Replace, or Remove a Slot
 
-```rust,ignore
+```rust
+# use rsauth::vault::{OsRandom, RecoveryKey, new_id};
+# fn example(keys: rsauth::vault::Keys, header: rsauth::vault::Header, seen: Option<i64>, old_slot_id: &str) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = OsRandom;
 let recovery = RecoveryKey::generate(&mut random);
 let id = new_id(&mut random);
 let spare = keys.recovery(&mut random, &id, "Spare recovery key", &recovery)?;
@@ -1672,6 +1693,8 @@ let spare = keys.recovery(&mut random, &id, "Spare recovery key", &recovery)?;
 let (change, next) = keys.change(&header, seen).insert(spare).remove(old_slot_id).finish()?;
 let body = serde_json::to_string(&change)?;
 // After 200, ask `standing` with `next`. On 409 VAULT_CONFLICT (another device changed it), read the vault again.
+# Ok(())
+# }
 ```
 
 `Changes::replace` rewraps or relabels a slot (a slot keeps its kind), and the whole change is atomic under one new seal. The last slot cannot be removed (`422 LAST_SLOT`); a server slot may be the only one. Removing a slot does not revoke a copy of its wrap that someone already holds: with the old secret, that copy still opens the same data key. To revoke, rotate.
@@ -1680,7 +1703,10 @@ let body = serde_json::to_string(&change)?;
 
 **Turning on end-to-end encryption.** One rotation replaces the data key and the sharing key, since the server had both, and puts slots the person keeps in place of the server slot. Complete a [key ring round](#the-key-ring) first, including each individual retry. Show the new recovery key and wait until the person confirms that they stored it, before you send the request: the server replaces every slot when it accepts the rotation, so after a lost answer the new secret is the only way in.
 
-```rust,ignore
+```rust
+# use rsauth::vault::{Keys, OsRandom, new_id};
+# fn example(keys: rsauth::vault::Keys, header: rsauth::vault::Header, seen: Option<i64>, sharing: rsauth::vault::Sharing, account: &str, seen_revision: i64, ring: rsauth::vault::KeyRing) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = OsRandom;
 use rsauth::vault::{Current, RecoveryKey, State};
 
 let fresh = Keys::generate(&mut random);
@@ -1697,14 +1723,20 @@ let closing = fresh.enable_end_to_end(
 )?;
 // POST /auth/vault/rotate with `closing.rotation`. Once it succeeds, keep
 // `closing.identity`, `closing.trust`, and `closing.ring`.
+# Ok(())
+# }
 ```
 
 The server deletes its copy in the same transaction and requires a new sharing key for closing. The closing device records the checked shared headers and lists the other members as uncompared. Other devices receive `OtherKey` in the next group read. After unlocking and reloading sharing, they start a full group read against the saved trust. Until every record is encrypted again, the settings page says so. Say what the switch protects: what is written from then on. The server had the old keys, so it keeps what it read and can forge records under the old key until they are encrypted again; refuse records under a retired key after that.
 
 **Turning off end-to-end encryption.** A change adds a server slot with the server's copy, proven with the data key. Nothing is encrypted again:
 
-```rust,ignore
+```rust
+# fn example(keys: rsauth::vault::Keys, header: rsauth::vault::Header, seen: Option<i64>, server: &str, account: &str) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = rsauth::vault::OsRandom;
 let (change, next) = keys.change(&header, seen).open_to_server(&mut random, &server, account)?.finish()?;
+# Ok(())
+# }
 ```
 
 A refused switch back already gave the server the key: rotate to take it back.
@@ -1713,13 +1745,18 @@ A refused switch back already gave the server the key: rotate to take it back.
 
 Rotation makes a new data key and key id, and wraps it into a full new slot set, with the old proof. Complete a key ring round before building the request. The sharing key and every private group slot move to the new key in the same transaction. Every new secret, such as a recovery key or a passphrase, is stored by the person before the request is sent, as for [the switch](#switch-the-setting):
 
-```rust,ignore
+```rust
+# use rsauth::vault::{Current, Keys, OsRandom, State, new_id};
+# fn example(keys: rsauth::vault::Keys, header: rsauth::vault::Header, seen: Option<i64>, identity: rsauth::vault::Identity, trust: rsauth::vault::Trust, sharing: rsauth::vault::Sharing, ring: rsauth::vault::KeyRing, server: Option<&str>, passphrase: &str) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = OsRandom;
 let fresh = Keys::generate(&mut random);
 let id = new_id(&mut random);
 let slot = fresh.passphrase(&mut random, &id, "Passphrase", &passphrase)?;
 let state = State { identity: &identity, trust: &trust, revision: sharing.revision };
 // `server`: `Some(&server)` while the header has a server slot (the new key goes to the server too).
 let (rotation, next) = fresh.rotate(&mut random, Current { keys: &keys, header: &header, seen }, vec![slot], state, &ring, server)?;
+# Ok(())
+# }
 ```
 
 `next` is the header the server stores when it accepts the rotation, one epoch above `header`. The server answers `409 SHARING_CONFLICT` if sharing state or the private group set, keys, or placement changed while the request was prepared. Read the vault and groups again before retrying. When another change to the vault came first, it can answer `409 VAULT_CONFLICT` instead: read again the same way. Use a slot change to add server access.
@@ -1736,15 +1773,22 @@ Encryption cannot be turned off. A person who lost every way to unlock an accoun
 
 While the server can open an account, its jobs (search, exports, reminders, an assistant) open it for one job at a time:
 
-```rust,ignore
+```rust
+# async fn summarize(_: &rsauth::vault::Keys) -> rsauth::AuthResult<String> {
+#     Ok(String::new())
+# }
+# async fn example(auth: rsauth::RsAuth, user_id: rsauth::UserId) -> Result<(), Box<dyn std::error::Error>> {
 let summary = auth
     .vault()
     .open_for(user_id, "weekly summary", |key| async move {
-        let keys = rsauth::vault::to_keys(&key)?; // feature `vault`; dropped with the job
+        let keys = rsauth::vault::to_keys(&key) // feature `vault`; dropped with the job
+            .map_err(|error| rsauth::AuthError::internal("my-app.summary.keys", error))?;
         summarize(&keys).await
     })
     .await;
 // Err(VaultClosed): only the person's devices open it. Leave the account out.
+# Ok(())
+# }
 ```
 
 `reason` is a fixed text that names the job, logged as `rsauth.vault.opened-for-job` with the account id; it never holds content. Keep no copy of the key.
@@ -1769,13 +1813,17 @@ Inside the callback, use `to_keys(opened.key())` and `auth.sharing().for_job(ope
 
 Use `sharing_on(&mut tx).change_groups_for(opened, &changes)` as the first write in the application's transaction. Save the application rows afterward and commit once. The test runs the job with a single-connection pool and verifies that saving sharing changes uses the existing transaction. [Job transaction test](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
 
-```rust,ignore
+```rust
+# use std::time::Duration;
+# async fn example(auth: rsauth::RsAuth, mut tx: sqlx::Transaction<'_, sqlx::Postgres>, job: &rsauth::JobVault, changes: rsauth::ChangesInput) -> Result<(), Box<dyn std::error::Error>> {
 let saved = tokio::time::timeout(
     Duration::from_secs(5),
     auth.sharing_on(&mut tx).change_groups_for(job, &changes),
 )
 .await
 .expect("job did not take a second connection")?;
+# Ok(())
+# }
 ```
 
 The transaction rechecks the account, server slot, opened vault key and epoch, and management rights. On `VaultClosed`, leave the account out. On `VaultConflict` or `SharingConflict`, discard the plan, read again, and retry only while the original authorization still applies. Never manufacture a signed-in principal inside a job. Invitations, leaving, vault changes, and sharing-key replacement belong to the account's signed-in flow.
@@ -1786,19 +1834,32 @@ Use `JobSharing::change_groups` when no application rows need to change in the s
 
 `Keys::seal_value` encrypts a record as an envelope `{ kid, sealed }`, to store in place of its JSON. It is bound to a label of the application's choosing, the key id, the record's kind, and its id, so it never opens as another record, and its size is padded:
 
-```rust,ignore
+```rust
+# #[derive(serde::Serialize, serde::Deserialize)]
+# struct Widget;
+# fn example(keys: rsauth::vault::Keys, widget_id: String, widget: Widget) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = rsauth::vault::OsRandom;
 use rsauth::vault::Envelope;
 
 let envelope: Envelope = keys.seal_value(&mut random, "my-app/record/v1", "widgets", &widget_id, &widget)?;
 let widget: Widget = keys.open_value("my-app/record/v1", "widgets", &widget_id, &envelope)?;
 // VaultError::OtherKey: made with another key. VaultError::Damaged: anything else that differs.
+# Ok(())
+# }
 ```
 
 Leave outside the envelope only what the server needs, such as the id, the owner, and a version. `Keys::seal_record` and `Keys::encrypt` give the bytes without JSON or padding, for local storage and formats of the application's own. Sealed values start with their algorithm id ([ADR-018](./adr/018-crypto-baseline.md)); opening refuses one it does not know (`VaultError::UnknownAlgorithm`).
 
 Files are sealed in chunks, so they are never whole in memory:
 
-```rust,ignore
+```rust
+# #[derive(serde::Serialize, serde::Deserialize)]
+# struct Attachment { name: String, size: u64, key: String }
+# fn upload(_: &[u8]) -> std::io::Result<()> { Ok(()) }
+# fn finish_upload() -> std::io::Result<()> { Ok(()) }
+# fn save_attachment<T>(_: &str, _: &T) -> std::io::Result<()> { Ok(()) }
+# fn example(keys: rsauth::vault::Keys, file_id: String, name: String, size: u64, first_chunk: Vec<u8>, last_chunk: Vec<u8>, head: Vec<u8>, sealed_size: u64, index: u64, sealed_chunk: Vec<u8>) -> Result<(), Box<dyn std::error::Error>> {
+#     let mut random = rsauth::vault::OsRandom;
 use rsauth::vault::{FILE_CHUNK_BYTES, FILE_HEADER_BYTES, Keys, SEALED_CHUNK_BYTES};
 
 let file_keys = Keys::generate(&mut random);
@@ -1818,6 +1879,8 @@ let record: Attachment = keys.open_value("my-app/record/v1", "attachments", &fil
 let opener = Keys::import(&record.key)?.file_opener("my-app/file/v1", &file_id, &head, sealed_size)?;
 let chunk = opener.open(index, &sealed_chunk)?; // from FILE_HEADER_BYTES + index * SEALED_CHUNK_BYTES
 // The file is complete only once its last chunk (opener.chunks() - 1) opened.
+# Ok(())
+# }
 ```
 
 Generate a fresh random key for every new file. Give a replacement its own file id and fresh key because anyone who could read the old file may still hold its key. Generate the key independently of the group key and file id. Store it only inside the sealed attachment record and keep it out of links and logs.
@@ -1826,12 +1889,15 @@ Finish the file upload before committing its record. Report a missing file as a 
 
 On the application's server, check the key id of every record a client sends (`None` for plaintext, which is always refused):
 
-```rust,ignore
+```rust
+# async fn example(auth: rsauth::RsAuth, principal: rsauth::Principal, envelope: Option<rsauth::vault::Envelope>) -> Result<(), Box<dyn std::error::Error>> {
 let status = auth.vault().status(principal.user_id).await?;
 if let Err(refusal) = rsauth::admit(status.as_ref(), envelope.as_ref().map(|envelope| envelope.kid.as_str())) {
     // 409 with refusal.code() (ENCRYPTION_REQUIRED, ENCRYPTION_KEY_REPLACED, ENCRYPTION_NOT_SET_UP): the client
     // reads the vault again. `refusal` displays a message for the person.
 }
+# Ok(())
+# }
 ```
 
 The key can change between this check and the write. Clients repair it: a device that reads a record under a retired key encrypts it again and sends it back.
@@ -1871,11 +1937,16 @@ For a record that is newer than the device's copy, use `ring.admit(group, kid)` 
 
 Read the groups and call `ring.before_records()` before asking for the latest record position. Then read all record pages through that position. Call `ring.after_records(&before, &complete_groups)` only for groups whose complete records were served through that position. The snapshot keeps a key replaced during the round from becoming the mark. The rotation test uses a group whose key changes between those two calls. [Record mark tests](../crates/rsauth-vault/src/ring_tests.rs)
 
-```rust,ignore
+```rust
+# const GROUP: &str = "0198c3d2-7890-7000-8000-000000000001";
+# fn renew_in_ring(_: &mut (), _: &mut rsauth::vault::KeyRing) {}
+# fn example(mut ring: rsauth::vault::KeyRing, mut shared: (), initial: String) -> Result<(), Box<dyn std::error::Error>> {
 let before = ring.before_records();
 renew_in_ring(&mut shared, &mut ring);
 ring.after_records(&before, &[GROUP.to_owned()]);
 assert!(ring.admit(GROUP, &initial).is_ok());
+# Ok(())
+# }
 ```
 
 Every record under a group's key must be served to everybody who can read the group. When a record has a smaller audience, give it a group of its own.
@@ -1910,7 +1981,8 @@ Confirm the application's permissions independently. `memberships` supplies acce
 
 **Group changes with application rows.** On Postgres, begin a caller-owned SQLx transaction at the default `READ COMMITTED` isolation. Run RSAuth first, write the application rows, then commit. A group change locks one row that every group change needs, so all other group changes wait until the transaction commits. Keep only short writes in it, with one statement for each kind of write, and no call to another system. The test verifies both commit and rollback for a group and its row. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
 
-```rust,ignore
+```rust
+# async fn example(auth: rsauth::RsAuth, pool: sqlx::PgPool, principal: rsauth::Principal, input: rsauth::ChangesInput, group: rsauth::GroupId) -> Result<(), Box<dyn std::error::Error>> {
 let mut tx = pool.begin().await.expect("transaction");
 let done = auth
     .sharing_on(&mut tx)
@@ -1923,13 +1995,17 @@ sqlx::query("INSERT INTO collections (group_id) VALUES ($1)")
     .execute(&mut *tx)
     .await
     .expect("application row");
+# Ok(())
+# }
 ```
 
 Use the application's transaction endpoint for requests that change collection rows. The example receives a batch at `POST /api/collections/changes` and mirrors it to its application rows, including a changed sharing position after a share or move. It routes collection changes through this endpoint. For application-authorized removal of a shared collection, call `sharing_on(&mut tx).remove(&groups)` in the same transaction as the application deletion and include every descendant. Roll back on any failure. A deadlock or serialization failure is a sharing conflict that the device retries after a read. [Collection handlers](../examples/server/src/collections.rs)
 
 **Storing records.** Lock the groups before reading `memberships`. Use the current key from the returned place to check the envelope with `rsauth::admit`. Store the record in that same transaction after these checks. A concurrent key replacement must commit before the membership read proceeds, or wait until the record write commits. The test below runs the check while another transaction replaces the key and verifies that the stale write is refused. [Transaction tests](../crates/rsauth/tests/facade/postgres/sharing_transaction.rs)
 
-```rust,ignore
+```rust
+# use rsauth::admit;
+# async fn example(reader: rsauth::RsAuth, mut tx: sqlx::Transaction<'_, sqlx::Postgres>, principal: rsauth::Principal, group: rsauth::GroupId, new_kid: String, old_kid: String) -> Result<(), Box<dyn std::error::Error>> {
 let groups = [group];
 let mut sharing = reader.sharing_on(&mut tx);
 sharing.lock(&groups).await.expect("locked after renewal");
@@ -1939,6 +2015,8 @@ let places = sharing
     .expect("memberships");
 assert_eq!(places[0].kid.as_str(), new_kid);
 let admitted = admit(Some(&places[0].status()), Some(&old_kid));
+# Ok(())
+# }
 ```
 
 In a handler, treat an absent membership as no access. Return the refusal code from `admit` with HTTP 409 and let the device reload the group. Apply the same read authorization to every record endpoint, import, and job. [Record endpoints](../examples/server/src/collections.rs)
@@ -2075,9 +2153,13 @@ A native client that wraps its platform's API in `rsauth::vault::prf::native::Au
 
 For Linux, where WebKitGTK has no WebAuthn, the library ships that implementation for USB security keys (feature `vault-ctap`): `rsauth::vault::ctap::SecurityKeys::usb(prompt)`. Your `Prompt` asks for the PIN, shows "touch your security key" and says when the person gave up. Its `unknown_key` can say that the only key plugged in seems to hold no key for the account. The calls block, so run them off the interface's thread:
 
-```rust,ignore
+```rust
+# use rsauth::vault::{OsRandom, prf};
+# fn example(prompt: impl rsauth::vault::ctap::Prompt + 'static, vault_keys: rsauth::vault::Keys, setup: rsauth::vault::prf::Setup) -> Result<(), Box<dyn std::error::Error>> {
 let mut keys = rsauth::vault::ctap::SecurityKeys::usb(prompt);
 let slot = prf::native::enroll(&mut keys, &mut OsRandom, &vault_keys, &setup, "Blue key")?;
+# Ok(())
+# }
 ```
 
 ### Unlock With the Sign-In Password

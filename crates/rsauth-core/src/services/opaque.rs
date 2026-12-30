@@ -37,9 +37,9 @@ use crate::services::inputs::{
 };
 use crate::services::mfa::{MfaService, Proved};
 use crate::services::notices::{FactorChange, Notices};
+use crate::services::opaque_setups::Setups;
 use crate::services::sessions::SessionService;
 use crate::services::setup::Setup;
-use crate::services::setups::Setups;
 use crate::services::shared::{content_needs_key, seconds_until, server_bound, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{
@@ -130,7 +130,9 @@ impl OpaqueService {
     /// rotation: records that carry it still sign in, and their clients are asked to register
     /// again (ADR-017).
     pub fn previous_key(&self) -> Option<&str> {
-        self.setups.previous().map(super::setups::Keyed::key)
+        self.setups
+            .previous()
+            .map(crate::services::opaque_setups::Keyed::key)
     }
 
     /// The protocol version and cipher suite of new records.

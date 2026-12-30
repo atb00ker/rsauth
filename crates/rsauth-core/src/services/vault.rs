@@ -34,7 +34,7 @@ use crate::ports::{
     Clock, Digest, OpaqueRepository, Ports, Replaced, SharingRepository, UserRepository,
     VaultRepository,
 };
-use crate::services::setups::Setups;
+use crate::services::opaque_setups::Setups;
 use crate::services::shared::approved;
 use crate::services::stepup::StepUp;
 use crate::services::vault::inputs::Record;
