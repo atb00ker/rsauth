@@ -5,8 +5,9 @@ mod regressions;
 pub(crate) mod renewal;
 #[cfg(feature = "postgres")]
 mod renewal_failures;
-mod rotation;
+pub(crate) mod rotation;
 mod sizes;
+mod switch;
 mod sync;
 mod world;
 

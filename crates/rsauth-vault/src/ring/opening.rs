@@ -9,7 +9,7 @@ use crate::identity::same_check;
 use crate::key::Kid;
 use crate::memory::Access;
 use crate::ring::opening::headers::{Read, follow};
-use crate::ring::{HeldGroup, KeyRing, Place};
+use crate::ring::{HeldGroup, KeyRing, Place, Waiting};
 use crate::trust::Trust;
 
 struct Stop {
@@ -58,7 +58,13 @@ impl KeyRing {
                     self.groups.insert(state.id, held);
                 }
                 Err(stop) => {
-                    self.waiting.insert(state.id.clone(), stop.ask);
+                    self.waiting.insert(
+                        state.id.clone(),
+                        Waiting {
+                            ask: stop.ask,
+                            accepted: state.accepted,
+                        },
+                    );
                     problems.insert(state.id, stop.error);
                 }
             }
