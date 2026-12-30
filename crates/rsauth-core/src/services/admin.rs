@@ -12,7 +12,7 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::config::AuthConfig;
-use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User, UserPatch};
+use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultRepository};
@@ -99,7 +99,7 @@ impl AdminService {
 
     /// Changes display name, role, or disabled state, or removes the email address (which gets
     /// a notice, and whose open codes and links are spent). Any change also ends that user's access, in
-    /// one transaction ([`UserPatch::end_access`]; the actor's own sessions included, when they
+    /// one transaction ([`crate::UserPatch::end_access`]; the actor's own sessions included, when they
     /// change themselves). Refuses to demote or disable the last enabled
     /// administrator (`LastAdministrator`). Without changes, returns the user untouched. A
     /// password reset is [`AdminService::enroll`].
@@ -299,19 +299,14 @@ impl AdminService {
         actor.require_sign_in()?;
         administrator(actor)?;
         self.step.check(actor).await?;
-        let user = self.fetch(id).await?;
-        if !user.is_pending() {
-            return Ok(user);
-        }
-        let patch = UserPatch {
-            approve: true,
-            ..UserPatch::default()
-        };
         let caller = actor.caller(Role::Administrator);
-        let user = self
+        let approved = self
             .users
-            .update(Some(&caller), id, &patch, self.clock.now())
+            .approve(Some(&caller), id, self.clock.now())
             .await?;
+        let Some(user) = approved else {
+            return self.fetch(id).await;
+        };
         tracing::info!(actor_id = %actor.user_id, user_id = %id, "rsauth.admin.user-approved");
         Ok(user)
     }

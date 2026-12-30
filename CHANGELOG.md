@@ -74,6 +74,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Changed
 
+- Every approval deletes the request for approval, with its address and note, also `AuthService::approve`, `AdminService::approve` and first-run setup ([#344](https://github.com/atb00ker/rsauth/issues/344)). Upgrade note: `UserPatch::approve` is gone, use `UserRepository::approve`; custom `claim` and `promote` ports delete the request.
 - The tests of the session cleanup and of the described statuses fail when the faults of [#304](https://github.com/atb00ker/rsauth/issues/304) and [#318](https://github.com/atb00ker/rsauth/issues/318) come back; the vault transfer routes name the codes of their `403` ([#331](https://github.com/atb00ker/rsauth/issues/331)).
 - `AUTH_END_TO_END_BY_DEFAULT` starts new accounts with end-to-end encryption, and the setup status says `endToEndByDefault`; [SECURITY.md](./SECURITY.md#end-to-end-encryption) lists what stops working without the server's key ([#314](https://github.com/atb00ker/rsauth/issues/314)). Upgrade note: turning it on needs `clients_show_recovery_key()`, or the build fails with `BuildError::EndToEndUnsupported`.
 - The rules of the vault transfer live in the core ([#282](https://github.com/atb00ker/rsauth/issues/282)). Upgrade note: a custom `VaultRepository` implements `relay_transfer` with `StoredTransfer`, `HeldSession`, `TransferVault`, `Leaving` and `check_setup_open`.

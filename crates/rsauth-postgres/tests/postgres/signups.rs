@@ -3,9 +3,12 @@
 
 use rsauth_core::{
     AuthMethod, Email, OpaqueRepository, RegisterPolicy, Role, SignupRepository, SignupRequest,
-    Signups, TokenHash, User, UserPatch, UserRepository, Verdict,
+    Signups, TokenHash, User, UserRepository, Verdict,
 };
-use rsauth_postgres::{SqlxOpaqueRepository, SqlxSignupRepository, SqlxUserRepository};
+use rsauth_core::{IdentityKey, IdentityRepository, Provider};
+use rsauth_postgres::{
+    SqlxIdentityRepository, SqlxOpaqueRepository, SqlxSignupRepository, SqlxUserRepository,
+};
 use sqlx::PgPool;
 
 use crate::support::{at, create, new_user, record};
@@ -106,14 +109,7 @@ async fn rejecting_deletes_only_pending_accounts(pool: PgPool) {
     let admin = create(&pool, "root", Role::Administrator).await;
     assert!(!users.reject(None, admin.id).await.expect("kept"));
     let jane = pending(&pool).await;
-    let patch = UserPatch {
-        approve: true,
-        ..UserPatch::default()
-    };
-    users
-        .update(None, jane.id, &patch, at(5))
-        .await
-        .expect("approves");
+    users.approve(None, jane.id, at(5)).await.expect("approves");
     assert!(!users.reject(None, jane.id).await.expect("kept"));
     assert!(users.get(jane.id).await.expect("reads").is_some());
     users.delete(None, jane.id).await.expect("deletes");
@@ -151,4 +147,24 @@ async fn administrators_are_active_ones_with_a_verified_address(pool: PgPool) {
         emails.iter().map(Email::as_str).collect::<Vec<_>>(),
         ["root@example.com"]
     );
+}
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn first_run_setup_deletes_the_request(pool: PgPool) {
+    let signups = SqlxSignupRepository::new(pool.clone());
+    let identities = SqlxIdentityRepository::new(pool.clone(), crate::support::names());
+    // Setup is open, so the account comes from a provider.
+    let key = IdentityKey {
+        provider: Provider::Microsoft,
+        tenant: "example".to_owned(),
+        subject: "oid-jane".to_owned(),
+    };
+    let (jane, _) = identities
+        .link(&key, new_user("jane", Role::User), true)
+        .await
+        .expect("linked");
+    assert!(signups.save(&request(&jane, 1)).await.expect("saves"));
+    identities.claim(jane.id, at(1)).await.expect("claimed");
+    assert!(signups.get(jane.id).await.expect("reads").is_none());
 }

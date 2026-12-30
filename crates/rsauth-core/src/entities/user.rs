@@ -99,11 +99,6 @@ impl User {
             disabled_at,
             email: self.email.clone().filter(|_| !patch.remove_email),
             email_verified_at: self.email_verified_at.filter(|_| !patch.remove_email),
-            pending_since: if patch.approve {
-                None
-            } else {
-                self.pending_since
-            },
             access_ended_at: if patch.end_access {
                 self.access_ended_at.max(Some(at))
             } else {
@@ -144,8 +139,6 @@ pub struct UserPatch {
     pub display_name: Option<DisplayName>,
     pub role: Option<Role>,
     pub disabled: Option<bool>,
-    /// Approves a pending account (clears [`User::pending_since`]); no effect on others.
-    pub approve: bool,
     /// Removes the account's email address and spends the open codes and links mailed for the
     /// account or to that address, and the account's password enrollment.
     pub remove_email: bool,
@@ -362,21 +355,5 @@ mod tests {
         assert!(pending.is_pending());
         assert!(!pending.is_active_administrator());
         assert!(pending.ensure_admin_remains(None, 0).is_ok());
-    }
-
-    #[test]
-    fn approving_clears_the_pending_state_only() {
-        let mut pending = user(Role::User);
-        pending.pending_since = Some(pending.created_at);
-        let at = pending.created_at + jiff::SignedDuration::from_hours(1);
-        let approve = UserPatch {
-            approve: true,
-            ..UserPatch::default()
-        };
-        assert!(!approve.is_empty());
-        let approved = pending.patched(&approve, at);
-        assert!(!approved.is_pending());
-        assert_eq!(approved.role, Role::User);
-        assert!(pending.patched(&UserPatch::default(), at).is_pending());
     }
 }

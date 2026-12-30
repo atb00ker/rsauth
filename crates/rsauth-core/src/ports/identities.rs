@@ -37,7 +37,8 @@ pub trait IdentityRepository: Send + Sync {
         pending: bool,
     ) -> AuthResult<(User, bool)>;
 
-    /// First-run setup with an identity provider: makes `user` an approved administrator, in one
+    /// First-run setup with an identity provider: makes `user` an approved administrator and deletes
+    /// its request for approval, in one
     /// transaction that takes the same lock as `UserRepository::register` and checks that no
     /// active administrator ([`User::is_active_administrator`]) exists yet. Fails with
     /// `AuthError::Forbidden` when one does, and `NotFound` when the user is missing.

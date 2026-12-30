@@ -24,7 +24,6 @@ const DEMOTE: UserPatch = UserPatch {
     display_name: None,
     role: Some(Role::Manager),
     disabled: None,
-    approve: false,
     end_access: false,
     remove_email: false,
 };
@@ -33,7 +32,6 @@ const DISABLE: UserPatch = UserPatch {
     display_name: None,
     role: None,
     disabled: Some(true),
-    approve: false,
     end_access: false,
     remove_email: false,
 };
