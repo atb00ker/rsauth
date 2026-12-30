@@ -1502,13 +1502,19 @@ const relyingPartyId = z
     "Must be a lowercase domain name with at least one dot, or localhost."
   );
 
+/**
+ * The id of a vault slot or a sharing group. A client chooses it and the server takes every UUID, so
+ * this takes them all: `z.uuid()` refuses some, and one of those would cost the whole answer.
+ */
+const chosenId = z.guid();
+
 /** The scheme the server accepts for a vault header and its slots (ADR-018). */
 const vaultScheme = z.literal("rsauth/v1");
 
 /** A slot as the client sends it. Unknown fields fail, as on the server. */
 export const vaultSlotRequestSchema = z
   .strictObject({
-    id: z.uuid(),
+    id: chosenId,
     kind: vaultSlotKindSchema,
     scheme: vaultScheme,
     label: z
@@ -1576,7 +1582,7 @@ export const vaultSlotRequestSchema = z
   }) satisfies z.ZodType<VaultSlotRequest>;
 
 export const vaultSlotResponseSchema = z.object({
-  id: z.uuid(),
+  id: chosenId,
   kind: vaultSlotKindSchema,
   scheme: z.string(),
   label: z.string(),
@@ -1664,16 +1670,16 @@ export const changeVaultRequestSchema = z
     seal: base64url,
     add: z.array(vaultSlotRequestSchema).optional(),
     replace: z.array(vaultSlotRequestSchema).optional(),
-    remove: z.array(z.uuid()).optional(),
+    remove: z.array(chosenId).optional(),
     serverKey: base64url.optional(),
   })
   .superRefine(serverKeyMatches) satisfies z.ZodType<ChangeVaultRequest>;
 
 export const vaultOwnSlotSchema = z.strictObject({
-  id: z.uuid(),
+  id: chosenId,
   kid: base64url,
   sealed: base64url,
-  parent: z.uuid().optional(),
+  parent: chosenId.optional(),
 }) satisfies z.ZodType<VaultOwnSlot>;
 
 /**
@@ -1790,7 +1796,7 @@ export const sharingPersonSchema = z.object({
 export const sharingGroupsQuerySchema = z.object({
   since: z.number().int().min(0).optional(),
   after: z.number().int().min(0).optional(),
-  afterGroup: z.uuid().optional(),
+  afterGroup: chosenId.optional(),
   seen: z.number().int().min(0).optional(),
 }) satisfies z.ZodType<SharingGroupsQuery>;
 
@@ -1814,7 +1820,7 @@ export const sharingPastKeySchema = z.object({
 export const sharingOwnSlotSchema = z.strictObject({
   kid: base64url,
   sealed: base64url,
-  parent: z.uuid().optional(),
+  parent: chosenId.optional(),
 }) satisfies z.ZodType<SharingOwnSlot>;
 
 export const sharingReplacedKeySchema = z.strictObject({
@@ -1828,7 +1834,7 @@ export const sharingTrustSchema = z.strictObject({
 }) satisfies z.ZodType<SharingTrust>;
 
 export const sharingGroupChangeSchema = z.strictObject({
-  id: z.uuid(),
+  id: chosenId,
   new: z.boolean(),
   own: sharingOwnSlotSchema.optional(),
   headers: z.array(sharingHeaderSchema).max(2).optional(),
@@ -1841,7 +1847,7 @@ export const sharingChangesRequestSchema = z
   .strictObject({
     proof: base64url,
     groups: z.array(sharingGroupChangeSchema).max(2000).optional(),
-    delete: z.array(z.uuid()).max(2000).optional(),
+    delete: z.array(chosenId).max(2000).optional(),
     trust: sharingTrustSchema.optional(),
   })
   .refine(({ groups, delete: removed }) => {
@@ -1864,7 +1870,7 @@ export const sharingMemberSchema = z.object({
 }) satisfies z.ZodType<SharingMember>;
 
 export const sharingGroupSchema = z.object({
-  id: z.uuid(),
+  id: chosenId,
   own: sharingOwnSlotSchema.optional(),
   headers: z.array(sharingHeaderSchema),
   grant: base64url.optional(),
@@ -1881,9 +1887,9 @@ export const sharingPageSchema = z.object({
   position: z.number().int().min(0),
   revision: z.number().int().min(1),
   more: z.boolean(),
-  afterGroup: z.uuid().optional(),
+  afterGroup: chosenId.optional(),
   groups: z.array(sharingGroupSchema),
-  gone: z.array(z.uuid()),
+  gone: z.array(chosenId),
 }) satisfies z.ZodType<SharingPage>;
 
 /** `GET /auth/setup` */

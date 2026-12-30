@@ -961,7 +961,7 @@ fn the_client_server_and_schemas_agree_on_limits() {
             1,
         ),
         (
-            format!("delete: z.array(z.uuid()).max({MAX_CHANGES}).optional(),"),
+            format!("delete: z.array(chosenId).max({MAX_CHANGES}).optional(),"),
             1,
         ),
         (format!("count >= 1 && count <= {MAX_CHANGES};"), 1),
