@@ -74,6 +74,18 @@ async fn relay_limits_requests_and_ends_them_with_the_session(pool: PgPool) {
             .await,
         Err(AuthError::VaultConflict)
     ));
+    // Another account with a vault of the same key and epoch cannot reach the request.
+    assert!(insert(&vaults, &crate::vaults::vault(other, 1), None).await);
+    let stranger = VaultTransferSession {
+        user: other,
+        ..caller(unrelated.id)
+    };
+    assert!(matches!(
+        vaults
+            .relay_transfer(stranger, VaultTransferOp::Offer(id))
+            .await,
+        Err(AuthError::NotFound { .. })
+    ));
     assert!(matches!(
         vaults
             .relay_transfer(receive, VaultTransferOp::Collect(id))

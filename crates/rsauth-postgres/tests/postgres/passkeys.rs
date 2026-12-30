@@ -113,6 +113,14 @@ async fn keys_round_trip_and_a_credential_id_is_registered_once(pool: PgPool) {
             .expect("not bob's")
     );
     assert_eq!(keys.list(alice.id).await.expect("lists")[0].label, "Blue");
+    // Only the owner removes a key.
+    assert_eq!(
+        keys.remove(bob.id, first.id, false)
+            .await
+            .expect("not bob's"),
+        Removal::Missing
+    );
+    assert_eq!(keys.list(alice.id).await.expect("lists").len(), 2);
     // A use advances the counter once, even in parallel.
     let keys = Arc::new(keys);
     let mut tasks = JoinSet::new();

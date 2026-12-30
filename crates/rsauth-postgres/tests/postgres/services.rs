@@ -625,3 +625,122 @@ async fn device_approval_answers_what_the_exchange_will_do(pool: PgPool) {
         Ok(DevicePoll::Expired)
     ));
 }
+
+/// Approving needs a recent sign-in and the second factor that the role demands, and both the
+/// service and the exchange check the account again before the device gets its session.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn device_approval_and_exchange_check_the_browser_session(pool: PgPool) {
+    use rsauth_core::{
+        Caller, Clock, DeviceClient, DevicePoll, DeviceRepository, DeviceService, MfaConfig,
+        TokenIssuer,
+    };
+    let fakes = Fakes::new();
+    let (auth, _) = services(&pool, &fakes).await;
+    let signed = register(&auth, "alice").await;
+    let sessions = auth.session_service().expect("sessions");
+    let repo = Arc::new(SqlxSessionRepository::new(
+        pool.clone(),
+        crate::support::names(),
+    ));
+    let ports = ports(&pool, &fakes).devices(repo.clone());
+    let id = "example";
+    let devices = DeviceService::new(
+        &ports,
+        auth.config(),
+        sessions.clone(),
+        id.to_owned(),
+        "/device",
+    )
+    .expect("device client");
+    let client = client();
+
+    // A sign-in older than the recent window cannot approve.
+    fakes
+        .clock
+        .advance(auth.config().recent_sign_in() + SignedDuration::from_secs(1));
+    let browser = auth.verify(signed.token.expose()).await.expect("verified");
+    let grant = devices.issue(id).await.expect("issued");
+    let old = devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await;
+    assert!(matches!(old, Err(AuthError::ReauthRequired)), "{old:?}");
+
+    // A role that must use a second factor cannot approve before it enrolls one.
+    let strict = AuthConfig::builder()
+        .public_url(SERVER)
+        .setup_token(SETUP_TOKEN)
+        .opaque_setup(setup())
+        .mfa(
+            MfaConfig::builder(crate::support::ENCRYPTION_KEY)
+                .required_roles(vec![Role::Administrator])
+                .build()
+                .expect("mfa"),
+        )
+        .build()
+        .expect("config");
+    let mfa_ports = ports
+        .clone()
+        .mfa(Arc::new(rsauth_postgres::SqlxMfaRepository::new(
+            pool.clone(),
+        )))
+        .mfa_crypto(fakes.tokens.clone());
+    let strict_auth = AuthService::new(mfa_ports.clone(), strict)
+        .await
+        .expect("service");
+    let strict_devices = DeviceService::new(
+        &mfa_ports,
+        strict_auth.config(),
+        strict_auth.session_service().expect("sessions").clone(),
+        id.to_owned(),
+        "/device",
+    )
+    .expect("device client");
+    let fresh = login(&auth, "alice", PASSWORD).await.expect("signed in");
+    let browser = strict_auth
+        .verify(fresh.token.expose())
+        .await
+        .expect("verified");
+    let unenrolled = strict_devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await;
+    assert!(
+        matches!(unenrolled, Err(AuthError::MfaEnrollmentRequired)),
+        "{unenrolled:?}"
+    );
+
+    // Access that ends after the approval stops the exchange, in the service and in storage.
+    let browser = auth.verify(fresh.token.expose()).await.expect("verified");
+    devices
+        .decide(&browser, grant.user_code.expose(), true)
+        .await
+        .expect("approved");
+    fakes.clock.advance(SignedDuration::from_secs(10));
+    sqlx::query("UPDATE auth.users SET access_ended_at = $2 WHERE id = $1")
+        .bind(browser.user_id.as_uuid())
+        .bind(jiff_sqlx::Timestamp::from(fakes.clock.now()))
+        .execute(&pool)
+        .await
+        .expect("access ended");
+    assert!(matches!(
+        devices.poll(id, grant.device_code.expose(), &client).await,
+        Ok(DevicePoll::Denied)
+    ));
+    let caller = Caller {
+        user_id: browser.user_id,
+        session_id: browser.session_id,
+        role: browser.role,
+    };
+    let device = DeviceClient::new(SERVER, id.to_owned(), "/device").expect("client");
+    let exchanged = repo
+        .exchange(
+            &device,
+            fakes.tokens.hash(grant.device_code.expose()),
+            &caller,
+            &crate::support::session(browser.user_id, 9),
+            fakes.clock.now(),
+        )
+        .await
+        .expect("checked");
+    assert!(!exchanged, "storage refuses the exchange on its own");
+}

@@ -158,6 +158,27 @@ async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
             .insert(&session(alice.id, tag))
             .await
             .expect("inserted");
+        sqlx::query(
+            "INSERT INTO auth.mfa_challenges \
+             (created_at, expires_at, user_id, token_hash, proof, purpose, method) \
+             VALUES (now(), now() + interval '5 minutes', $1, $2, $3, 'verify', 'password')",
+        )
+        .bind(alice.id.as_uuid())
+        .bind(vec![tag; 32])
+        .bind(vec![0_u8; 32])
+        .execute(&pool)
+        .await
+        .expect("second step opened");
+        sqlx::query(
+            "INSERT INTO auth.webauthn_challenges \
+             (created_at, expires_at, user_id, purpose, binding, challenge) \
+             VALUES (now(), now() + interval '5 minutes', $1, 'step_up', $2, $2)",
+        )
+        .bind(alice.id.as_uuid())
+        .bind(vec![tag; 32])
+        .execute(&pool)
+        .await
+        .expect("security key request opened");
         assert!(
             tokens
                 .insert(&owner(alice.id), &token(alice.id), 50)
@@ -170,6 +191,15 @@ async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
         assert!(tokens.list(alice.id).await.expect("lists").is_empty());
         let stored = users.get(alice.id).await.expect("read").expect("stored");
         assert_eq!(stored.access_ended_at, Some(at(minute)));
+        let (open,): (i64,) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM auth.mfa_challenges WHERE user_id = $1) \
+             + (SELECT count(*) FROM auth.webauthn_challenges WHERE user_id = $1)",
+        )
+        .bind(alice.id.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .expect("counted");
+        assert_eq!(open, 0, "open second steps and security key requests end");
     };
     let offer = |minute| OpaqueEnrollment {
         created_at: at(minute),
@@ -210,4 +240,35 @@ async fn a_write_that_ends_access_ends_all_of_it(pool: PgPool) {
         .expect("updated");
     assert_eq!(updated.access_ended_at, Some(at(3)));
     ended(3).await;
+}
+
+/// Only the owner deletes an access token, and purging takes only the expired ones.
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn access_tokens_are_deleted_by_their_owner_and_purged_when_expired(pool: PgPool) {
+    let alice = create(&pool, "alice", Role::User).await;
+    let bob = create(&pool, "bob", Role::User).await;
+    let tokens = SqlxAccessTokenRepository::new(pool.clone(), names());
+    let first = token(alice.id);
+    let second = AccessToken {
+        token_hash: TokenHash::new([2; TokenHash::LEN]),
+        expires_at: at(120),
+        ..token(alice.id)
+    };
+    for stored in [&first, &second] {
+        assert!(
+            tokens
+                .insert(&owner(alice.id), stored, 50)
+                .await
+                .expect("stored")
+        );
+    }
+    assert!(!tokens.delete(bob.id, first.id).await.expect("not bob's"));
+    assert_eq!(tokens.list(alice.id).await.expect("lists").len(), 2);
+    assert_eq!(tokens.purge_expired(at(59)).await.expect("purged"), 0);
+    assert_eq!(tokens.purge_expired(at(60)).await.expect("purged"), 1);
+    let left = tokens.list(alice.id).await.expect("lists");
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, second.id);
+    assert!(tokens.delete(alice.id, second.id).await.expect("deleted"));
 }
