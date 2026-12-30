@@ -92,6 +92,11 @@ impl KeyRing {
                 children.entry(parent).or_default().push((id, group));
             }
         }
+        let waiting_inside: BTreeSet<_> = self
+            .inner_groups()
+            .filter(|(_, id)| self.waiting.contains_key(*id))
+            .map(|(parent, _)| parent)
+            .collect();
         let (inner, roots): (Vec<_>, Vec<_>) = self
             .groups()
             .partition(|(_, group)| group.parent().is_some());
@@ -113,10 +118,7 @@ impl KeyRing {
             {
                 continue;
             }
-            if inside
-                .iter()
-                .any(|(child, _)| self.waiting.contains_key(*child))
-            {
+            if waiting_inside.contains(id) {
                 if group.header().is_some() {
                     blocked_parents.insert(id);
                 }

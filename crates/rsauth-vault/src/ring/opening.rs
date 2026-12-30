@@ -10,6 +10,7 @@ use crate::key::Kid;
 use crate::memory::Access;
 use crate::ring::opening::headers::{Read, follow};
 use crate::ring::{HeldGroup, KeyRing, Place, Waiting};
+use crate::slot::check_id;
 use crate::trust::Trust;
 
 struct Stop {
@@ -76,11 +77,13 @@ impl KeyRing {
                     self.groups.insert(state.id, held);
                 }
                 Err(stop) => {
+                    let parent = self.parent_of(&state);
                     self.waiting.insert(
                         state.id.clone(),
                         Waiting {
                             ask: stop.ask,
                             accepted: state.accepted,
+                            parent,
                         },
                     );
                     problems.insert(state.id, stop.error);
@@ -88,6 +91,24 @@ impl KeyRing {
             }
         }
         problems
+    }
+
+    /// The parent that `state`, which did not open, names. An answer without a header or a slot
+    /// names none, so the one known before stays.
+    fn parent_of(&self, state: &GroupState) -> Option<String> {
+        let named = match (&state.own, state.headers.last()) {
+            (Some(own), _) => Some(own.parent.clone()),
+            (None, Some(signed)) => serde_json::from_str::<GroupHeader>(&signed.header)
+                .ok()
+                .map(|head| head.parent.map(|parent| parent.group)),
+            (None, None) => None,
+        };
+        named
+            .unwrap_or_else(|| match self.waiting.get(&state.id) {
+                Some(waiting) => waiting.parent.clone(),
+                None => self.group(&state.id)?.parent().map(str::to_owned),
+            })
+            .filter(|parent| parent != &state.id && check_id(parent).is_ok())
     }
 
     fn open(

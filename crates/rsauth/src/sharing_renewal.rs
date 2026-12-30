@@ -76,8 +76,11 @@ pub(crate) async fn renew(auth: &RsAuth, state: &RenewalState) -> AuthResult<Sha
         for user in managers {
             tried.insert(user);
             let before = renewal.failed;
-            skipped |= renew_account(auth, user, &mut renewal).await;
-            if renewal.failed > before {
+            let outcome = renew_account(auth, user, &mut renewal).await;
+            skipped |= outcome != Outcome::Done;
+            // A conflict ends no retries: the account may be the only one that can renew its groups.
+            let again = outcome == Outcome::Conflict && progress.retry.contains_key(&user);
+            if again || renewal.failed > before {
                 replace |= failing.insert(user);
                 let attempts = progress.retry.get(&user).copied().unwrap_or(0) + 1;
                 if attempts < ATTEMPTS && retry.len() < RETRY_LIMIT {
@@ -131,9 +134,20 @@ async fn due(
     Ok((position, managers))
 }
 
-/// Renews the groups one account manages. Returns whether the account was skipped for a reason
-/// that a fresh scan may resolve with another manager; a failure is counted in `renewal`.
-async fn renew_account(auth: &RsAuth, user: UserId, renewal: &mut SharingRenewal) -> bool {
+/// How the try of one account ended.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Outcome {
+    /// It renewed what it could. A failure is counted in the [`SharingRenewal`].
+    Done,
+    /// Something else changed its groups at the same time.
+    Conflict,
+    /// The job may not use the account any more.
+    Unavailable,
+}
+
+/// Renews the groups one account manages. For an outcome other than [`Outcome::Done`], a fresh scan
+/// may find another manager.
+async fn renew_account(auth: &RsAuth, user: UserId, renewal: &mut SharingRenewal) -> Outcome {
     let result = auth
         .vault()
         .open_for_job(user, "renew shared groups", async |opened| {
@@ -141,7 +155,7 @@ async fn renew_account(auth: &RsAuth, user: UserId, renewal: &mut SharingRenewal
         })
         .await;
     match result {
-        Ok(()) => false,
+        Ok(()) => Outcome::Done,
         Err(
             error @ (AuthError::SharingConflict
             | AuthError::VaultClosed
@@ -150,13 +164,17 @@ async fn renew_account(auth: &RsAuth, user: UserId, renewal: &mut SharingRenewal
             | AuthError::Unauthorized),
         ) => {
             tracing::debug!(user_id = %user, code = error.code(), "rsauth.sharing.renewal-skipped");
-            true
+            if matches!(error, AuthError::SharingConflict) {
+                Outcome::Conflict
+            } else {
+                Outcome::Unavailable
+            }
         }
         Err(error) => {
             // One account must not hold back the groups of everybody after it.
             renewal.failed += 1;
             tracing::warn!(user_id = %user, code = error.code(), error = %error, "rsauth.sharing.renewal.account-failed");
-            false
+            Outcome::Done
         }
     }
 }
