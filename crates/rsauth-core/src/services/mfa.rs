@@ -52,7 +52,7 @@ const UNCONFIRMED: SignedDuration = SignedDuration::from_hours(24);
 const MAX_TOKEN_CHARS: usize = 128;
 /// The label the recovery code key is derived from (HMAC-SHA256 under `AUTH_MFA_KEY`).
 const RECOVERY_LABEL: &[u8] = b"rsauth.mfa.recovery";
-/// The key a second-step challenge's proof is hashed under (HMAC-SHA256).
+/// The label the challenge proof key is derived from (HMAC-SHA256 under `AUTH_MFA_KEY`).
 const PROOF_LABEL: &[u8] = b"rsauth.mfa.proof";
 
 /// What a correct first factor proved, which its second-step challenge stays bound to.
@@ -898,17 +898,22 @@ impl MfaService {
         if user.is_disabled() {
             return Err(AuthError::forbidden("This account is disabled."));
         }
-        let current = match challenge.method {
-            AuthMethod::Password => self
-                .credential(&user)
-                .await?
-                .map(|identifier| self.proof(Proved::Password(&identifier))),
-            AuthMethod::Email => user
-                .verified_email()
-                .map(|email| self.proof(Proved::Email(email))),
+        let identifier = match challenge.method {
+            AuthMethod::Password => self.credential(&user).await?,
             _ => None,
         };
-        if current != Some(challenge.proof) {
+        let current = match challenge.method {
+            AuthMethod::Password => identifier.as_deref().map(Proved::Password),
+            AuthMethod::Email => user.verified_email().map(Proved::Email),
+            _ => None,
+        };
+        // A challenge issued before a key rotation is hashed under the previous key.
+        let stands = current.is_some_and(|proved| {
+            self.config
+                .keys()
+                .any(|key| self.proof_under(key.bytes(), proved) == challenge.proof)
+        });
+        if !stands {
             tracing::info!(user_id = %user.id, method = %challenge.method, "rsauth.login.superseded");
             return Err(AuthError::InvalidCode);
         }
@@ -929,13 +934,21 @@ impl MfaService {
             .map(|record| record.identifier))
     }
 
-    /// The keyed hash a challenge keeps of what its first factor proved.
+    /// The keyed hash a challenge keeps of what its first factor proved, under the current key.
+    #[cfg(any(feature = "email", feature = "password"))]
     fn proof(&self, proved: Proved<'_>) -> TokenHash {
+        self.proof_under(self.config.key().bytes(), proved)
+    }
+
+    /// The proof under one server key: a key derived from it hashes the proved value, so a
+    /// stored proof cannot be checked against guesses without the server key.
+    fn proof_under(&self, key: &[u8; 32], proved: Proved<'_>) -> TokenHash {
         let message = match proved {
             Proved::Password(identifier) => [b"password\n".as_slice(), identifier].concat(),
             Proved::Email(email) => [b"email\n".as_slice(), email.as_str().as_bytes()].concat(),
         };
-        TokenHash::new(self.crypto.hmac_sha256(PROOF_LABEL, &message))
+        let key = self.crypto.hmac_sha256(key, PROOF_LABEL);
+        TokenHash::new(self.crypto.hmac_sha256(&key, &message))
     }
 
     /// Checks a code under the account's second-step lockout: prepares the check (an

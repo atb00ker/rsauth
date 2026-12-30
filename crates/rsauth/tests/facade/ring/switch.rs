@@ -46,17 +46,17 @@ async fn broken_invitation(auth: &RsAuth, inviter: &mut Device, invited: &str, g
         .unwrap();
 }
 
-/// `inviter` invites `invited` into OTHER and lists `friend` with a key that is not theirs.
-async fn invitation_with_a_false_key(
+/// `inviter` invites `invited` into OTHER and lists `friend` with another key than their own.
+async fn invitation_listing_another_key(
     auth: &RsAuth,
     inviter: &mut Device,
     invited: &Device,
     friend: &Device,
 ) -> Identity {
-    let false_key = Identity::generate(&mut OsRandom, &friend.id()).unwrap();
+    let listed_key = Identity::generate(&mut OsRandom, &friend.id()).unwrap();
     inviter.read(auth).await;
     let mut people = People::new();
-    people.insert(friend.id(), Some(false_key.public()));
+    people.insert(friend.id(), Some(listed_key.public()));
     let operations = [
         create(OTHER, None),
         share(OTHER, vec![invited.id(), friend.id()], &[]),
@@ -67,7 +67,7 @@ async fn invitation_with_a_false_key(
         .unwrap()
         .unwrap();
     inviter.send(auth, *plan).await.unwrap();
-    false_key
+    listed_key
 }
 
 #[tokio::test]
@@ -130,7 +130,7 @@ async fn a_waiting_invitation_does_not_stop_the_switch() {
 }
 
 #[tokio::test]
-async fn a_false_key_in_an_open_invitation_replaces_no_friend() {
+async fn an_open_invitation_replaces_no_friends_key() {
     let Team {
         auth,
         mut b,
@@ -140,7 +140,7 @@ async fn a_false_key_in_an_open_invitation_replaces_no_friend() {
     } = Team::new(Access::Server).await;
     make_shared(&auth, &mut b, ROOT, vec![c.id()]).await;
     c.accept(&auth, ROOT).await;
-    let false_key = invitation_with_a_false_key(&auth, &mut d, &b, &c).await;
+    let listed_key = invitation_listing_another_key(&auth, &mut d, &b, &c).await;
     assert!(b.read(&auth).await.is_empty());
     assert!(!b.ring.group(OTHER).unwrap().accepted());
 
@@ -149,7 +149,7 @@ async fn a_false_key_in_an_open_invitation_replaces_no_friend() {
         .unwrap();
     assert_eq!(familiarity(&b, &c), Familiarity::Accepted);
     assert_eq!(
-        b.trust.familiarity(&c.id(), &false_key.public()).unwrap(),
+        b.trust.familiarity(&c.id(), &listed_key.public()).unwrap(),
         Familiarity::Changed
     );
     b.read(&auth).await;
@@ -169,7 +169,7 @@ async fn of_two_listed_keys_the_current_one_counts() {
     } = Team::new(Access::Server).await;
     make_shared(&auth, &mut b, ROOT, vec![c.id()]).await;
     c.accept(&auth, ROOT).await;
-    let false_key = invitation_with_a_false_key(&auth, &mut d, &b, &c).await;
+    let listed_key = invitation_listing_another_key(&auth, &mut d, &b, &c).await;
     b.accept(&auth, OTHER).await;
     assert!(b.read(&auth).await.is_empty());
     assert!(b.ring.group(OTHER).unwrap().accepted());
@@ -180,7 +180,7 @@ async fn of_two_listed_keys_the_current_one_counts() {
     assert_eq!(familiarity(&b, &c), Familiarity::Accepted);
     assert_eq!(familiarity(&b, &d), Familiarity::Accepted);
     assert_eq!(
-        b.trust.familiarity(&c.id(), &false_key.public()).unwrap(),
+        b.trust.familiarity(&c.id(), &listed_key.public()).unwrap(),
         Familiarity::Changed
     );
     assert!(b.read(&auth).await.is_empty());
