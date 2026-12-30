@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use lettre::message::{Mailbox, MultiPart};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
-use rsauth_core::{AuthError, AuthResult, Mail, Mailer};
+use rsauth_core::{AuthError, AuthResult, ChallengeId, Mail, Mailer};
 
 use crate::config::{Delivery, SmtpConfig, mailbox};
 
@@ -100,7 +100,14 @@ impl SmtpMailer {
         let mut builder = Message::builder()
             .from(self.from.clone())
             .to(to)
-            .subject(mail.subject());
+            .subject(mail.subject())
+            // Strict receivers refuse a mail without one, and lettre adds none. It names the
+            // sender's domain, not this machine.
+            .message_id(Some(format!(
+                "<{}@{}>",
+                ChallengeId::generate(),
+                self.from.email.domain()
+            )));
         if let Some(reply_to) = &self.reply_to {
             builder = builder.reply_to(reply_to.clone());
         }

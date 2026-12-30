@@ -1325,6 +1325,7 @@ impl Mailer for SmtpMailer {
             .from(self.from.clone())
             .to(to)
             .subject(mail.subject())
+            .message_id(None) // strict receivers refuse a mail without one
             .multipart(MultiPart::alternative_plain_html(mail.text().to_owned(), mail.html().to_owned()))
             .map_err(|error| AuthError::internal("my-app.mail.build", error))?;
         self.transport
