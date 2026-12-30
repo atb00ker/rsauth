@@ -17,6 +17,8 @@ fn decode(error: AuthError) -> AuthError {
 
 #[derive(sqlx::FromRow)]
 struct Request {
+    request_id: Uuid,
+    origin: String,
     expires_at: jiff_sqlx::Timestamp,
     next_poll: jiff_sqlx::Timestamp,
     epoch: i64,
@@ -31,11 +33,11 @@ struct Request {
 }
 
 impl Request {
-    fn decode(self, id: Uuid, user: UserId, origin: &str) -> AuthResult<StoredTransfer> {
+    fn decode(self, user: UserId) -> AuthResult<StoredTransfer> {
         Ok(StoredTransfer {
-            request_id: id,
+            request_id: self.request_id,
             account: user,
-            origin: origin.to_owned(),
+            origin: self.origin,
             recipient: SessionId::from(self.recipient),
             recipient_public: PublicKey {
                 scheme: SHARING_SCHEME.to_owned(),
@@ -76,7 +78,7 @@ pub(super) async fn relay(
         let required = [caller.session];
         let now = caller.admit(&sessions(&mut tx, user, &required).await?, &required)?;
         let transfer = StoredTransfer::begin(offer, caller.session, now)?;
-        insert(&mut tx, &transfer, now).await?;
+        replace(&mut tx, &transfer, &vault, now).await?;
         VaultTransferReply::Stored
     } else {
         let id = match operation {
@@ -87,8 +89,8 @@ pub(super) async fn relay(
             VaultTransferOp::Begin(_) => return Err(StoredTransfer::missing()),
         };
         let mut transfer = sqlx::query_as::<_, Request>(
-            "SELECT expires_at, next_poll, epoch, recipient, approver, attempts, spent,
-                    kid, encryption, signing, sealed
+            "SELECT request_id, origin, expires_at, next_poll, epoch, recipient, approver,
+                    attempts, spent, kid, encryption, signing, sealed
              FROM auth.vault_transfers
              WHERE user_id = $1 AND request_id = $2 AND origin = $3
              FOR UPDATE",
@@ -100,7 +102,7 @@ pub(super) async fn relay(
         .await
         .map_err(internal(FAILED))?
         .ok_or_else(StoredTransfer::missing)?
-        .decode(id, user, caller.origin)?;
+        .decode(user)?;
         transfer.check(&vault)?;
         let required = transfer.sessions(caller.session);
         let now = caller.admit(&sessions(&mut tx, user, &required).await?, &required)?;
@@ -168,18 +170,36 @@ async fn sessions(
         .collect())
 }
 
-/// Stores a new transfer after removing the account's expired ones.
-async fn insert(
+/// Stores a new transfer in place of the account's earlier one, which the core's rules allow.
+/// The vault's lock keeps two offers of one account apart.
+async fn replace(
     conn: &mut PgConnection,
     transfer: &StoredTransfer,
+    vault: &TransferVault,
     now: jiff::Timestamp,
 ) -> AuthResult<()> {
-    sqlx::query("DELETE FROM auth.vault_transfers WHERE user_id = $1 AND expires_at <= $2")
-        .bind(transfer.account.as_uuid())
-        .bind(now.sql())
-        .execute(&mut *conn)
-        .await
-        .map_err(internal(FAILED))?;
+    let stored = sqlx::query_as::<_, Request>(
+        "SELECT request_id, origin, expires_at, next_poll, epoch, recipient, approver, attempts,
+                spent, kid, encryption, signing, sealed
+         FROM auth.vault_transfers WHERE user_id = $1 FOR UPDATE",
+    )
+    .bind(transfer.account.as_uuid())
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(internal(FAILED))?;
+    if let Some(stored) = stored {
+        stored.decode(transfer.account)?.check_replace(
+            transfer.request_id,
+            transfer.recipient,
+            vault,
+            now,
+        )?;
+        sqlx::query("DELETE FROM auth.vault_transfers WHERE user_id = $1")
+            .bind(transfer.account.as_uuid())
+            .execute(&mut *conn)
+            .await
+            .map_err(internal(FAILED))?;
+    }
     let inserted = sqlx::query(
         "INSERT INTO auth.vault_transfers
          (request_id, user_id, recipient, expires_at, next_poll, origin, epoch, kid, encryption, signing)

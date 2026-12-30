@@ -2119,9 +2119,16 @@ impl VaultRepository for MemoryStore {
             let required = [caller.session];
             let now = caller.admit(&held(&state, &required), &required)?;
             let transfer = StoredTransfer::begin(offer, caller.session, now)?;
+            if let Some(stored) = state
+                .transfers
+                .values()
+                .find(|stored| stored.account == caller.user)
+            {
+                stored.check_replace(transfer.request_id, caller.session, &vault, now)?;
+            }
             state
                 .transfers
-                .retain(|_, stored| stored.account != caller.user || stored.expires_at > now);
+                .retain(|_, stored| stored.account != caller.user);
             if state.transfers.contains_key(&transfer.request_id) {
                 return Err(AuthError::VaultConflict);
             }

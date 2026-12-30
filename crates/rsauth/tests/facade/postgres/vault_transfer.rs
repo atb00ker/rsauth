@@ -125,6 +125,79 @@ async fn a_new_session_opens_an_end_to_end_vault_with_a_scan(pool: PgPool) {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+
+    // A collected transfer is over: the next one starts, also from another session.
+    let next = VaultTransfer::begin(&mut OsRandom, context()).expect("new offer");
+    let offer = serde_json::to_value(next.request()).expect("offer");
+    let (status, response) = send(&router, "POST", base, Some(&open.token), Some(offer)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
+async fn a_reloaded_page_starts_a_new_transfer_at_once(pool: PgPool) {
+    rsauth::migrate(&pool).await.expect("migrated");
+    let auth = RsAuth::builder()
+        .pool(pool)
+        .config(config())
+        .build()
+        .await
+        .expect("auth");
+    let router = app(&auth);
+    let (status, registered) = register(&router, "ann", Some(SETUP)).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let account = registered["data"]["user"]["id"].as_str().expect("account");
+    let open = sharing_person(&router, account, "ann", None).await;
+    let receiver = token(&router, "ann", PASSWORD).await;
+    let (status, response) = send(&router, "GET", "/api/auth/vault", Some(&receiver), None).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let header: Header = sharing_data(&response);
+    let local = Memory::new();
+    let offer = || {
+        let context = TransferContext {
+            origin: SERVER,
+            account,
+            header: &header,
+            memory: &local,
+            retired: &[],
+            now: i64::try_from(
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .expect("time")
+                    .as_secs(),
+            )
+            .expect("seconds"),
+        };
+        let transfer = VaultTransfer::begin(&mut OsRandom, context).expect("new offer");
+        serde_json::to_value(transfer.request()).expect("offer")
+    };
+    let base = "/api/auth/vault/transfer";
+    let offer_path = format!("{base}/offer");
+    let (first, second) = (offer(), offer());
+    for body in [&first, &second] {
+        let (status, response) =
+            send(&router, "POST", base, Some(&receiver), Some(body.clone())).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+    }
+    for (body, expected) in [(&first, StatusCode::NOT_FOUND), (&second, StatusCode::OK)] {
+        let id = json!({ "requestId": body["requestId"] });
+        let (status, response) =
+            send(&router, "POST", &offer_path, Some(&open.token), Some(id)).await;
+        assert_eq!(status, expected, "{response}");
+    }
+
+    // The same request again changes nothing.
+    let (status, response) = send(&router, "POST", base, Some(&receiver), Some(second)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
+    assert_eq!(response["code"], "VAULT_CONFLICT");
+    // Another session waits until the open one is over.
+    let (status, response) = send(&router, "POST", base, Some(&open.token), Some(offer())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{response}");
+    assert_eq!(response["code"], "VAULT_TRANSFER_PENDING");
+    let wait = response["details"]["retryAfterSecs"]
+        .as_u64()
+        .expect("wait");
+    assert!((1..=301).contains(&wait), "{wait}");
 }
 
 #[sqlx::test(migrations = false)]
