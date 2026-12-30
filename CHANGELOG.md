@@ -147,6 +147,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 - Mails of the built-in mailer have a `Message-ID` at the domain of the sender, which strict receivers ask for. The sample mailer of the guide sets one too ([#377](https://github.com/atb00ker/rsauth/issues/377)). Upgrade note: a mailer of your own that sends over SMTP sets one.
 - The session that stays after a changed password or address takes part in a vault transfer; it was answered `401`, which clients take as signed out ([#371](https://github.com/atb00ker/rsauth/issues/371)). Upgrade note: custom ports: `HeldSession` has no field `ended`.
 - The guide and the comments of `Memory::place` and `memoryPlace` say what to pass for a second account of one sign-in method on a device (`google:work`), so that two accounts never share what the device remembers of their vaults ([#372](https://github.com/atb00ker/rsauth/issues/372)). Upgrade note: an application with provider or passkey sign-in lets the person pick the account on the device before such a sign-in; the first account keeps its place.
+- `rsauth::ports` exports every name in the methods of `VaultRepository` and `SharingRepository` and the rules an implementation calls, so custom storage can be written with the facade alone ([#373](https://github.com/atb00ker/rsauth/issues/373)).
 
 ### Upgrade Notes
 
