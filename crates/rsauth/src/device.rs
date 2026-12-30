@@ -55,6 +55,12 @@ impl DeviceAuthorization {
         self.0.retry(&error.error, elapsed)
     }
 
+    /// A poll got no answer, or `429`: doubles the interval and permits the next poll until the
+    /// code expires.
+    pub fn unanswered(&mut self, elapsed: u64) -> bool {
+        self.0.unanswered(elapsed)
+    }
+
     /// End this exchange and submit this form to the original server's cancel endpoint.
     pub fn cancel(self) -> DeviceCancelRequest {
         DeviceCancelRequest {
