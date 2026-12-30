@@ -1,4 +1,14 @@
-//! Helpers shared by the repositories: driver error mapping and the advisory lock.
+//! Helpers shared by the repositories: driver error mapping and the locks.
+//!
+//! Two writes that lock the same rows in opposite orders deadlock, so every transaction takes
+//! its locks in this order and skips the ones it does not need:
+//!
+//! 1. an advisory lock: [`advisory_lock`], or the email locks (account, then mailbox);
+//! 2. the account's sharing key, then its groups;
+//! 3. the account's row, also where only a foreign key would lock it later ([`refer`]);
+//! 4. what belongs to the account: its vault, codes, sessions, and the rows that go with them.
+//!
+//! A cleanup that spans accounts takes no account's row and skips rows that are locked.
 
 use jiff::Timestamp;
 use rsauth_core::{AuthError, AuthResult, Caller, Ended, Role, SessionId, UserId};
@@ -69,6 +79,21 @@ pub(crate) fn retry_auth(error: AuthError) -> AuthError {
 pub(crate) async fn advisory_lock(conn: &mut PgConnection, key: &'static str) -> AuthResult<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1)")
         .bind(LOCK_KEY)
+        .execute(conn)
+        .await
+        .map_err(internal(key))?;
+    Ok(())
+}
+
+/// Locks the account's row against its removal and against [`SqlxUserRepository::hold`], for a
+/// write that only refers to the account (`FOR KEY SHARE`, what a foreign key check takes).
+pub(crate) async fn refer(
+    conn: &mut PgConnection,
+    user: UserId,
+    key: &'static str,
+) -> AuthResult<()> {
+    sqlx::query("SELECT 1 FROM auth.users WHERE id = $1 FOR KEY SHARE")
+        .bind(user.as_uuid())
         .execute(conn)
         .await
         .map_err(internal(key))?;

@@ -23,7 +23,7 @@ use crate::repositories::groups::{
     delete_unreachable, groups_of, key_changed, lock_account, lock_groups, stamp, tick, write,
 };
 use crate::repositories::shared::{FromSql, ToSql};
-use crate::repositories::shared::{internal, lock_active_account, orphaned};
+use crate::repositories::shared::{internal, lock_active_account, orphaned, refer};
 
 pub(super) async fn lock_vault(
     conn: &mut PgConnection,
@@ -614,6 +614,9 @@ impl VaultRepository for SqlxVaultRepository {
         lock_account(&mut tx, user, KEY).await?;
         let ids = groups_of(&mut tx, user, KEY).await?;
         let locked = lock_groups(&mut tx, &ids, KEY).await?;
+        // Before the vault: the retired key refers to the account, whose password may be
+        // changing, which ends sessions that waiting devices hang on.
+        refer(&mut tx, retired.user_id, KEY).await?;
         let current: Option<i32> = sqlx::query_scalar(
             "SELECT 1 FROM auth.vaults WHERE user_id = $1 AND epoch = $2 AND created_at = $3 FOR UPDATE",
         )
