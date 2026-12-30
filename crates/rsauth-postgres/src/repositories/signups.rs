@@ -72,12 +72,13 @@ impl TryFrom<RequestRow> for SignupRequest {
 #[async_trait]
 impl SignupRepository for SqlxSignupRepository {
     async fn save(&self, request: &SignupRequest) -> AuthResult<bool> {
-        // Inserts only while the account exists and is pending, in one statement.
+        // Inserts only while the account exists and is pending, in one statement. The lock makes
+        // it wait for an approval under way, which would otherwise leave the request behind.
         let saved = sqlx::query(
             "INSERT INTO auth.signup_requests (created_at, updated_at, expires_at, user_id, \
              verified, method, email, note, approve_hash, reject_hash) \
              SELECT $1, $2, $3, u.id, $5, $6, $7, $8, $9, $10 FROM auth.users u \
-             WHERE u.id = $4 AND u.pending_since IS NOT NULL \
+             WHERE u.id = $4 AND u.pending_since IS NOT NULL FOR SHARE OF u \
              ON CONFLICT (user_id) DO UPDATE SET updated_at = EXCLUDED.updated_at, \
              expires_at = EXCLUDED.expires_at, verified = EXCLUDED.verified, \
              method = EXCLUDED.method, email = EXCLUDED.email, note = EXCLUDED.note, \

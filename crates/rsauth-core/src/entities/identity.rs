@@ -252,9 +252,8 @@ impl Identity {
             .into_iter()
             .flatten()
             .find_map(|value| {
-                let clean: String = value
-                    .chars()
-                    .map(|char| if DisplayName::shows(char) { char } else { ' ' })
+                let clean: String = DisplayName::marked(value)
+                    .map(|(char, allowed)| if allowed { char } else { ' ' })
                     .collect();
                 let clean: String = clean.trim().chars().take(DisplayName::MAX_CHARS).collect();
                 DisplayName::new(&clean).ok()

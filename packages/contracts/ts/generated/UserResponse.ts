@@ -3,7 +3,7 @@ import type { MfaSummaryResponse } from "./MfaSummaryResponse";
 import type { UserRole } from "./UserRole";
 
 /**
- * An account.
+ * An account. `Debug` prints `***` for the address.
  */
 export type UserResponse = { id: string, 
 /**

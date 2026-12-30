@@ -5,8 +5,9 @@ use std::fmt;
 use crate::error::{AuthError, AuthResult};
 
 /// 1 to 80 characters after trimming, without control characters, line and paragraph separators, or
-/// characters that only hide or reorder text. The joiners that scripts and emoji need stay allowed
-/// between other characters.
+/// characters that only hide or reorder text, and with at least one that shows. The joiners and
+/// variation selectors that scripts and emoji need stay allowed between or after other characters,
+/// the selectors U+E0100 to U+E01EF only directly after a Han character.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct DisplayName(String);
 
@@ -19,7 +20,7 @@ impl DisplayName {
         let value = value.trim_matches(|char: char| {
             char.is_whitespace() || matches!(char, '\u{200C}' | '\u{200D}')
         });
-        if value.is_empty() {
+        if value.chars().all(Self::blank) {
             return Err(AuthError::validation(
                 "displayName",
                 "Display name is required.",
@@ -31,7 +32,7 @@ impl DisplayName {
                 "Display name must be at most 80 characters long.",
             ));
         }
-        if !value.chars().all(Self::shows) {
+        if !Self::marked(value).all(|(_, allowed)| allowed) {
             return Err(AuthError::validation(
                 "displayName",
                 "Display name must not contain control or invisible characters.",
@@ -40,8 +41,39 @@ impl DisplayName {
         Ok(Self(value.to_owned()))
     }
 
-    /// Whether a display name may hold `char`.
-    pub(crate) fn shows(char: char) -> bool {
+    /// Each character of `value`, with whether a display name may hold it at this place.
+    pub(crate) fn marked(value: &str) -> impl Iterator<Item = (char, bool)> {
+        let mut after_han = false;
+        value.chars().map(move |char| {
+            let allowed = Self::allowed(char) || (after_han && Self::selects_han(char));
+            after_han = Self::is_han(char);
+            (char, allowed)
+        })
+    }
+
+    /// White space, a joiner, or a variation selector or format mark: nothing to see on its own.
+    fn blank(char: char) -> bool {
+        char.is_whitespace()
+            || Self::selects_han(char)
+            || matches!(char,
+                '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{200C}' | '\u{200D}'
+                | '\u{FE00}'..='\u{FE0F}' | '\u{1D173}'..='\u{1D17A}')
+    }
+
+    /// The variation selectors that Han characters take in names.
+    fn selects_han(char: char) -> bool {
+        matches!(char, '\u{E0100}'..='\u{E01EF}')
+    }
+
+    /// The Han ideographs: the unified blocks, their extensions, and the compatibility ones.
+    fn is_han(char: char) -> bool {
+        matches!(char,
+            '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}'
+            | '\u{20000}'..='\u{2FA1F}' | '\u{30000}'..='\u{323AF}')
+    }
+
+    /// Whether a display name may hold `char` anywhere.
+    fn allowed(char: char) -> bool {
         !char.is_control()
             && !matches!(char,
                 '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}'
@@ -117,6 +149,22 @@ mod tests {
                 "Display name must not contain control or invisible characters.",
                 "{char:?}"
             );
+        }
+    }
+
+    #[test]
+    fn refuses_a_name_with_nothing_to_see() {
+        for name in ["\u{FE0F}", "\u{FE0F} \u{FE00}", "\u{180B}\u{200D}\u{1D173}"] {
+            assert!(DisplayName::new(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn takes_a_han_variation_selector_only_after_a_han_character() {
+        let name = "\u{845B}\u{E0100}城";
+        assert_eq!(DisplayName::new(name).expect("valid").as_str(), name);
+        for name in ["A\u{E0100}", "葛\u{E0100}\u{E0100}", "葛 \u{E0100}"] {
+            assert!(DisplayName::new(name).is_err(), "{name:?}");
         }
     }
 

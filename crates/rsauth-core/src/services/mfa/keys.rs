@@ -300,6 +300,10 @@ impl MfaService {
         let keys = self.keys()?;
         self.own(principal)?;
         self.step.check(principal).await?;
+        // Only a new key without a label gets the default.
+        if label.trim().is_empty() {
+            return Err(AuthError::validation("label", "Label is required."));
+        }
         let label = label_text(Some(label), false)?;
         if keys.repo.rename(principal.user_id, id, &label).await? {
             Ok(())

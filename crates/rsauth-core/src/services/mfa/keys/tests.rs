@@ -586,6 +586,11 @@ async fn changes_need_a_step_up_and_a_fresh_proof() {
         mfa.rename(&root, key.id, &"x".repeat(65)).await,
         Err(AuthError::Validation { .. })
     ));
+    // A blank label is refused, not stored as the default.
+    assert!(matches!(
+        mfa.rename(&root, key.id, "  ").await,
+        Err(AuthError::Validation { .. })
+    ));
     let listed = mfa.passkeys(&root).await.expect("lists");
     assert_eq!(listed[0].label, "Old key");
     // The step-up spent its ceremony: a fresh proof needs a new one.
