@@ -661,7 +661,9 @@ pub fn repair(
 }
 
 /// Where to keep what this device remembers of an account: the server's address and the username
-/// as the person typed it.
+/// as the person typed it. For a sign-in that types no name, pass the method (`google`) for the
+/// first account of it on this device, and `google:` with a name picked on the device for each
+/// further one (`rsauth_vault::Memory::place`).
 #[wasm_bindgen(js_name = memoryPlace)]
 pub fn memory_place(server: &str, username: &str) -> String {
     Memory::place(server, username)

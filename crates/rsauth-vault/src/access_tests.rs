@@ -189,6 +189,34 @@ fn close(world: &mut World, device: &mut Device, identity: &Identity) -> Identit
     closing.identity
 }
 
+/// One rotation of a closed account by `device`, under the key of `seed`.
+fn replace_key(world: &mut World, device: &Device, identity: &Identity, seed: u8) -> Keys {
+    let fresh = Keys::generate(&mut stream(seed));
+    let current = Current {
+        keys: device.keys(),
+        header: world.header(),
+        seen: device.memory.seen(),
+    };
+    let state = State {
+        identity,
+        trust: &Trust::new(),
+        revision: 2,
+    };
+    let slot = recovery_slot(&fresh, 70);
+    let (rotation, header) = fresh
+        .rotate(
+            &mut stream(90),
+            current,
+            vec![slot],
+            state,
+            &KeyRing::new(),
+            None,
+        )
+        .expect("rotated");
+    world.take(&rotation, header);
+    fresh
+}
+
 #[test]
 fn nothing_asks_while_the_server_can_open_the_account() {
     assert_eq!(
@@ -564,6 +592,31 @@ fn a_memory_belongs_to_what_was_typed() {
         serde_json::from_str::<Memory>("null").expect("read"),
         Memory::new()
     );
+}
+
+#[test]
+fn two_accounts_of_one_method_keep_their_own_memory() {
+    let places = ["google", "google:work"].map(|name| Memory::place("https://example.com", name));
+    assert_ne!(places[0], places[1]);
+    let mut stored = std::collections::HashMap::new();
+    let places_of_work = places[1].clone();
+    let accounts = places.map(|place| {
+        let (mut world, mut device, identity) = opened();
+        let identity = close(&mut world, &mut device, &identity);
+        if place == places_of_work {
+            // Each account has a key of its own: this one replaced it once more.
+            device.keys = Some(replace_key(&mut world, &device, &identity, 130));
+        }
+        stored.insert(place.clone(), device.memory.clone());
+        (place, world, device.keys)
+    });
+    for (place, world, keys) in accounts {
+        let mut device = Device {
+            keys,
+            memory: stored[&place].clone(),
+        };
+        assert_eq!(ready(device.sync(&world)), Access::EndToEnd);
+    }
 }
 
 fn open_to_server(account: &str, seed: u8) -> Person {
