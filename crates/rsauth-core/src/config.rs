@@ -44,6 +44,7 @@ use crate::config::variables::{
     ACCESS_TOKEN_MAX_DAYS, FAILURE_WINDOW, IP_FAILURE_LIMIT, LOCKOUT_MAX_MINUTES, LOCKOUT_MINUTES,
     LOCKOUT_THRESHOLD, METHODS, PASSWORD_MIN_LENGTH, PUBLIC_URL, RATE_LIMIT_PER_MINUTE,
     RECENT_SIGNIN_MINUTES, SESSION_MAX_DAYS, SESSION_TTL_DAYS, SETUP_TOKEN, TOUCH_INTERVAL,
+    TRUSTED_PROXIES,
 };
 pub use crate::config::webauthn::{WebAuthnBuilder, WebAuthnConfig};
 
@@ -895,6 +896,14 @@ impl AuthConfigBuilder {
                         && !token.chars().any(char::is_whitespace)
                 }),
             ),
+            // A range of every address trusts the header of every client.
+            (
+                TRUSTED_PROXIES,
+                config
+                    .trusted_proxies
+                    .iter()
+                    .all(|range| range.prefix() > 0),
+            ),
             (SESSION_TTL_DAYS, within(config.session_ttl, sessions)),
             (
                 ACCESS_TOKEN_MAX_DAYS,
@@ -1422,6 +1431,16 @@ mod tests {
                 "AUTH_RECENT_SIGNIN_MINUTES",
             ]
         );
+    }
+
+    #[test]
+    fn refuses_a_proxy_range_of_everybody() {
+        for range in ["0.0.0.0/0", "10.0.0.0/8,::/0"] {
+            assert_eq!(
+                fields(&[("AUTH_TRUSTED_PROXIES", range)]),
+                ["AUTH_TRUSTED_PROXIES"]
+            );
+        }
     }
 
     #[test]

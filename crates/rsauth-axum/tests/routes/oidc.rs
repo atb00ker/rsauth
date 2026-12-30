@@ -9,7 +9,7 @@ use rsauth_core::testing::{FAKE_ISSUER, FakeVerifier};
 use rsauth_core::{AuthConfig, AuthMethod, NewAccounts, OidcConfig};
 use serde_json::json;
 
-use crate::support::{App, SETUP, get, post};
+use crate::support::{App, CLIENT, Capture, SETUP, get, post};
 
 const NONCE: &str = "n-0S6_WzA2Mj";
 
@@ -177,4 +177,27 @@ async fn without_oidc_its_routes_do_not_exist() {
     assert_eq!(app.fakes.oidc.calls(), 0);
     let reply = app.send(get("/auth/setup")).await;
     assert!(reply.body["data"].get("oidc").is_none());
+}
+
+#[tokio::test]
+async fn logs_a_refused_id_token_with_the_method_and_address() {
+    let app = app(&[AuthMethod::Oidc]).await;
+    let capture = Capture::start();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(capture.clone())
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let reply = app
+        .send(post("/auth/oidc/session").json(json!({ "idToken": "id.jane", "nonce": "other" })))
+        .await;
+    reply.assert_error(StatusCode::UNAUTHORIZED, "UNAUTHORIZED");
+    let logs = capture.text();
+    let refusal = logs
+        .lines()
+        .find(|line| line.contains("rsauth.oidc.token-rejected"))
+        .expect("logged");
+    for part in ["INFO", "method=oidc", CLIENT] {
+        assert!(refusal.contains(part), "{part}: {refusal}");
+    }
 }

@@ -13,13 +13,14 @@ use std::time::Duration;
 use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{FromRequest, Request};
 use axum::http::header::AUTHORIZATION;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rsauth_core::{AuthError, AuthResult, AuthService, Role, Scope, bearer};
 use tower::{Layer, Service};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, Guarded, unread};
+use crate::ip::client_info;
 use crate::request_id::{request_id, within};
 
 /// How long a guarded route waits for the whole request body.
@@ -136,6 +137,7 @@ impl Guard {
         &self,
         verified: Option<AuthUser>,
         headers: &HeaderMap,
+        extensions: &Extensions,
     ) -> AuthResult<Option<AuthUser>> {
         let user = match verified {
             Some(user) => Some(user),
@@ -156,7 +158,11 @@ impl Guard {
                 None if user.access.is_some() => return Err(AuthError::Unauthorized),
                 None => {}
             }
-            user.require(self.minimum)?;
+            if !user.has_role(self.minimum) {
+                let proxies = self.auth.config().trusted_proxies();
+                let client = client_info(extensions, headers, proxies);
+                user.check_role(self.minimum, client.ip())?;
+            }
         }
         Ok(user)
     }
@@ -170,7 +176,9 @@ impl Guard {
             // further in, has a token to check again.
             request.extensions_mut().insert(Received);
         }
-        let user = self.check(outer, request.headers()).await?;
+        let user = self
+            .check(outer, request.headers(), request.extensions())
+            .await?;
         if user.is_none()
             || self.stream
             || request.extensions().get::<Received>().is_some()
@@ -180,7 +188,9 @@ impl Guard {
         }
         receive(request).await?;
         request.extensions_mut().insert(Received);
-        Ok(self.check(None, request.headers()).await?)
+        Ok(self
+            .check(None, request.headers(), request.extensions())
+            .await?)
     }
 
     async fn verify(&self, headers: &HeaderMap) -> AuthResult<Option<AuthUser>> {

@@ -36,8 +36,8 @@ const MAX_HINT_CHARS: usize = 320;
 ///
 /// The identity is linked under [`OidcConfig::provider`] and the issuer. The `nonce` claim is
 /// returned with the identity; `OidcService` compares it with the client's.
-/// Any failure is `AuthError::Unauthorized`, logged at debug level as
-/// `rsauth.oidc.token-rejected` with a reason and never with the token. The claims are read only
+/// Any failure is `AuthError::Unauthorized`, logged as `rsauth.oidc.token-rejected` with a reason
+/// and never with the token: at info level, but at debug level for a token that is only too old. The claims are read only
 /// after the signature checks out.
 pub struct OidcVerifier {
     provider: Provider,
@@ -184,7 +184,12 @@ impl IdentityVerifier for OidcVerifier {
 }
 
 fn reject(reason: Reason) -> AuthError {
-    tracing::debug!(reason, "rsauth.oidc.token-rejected");
+    // Anybody who keeps a token long enough can present an expired one.
+    if matches!(reason, "expired" | "issued too long ago") {
+        tracing::debug!(reason, "rsauth.oidc.token-rejected");
+    } else {
+        tracing::info!(reason, "rsauth.oidc.token-rejected");
+    }
     AuthError::Unauthorized
 }
 

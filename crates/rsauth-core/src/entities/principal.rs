@@ -1,5 +1,7 @@
 //! `Principal`: the caller of a verified request.
 
+use std::net::IpAddr;
+
 use jiff::Timestamp;
 
 use crate::error::{AuthError, AuthResult};
@@ -185,13 +187,25 @@ impl Principal {
         self.role >= minimum
     }
 
-    /// Fails with [`AuthError::Forbidden`] unless the caller has `minimum` or a higher role.
+    /// Fails with [`AuthError::Forbidden`] unless the caller has `minimum` or a higher role,
+    /// and logs the refusal (`rsauth.access.role-refused`).
     pub fn require(&self, minimum: Role) -> AuthResult<()> {
+        self.check_role(minimum, None)
+    }
+
+    /// [`Principal::require`] for a caller whose address is known, which the log line names.
+    pub fn check_role(&self, minimum: Role, ip: Option<IpAddr>) -> AuthResult<()> {
         if self.has_role(minimum) {
-            Ok(())
-        } else {
-            Err(AuthError::forbidden(AuthError::FORBIDDEN))
+            return Ok(());
         }
+        tracing::info!(
+            user_id = %self.user_id,
+            role = %self.role,
+            required = %minimum,
+            ip = ?ip,
+            "rsauth.access.role-refused"
+        );
+        Err(AuthError::forbidden(AuthError::FORBIDDEN))
     }
 
     /// Fails with [`AuthError::Unauthorized`] for a caller that presented a personal access

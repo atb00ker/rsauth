@@ -159,7 +159,7 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_ENCRYPTION_KEY_PREVIOUS` | unset | The key `AUTH_ENCRYPTION_KEY` replaced, while values still move off it ([Replace the Key](#replace-the-key)); refused when unreadable, equal to the current key, or set without it |
 | `AUTH_SESSION_TTL_DAYS` | `30` | Sliding session lifetime (this and the next while a method other than `microsoft` is enabled) |
 | `AUTH_SESSION_MAX_DAYS` | `90` | Absolute session lifetime (at least the TTL) |
-| `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs whose `X-Forwarded-For` is trusted |
+| `AUTH_TRUSTED_PROXIES` | empty | Comma-separated IPs or CIDRs (no `/0`) whose `X-Forwarded-For` is trusted |
 | `AUTH_LOCKOUT_THRESHOLD` | `5` | While `password` is enabled, as the next two: wrong passwords in a row before the account locks |
 | `AUTH_LOCKOUT_MINUTES` | `15` | First lockout length (doubles each time) |
 | `AUTH_LOCKOUT_MAX_MINUTES` | `60` | Longest lockout (at least the first) |

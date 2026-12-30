@@ -31,6 +31,8 @@ hyper-util = { workspace = true, features = ["tokio"] }
 # `test-util` pauses time for the key cache tests; `net` and `io-util` serve the local test
 # provider and TLS server.
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+# Reads the log of refused tokens.
+tracing-subscriber = { workspace = true, features = ["fmt"] }
 
 [lints]
 workspace = true
