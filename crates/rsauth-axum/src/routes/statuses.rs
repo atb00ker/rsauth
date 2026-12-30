@@ -1,7 +1,7 @@
 //! The statuses that routes share, described where the layer that sends them is applied, so that
 //! a route cannot get one without the other.
 
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use utoipa::ToSchema;
@@ -16,7 +16,12 @@ use crate::guard::Guard;
 use crate::ip::client_info;
 use crate::state::AuthState;
 
-/// `routes` under the request rate limit per client IP.
+/// The most bytes of a body from somebody who has not signed in. The largest are the certificates
+/// of a security key and a provider's token, which stay below 20 KB.
+const PUBLIC_BODY: usize = 64 * 1024;
+
+/// `routes` that a stranger may call: under the request rate limit per client IP, with small
+/// bodies.
 pub(crate) fn limited(
     routes: OpenApiRouter<AuthState>,
     state: &AuthState,
@@ -24,7 +29,9 @@ pub(crate) fn limited(
     if is_empty(&routes) {
         return routes;
     }
-    let mut routes = routes.route_layer(middleware::from_fn_with_state(state.clone(), limit));
+    let mut routes = routes
+        .route_layer(DefaultBodyLimit::max(PUBLIC_BODY))
+        .route_layer(middleware::from_fn_with_state(state.clone(), limit));
     for operation in operations(&mut routes) {
         describe(
             operation,
@@ -53,13 +60,18 @@ pub(crate) fn approved(routes: OpenApiRouter<AuthState>, guard: Guard) -> OpenAp
     routes
 }
 
-/// Describes what reading a JSON body answers: `413` and `415`, and `408` where a guard reads
-/// it, which is where a route takes a token.
+/// Describes what reading a body answers: `408`, and for a JSON body `413` and `415`.
 pub(crate) fn describe_bodies(routes: &mut OpenApiRouter<AuthState>) {
     for operation in operations(routes) {
-        let json = matches!(
-            &operation.request_body,
-            Some(RefOr::T(body)) if body.content.contains_key("application/json")
+        let Some(RefOr::T(body)) = &operation.request_body else {
+            continue;
+        };
+        let json = body.content.contains_key("application/json");
+        describe(
+            operation,
+            "408",
+            "REQUEST_TIMEOUT",
+            "The body did not arrive in time",
         );
         if !json {
             continue;
@@ -76,14 +88,6 @@ pub(crate) fn describe_bodies(routes: &mut OpenApiRouter<AuthState>) {
             "UNSUPPORTED_MEDIA_TYPE",
             "The body is not JSON",
         );
-        if operation.security.is_some() {
-            describe(
-                operation,
-                "408",
-                "REQUEST_TIMEOUT",
-                "A signed-in caller's body did not arrive in time",
-            );
-        }
     }
 }
 

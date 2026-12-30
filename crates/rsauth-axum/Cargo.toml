@@ -27,6 +27,8 @@ id-token = []
 
 [dependencies]
 axum = { workspace = true }
+# The request body that tells when it has arrived; axum exports the trait without its types.
+http-body = { workspace = true }
 rsauth-contracts = { workspace = true }
 rsauth-core = { workspace = true }
 serde = { workspace = true }
@@ -42,6 +44,7 @@ utoipa-axum = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 jiff = { workspace = true }
 http-body-util = { workspace = true }
 rsauth-core = { workspace = true, features = ["testing"] }

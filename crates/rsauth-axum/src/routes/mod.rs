@@ -53,6 +53,7 @@ use utoipa::openapi::tag::TagBuilder;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::arrival::Arrival;
 use crate::headers::response_headers;
 use crate::request_id::request_scope;
 use crate::routes::statuses::{approved, describe_bodies, limited};
@@ -234,13 +235,17 @@ fn device_routes(state: &AuthState) -> (OpenApiRouter<AuthState>, OpenApiRouter<
     (public, signed_in)
 }
 
-/// Runs the request on a task of its own. A client that hangs up drops only the wait for it, so
-/// nobody can store a change and cut off what follows: the sessions it ends and the notice.
+/// Runs the request on a task of its own. Once its body has arrived, a client that hangs up or an
+/// application's deadline drops only the wait for it, so nobody can store a change and cut off what
+/// follows: the sessions it ends and the notice. Before that the request ends with the wait.
 async fn finish(State(background): State<Background>, request: Request, next: Next) -> Response {
+    let (request, arrival) = Arrival::watch(request);
     let running = async move { next.run(request).await }
         .in_current_span()
         .with_current_subscriber();
-    match tokio::spawn(background.track(running)).await {
+    let task = tokio::spawn(background.track(running));
+    let _wait = arrival.needed_by(task.abort_handle());
+    match task.await {
         Ok(response) => response,
         Err(error) => std::panic::resume_unwind(error.into_panic()),
     }

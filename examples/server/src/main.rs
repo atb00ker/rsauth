@@ -180,7 +180,8 @@ fn app(auth: &RsAuth, collections: Option<PgPool>) -> Router {
 }
 
 /// Answers `408` for a request that takes longer than [`REQUEST_DEADLINE`], such as one whose
-/// client holds its body back.
+/// client holds its body back. That request ends here, on the auth routes too. An auth request
+/// whose body has arrived still finishes the change it began.
 async fn deadline(request: Request, next: Next) -> Response {
     tokio::time::timeout(REQUEST_DEADLINE, next.run(request))
         .await
