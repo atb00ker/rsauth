@@ -1,6 +1,6 @@
 # Local Development Skills
 
-A copy of release 4 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `149bb49417fb5e0db4ae9ed31320947a124252abb45f9543dbafc084e5135473` of 2026-12-29.
+A copy of release 7 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `9ac46905d74593df0162d4208c79d051bc7c243773208407937336e1b269919b` of 2026-12-30.
 
 Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
 
@@ -18,7 +18,7 @@ This repository is public, so the copy leaves out the security audit skill, ever
 | `development/projects/host39/LOGOS.md` | 1 |
 | `development/skills/bootstrap-project` | 1 |
 | `development/skills/brand-kit-workflow` | 1 |
-| `development/skills/build-tickets` | 2 |
+| `development/skills/build-tickets` | 3 |
 | `development/skills/code-quality` | 2 |
 | `development/skills/create-tickets` | 1 |
 | `development/skills/dependency-updates` | 1 |
@@ -26,7 +26,7 @@ This repository is public, so the copy leaves out the security audit skill, ever
 | `development/skills/product-ui` | 1 |
 | `development/skills/read-github` | 2 |
 | `development/skills/review-accessibility` | 1 |
-| `development/skills/review-project` | 2 |
+| `development/skills/review-project` | 5 |
 | `development/skills/run-checks` | 1 |
 | `development/skills/security-check` | 1 |
 | `development/skills/shape-idea` | 1 |
