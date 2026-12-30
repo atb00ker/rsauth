@@ -3,8 +3,7 @@
 //! provider.
 
 use async_trait::async_trait;
-use jiff::Timestamp;
-use rsauth_core::{AuthResult, IdentityKey, IdentityRepository, Names, NewUser, User, UserId};
+use rsauth_core::{AuthResult, IdentityKey, IdentityRepository, Names, NewUser, User};
 use sqlx::PgPool;
 
 use crate::repositories::rows::{UserRow, user_columns};
@@ -107,16 +106,5 @@ impl IdentityRepository for SqlxIdentityRepository {
         .map_err(internal(KEY))?;
         tx.commit().await.map_err(internal(KEY))?;
         Ok((created, true))
-    }
-
-    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
-        SqlxUserRepository::claim(
-            &self.pool,
-            &self.names,
-            user,
-            at,
-            "rsauth.identities.claim.failed",
-        )
-        .await
     }
 }

@@ -75,38 +75,6 @@ impl SqlxUserRepository {
         row.decode(names)
     }
 
-    /// First-run setup with a sign-in method that has no password: under the registration lock,
-    /// while no active administrator exists, `user` becomes an approved administrator;
-    /// `Forbidden` otherwise. Errors carry `key`.
-    pub(crate) async fn claim(
-        pool: &PgPool,
-        names: &Names,
-        user: UserId,
-        at: Timestamp,
-        key: &'static str,
-    ) -> AuthResult<User> {
-        let mut tx = pool.begin().await.map_err(internal(key))?;
-        advisory_lock(&mut tx, key).await?;
-        check_setup_open(Self::administrators_on(&mut tx, key).await?)?;
-        let row: Option<UserRow> = sqlx::query_as(concat!(
-            "UPDATE auth.users AS u SET role = $2, pending_since = NULL, updated_at = $3 ",
-            "WHERE u.id = $1 RETURNING ",
-            user_columns!()
-        ))
-        .bind(user.as_uuid())
-        .bind(Role::Administrator.as_str())
-        .bind(at.sql())
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(internal(key))?;
-        let Some(row) = row else {
-            return Err(AuthError::not_found("User"));
-        };
-        Self::end_request(&mut tx, user, key).await?;
-        tx.commit().await.map_err(internal(key))?;
-        row.decode(names)
-    }
-
     /// Deletes the request for approval of an account that no longer waits for one.
     async fn end_request(
         conn: &mut PgConnection,
@@ -474,12 +442,28 @@ impl UserRepository for SqlxUserRepository {
         row.decode(&self.names).map(Some)
     }
 
-    async fn count(&self) -> AuthResult<u64> {
-        let total: i64 = sqlx::query_scalar("SELECT count(*) FROM auth.users")
-            .fetch_one(&self.pool)
-            .await
-            .map_err(internal("rsauth.users.count.failed"))?;
-        Ok(count(total))
+    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User> {
+        const KEY: &str = "rsauth.users.claim.failed";
+        let mut tx = self.pool.begin().await.map_err(internal(KEY))?;
+        advisory_lock(&mut tx, KEY).await?;
+        check_setup_open(Self::administrators_on(&mut tx, KEY).await?)?;
+        let row: Option<UserRow> = sqlx::query_as(concat!(
+            "UPDATE auth.users AS u SET role = $2, pending_since = NULL, updated_at = $3 ",
+            "WHERE u.id = $1 RETURNING ",
+            user_columns!()
+        ))
+        .bind(user.as_uuid())
+        .bind(Role::Administrator.as_str())
+        .bind(at.sql())
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(internal(KEY))?;
+        let Some(row) = row else {
+            return Err(AuthError::not_found("User"));
+        };
+        Self::end_request(&mut tx, user, KEY).await?;
+        tx.commit().await.map_err(internal(KEY))?;
+        row.decode(&self.names)
     }
 
     async fn administrators(&self) -> AuthResult<u64> {
@@ -492,6 +476,9 @@ impl UserRepository for SqlxUserRepository {
     /// username's row in `auth.login_failures`, whose `WHERE` repeats the refusal rule.
     /// Concurrent attempts queue on the row lock and each one re-checks the rule against the
     /// row as the previous one left it, so no more checks pass than the threshold allows.
+    ///
+    /// The rule is repeated in SQL because calling the core on the locked row takes a transaction
+    /// of four round trips for every attempt (ADR-002). `tests/postgres/lockout.rs` compares both.
     async fn reserve(
         &self,
         subject: &Subject,

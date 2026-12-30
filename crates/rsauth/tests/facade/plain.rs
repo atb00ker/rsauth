@@ -152,10 +152,8 @@ async fn exchanges_an_oidc_id_token_without_a_framework() {
         fakes.store.clone(),
         fakes.tokens.clone(),
         fakes.clock.clone(),
+        fakes.vault_ports(),
     )
-    .vaults(fakes.store.clone())
-    .sharing(fakes.store.clone())
-    .vault_keys(Fakes::vault_keys())
     .identities(fakes.store.clone());
     // Without a shared record of exchanged ID tokens, the method cannot run.
     let unrecorded = RsAuth::builder()
@@ -232,6 +230,7 @@ async fn exchanges_a_forward_identity_without_a_framework() {
         fakes.store.clone(),
         fakes.tokens.clone(),
         fakes.clock.clone(),
+        fakes.vault_ports(),
     );
     let built = RsAuth::builder().ports(bare).config(config()).build().await;
     assert!(matches!(
@@ -284,10 +283,8 @@ async fn fetches_nothing_until_enabled_and_used(
             fakes.store.clone(),
             fakes.tokens.clone(),
             fakes.clock.clone(),
+            fakes.vault_ports(),
         )
-        .vaults(fakes.store.clone())
-        .sharing(fakes.store.clone())
-        .vault_keys(Fakes::vault_keys())
         .identities(fakes.store.clone())
         .replays(fakes.store.clone())
     };
@@ -437,10 +434,8 @@ async fn signs_in_by_email_without_a_framework() {
             fakes.store.clone(),
             fakes.tokens.clone(),
             fakes.clock.clone(),
+            fakes.vault_ports(),
         )
-        .vaults(fakes.store.clone())
-        .sharing(fakes.store.clone())
-        .vault_keys(Fakes::vault_keys())
         .emails(fakes.store.clone())
     };
     let built = RsAuth::builder()
@@ -512,7 +507,6 @@ async fn signs_in_by_email_without_a_framework() {
 #[tokio::test]
 async fn every_account_has_a_vault() {
     let auth = build().await;
-    let config = auth.config().clone();
     let vault = auth.vault();
     assert_eq!(
         vault
@@ -520,31 +514,6 @@ async fn every_account_has_a_vault() {
             .await
             .expect("read"),
         None
-    );
-    let (mut no_vaults, mut no_sharing) = (Fakes::new().ports(), Fakes::new().ports());
-    no_vaults.vaults = None;
-    no_sharing.sharing = None;
-    for ports in [no_vaults, no_sharing] {
-        let error = RsAuth::builder()
-            .ports(ports)
-            .config(config.clone())
-            .build()
-            .await
-            .expect_err("no storage");
-        assert!(matches!(error, rsauth::BuildError::VaultUnavailable { .. }));
-    }
-    // Without its own boxes, the service needs `AUTH_ENCRYPTION_KEY` to make them.
-    let mut no_keys = Fakes::new().ports();
-    no_keys.vault_keys = None;
-    let error = RsAuth::builder()
-        .ports(no_keys)
-        .config(config)
-        .build()
-        .await
-        .expect_err("no server key");
-    assert!(
-        matches!(error, rsauth::BuildError::MissingEncryptionKey),
-        "{error:?}"
     );
 }
 
@@ -1044,6 +1013,9 @@ fn the_client_and_the_server_agree_on_base64() {
 /// ADR-029, with the real boxes of `rsauth-crypto` on core's in-memory store.
 #[cfg(all(feature = "vault", feature = "crypto"))]
 pub(crate) mod agreement {
+    use std::sync::Arc;
+
+    use rsauth::ports::{MfaCipher, ShaDigest, VaultBoxes, VaultKeys};
     use rsauth::vault::{
         Access, Current, DeviceKey, Header, Identity, Keys, Memory, RecoveryKey, SaveSharing,
         Secret, Standing, State, VaultError, new_id, prf, standing, unlock,
@@ -1226,13 +1198,11 @@ pub(crate) mod agreement {
             .public_url(SERVER)
             .setup_token(SETUP)
             .opaque_setup(Fakes::SETUP)
-            .encryption(encryption)
             .build()
             .expect("valid config");
-        let mut ports = fakes
-            .ports()
-            .digest(std::sync::Arc::new(rsauth::ports::ShaDigest));
-        ports.vault_keys = None;
+        let mut ports = fakes.ports();
+        ports.vault.digest = Arc::new(ShaDigest);
+        ports.vault.keys = VaultKeys::new(Arc::new(MfaCipher), Arc::new(VaultBoxes), &encryption);
         RsAuth::builder()
             .ports(ports)
             .config(config)

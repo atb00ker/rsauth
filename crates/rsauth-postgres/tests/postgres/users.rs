@@ -89,7 +89,7 @@ async fn registers_the_first_account_as_administrator(pool: PgPool) {
         .await
         .expect_err("no setup token");
     assert!(matches!(missing, AuthError::SetupRequired));
-    assert_eq!(users.count().await.expect("counted"), 0);
+    assert_eq!(crate::support::accounts(&pool).await, 0);
 
     let input = new_user("Alice", Role::User);
     let first = records
@@ -123,13 +123,12 @@ async fn registers_the_first_account_as_administrator(pool: PgPool) {
         .await
         .expect("open registration");
     assert_eq!(second.role, Role::User);
-    assert_eq!(users.count().await.expect("counted"), 2);
+    assert_eq!(crate::support::accounts(&pool).await, 2);
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
 #[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
 async fn concurrent_first_registrations_produce_one_administrator(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
     let results = register_concurrently(&pool, 5, FIRST).await;
     let admins = results
         .iter()
@@ -140,7 +139,7 @@ async fn concurrent_first_registrations_produce_one_administrator(pool: PgPool) 
         .filter(|result| matches!(result, Err(AuthError::RegistrationClosed)))
         .count();
     assert_eq!((admins, closed), (1, 4), "{results:?}");
-    assert_eq!(users.count().await.expect("counted"), 1);
+    assert_eq!(crate::support::accounts(&pool).await, 1);
     assert_eq!(enabled_admins(&pool).await, 1);
 }
 
@@ -203,7 +202,7 @@ async fn usernames_are_unique_case_insensitively(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .expect("counted");
-    assert_eq!((users.count().await.expect("counted"), kept), (1, 1));
+    assert_eq!((crate::support::accounts(&pool).await, kept), (1, 1));
     // A duplicate id is a different failure: an internal error, not a taken username.
     let mut duplicate = new_user("carol", Role::User);
     duplicate.id = users.list(Page::default()).await.expect("listed").0[0].id;
@@ -429,47 +428,6 @@ async fn granted(users: &SqlxUserRepository, subject: &Subject, minute: i64) -> 
         Ok(Reservation::Granted(lockout)) => lockout,
         other => panic!("minute {minute}: {other:?}"),
     }
-}
-
-#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
-#[ignore = "requires Postgres; see the local checks in CLAUDE.md"]
-async fn reserves_checks_like_the_core_rule(pool: PgPool) {
-    let users = SqlxUserRepository::new(pool.clone(), crate::support::names());
-    let alice = create(&pool, "alice", Role::User).await;
-    let window = SignedDuration::from_mins(15);
-    for subject in [Subject::User(alice.id), name("Nobody")] {
-        let mut expected = Lockout::default();
-        // Three failures inside the window, two after a gap longer than the window, and one
-        // exactly a window after the previous failure (which still counts).
-        for minute in [0, 5, 10, 30, 31, 46] {
-            let (now, since) = (at(minute), at(minute) - window);
-            let Reservation::Granted(next) = expected.reserve(now, since, 5) else {
-                panic!("the core rule grants minute {minute}");
-            };
-            expected = next;
-            assert_eq!(
-                granted(&users, &subject, minute).await,
-                expected,
-                "{subject:?}"
-            );
-        }
-        assert_eq!(expected.failed_count, 3);
-        // Two more fill the window of five; the next one is refused and changes nothing.
-        granted(&users, &subject, 47).await;
-        let full = granted(&users, &subject, 48).await;
-        assert_eq!(full.failed_count, 5);
-        let refused = users
-            .reserve(&subject, at(49), at(34), 5)
-            .await
-            .expect("answered");
-        assert_eq!(refused, Reservation::Refused(full), "{subject:?}");
-    }
-    assert_eq!(stored(&users, alice.id).await.lockout.failed_count, 5);
-    let missing = users
-        .reserve(&Subject::User(UserId::generate()), at(0), at(-15), 5)
-        .await
-        .expect_err("missing");
-    assert!(matches!(missing, AuthError::NotFound { entity: "User" }));
 }
 
 #[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]

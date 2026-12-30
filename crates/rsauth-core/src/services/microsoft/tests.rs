@@ -56,7 +56,7 @@ async fn the_first_sign_in_creates_a_pending_account_once() {
     assert!(user.is_pending());
     let again = auth.identify("jwt.jane").await.expect("verified");
     assert_eq!(again.user_id, first.user_id);
-    assert_eq!(fakes.store.count().await.expect("counted"), 1);
+    assert_eq!(fakes.store.all_users().len(), 1);
 }
 
 #[tokio::test]
@@ -117,11 +117,7 @@ async fn invalid_tokens_and_disabled_accounts_are_refused() {
     let auth = start(&fakes, &[AuthMethod::Microsoft], NewAccounts::Active).await;
     let error = auth.identify("jwt.unknown").await.expect_err("invalid");
     assert!(matches!(error, AuthError::Unauthorized));
-    assert_eq!(
-        fakes.store.count().await.expect("counted"),
-        0,
-        "nothing created"
-    );
+    assert_eq!(fakes.store.all_users().len(), 0, "nothing created");
     let jane = auth.identify("jwt.jane").await.expect("verified");
     let disable = UserPatch {
         disabled: Some(true),
@@ -236,7 +232,7 @@ async fn a_concurrent_first_sign_in_links_one_account() {
     assert!(first.1);
     assert!(!second.1);
     assert_eq!(first.0.id, second.0.id);
-    assert_eq!(fakes.store.count().await.expect("counted"), 1);
+    assert_eq!(fakes.store.all_users().len(), 1);
 }
 
 fn new_user(username: &str) -> NewUser {

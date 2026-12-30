@@ -62,7 +62,12 @@ pub trait UserRepository: Send + Sync {
         at: Timestamp,
     ) -> AuthResult<Option<User>>;
 
-    async fn count(&self) -> AuthResult<u64>;
+    /// First-run setup with a sign-in method that has no password: makes the user an approved
+    /// administrator at `at` and deletes its request for approval, in one transaction that takes
+    /// the same lock as `OpaqueRepository::sign_up` and checks that no active administrator
+    /// ([`User::is_active_administrator`]) exists yet ([`check_setup_open`](crate::check_setup_open)).
+    /// `Forbidden` when one does, `NotFound` when the user is missing.
+    async fn claim(&self, user: UserId, at: Timestamp) -> AuthResult<User>;
 
     /// The active administrators ([`User::is_active_administrator`]): approved, enabled
     /// accounts with the `administrator` role. While there is none, first-run setup is open.

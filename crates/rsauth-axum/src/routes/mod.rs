@@ -12,26 +12,18 @@
 //! ```
 
 mod admin;
-#[cfg(feature = "apple")]
-mod apple;
 mod auth;
-#[cfg(feature = "auth0")]
-mod auth0;
 mod convert;
 mod device;
 #[cfg(feature = "email")]
 mod email;
 #[cfg(feature = "forward")]
 mod forward;
-#[cfg(feature = "google")]
-mod google;
+#[cfg(feature = "id-token")]
+mod id_token;
 mod mfa;
 #[cfg(feature = "microsoft")]
 mod microsoft;
-#[cfg(feature = "oidc")]
-mod oidc;
-#[cfg(feature = "okta")]
-mod okta;
 #[cfg(feature = "password")]
 mod opaque;
 #[cfg(any(feature = "email", feature = "password"))]
@@ -324,15 +316,7 @@ fn optional_routes(
 /// The public routes that sign in to a session with a provider's token, a passkey, or the
 /// reverse proxy's assertion, each only while its method is enabled.
 #[cfg_attr(
-    not(any(
-        feature = "apple",
-        feature = "okta",
-        feature = "auth0",
-        feature = "forward",
-        feature = "google",
-        feature = "oidc",
-        feature = "passkey"
-    )),
+    not(any(feature = "forward", feature = "id-token", feature = "passkey")),
     expect(
         unused_variables,
         unused_mut,
@@ -341,25 +325,9 @@ fn optional_routes(
 )]
 fn session_routes(auth: &AuthService) -> OpenApiRouter<AuthState> {
     let mut public = OpenApiRouter::default();
-    #[cfg(feature = "oidc")]
-    if auth.oidc().is_some() {
-        public = public.routes(routes!(oidc::session));
-    }
-    #[cfg(feature = "google")]
-    if auth.google().is_some() {
-        public = public.routes(routes!(google::session));
-    }
-    #[cfg(feature = "apple")]
-    if auth.apple().is_some() {
-        public = public.routes(routes!(apple::session));
-    }
-    #[cfg(feature = "okta")]
-    if auth.okta().is_some() {
-        public = public.routes(routes!(okta::session));
-    }
-    #[cfg(feature = "auth0")]
-    if auth.auth0().is_some() {
-        public = public.routes(routes!(auth0::session));
+    #[cfg(feature = "id-token")]
+    {
+        public = public.merge(id_token::sessions(auth));
     }
     #[cfg(feature = "passkey")]
     if auth.passkey().is_some() {
@@ -471,31 +439,8 @@ fn setups(state: &AuthState) -> OpenApiRouter<AuthState> {
         Some(_) => routes.routes(routes!(microsoft::setup)),
         None => routes,
     };
-    #[cfg(feature = "oidc")]
-    let routes = match state.auth().oidc() {
-        Some(_) => routes.routes(routes!(oidc::setup)),
-        None => routes,
-    };
-    #[cfg(feature = "google")]
-    let routes = match state.auth().google() {
-        Some(_) => routes.routes(routes!(google::setup)),
-        None => routes,
-    };
-    #[cfg(feature = "apple")]
-    let routes = match state.auth().apple() {
-        Some(_) => routes.routes(routes!(apple::setup)),
-        None => routes,
-    };
-    #[cfg(feature = "okta")]
-    let routes = match state.auth().okta() {
-        Some(_) => routes.routes(routes!(okta::setup)),
-        None => routes,
-    };
-    #[cfg(feature = "auth0")]
-    let routes = match state.auth().auth0() {
-        Some(_) => routes.routes(routes!(auth0::setup)),
-        None => routes,
-    };
+    #[cfg(feature = "id-token")]
+    let routes = routes.merge(id_token::setups(state.auth()));
     #[cfg(feature = "email")]
     let routes = match state.auth().email() {
         Some(_) => routes.routes(routes!(email::setup)),

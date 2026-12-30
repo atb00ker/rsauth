@@ -32,7 +32,7 @@ use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{
     Clock, Digest, OpaqueRepository, Ports, Replaced, SharingRepository, UserRepository,
-    VaultRepository,
+    VaultPorts, VaultRepository,
 };
 use crate::services::opaque_setups::Setups;
 use crate::services::shared::approved;
@@ -139,20 +139,14 @@ pub struct VaultService {
 name_only_debug!(VaultService);
 
 impl VaultService {
-    /// Needs [`Ports::vaults`], [`Ports::digest`], [`Ports::sharing`], and [`Ports::vault_keys`];
-    /// takes [`Ports::opaque_records`] and [`Ports::opaque`] only while password sign-in is enabled.
+    /// Takes [`Ports::opaque_records`] and [`Ports::opaque`] only while password sign-in is enabled.
     pub(crate) fn new(ports: &Ports, config: &AuthConfig) -> AuthResult<Self> {
-        let (Some(vaults), Some(digest), Some(sharing), Some(keys)) = (
-            ports.vaults.clone(),
-            ports.digest.clone(),
-            ports.sharing.clone(),
-            ports.vault_keys.clone(),
-        ) else {
-            return Err(AuthError::internal(
-                "rsauth.vault.ports-missing",
-                "accounts need Ports::vaults, Ports::digest, Ports::sharing, and Ports::vault_keys",
-            ));
-        };
+        let VaultPorts {
+            vaults,
+            sharing,
+            digest,
+            keys,
+        } = ports.vault.clone();
         Ok(Self {
             job_scope: Arc::new(()),
             users: ports.users.clone(),

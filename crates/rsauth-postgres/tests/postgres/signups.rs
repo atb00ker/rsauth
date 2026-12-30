@@ -165,6 +165,9 @@ async fn first_run_setup_deletes_the_request(pool: PgPool) {
         .await
         .expect("linked");
     assert!(signups.save(&request(&jane, 1)).await.expect("saves"));
-    identities.claim(jane.id, at(1)).await.expect("claimed");
+    SqlxUserRepository::new(pool.clone(), crate::support::names())
+        .claim(jane.id, at(1))
+        .await
+        .expect("claimed");
     assert!(signups.get(jane.id).await.expect("reads").is_none());
 }

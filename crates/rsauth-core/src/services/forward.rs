@@ -165,21 +165,14 @@ impl ForwardService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
-        principal.require_sign_in()?;
-        if principal.method != AuthMethod::Forward {
-            return Err(AuthError::forbidden(
-                "Setup on this route needs a sign-in through the reverse proxy.",
-            ));
-        }
-        if !self.setup.accepts(setup_token) {
-            return Err(AuthError::SetupRequired);
-        }
-        let user = self
-            .identities
-            .claim(principal.user_id, self.clock.now())
-            .await?;
-        tracing::info!(user_id = %user.id, "rsauth.setup.claimed");
-        Ok(user)
+        self.setup
+            .claim(
+                principal,
+                AuthMethod::Forward,
+                "a sign-in through the reverse proxy",
+                setup_token,
+            )
+            .await
     }
 }
 

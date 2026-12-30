@@ -27,20 +27,18 @@ use crate::config::AuthConfig;
 use crate::entities::{ChallengeKey, Lockout, OpaqueEnrollment, Purpose};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultRepository};
+use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultPorts};
 use crate::services::email::{Delivery, EmailService, Kind, valid_token};
 use crate::services::inputs::{AccessLeft, Enrollment};
 use crate::services::notices::{FactorChange, Notices};
 use crate::services::shared::{content_needs_key, stamp_access_end};
 use crate::values::{ClientInfo, Email, UserId};
-use crate::vault_keys::VaultKeys;
 
 /// Password recovery by email: a mailed code or link resets the account to an OPAQUE enrollment.
 pub struct RecoveryService {
     email: Arc<EmailService>,
     users: Arc<dyn UserRepository>,
-    vaults: Option<Arc<dyn VaultRepository>>,
-    vault_keys: Option<VaultKeys>,
+    vault: VaultPorts,
     records: Arc<dyn OpaqueRepository>,
     tokens: Arc<dyn TokenIssuer>,
     clock: Arc<dyn Clock>,
@@ -70,8 +68,7 @@ impl RecoveryService {
         Ok(Self {
             email,
             users: ports.users.clone(),
-            vaults: ports.vaults.clone(),
-            vault_keys: ports.vault_keys.clone(),
+            vault: ports.vault.clone(),
             records,
             tokens: ports.tokens.clone(),
             clock: ports.clock.clone(),
@@ -206,8 +203,7 @@ impl RecoveryService {
                 .factors(user.id, FactorChange::PasskeysEnded)
                 .await;
         }
-        let content_needs_key =
-            content_needs_key(self.vaults.as_ref(), self.vault_keys.as_ref(), user.id).await;
+        let content_needs_key = content_needs_key(&self.vault, user.id).await;
         Ok(Enrollment {
             user,
             token,

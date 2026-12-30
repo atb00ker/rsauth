@@ -217,17 +217,9 @@ impl AuthConfig {
     /// What signs in on this server: the enabled methods, and the tenant each provider is
     /// configured with, which its identities are linked by.
     pub fn accepted(&self) -> AcceptedWays {
-        let issuers = [
-            self.oidc(),
-            self.google(),
-            self.apple(),
-            self.okta(),
-            self.auth0(),
-        ];
-        let mut tenants: Vec<(Provider, String)> = issuers
-            .into_iter()
-            .flatten()
-            .map(|config| (config.provider(), config.issuer().to_owned()))
+        let mut tenants: Vec<(Provider, String)> = self
+            .id_tokens()
+            .map(|(_, config)| (config.provider(), config.issuer().to_owned()))
             .collect();
         if let Some(config) = self.microsoft() {
             tenants.push((Provider::Microsoft, config.tenant_id().to_owned()));
@@ -309,6 +301,19 @@ impl AuthConfig {
         self.auth0
             .as_ref()
             .filter(|_| self.enabled(AuthMethod::Auth0))
+    }
+
+    /// The enabled methods that exchange an ID token for a session, with their settings.
+    pub(crate) fn id_tokens(&self) -> impl Iterator<Item = (AuthMethod, &OidcConfig)> {
+        [
+            (AuthMethod::Oidc, self.oidc()),
+            (AuthMethod::Google, self.google()),
+            (AuthMethod::Apple, self.apple()),
+            (AuthMethod::Okta, self.okta()),
+            (AuthMethod::Auth0, self.auth0()),
+        ]
+        .into_iter()
+        .filter_map(|(method, config)| Some((method, config?)))
     }
 
     /// The self-signup settings (`AUTH_SIGNUP_LINK_URL` and the rest, ADR-014), while set.

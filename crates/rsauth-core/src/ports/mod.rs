@@ -54,10 +54,9 @@ pub(crate) use crate::ports::vaults::{VAULT_TRANSFER, transfer_id};
 /// The adapters the services run on. The `rsauth` facade fills it with the crypto and Postgres
 /// adapters; tests fill it with the in-memory fakes from the `testing` module.
 ///
-/// Built with [`Ports::new`] (fields stay readable). Every other port is an `Option`, set with
-/// the method of its name. The vault's are always needed: [`Ports::vaults`], [`Ports::digest`],
-/// [`Ports::sharing`], and [`Ports::vault_keys`]. The others are needed only while the method or
-/// feature that uses them is on. A service is only built for an enabled method, and only that
+/// Built with [`Ports::new`], which takes what every server needs (fields stay readable). Every
+/// other port is an `Option`, set with the method of its name and needed only while the method or
+/// feature that uses it is on. A service is only built for an enabled method, and only that
 /// service receives the method's ports.
 #[derive(Clone)]
 #[non_exhaustive]
@@ -66,6 +65,7 @@ pub struct Ports {
     pub sessions: Arc<dyn SessionRepository>,
     pub tokens: Arc<dyn TokenIssuer>,
     pub clock: Arc<dyn Clock>,
+    pub vault: VaultPorts,
     /// Links between provider identities and accounts; needed for Microsoft sign-in.
     pub identities: Option<Arc<dyn IdentityRepository>>,
     /// The Microsoft token verifier; needed for Microsoft sign-in (the `rsauth` facade builds
@@ -99,14 +99,6 @@ pub struct Ports {
     /// The record of exchanged ID tokens and used captcha answers, shared by every instance;
     /// needed for OpenID Connect sign-in and for the captcha of email sign-in.
     pub replays: Option<Arc<dyn ReplayRepository>>,
-    /// Vaults and their slots; always needed, as are the next three.
-    pub vaults: Option<Arc<dyn VaultRepository>>,
-    /// The hash of proofs of key possession.
-    pub digest: Option<Arc<dyn Digest>>,
-    /// Sharing keys and groups.
-    pub sharing: Option<Arc<dyn SharingRepository>>,
-    /// The server's copies of data keys, under `AUTH_ENCRYPTION_KEY`.
-    pub vault_keys: Option<VaultKeys>,
     /// Authenticators, recovery codes, and challenges; needed while two-factor authentication is
     /// on (`AUTH_MFA`).
     pub mfa: Option<Arc<dyn MfaRepository>>,
@@ -135,18 +127,35 @@ pub struct Ports {
 
 name_only_debug!(Ports);
 
+/// The ports of the vault, which every account has (ADR-029), and of sharing (ADR-024).
+#[derive(Clone)]
+pub struct VaultPorts {
+    /// Vaults and their slots.
+    pub vaults: Arc<dyn VaultRepository>,
+    /// Sharing keys and groups.
+    pub sharing: Arc<dyn SharingRepository>,
+    /// The hash of proofs of key possession.
+    pub digest: Arc<dyn Digest>,
+    /// What seals the server's copies of data keys, under `AUTH_ENCRYPTION_KEY`.
+    pub keys: VaultKeys,
+}
+
+name_only_debug!(VaultPorts);
+
 impl Ports {
     pub fn new(
         users: Arc<dyn UserRepository>,
         sessions: Arc<dyn SessionRepository>,
         tokens: Arc<dyn TokenIssuer>,
         clock: Arc<dyn Clock>,
+        vault: VaultPorts,
     ) -> Self {
         Self {
             users,
             sessions,
             tokens,
             clock,
+            vault,
             identities: None,
             microsoft: None,
             oidc: None,
@@ -159,10 +168,6 @@ impl Ports {
             spawner: None,
             keyed: None,
             replays: None,
-            vaults: None,
-            digest: None,
-            sharing: None,
-            vault_keys: None,
             mfa: None,
             mfa_crypto: None,
             passkeys: None,
@@ -186,20 +191,6 @@ impl Ports {
     #[must_use]
     pub fn access_tokens(mut self, tokens: Arc<dyn AccessTokenRepository>) -> Self {
         self.access_tokens = Some(tokens);
-        self
-    }
-
-    /// The storage of sharing keys and groups (ADR-024).
-    #[must_use]
-    pub fn sharing(mut self, sharing: Arc<dyn SharingRepository>) -> Self {
-        self.sharing = Some(sharing);
-        self
-    }
-
-    /// What seals the server's copies of data keys (ADR-029).
-    #[must_use]
-    pub fn vault_keys(mut self, keys: VaultKeys) -> Self {
-        self.vault_keys = Some(keys);
         self
     }
 
@@ -284,20 +275,6 @@ impl Ports {
     #[must_use]
     pub fn keyed(mut self, keyed: Arc<dyn KeyedHasher>) -> Self {
         self.keyed = Some(keyed);
-        self
-    }
-
-    /// The storage of end-to-end encryption vaults.
-    #[must_use]
-    pub fn vaults(mut self, vaults: Arc<dyn VaultRepository>) -> Self {
-        self.vaults = Some(vaults);
-        self
-    }
-
-    /// The hash of proofs of key possession, for the vault.
-    #[must_use]
-    pub fn digest(mut self, digest: Arc<dyn Digest>) -> Self {
-        self.digest = Some(digest);
         self
     }
 

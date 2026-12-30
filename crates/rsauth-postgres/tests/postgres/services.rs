@@ -60,20 +60,18 @@ impl OpaqueServer for Suited {
 }
 
 fn ports(pool: &PgPool, fakes: &Fakes) -> Ports {
-    crate::support::with_vaults(
-        Ports::new(
-            Arc::new(SqlxUserRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            Arc::new(SqlxSessionRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            fakes.tokens.clone(),
-            fakes.clock.clone(),
-        ),
-        pool,
+    Ports::new(
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        fakes.tokens.clone(),
+        fakes.clock.clone(),
+        crate::support::vault_ports(pool),
     )
     .opaque_records(Arc::new(SqlxOpaqueRepository::new(
         pool.clone(),

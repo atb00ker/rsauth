@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rsauth::ports::{ShaDigest, SharingRepository};
+use rsauth::ports::{MfaCipher, ShaDigest, SharingRepository, VaultBoxes, VaultKeys};
 use rsauth::vault::{
     Access, Caller, GroupState, Identity, KeyRing, Keys, Operation, OsRandom, People, Plan,
     Planned, PublicKey, Random, RecoveryKey, Round, SaveSharing, Trust, VaultError, new_id,
@@ -57,12 +57,13 @@ impl Team {
             .setup_token(SETUP)
             .opaque_setup(Fakes::SETUP)
             .registration(Signups::Open)
-            .encryption(EncryptionConfig::new(Fakes::ENCRYPTION_KEY).unwrap())
             .build()
             .unwrap();
-        let mut ports = Fakes::new().ports().digest(Arc::new(ShaDigest));
-        ports.vault_keys = None;
-        let sharing = ports.sharing.clone().expect("memory sharing store");
+        let encryption = EncryptionConfig::new(Fakes::ENCRYPTION_KEY).unwrap();
+        let mut ports = Fakes::new().ports();
+        ports.vault.digest = Arc::new(ShaDigest);
+        ports.vault.keys = VaultKeys::new(Arc::new(MfaCipher), Arc::new(VaultBoxes), &encryption);
+        let sharing = ports.vault.sharing.clone();
         let auth = RsAuth::builder()
             .ports(ports)
             .config(config)

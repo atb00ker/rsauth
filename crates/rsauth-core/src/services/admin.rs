@@ -15,21 +15,19 @@ use crate::config::AuthConfig;
 use crate::entities::{Lockout, NewUser, OpaqueEnrollment, Principal, User};
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
-use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultRepository};
+use crate::ports::{Clock, OpaqueRepository, Ports, TokenIssuer, UserRepository, VaultPorts};
 use crate::services::inputs::{AccessLeft, Enrollment, Invitee, RecordCounts, UserChanges};
 use crate::services::notices::{FactorChange, Notices};
 use crate::services::opaque_setups::Setups;
 use crate::services::shared::{content_needs_key, not_pending, stamp_access_end};
 use crate::services::stepup::StepUp;
 use crate::values::{AuthMethod, Page, Role, SessionToken, UserId};
-use crate::vault_keys::VaultKeys;
 
 /// Account administration: list, invite, approve, change, unlock, and delete accounts. Every
 /// operation takes the caller and requires an administrator.
 pub struct AdminService {
     users: Arc<dyn UserRepository>,
-    vaults: Option<Arc<dyn VaultRepository>>,
-    vault_keys: Option<VaultKeys>,
+    vault: VaultPorts,
     clock: Arc<dyn Clock>,
     /// Whether password sign-in is enabled (its lockout can be unlocked).
     password: bool,
@@ -71,8 +69,7 @@ impl AdminService {
             tokens: ports.tokens,
             lifetime: config.opaque_enrollment(),
             users: ports.users,
-            vaults: ports.vaults,
-            vault_keys: ports.vault_keys,
+            vault: ports.vault,
             clock: ports.clock,
         }
     }
@@ -217,12 +214,7 @@ impl AdminService {
             access: AccessLeft {
                 passkeys_ended: ended.passkeys,
                 sign_in_email,
-                content_needs_key: content_needs_key(
-                    self.vaults.as_ref(),
-                    self.vault_keys.as_ref(),
-                    id,
-                )
-                .await,
+                content_needs_key: content_needs_key(&self.vault, id).await,
             },
         })
     }

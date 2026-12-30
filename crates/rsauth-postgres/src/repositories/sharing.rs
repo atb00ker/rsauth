@@ -281,17 +281,6 @@ impl SharingRepository for SqlxSharingRepository {
             .collect()
     }
 
-    async fn memberships(&self, user: UserId, groups: &[GroupId]) -> AuthResult<Vec<Membership>> {
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(retryable("rsauth.sharing.memberships.failed"))?;
-        let mut places = transaction::membership_rows(&mut conn, user, groups).await?;
-        places.retain(|place| place.accepted);
-        Ok(places)
-    }
-
     async fn membership(&self, group: GroupId, user: UserId) -> AuthResult<Option<Membership>> {
         let mut conn = self
             .pool

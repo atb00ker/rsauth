@@ -282,9 +282,8 @@ async fn a_password_vault_slot_follows_the_password() {
         .opaque_setup(generate_setup())
         .build()
         .expect("valid config");
-    let mut ports = Fakes::new()
-        .ports()
-        .digest(Arc::new(rsauth::ports::ShaDigest));
+    let mut ports = Fakes::new().ports();
+    ports.vault.digest = Arc::new(rsauth::ports::ShaDigest);
     ports.tokens = Arc::new(rsauth::ports::RandomTokens);
     ports.opaque = Some(Arc::new(Server::new()));
     let auth = RsAuth::builder()

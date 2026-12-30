@@ -630,20 +630,18 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         pool.clone(),
         crate::support::names(),
     ));
-    let ports = crate::support::with_vaults(
-        Ports::new(
-            Arc::new(SqlxUserRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            Arc::new(SqlxSessionRepository::new(
-                pool.clone(),
-                crate::support::names(),
-            )),
-            fakes.tokens.clone(),
-            fakes.clock.clone(),
-        ),
-        &pool,
+    let ports = Ports::new(
+        Arc::new(SqlxUserRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        Arc::new(SqlxSessionRepository::new(
+            pool.clone(),
+            crate::support::names(),
+        )),
+        fakes.tokens.clone(),
+        fakes.clock.clone(),
+        crate::support::vault_ports(&pool),
     )
     .emails(emails)
     .mailer(fakes.mailer.clone())
@@ -687,15 +685,7 @@ async fn signs_in_and_sets_up_by_email_end_to_end(pool: PgPool) {
         .expect("first administrator");
     assert_eq!(admin.role, Role::Administrator);
     assert!(auth.verify(signed.token.expose()).await.is_ok());
-    assert_eq!(
-        UserRepository::count(&SqlxUserRepository::new(
-            pool.clone(),
-            crate::support::names()
-        ))
-        .await
-        .expect("counted"),
-        1
-    );
+    assert_eq!(crate::support::accounts(&pool).await, 1);
 
     // The address is removed after the code was redeemed, before its session is stored.
     let delivery = service.start(JANE, None, &client).await.expect("started");

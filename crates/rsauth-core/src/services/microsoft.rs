@@ -97,21 +97,14 @@ impl MicrosoftService {
         principal: &Principal,
         setup_token: Option<&str>,
     ) -> AuthResult<User> {
-        principal.require_sign_in()?;
-        if principal.method != AuthMethod::Microsoft {
-            return Err(AuthError::forbidden(
-                "Setup on this route needs a Microsoft sign-in.",
-            ));
-        }
-        if !self.setup.accepts(setup_token) {
-            return Err(AuthError::SetupRequired);
-        }
-        let user = self
-            .identities
-            .claim(principal.user_id, self.clock.now())
-            .await?;
-        tracing::info!(user_id = %user.id, "rsauth.setup.claimed");
-        Ok(user)
+        self.setup
+            .claim(
+                principal,
+                AuthMethod::Microsoft,
+                "a Microsoft sign-in",
+                setup_token,
+            )
+            .await
     }
 }
 

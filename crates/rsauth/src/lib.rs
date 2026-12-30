@@ -334,7 +334,7 @@ pub mod ports {
     };
     pub use rsauth_core::{
         CredentialId, Digest, KdfParams, Kid, Label, PrfSalt, Proof, Replaced, RetiredWrap, RpId,
-        Salt, Seal, ServerCopy, SlotId, VaultRepository, Verifier, Wrap,
+        Salt, Seal, ServerCopy, SlotId, VaultPorts, VaultRepository, Verifier, Wrap,
     };
     pub use rsauth_core::{
         EncryptionKey, SealedGrant, SealedIdentity, SealedOwnSlot, SealedParentSlot, SealedTrust,

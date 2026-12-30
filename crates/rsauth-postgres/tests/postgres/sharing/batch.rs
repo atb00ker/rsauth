@@ -9,7 +9,7 @@ use rsauth_core::{
 
 use crate::sharing::{
     AuthError, GroupId, PgPool, SharingRepository, SqlxSharingRepository, UserId, Uuid, at, encode,
-    id, kid, past, people, person,
+    id, kid, past, people, person, places,
 };
 use crate::statements;
 
@@ -755,7 +755,7 @@ pub(super) async fn move_private_groups_while_writing(
 async fn memberships_count_the_parent_and_private_groups(pool: PgPool) {
     let (ann, bob) = people(&pool).await;
     start_parent(&pool, ann, bob).await;
-    let sharing = SqlxSharingRepository::new(pool);
+    let sharing = SqlxSharingRepository::new(pool.clone());
     let groups = [id(), next(1), next(2)];
     save(&sharing, ann, vec![private(next(2), true, None)])
         .await
@@ -768,16 +768,10 @@ async fn memberships_count_the_parent_and_private_groups(pool: PgPool) {
     assert!(own.manager && own.accepted);
     assert_eq!(own.through, None);
     assert_eq!(own.epoch, 0);
-    assert!(
-        sharing
-            .memberships(bob, &groups)
-            .await
-            .expect("invited")
-            .is_empty()
-    );
+    assert!(places(&pool, bob, &groups).await.is_empty());
 
     assert!(sharing.accept(id(), bob).await.expect("accepted"));
-    let places = sharing.memberships(bob, &groups).await.expect("places");
+    let places = places(&pool, bob, &groups).await;
     assert_eq!(
         places.iter().map(|place| place.group).collect::<Vec<_>>(),
         [id(), next(1)]
