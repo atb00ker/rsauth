@@ -961,6 +961,8 @@ The server reads `<issuer>/.well-known/openid-configuration` on the first sign-i
 
 The facade feature `oidc` (opt-in) holds the verifier: `features = ["axum", "oidc", "postgres"]`. Like `microsoft`, it fetches over hybrid post-quantum TLS on rustls's `aws-lc-rs` provider ([TLS and Build Requirements](#tls-and-build-requirements)).
 
+While the server has no usable keys, because the first fetch failed or the stored ones are older than three days, sign-in with the provider answers `500` and the log shows `rsauth.https.keys.fetch-failed`. The next sign-in fetches again once ten seconds have passed since the last failure, so after a repaired network it works without a restart. This holds for every provider, Microsoft included.
+
 ### Sign In With Google
 
 Google has its own method, `google`, next to `oidc`, so a deployment can offer Google and another OpenID Connect provider at once. It is off unless the build has the facade feature `google` and `AUTH_METHODS` lists `google`; until then RSAuth never contacts Google, and even with it on nothing is fetched before the first ID token arrives. Google's issuer (`https://accounts.google.com`, also written `accounts.google.com`), its key set URL, and RS256 are fixed.
