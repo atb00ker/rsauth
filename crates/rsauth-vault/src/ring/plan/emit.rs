@@ -127,7 +127,14 @@ impl<'a> Emitter<'a> {
         if let Some((id_parent, group)) = parent
             && (want.fresh || head.is_none_or(|head| head.parent != named_parent))
         {
-            if let Some(account) = closed_to(self.caller, self.trust, group) {
+            let mut ancestors = std::iter::successors(Some(group), |ancestor| {
+                let id = ancestor.parent()?;
+                after.get(id).or_else(|| self.ring.group(id))
+            })
+            .take(2);
+            if let Some(account) =
+                ancestors.find_map(|ancestor| closed_to(self.caller, self.trust, ancestor))
+            {
                 return Err(VaultError::KeyChanged(account.to_owned()));
             }
             edit.slot = Some(seal_parent_slot(

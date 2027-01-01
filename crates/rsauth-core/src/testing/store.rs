@@ -1552,14 +1552,33 @@ impl State {
         self.position
     }
 
-    fn stamp_memberships(&mut self, user: UserId, position: i64) {
-        for group in self
-            .groups
-            .values_mut()
-            .filter(|group| group.members.contains_key(&user))
-        {
-            group.position = position;
+    fn affected_groups(&self, named: &BTreeSet<GroupId>) -> Vec<GroupId> {
+        self.groups
+            .iter()
+            .filter_map(|(&id, row)| {
+                (named.contains(&id)
+                    || self
+                        .ancestors(row.parent)
+                        .any(|(parent, _)| named.contains(&parent)))
+                .then_some(id)
+            })
+            .collect()
+    }
+
+    fn stamp_groups(&mut self, groups: &[GroupId], position: i64) {
+        for id in groups {
+            self.groups.get_mut(id).expect("group is locked").position = position;
         }
+    }
+
+    fn stamp_memberships(&mut self, user: UserId, position: i64) {
+        let homes = self
+            .groups
+            .iter()
+            .filter_map(|(&id, group)| group.members.contains_key(&user).then_some(id))
+            .collect();
+        let affected = self.affected_groups(&homes);
+        self.stamp_groups(&affected, position);
     }
 
     fn account_lost_groups(&mut self, user: UserId) {
@@ -1570,17 +1589,7 @@ impl State {
                 (group.owner == Some(user) || group.members.contains_key(&user)).then_some(id)
             })
             .collect();
-        let affected: Vec<_> = self
-            .groups
-            .iter()
-            .filter_map(|(&id, group)| {
-                (accounts_groups.contains(&id)
-                    || group
-                        .parent
-                        .is_some_and(|parent| accounts_groups.contains(&parent)))
-                .then_some(id)
-            })
-            .collect();
+        let affected = self.affected_groups(&accounts_groups);
         let position = self.tick_sharing();
         self.stamp_memberships(user, position);
         self.delete_unreachable(&affected, Some(user), position);
@@ -1602,10 +1611,9 @@ impl State {
                 let group = &self.groups[id];
                 group.epoch > 0
                     && !has_people(group)
-                    && !group
-                        .parent
-                        .and_then(|id| self.groups.get(&id))
-                        .is_some_and(has_people)
+                    && !self
+                        .ancestors(group.parent)
+                        .any(|(_, parent)| has_people(parent))
             })
             .collect();
         for &id in &empty {
@@ -1620,14 +1628,7 @@ impl State {
 
     /// Takes `user` out of `left`, which lists groups with a place of theirs.
     fn depart(&mut self, user: UserId, left: &BTreeSet<GroupId>) {
-        let affected: Vec<_> = self
-            .groups
-            .iter()
-            .filter_map(|(&id, stored)| {
-                (left.contains(&id) || stored.parent.is_some_and(|parent| left.contains(&parent)))
-                    .then_some(id)
-            })
-            .collect();
+        let affected = self.affected_groups(left);
         let seen: Vec<_> = affected
             .iter()
             .copied()
@@ -1640,6 +1641,7 @@ impl State {
             stored.left.insert(user);
             stored.position = position;
         }
+        self.stamp_groups(&affected, position);
         for id in seen {
             if self.access(id, user).is_none() {
                 self.gone.insert((user, id), position);
@@ -1660,30 +1662,43 @@ impl State {
         });
     }
 
+    fn ancestors(&self, parent: Option<GroupId>) -> impl Iterator<Item = (GroupId, &StoredGroup)> {
+        std::iter::successors(
+            parent.and_then(|id| Some((id, self.groups.get(&id)?))),
+            |(_, row)| {
+                let id = row.parent?;
+                Some((id, self.groups.get(&id)?))
+            },
+        )
+        .take(2)
+    }
+
     fn place(&self, id: GroupId, user: UserId) -> Option<Membership> {
         let group = self.groups.get(&id)?;
         let owner = group.owner == Some(user);
         let direct = group.members.get(&user);
-        let parent = group.parent.and_then(|id| {
-            let member = self.groups.get(&id)?.members.get(&user)?;
-            member.accepted.then_some((id, member))
-        });
-        if !owner && direct.is_none() && parent.is_none() {
+        let parent = self
+            .ancestors(group.parent)
+            .any(|(_, row)| row.members.get(&user).is_some_and(|member| member.accepted));
+        if !owner && direct.is_none() && !parent {
             return None;
         }
+        let authority = self
+            .ancestors(group.parent)
+            .last()
+            .map_or(group, |(_, root)| root);
         let manager = owner
-            || if group.parent.is_none() {
-                direct.is_some_and(|member| member.manager && member.accepted)
-            } else {
-                parent.is_some_and(|(_, member)| member.manager)
-            };
+            || authority
+                .members
+                .get(&user)
+                .is_some_and(|member| member.manager && member.accepted);
         Some(Membership {
             group: id,
             kid: group.kid.clone(),
             epoch: group.epoch,
-            through: parent.map(|(id, _)| id),
+            through: group.parent.filter(|_| parent),
             manager,
-            accepted: owner || parent.is_some() || direct.is_some_and(|member| member.accepted),
+            accepted: owner || parent || direct.is_some_and(|member| member.accepted),
         })
     }
 
@@ -1701,23 +1716,34 @@ impl State {
             ));
         }
         let own = group.members.get(&user);
-        let through = group
-            .parent
-            .and_then(|id| self.groups.get(&id))
-            .and_then(|parent| parent.members.get(&user))
-            .filter(|member| member.accepted)
-            .map(|member| member.position);
+        let mut placed = group.placed;
+        let through: Vec<_> = self
+            .ancestors(group.parent)
+            .filter_map(|(_, ancestor)| {
+                let began = ancestor
+                    .members
+                    .get(&user)
+                    .filter(|member| member.accepted)
+                    .map(|member| placed.max(member.position));
+                placed = placed.max(ancestor.placed);
+                began
+            })
+            .collect();
         let began = own
             .map(|member| member.position)
             .into_iter()
-            .chain(through.map(|number| group.placed.max(number)))
+            .chain(through.iter().copied())
             .min()?;
-        let latest = through.map_or(group.position, |number| group.position.max(number));
+        let latest = through
+            .iter()
+            .copied()
+            .max()
+            .map_or(group.position, |number| group.position.max(number));
         Some((
             latest,
             GroupAccess {
                 began,
-                through: through.is_some(),
+                through: !through.is_empty(),
                 joined: own.map(|member| member.joined),
                 epoch: group.epoch,
             },
@@ -1875,10 +1901,9 @@ impl SharingRepository for MemoryStore {
         let mut roots = BTreeSet::new();
         for (&id, group) in state.groups.iter().filter(|(_, group)| {
             group.position > since
-                || group
-                    .parent
-                    .and_then(|parent| state.groups.get(&parent))
-                    .is_some_and(|parent| parent.position > since)
+                || state
+                    .ancestors(group.parent)
+                    .any(|(_, parent)| parent.position > since)
         }) {
             let Some((_, _, signed)) = group.headers.last().filter(|row| row.0 == group.epoch)
             else {
@@ -1896,7 +1921,12 @@ impl SharingRepository for MemoryStore {
                     .zip(entry.signing)
                     .is_some_and(|(key, signing)| key.public_key.signing.as_str() != signing);
                 if !group.members.contains_key(&account) || key_changed {
-                    roots.insert(group.parent.unwrap_or(id));
+                    roots.insert(
+                        state
+                            .ancestors(group.parent)
+                            .last()
+                            .map_or(id, |(root, _)| root),
+                    );
                     break;
                 }
             }
@@ -2008,29 +2038,25 @@ impl SharingRepository for MemoryStore {
 
     async fn accept(&self, group: GroupId, user: UserId) -> AuthResult<bool> {
         let mut state = self.open()?;
-        let State {
-            groups,
-            position,
-            gone,
-            ..
-        } = &mut *state;
-        let Some(stored) = groups.get_mut(&group) else {
-            return Ok(false);
-        };
-        let Some(member) = stored.members.get_mut(&user) else {
+        let Some(member) = state
+            .groups
+            .get(&group)
+            .and_then(|row| row.members.get(&user))
+        else {
             return Ok(false);
         };
         if !member.accepted {
-            *position += 1;
+            let position = state.tick_sharing();
+            let stored = state.groups.get_mut(&group).expect("group is locked");
+            let member = stored.members.get_mut(&user).expect("membership is locked");
             member.accepted = true;
             member.invited_by = None;
-            member.position = *position;
-            stored.position = *position;
-            for (&id, _) in groups
-                .iter()
-                .filter(|(_, inside)| inside.parent == Some(group))
-            {
-                gone.remove(&(user, id));
+            member.position = position;
+            stored.position = position;
+            let affected = state.affected_groups(&BTreeSet::from([group]));
+            state.stamp_groups(&affected, position);
+            for id in affected {
+                state.gone.remove(&(user, id));
             }
         }
         Ok(true)
@@ -2101,7 +2127,7 @@ impl SharingRepository for MemoryStore {
         let gone: Vec<_> = affected
             .iter()
             .flat_map(|&(id, row)| {
-                let through = row.parent.and_then(|parent| state.groups.get(&parent));
+                let through = state.ancestors(row.parent).map(|(_, parent)| parent);
                 row.owner
                     .into_iter()
                     .chain(row.members.keys().copied())

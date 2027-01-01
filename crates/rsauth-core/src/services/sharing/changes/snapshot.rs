@@ -121,13 +121,29 @@ impl<'a> Snapshot<'a> {
         self.after_inside.get(&id).map_or(&[], Vec::as_slice)
     }
 
+    fn ancestors(
+        &self,
+        parent: Option<GroupId>,
+        after: bool,
+    ) -> impl Iterator<Item = GroupId> + '_ {
+        std::iter::successors(parent, move |&id| {
+            if after {
+                self.parent(id)
+            } else {
+                self.stored.groups.get(&id).and_then(|row| row.parent)
+            }
+        })
+        .take(3)
+    }
+
     fn manages(&self, row: &StoredGroup) -> bool {
         if let Some(owner) = row.owner {
             return owner == self.changes.actor;
         }
-        let source = match row.parent {
-            Some(parent) => self.stored.groups.get(&parent),
-            None => Some(row),
+        let source = if let Some(parent) = self.ancestors(row.parent, false).last() {
+            self.stored.groups.get(&parent)
+        } else {
+            Some(row)
         };
         source.and_then(|row| row.members.get(&self.changes.actor)) == Some(&(true, true))
     }
@@ -138,10 +154,14 @@ impl<'a> Snapshot<'a> {
             return owner == actor;
         }
         row.members.contains_key(&actor)
-            || row
-                .parent
-                .and_then(|parent| self.stored.groups.get(&parent))
-                .is_some_and(|parent| parent.members.contains_key(&actor))
+            || self.ancestors(row.parent, false).any(|id| {
+                self.stored.groups.get(&id).is_some_and(|parent| {
+                    parent
+                        .members
+                        .get(&actor)
+                        .is_some_and(|&(_, accepted)| accepted)
+                })
+            })
     }
 
     fn sees(&self, id: GroupId, after: bool) -> BTreeSet<UserId> {
@@ -166,7 +186,7 @@ impl<'a> Snapshot<'a> {
             Some(change) => change.parent(),
             None => before.and_then(|row| row.parent),
         };
-        let parent_people = parent.and_then(|parent| {
+        let parent_people = self.ancestors(parent, after).filter_map(|parent| {
             if after {
                 self.people(parent)
             } else {
@@ -175,7 +195,7 @@ impl<'a> Snapshot<'a> {
         });
         own.into_iter()
             .flat_map(|people| people.keys().copied())
-            .chain(parent_people.into_iter().flat_map(|people| {
+            .chain(parent_people.flat_map(|people| {
                 people
                     .iter()
                     .filter_map(|(&user, &(_, accepted))| accepted.then_some(user))

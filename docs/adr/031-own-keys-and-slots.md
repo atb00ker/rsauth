@@ -84,7 +84,7 @@ Starting over or deleting the account makes its departures visible. Private grou
 ### Neutral
 
 - A client keeps shared group history when it deletes the collection or stops sharing.
-- Groups have at most two levels.
+- Groups have at most three levels. Each inner group names its immediate parent and uses a slot for that parent’s current key. An accepted ancestor membership reaches all descendants. A direct grant starts at the named group and follows its subtree when it moves. The root’s accepted managers administer the subtree.
 
 ## Alternatives Considered
 
@@ -92,7 +92,7 @@ Starting over or deleting the account makes its departures visible. Private grou
 | --- | --- |
 | One key per record | Every share and removal would require a slot for each record |
 | Re-encrypt old records after removal | It costs time on clients, and recipients may already hold those records |
-| More than two levels | More levels expand the work and verification required for each ancestor change |
+| More than three levels | More levels expand the work and verification required for each ancestor change |
 | Derive an inner group's key from its parent | Moving it or sharing it alone would require rewriting records |
 | Delete shared groups and retain a marker | Devices would depend on retaining deletion markers indefinitely to recognize old headers |
 | Finish a change over several requests | An interruption can leave changes partially applied and visible to readers |

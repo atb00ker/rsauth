@@ -87,15 +87,23 @@ impl<'a> Draft<'a> {
             .wants
             .iter()
             .filter(|(_, want)| want.changed && want.shared)
-            .map(|(id, want)| want.parent.as_ref().unwrap_or(id))
+            .map(|(id, _)| {
+                std::iter::successors(Some(id.clone()), |id| {
+                    self.current(id).ok().and_then(|want| want.parent)
+                })
+                .take(3)
+                .last()
+                .unwrap_or_else(|| id.clone())
+            })
             .collect();
         roots.into_iter().any(|root| {
-            let after = self.listed(root)
+            let after = self.listed(&root)
                 + self
-                    .children(root)
+                    .children(&root)
+                    .flat_map(|child| std::iter::once(child).chain(self.children(child)))
                     .map(|child| self.listed(child))
                     .sum::<usize>();
-            after > MAX_LISTED && after > self.ring.listed(root)
+            after > MAX_LISTED && after > self.ring.listed(&root)
         })
     }
 
@@ -151,15 +159,11 @@ impl<'a> Draft<'a> {
             .filter(|person| !self.inactive(&person.account))
             .map(|person| person.account.clone())
             .collect();
-        let managers = if parent.is_some() {
-            BTreeSet::new()
-        } else {
-            header
-                .managers()
-                .filter(|member| own.contains(&member.account))
-                .map(|member| member.account.clone())
-                .collect()
-        };
+        let managers = header
+            .managers()
+            .filter(|member| parent.is_some() || own.contains(&member.account))
+            .map(|member| member.account.clone())
+            .collect();
         Ok(Want {
             own,
             managers,
@@ -220,14 +224,40 @@ impl<'a> Draft<'a> {
         self.children.get(id).into_iter().flatten()
     }
 
+    pub(super) fn depth(&self, id: &str) -> usize {
+        std::iter::successors(
+            self.current(id).ok().and_then(|want| want.parent),
+            |parent| self.current(parent).ok().and_then(|want| want.parent),
+        )
+        .take(3)
+        .count()
+    }
+
     fn target_shared(&self, id: &str, parent: Option<&str>) -> Result<bool, VaultError> {
         let Some(parent) = parent else {
             return Ok(false);
         };
         self.manage(parent)?;
         let target = self.current(parent)?;
-        if parent == id || target.parent.is_some() || self.children(id).next().is_some() {
-            return Err(VaultError::invalid("only two levels of groups are allowed"));
+        let mut ancestor = Some(parent.to_owned());
+        let mut depth = 1;
+        while let Some(above) = ancestor {
+            depth += 1;
+            if above == id || depth > 3 {
+                return Err(VaultError::invalid(
+                    "invalid placement or more than three levels",
+                ));
+            }
+            ancestor = self.current(&above)?.parent;
+        }
+        if (depth == 3 && self.children(id).next().is_some())
+            || self
+                .children(id)
+                .any(|child| self.children(child).next().is_some())
+        {
+            return Err(VaultError::invalid(
+                "only three levels of groups are allowed",
+            ));
         }
         Ok(target.shared)
     }
@@ -365,7 +395,11 @@ impl<'a> Draft<'a> {
         {
             return Err(VaultError::invalid("the parent is already shared"));
         }
-        let children: BTreeSet<String> = self.children(id).cloned().collect();
+        let children: BTreeSet<String> = self
+            .children(id)
+            .flat_map(|child| std::iter::once(child).chain(self.children(child)))
+            .cloned()
+            .collect();
         if inside.iter().collect::<BTreeSet<_>>() != children.iter().collect() {
             return Err(VaultError::Seal);
         }

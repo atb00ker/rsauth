@@ -46,6 +46,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 ### Added
 
 - Native vault clients can seal evidence of a complete record snapshot and repair missing cached records that exactly match it, including records under earlier group keys ([#394](https://github.com/atb00ker/rsauth/issues/394)). See [Repair a Device's Record Cache](./docs/integration.md#repair-a-devices-record-cache).
+- Sharing supports three nested levels with direct grants at every level. Transactional moves retain direct grants and update inherited access together with record placement ([#393](https://github.com/atb00ker/rsauth/issues/393)).
 
 #### Library
 

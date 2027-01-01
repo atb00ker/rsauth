@@ -17,8 +17,12 @@ impl Snapshot<'_> {
             self.write_group(change, &mut writes);
             let id = change.id;
             visibility.insert(id);
-            visibility.extend(self.before_inside.get(&id).into_iter().flatten().copied());
-            visibility.extend(self.inside(id));
+            for graph in [&self.before_inside, &self.after_inside] {
+                for &child in graph.get(&id).into_iter().flatten() {
+                    visibility.insert(child);
+                    visibility.extend(graph.get(&child).into_iter().flatten().copied());
+                }
+            }
         }
         visibility.extend(&writes.delete);
         for id in visibility {

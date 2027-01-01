@@ -160,15 +160,18 @@ async fn group_state(
     accounts: &[Uuid],
 ) -> AuthResult<BTreeMap<GroupId, StoredGroup>> {
     let rows: Vec<StoredRow> = sqlx::query_as(
-        "SELECT g.id, g.epoch, g.kid, g.parent_id, g.owner_id, h.header
+        "WITH RECURSIVE descendants(id) AS (
+             SELECT DISTINCT COALESCE(parent.parent_id, group_row.parent_id, group_row.id)
+                 FROM auth.sharing_groups AS group_row
+                 LEFT JOIN auth.sharing_groups AS parent ON parent.id = group_row.parent_id
+                 WHERE group_row.id = ANY($1)
+             UNION SELECT child.id FROM auth.sharing_groups AS child
+                 JOIN descendants ON child.parent_id = descendants.id
+         )
+         SELECT g.id, g.epoch, g.kid, g.parent_id, g.owner_id, h.header
            FROM auth.sharing_groups AS g
            LEFT JOIN auth.sharing_headers AS h ON h.group_id = g.id AND h.epoch = g.epoch
-         WHERE g.id = ANY(ARRAY(
-             SELECT unnest($1::uuid[])
-             UNION SELECT id FROM auth.sharing_groups WHERE parent_id = ANY($1)
-             UNION SELECT parent_id FROM auth.sharing_groups
-                 WHERE id = ANY($1) AND parent_id IS NOT NULL
-         ))",
+         WHERE g.id IN (SELECT id FROM descendants)",
     )
     .bind(named)
     .fetch_all(&mut *conn)

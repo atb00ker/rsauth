@@ -734,3 +734,222 @@ async fn a_group_larger_than_an_answer_comes_in_pages(pool: PgPool) {
     assert_eq!(whole.past.len(), 2000);
     assert!(answers > 4, "{answers}");
 }
+
+#[sqlx::test(migrator = "rsauth_postgres::MIGRATOR")]
+#[ignore = "needs Postgres (set DATABASE_URL)"]
+async fn three_level_pages_follow_accepted_places_and_preserve_direct_access(pool: PgPool) {
+    use rsauth_core::testing::sharing_batches::{member, shared};
+
+    let (ann, bob) = people(&pool).await;
+    let carol = crate::sharing::person(&pool, "carol", 3).await;
+    let dana = crate::sharing::person(&pool, "dana", 4).await;
+    let eve = crate::sharing::person(&pool, "eve", 5).await;
+    let sharing = SqlxSharingRepository::new(pool.clone());
+    let [goal, project, task] = [id(), next_id(1), next_id(2)];
+    batch::save(
+        &sharing,
+        ann,
+        vec![
+            shared(
+                goal,
+                true,
+                ann,
+                (1, 10),
+                None,
+                vec![member(ann, true, false), member(bob, false, false)],
+                &[ann, bob],
+            ),
+            shared(
+                project,
+                true,
+                ann,
+                (1, 11),
+                Some((goal, 10)),
+                vec![member(ann, true, true), member(carol, false, false)],
+                &[carol],
+            ),
+            shared(
+                task,
+                true,
+                ann,
+                (1, 12),
+                Some((project, 11)),
+                vec![
+                    member(ann, true, true),
+                    member(bob, false, false),
+                    member(dana, false, false),
+                ],
+                &[bob, dana],
+            ),
+        ],
+    )
+    .await
+    .unwrap();
+
+    let pending = sharing.membership(task, bob).await.unwrap().unwrap();
+    assert!(!pending.accepted);
+    assert!(pending.through.is_none());
+    assert!(sharing.accept(goal, bob).await.unwrap());
+    assert!(sharing.accept(project, carol).await.unwrap());
+    assert!(sharing.accept(task, dana).await.unwrap());
+    assert!(
+        sharing
+            .membership(task, ann)
+            .await
+            .unwrap()
+            .unwrap()
+            .manager
+    );
+    for (user, expected) in [
+        (bob, vec![goal, project, task]),
+        (carol, vec![project, task]),
+        (dana, vec![task]),
+    ] {
+        let page = read_page(&sharing, user, Since::default(), 10).await;
+        let mut visible: Vec<_> = page.groups.iter().map(|group| group.id).collect();
+        visible.sort_unstable();
+        assert_eq!(visible, expected);
+        let place = sharing.membership(task, user).await.unwrap().unwrap();
+        assert!(place.accepted);
+        assert!(!place.manager);
+        assert_eq!(place.through, (user != dana).then_some(project));
+        assert!(
+            sharing
+                .view(task, user, None, None)
+                .await
+                .unwrap()
+                .is_some()
+        );
+    }
+    assert!(
+        sharing
+            .view(goal, dana, None, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let before_edit = read_page(&sharing, bob, Since::default(), 10).await;
+    let mut invite = shared(
+        project,
+        false,
+        ann,
+        (2, 11),
+        Some((goal, 10)),
+        vec![
+            member(ann, true, true),
+            member(carol, false, false),
+            member(eve, false, false),
+        ],
+        &[eve],
+    );
+    invite.slot = None;
+    batch::save(&sharing, ann, vec![invite]).await.unwrap();
+    let changed = read_page(
+        &sharing,
+        bob,
+        Since {
+            since: before_edit.position,
+            ..Since::default()
+        },
+        10,
+    )
+    .await;
+    assert_eq!(
+        changed.groups.iter().map(|row| row.id).collect::<Vec<_>>(),
+        [project]
+    );
+
+    assert!(sharing.accept(task, bob).await.unwrap());
+    let before = read_page(&sharing, bob, Since::default(), 10).await;
+    assert!(sharing.leave(goal, bob).await.unwrap());
+    let after = read_page(
+        &sharing,
+        bob,
+        Since {
+            since: before.position,
+            ..Since::default()
+        },
+        10,
+    )
+    .await;
+    assert!(after.gone.contains(&goal));
+    assert!(after.gone.contains(&project));
+    assert!(!after.gone.contains(&task));
+    let place = sharing.membership(task, bob).await.unwrap().unwrap();
+    assert!(place.accepted);
+    assert!(place.through.is_none());
+
+    let destination = next_id(3);
+    batch::save(
+        &sharing,
+        ann,
+        vec![shared(
+            destination,
+            true,
+            ann,
+            (1, 13),
+            None,
+            vec![member(ann, true, false)],
+            &[ann],
+        )],
+    )
+    .await
+    .unwrap();
+    let moved = |parent: Option<(GroupId, u8)>, number: (i64, u8), previous| {
+        let detached = parent.is_none();
+        let everyone = [ann, bob, dana];
+        let invitees = [bob, dana];
+        let mut edit = shared(
+            task,
+            false,
+            ann,
+            number,
+            parent,
+            vec![
+                member(ann, true, !detached),
+                member(bob, false, false),
+                member(dana, false, false),
+            ],
+            if detached { &everyone } else { &invitees },
+        );
+        edit.past = Some(rsauth_core::PastInput {
+            kid: kid(previous).to_string(),
+            wrap: past(previous, number.1).wrap.to_string(),
+        });
+        edit
+    };
+    let stored_parent = async || {
+        sqlx::query_scalar::<_, Option<Uuid>>(
+            "SELECT parent_id FROM auth.sharing_groups WHERE id = $1",
+        )
+        .bind(task.as_uuid())
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(stored_parent().await, Some(project.as_uuid()));
+    batch::save(
+        &sharing,
+        ann,
+        vec![moved(Some((destination, 13)), (2, 15), 12)],
+    )
+    .await
+    .unwrap();
+    assert!(
+        sharing
+            .view(task, carol, None, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let direct = sharing.view(task, dana, None, None).await.unwrap().unwrap();
+    assert_eq!(stored_parent().await, Some(destination.as_uuid()));
+    assert!(direct.grant.is_some());
+
+    batch::save(&sharing, ann, vec![moved(None, (3, 16), 15)])
+        .await
+        .unwrap();
+    let direct = sharing.view(task, dana, None, None).await.unwrap().unwrap();
+    assert_eq!(stored_parent().await, None);
+    assert!(direct.grant.is_some());
+}

@@ -39,29 +39,54 @@ pub(super) async fn lock_groups(
     ids: &[Uuid],
     key: &'static str,
 ) -> AuthResult<Vec<Uuid>> {
-    let mut locked: Vec<Uuid> = sqlx::query_scalar(
+    let roots = group_roots(conn, ids, key).await?;
+    let locked: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM auth.sharing_groups WHERE id = ANY($1) AND parent_id IS NULL ORDER BY id FOR UPDATE",
     )
-    .bind(ids)
+    .bind(&roots)
     .fetch_all(&mut *conn)
     .await
     .map_err(internal(key))?;
-    let inner: Vec<(Uuid, bool)> = sqlx::query_as(
-        "SELECT id, parent_id IS NULL FROM auth.sharing_groups
-         WHERE (id = ANY($1) OR parent_id = ANY($1)) AND id <> ALL($2)
-         ORDER BY id FOR UPDATE",
-    )
-    .bind(ids)
-    .bind(&locked)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(internal(key))?;
-    // A row that became a root while waiting must be locked in the first pass on retry.
-    if inner.iter().any(|(_, root)| *root) {
+    // A group can cross roots while waiting. Retry without taking roots out of order.
+    if locked != group_roots(conn, ids, key).await? {
         return Err(AuthError::SharingConflict);
     }
-    locked.extend(inner.into_iter().map(|(id, _)| id));
-    Ok(locked)
+    let subtree = sqlx::query_scalar(
+        "WITH RECURSIVE subtree(id) AS (
+             SELECT unnest($1::uuid[])
+             UNION SELECT child.id FROM auth.sharing_groups AS child
+                 JOIN subtree ON child.parent_id = subtree.id
+         )
+         SELECT g.id FROM auth.sharing_groups AS g
+         LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+         WHERE g.id IN (SELECT id FROM subtree)
+         ORDER BY (g.parent_id IS NOT NULL), (parent.parent_id IS NOT NULL), g.id FOR UPDATE OF g",
+    )
+    .bind(ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(internal(key))?;
+    if locked != group_roots(conn, ids, key).await? {
+        return Err(AuthError::SharingConflict);
+    }
+    Ok(subtree)
+}
+
+async fn group_roots(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+    key: &'static str,
+) -> AuthResult<Vec<Uuid>> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT COALESCE(parent.parent_id, g.parent_id, g.id) AS root
+         FROM auth.sharing_groups AS g
+         LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+         WHERE g.id = ANY($1) ORDER BY root",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await
+    .map_err(internal(key))
 }
 
 async fn locked_people(
@@ -138,12 +163,19 @@ pub(super) async fn stamp_groups(
     groups: &[Uuid],
     key: &'static str,
 ) -> AuthResult<()> {
-    sqlx::query("UPDATE auth.sharing_groups SET position = $1 WHERE id = ANY($2)")
-        .bind(position)
-        .bind(groups)
-        .execute(conn)
-        .await
-        .map_err(internal(key))?;
+    sqlx::query(
+        "WITH RECURSIVE changed(id) AS (
+             SELECT unnest($2::uuid[])
+             UNION SELECT child.id FROM auth.sharing_groups AS child
+                 JOIN changed ON child.parent_id = changed.id
+         )
+         UPDATE auth.sharing_groups SET position = $1 WHERE id IN (SELECT id FROM changed)",
+    )
+    .bind(position)
+    .bind(groups)
+    .execute(conn)
+    .await
+    .map_err(internal(key))?;
     Ok(())
 }
 
@@ -154,16 +186,8 @@ pub(super) async fn stamp(
     user: Uuid,
     key: &'static str,
 ) -> AuthResult<()> {
-    sqlx::query(
-        "UPDATE auth.sharing_groups SET position = $1
-         WHERE id IN (SELECT group_id FROM auth.sharing_members WHERE user_id = $2)",
-    )
-    .bind(position)
-    .bind(user)
-    .execute(conn)
-    .await
-    .map_err(internal(key))?;
-    Ok(())
+    let groups = member_groups(conn, user, key).await?;
+    stamp_groups(conn, position, &groups, key).await
 }
 
 /// Deletes those of the locked groups that nobody accepted, directly or through the parent, or is
@@ -181,7 +205,7 @@ pub(super) async fn delete_unreachable(
            DELETE FROM auth.sharing_groups AS g WHERE g.id = ANY($1) AND g.epoch > 0 AND NOT EXISTS (
              SELECT 1 FROM auth.sharing_members AS m
              WHERE m.user_id IS DISTINCT FROM $2 AND (m.accepted OR m.manager)
-               AND (m.group_id = g.id OR m.group_id = g.parent_id)
+               AND m.group_id IN (g.id, g.parent_id, (SELECT parent_id FROM auth.sharing_groups WHERE id = g.parent_id))
            ) RETURNING g.id
          )
          SELECT m.user_id, m.group_id

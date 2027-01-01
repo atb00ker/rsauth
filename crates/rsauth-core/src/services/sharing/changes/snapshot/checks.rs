@@ -51,8 +51,17 @@ impl Snapshot<'_> {
         if !self.exists(parent) {
             return Err(conflict(id, "the parent is gone"));
         }
-        if self.parent(parent).is_some() || !self.inside(id).is_empty() {
-            return Err(conflict(id, "only two levels"));
+        let above: Vec<_> = self.ancestors(Some(parent), true).collect();
+        if above.contains(&id)
+            || above.iter().any(|&ancestor| !self.exists(ancestor))
+            || above.len() > 2
+            || (above.len() == 2 && !self.inside(id).is_empty())
+            || self
+                .inside(id)
+                .iter()
+                .any(|&child| !self.inside(child).is_empty())
+        {
+            return Err(conflict(id, "invalid placement or more than three levels"));
         }
         if before.and_then(|row| row.parent) != Some(parent)
             && self
@@ -142,13 +151,14 @@ impl Snapshot<'_> {
         if last.managers().ne(outer.managers()) {
             return Err(conflict(id, "lists other managers than the parent"));
         }
-        let people = self.people(parent);
-        if outer
-            .members
-            .keys()
-            .any(|user| !people.is_some_and(|people| people.contains_key(user)))
-        {
-            return Err(conflict(id, "somebody left the parent, renew it first"));
+        for ancestor in self.ancestors(Some(parent), true) {
+            let people = self.people(ancestor);
+            if self.head(ancestor).is_some_and(|head| {
+                head.own_people()
+                    .any(|(user, _)| !people.is_some_and(|people| people.contains_key(&user)))
+            }) {
+                return Err(conflict(id, "somebody left an ancestor, renew it first"));
+            }
         }
         Ok(())
     }
@@ -161,33 +171,29 @@ impl Snapshot<'_> {
         if old_parent.is_some() && (before.parent.is_none() || before.parent != change.parent()) {
             return true;
         }
-        let parent = before.parent.and_then(|id| self.stored.groups.get(&id));
-        let before_headers = [
-            self.heads.get(&change.id),
-            before.parent.and_then(|id| self.heads.get(&id)),
-        ];
-        let before_readers = before
-            .owner
-            .iter()
-            .copied()
-            .chain(before.members.keys().copied())
-            .chain(
-                parent
+        let before_readers = std::iter::once(change.id)
+            .chain(self.ancestors(before.parent, false))
+            .flat_map(|id| {
+                self.stored
+                    .groups
+                    .get(&id)
                     .into_iter()
-                    .flat_map(|row| row.members.keys().copied()),
-            )
-            .chain(
-                before_headers
-                    .into_iter()
-                    .flatten()
-                    .flat_map(|head| head.members.keys().copied()),
-            );
-        let own = self.people(change.id);
-        let outer = change.parent().and_then(|parent| self.people(parent));
-        before_readers.into_iter().any(|user| {
-            !own.is_some_and(|people| people.contains_key(&user))
-                && !outer.is_some_and(|people| people.contains_key(&user))
-        })
+                    .flat_map(|row| row.owner.iter().copied().chain(row.members.keys().copied()))
+                    .chain(
+                        self.heads
+                            .get(&id)
+                            .into_iter()
+                            .flat_map(|head| head.members.keys().copied()),
+                    )
+            });
+        let after_readers: BTreeSet<_> = std::iter::once(change.id)
+            .chain(self.ancestors(change.parent(), true))
+            .filter_map(|id| self.people(id))
+            .flat_map(|people| people.keys().copied())
+            .collect();
+        before_readers
+            .into_iter()
+            .any(|user| !after_readers.contains(&user))
     }
 
     fn check_past(&self, change: &GroupChange, before: Option<&StoredGroup>) -> AuthResult<()> {
@@ -326,14 +332,28 @@ impl Snapshot<'_> {
                 "Somebody has too many open invitations. Ask them to answer some first.",
             ));
         }
-        for parent in parents {
-            let after = self.inside(parent).len();
-            if after > MAX_GROUPS_INSIDE
-                && after > self.before_inside.get(&parent).map_or(0, Vec::len)
-            {
+        let roots: BTreeSet<_> = parents
+            .into_iter()
+            .map(|parent| {
+                self.ancestors(self.parent(parent), true)
+                    .last()
+                    .unwrap_or(parent)
+            })
+            .collect();
+        for root in roots {
+            let count = |graph: &BTreeMap<GroupId, Vec<GroupId>>| {
+                graph
+                    .get(&root)
+                    .into_iter()
+                    .flatten()
+                    .map(|child| 1 + graph.get(child).map_or(0, Vec::len))
+                    .sum::<usize>()
+            };
+            let after = count(&self.after_inside);
+            if after > MAX_GROUPS_INSIDE && after > count(&self.before_inside) {
                 return Err(AuthError::validation(
                     "groups",
-                    format!("A group holds at most {MAX_GROUPS_INSIDE} groups."),
+                    format!("A group holds at most {MAX_GROUPS_INSIDE} descendants."),
                 ));
             }
         }
@@ -350,17 +370,29 @@ impl Snapshot<'_> {
         let roots: BTreeSet<_> = self
             .requested
             .keys()
-            .map(|&id| self.parent(id).unwrap_or(id))
+            .map(|&id| self.ancestors(self.parent(id), true).last().unwrap_or(id))
             .collect();
         roots.into_iter().any(|root| {
-            let inside = self.before_inside.get(&root).into_iter().flatten();
+            let inside = self
+                .before_inside
+                .get(&root)
+                .into_iter()
+                .flatten()
+                .flat_map(|child| {
+                    std::iter::once(child)
+                        .chain(self.before_inside.get(child).into_iter().flatten())
+                });
             let before: usize = std::iter::once(&root)
                 .chain(inside)
                 .filter_map(|id| self.heads.get(id))
                 .map(|head| head.members.len())
                 .sum();
             let after: usize = std::iter::once(&root)
-                .chain(self.inside(root))
+                .chain(
+                    self.inside(root)
+                        .iter()
+                        .flat_map(|child| std::iter::once(child).chain(self.inside(*child))),
+                )
                 .filter_map(|&id| self.head(id))
                 .map(|head| head.members.len())
                 .sum();
