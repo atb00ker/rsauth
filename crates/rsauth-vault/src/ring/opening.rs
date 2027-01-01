@@ -32,15 +32,20 @@ impl KeyRing {
         states: impl IntoIterator<Item = GroupState>,
         retry: bool,
     ) -> BTreeMap<String, VaultError> {
-        let (children, parents): (Vec<_>, Vec<_>) = states.into_iter().partition(|state| {
-            state
-                .headers
-                .last()
-                .and_then(|signed| serde_json::from_str::<GroupHeader>(&signed.header).ok())
-                .is_some_and(|head| head.parent.is_some())
+        let mut states: Vec<_> = states.into_iter().collect();
+        let parents: BTreeMap<_, _> = states
+            .iter()
+            .map(|state| (state.id.clone(), self.parent_of(state)))
+            .collect();
+        states.sort_by_key(|state| {
+            std::iter::successors(parents[&state.id].as_ref(), |parent| {
+                parents.get(*parent).and_then(Option::as_ref)
+            })
+            .take(3)
+            .count()
         });
         let mut problems = BTreeMap::new();
-        for state in parents.into_iter().chain(children) {
+        for state in states {
             if self.waiting.contains_key(&state.id) && !retry {
                 continue;
             }
@@ -176,6 +181,15 @@ impl KeyRing {
             .last()
             .and_then(|head| head.header.parent.as_ref())
             .map(|parent| parent.group.as_str());
+        let ancestry =
+            std::iter::successors(outer, |&id| self.groups.get(id).and_then(HeldGroup::parent));
+        if ancestry
+            .take(3)
+            .enumerate()
+            .any(|(depth, id)| depth == 2 || id == state.id)
+        {
+            return Err(VaultError::Seal.into());
+        }
         let above = outer.and_then(|id| self.groups.get(id));
         if above.is_some_and(|group| group.header().is_none()) {
             return Err(VaultError::Seal.into());

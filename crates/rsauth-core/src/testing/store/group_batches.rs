@@ -40,17 +40,24 @@ impl State {
         let actor = changes.actor();
         let accounts: BTreeSet<_> = changes.accounts().into_iter().collect();
         let named: BTreeSet<_> = changes.named().into_iter().collect();
-        let parents: BTreeSet<_> = named
+        let roots: BTreeSet<_> = named
             .iter()
-            .filter_map(|id| self.groups.get(id)?.parent)
+            .copied()
+            .map(|id| {
+                self.groups
+                    .get(&id)
+                    .and_then(|row| self.ancestors(row.parent).last())
+                    .map_or(id, |(root, _)| root)
+            })
             .collect();
         let groups = self
             .groups
             .iter()
             .filter(|(id, group)| {
-                named.contains(*id)
-                    || parents.contains(*id)
-                    || group.parent.is_some_and(|parent| named.contains(&parent))
+                roots.contains(*id)
+                    || self
+                        .ancestors(group.parent)
+                        .any(|(parent, _)| roots.contains(&parent))
             })
             .map(|(&id, group)| (id, group.snapshot(&accounts)))
             .collect();

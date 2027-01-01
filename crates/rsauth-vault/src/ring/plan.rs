@@ -77,7 +77,7 @@ impl KeyRing {
             return Ok(Planned::People(missing.into_iter().collect()));
         }
 
-        changed.sort_by_key(|(_, want)| want.shared && want.parent.is_some());
+        changed.sort_by_key(|(id, _)| draft.depth(id));
         let mut after = BTreeMap::new();
         let mut edits = Vec::with_capacity(changed.len());
         let mut saved = (caller.access == Access::EndToEnd).then(|| trust.clone());

@@ -324,13 +324,13 @@ The group change validator prepares writes from a parsed batch and one stored sn
 | 5 | The proof matches the current vault. A job also needs the same open server vault it started with. | `PROOF_INVALID`, `VAULT_MISSING`, `VAULT_CLOSED`, `VAULT_CONFLICT` |
 | 6 | `new` agrees with whether the group exists. | `SHARING_CONFLICT` |
 | 7 | The caller owns the group or has accepted a manager's place in the group that governs it. | `FORBIDDEN` for readers, `ENTITY_NOT_FOUND` for other accounts |
-| 8 | The parent exists after the batch. Groups have at most two levels. | `SHARING_CONFLICT` |
+| 8 | The parent exists after the batch. The proposed placement has no cycles and at most three levels. | `SHARING_CONFLICT` |
 | 9 | A new group or move into a parent requires the caller to manage the parent or create it in the same batch. | `FORBIDDEN` |
 | 10 | A shared group stays shared. A private group can only sit inside a private group of the same owner. | `SHARING_CONFLICT` |
 | 11 | A changed private key must wrap the stored key. A retired key cannot come back. | `SHARING_CONFLICT` |
 | 12 | Headers continue the stored epoch, starting at 1 for a new group or first share. | `SHARING_CONFLICT` |
-| 13 | An inner group's final header names the parent's current key and matches its managers and their keys. Everyone listed in the parent's current header still belongs to it. | `SHARING_CONFLICT` |
-| 14 | A group that loses readers or leaves a shared parent changes keys. Past readers include invitees and people from the stored group and parent headers. | `SHARING_CONFLICT` |
+| 13 | An inner group's final header names the parent's current key and matches its managers and their keys. Every direct member listed in an ancestor’s current header still belongs to that ancestor. | `SHARING_CONFLICT` |
+| 14 | A group that loses readers or leaves a shared parent changes keys. Past readers include invitees and people from the stored group and ancestor headers. | `SHARING_CONFLICT` |
 | 15 | A shared group wraps the stored key exactly when replacing it. The next key must never have been retired for that group. | `SHARING_CONFLICT` |
 | 16 | Grants are for new own members, or all own members when the key changes. | `SHARING_CONFLICT` |
 | 17 | A former member must ask to rejoin before they can be invited again. | `LEFT_GROUP` |
@@ -338,12 +338,12 @@ The group change validator prepares writes from a parsed batch and one stored sn
 | 19 | A first share, new key or change in manager accounts or keys requires all remaining children to follow. When an already shared parent gets a new key, the remaining children change keys too. | `SHARING_CONFLICT` |
 | 20 | Delete only empty private groups that belong to the caller. | `SHARING_CONFLICT`, `ENTITY_NOT_FOUND` for another owner's private group |
 | 21 | Each new member has an active account with a sharing key. | `VALIDATION_ERROR` |
-| 22 | A batch cannot increase a count past 20,000 owned groups, 20,000 managed groups, 1,000 children in one group, 3,000 people listed in the headers of a group and its children together, 1,000 open invitations of one account, or 100 of these from one sender. The answer does not name the account. | `VALIDATION_ERROR` |
+| 22 | A batch cannot increase a count past 20,000 owned groups, 20,000 managed groups, 1,000 descendants of one root, 3,000 people listed in the headers of a root and its descendants together, 1,000 open invitations of one account, or 100 of these from one sender. The answer does not name the account. | `VALIDATION_ERROR` |
 | 23 | A trust update carries the current stored revision. | `SHARING_CONFLICT` |
 
 Deleting a parent can clear a child's stored parent id while preserving its last signed header. Its own members keep their place. Any later change to that child requires a new key.
 
-The write plan preserves existing memberships and grants where applicable and accepts the caller's own place. For a server job it keeps an open invitation of the account open, and a job's batch deletes nothing. The gone list tracks visibility through own invitations and accepted parent memberships, including affected children.
+The write plan preserves existing memberships and grants where applicable and accepts the caller's own place. For a server job it keeps an open invitation of the account open, and a job's batch deletes nothing. The gone list tracks visibility through own invitations and accepted ancestor memberships, including affected descendants.
 
 ## OPAQUE Password Authentication
 

@@ -22,7 +22,7 @@ pub const MAX_CHANGES: usize = 2_000;
 pub const MAX_PRIVATE_GROUPS: usize = 20_000;
 /// The most groups one account can manage through accepted memberships.
 pub const MAX_MANAGED_GROUPS: usize = 20_000;
-/// The most direct children of one group.
+/// The most descendants of one root group.
 pub const MAX_GROUPS_INSIDE: usize = 1_000;
 /// The most people a shared group and the groups inside it list in their headers together, so that
 /// one request can give all of them new keys. A manager of the parent counts in every group.

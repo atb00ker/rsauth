@@ -1,54 +1,50 @@
-use std::collections::BTreeSet;
-
 use crate::error::VaultError;
 use crate::ring::plan::draft::{Draft, Want};
 use crate::trust::Trust;
 
 impl Draft<'_> {
     pub(super) fn finish(&mut self, trust: &Trust) -> Result<(), VaultError> {
-        let parents = self
+        let changed: Vec<_> = self
             .wants
-            .values()
-            .filter(|want| want.changed && want.shared)
-            .filter_map(|want| want.parent.clone())
-            .collect::<BTreeSet<_>>();
-        for parent in parents {
-            if self
-                .ring
-                .due_with(self.caller, trust, &parent, self.people)?
-            {
-                self.manage(&parent)?;
-                let mut want = self.current(&parent)?;
-                want.set_changed(true);
-                self.put(&parent, want);
+            .iter()
+            .filter(|(_, want)| want.changed && want.shared)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in changed {
+            let mut parent = self.current(&id)?.parent;
+            while let Some(above) = parent.take() {
+                let mut want = self.current(&above)?;
+                parent.clone_from(&want.parent);
+                if self
+                    .ring
+                    .due_with(self.caller, trust, &above, self.people)?
+                {
+                    self.manage(&above)?;
+                    want.set_changed(true);
+                    self.put(&above, want);
+                }
             }
         }
-        let roots = self
-            .wants
-            .iter()
-            .filter(|(_, want)| want.changed && (!want.shared || want.parent.is_none()))
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in roots {
-            self.finish_root(&id, trust)?;
-        }
-        let children = self
-            .wants
-            .iter()
-            .filter(|(_, want)| want.changed && want.shared && want.parent.is_some())
-            .map(|(id, _)| id.clone())
-            .collect::<Vec<_>>();
-        for id in children {
-            let mut want = self.current(&id)?;
-            want.fresh = self.needs(&id, &want, trust)?;
-            self.put(&id, want);
+        for depth in 0..3 {
+            let level: Vec<_> = self
+                .wants
+                .iter()
+                .filter(|(id, want)| want.changed && self.depth(id) == depth)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in level {
+                self.finish_group(&id, trust)?;
+            }
         }
         Ok(())
     }
 
-    fn finish_root(&mut self, id: &str, trust: &Trust) -> Result<(), VaultError> {
+    fn finish_group(&mut self, id: &str, trust: &Trust) -> Result<(), VaultError> {
         let mut want = self.current(id)?;
         want.fresh = self.needs(id, &want, trust)?;
+        if let Some(parent) = &want.parent {
+            want.managers = self.current(parent)?.managers;
+        }
         let old = self.ring.group(id).and_then(|group| group.header());
         let manager_change = old.is_some_and(|head| {
             head.managers()
@@ -60,6 +56,10 @@ impl Draft<'_> {
             for child in children {
                 self.manage(&child)?;
                 let mut inside = self.current(&child)?;
+                if !inside.shared {
+                    inside.shared = true;
+                    inside.own.clear();
+                }
                 inside.set_changed(want.fresh && old.is_some());
                 self.put(&child, inside);
             }
@@ -75,37 +75,32 @@ impl Draft<'_> {
         let Some(held) = self.ring.group(id) else {
             return Ok(false);
         };
-        let Some(head) = held.header() else {
+        if held.header().is_none() {
             return Ok(false);
-        };
+        }
         if held.parent().is_some() && held.parent() != want.parent.as_deref() {
             return Ok(true);
         }
-        let previous_parent = held.parent().and_then(|id| self.ring.group(id));
-        let could =
-            held.members()
-                .iter()
-                .map(|person| person.account.as_str())
-                .chain(head.members.iter().map(|member| member.account.as_str()))
-                .chain(previous_parent.into_iter().flat_map(|group| {
+        let previous = std::iter::successors(Some(held), |group| {
+            group.parent().and_then(|id| self.ring.group(id))
+        })
+        .take(3);
+        let mut audience = want.own.clone();
+        let mut parent = want.parent.clone();
+        while let Some(id) = parent {
+            let above = self.current(&id)?;
+            audience.extend(above.own);
+            parent = above.parent;
+        }
+        Ok(previous
+            .flat_map(|group| {
+                group.members().iter().map(|person| &person.account).chain(
                     group
-                        .members()
-                        .iter()
-                        .map(|person| person.account.as_str())
-                        .chain(group.header().into_iter().flat_map(|head| {
-                            head.members.iter().map(|member| member.account.as_str())
-                        }))
-                }));
-        let after_parent = want
-            .parent
-            .as_ref()
-            .map(|parent| self.current(parent))
-            .transpose()?;
-        Ok(could.into_iter().any(|account| {
-            !want.own.contains(account)
-                && !after_parent
-                    .as_ref()
-                    .is_some_and(|parent| parent.own.contains(account))
-        }))
+                        .header()
+                        .into_iter()
+                        .flat_map(|head| head.members.iter().map(|member| &member.account)),
+                )
+            })
+            .any(|account| !audience.contains(account)))
     }
 }

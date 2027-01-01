@@ -16,15 +16,17 @@ impl KeyRing {
         if group.header().is_none() {
             return true;
         }
-        let source = match group.parent() {
-            None => group,
-            Some(parent) => {
-                let Some(parent) = self.group(parent) else {
-                    return false;
-                };
-                parent
-            }
-        };
+        let mut source = group;
+        for _ in 0..2 {
+            let Some(parent) = source.parent() else { break };
+            let Some(parent) = self.group(parent) else {
+                return false;
+            };
+            source = parent;
+        }
+        if source.parent().is_some() {
+            return false;
+        }
         source
             .header()
             .is_some_and(|head| head.manager(account).is_some())
@@ -72,10 +74,17 @@ impl KeyRing {
         }
     }
 
+    fn above<'a>(&'a self, group: &'a HeldGroup) -> impl Iterator<Item = &'a str> {
+        std::iter::successors(group.parent(), |&id| {
+            self.group(id).and_then(HeldGroup::parent)
+        })
+        .take(2)
+    }
+
     /// How many people a group and the groups inside it list in their headers.
     pub(in crate::ring::plan) fn listed(&self, root: &str) -> usize {
         self.groups()
-            .filter(|(id, group)| *id == root || group.parent() == Some(root))
+            .filter(|(id, group)| *id == root || self.above(group).any(|parent| parent == root))
             .filter_map(|(_, group)| group.header())
             .map(|header| header.members.len())
             .sum()
@@ -88,27 +97,31 @@ impl KeyRing {
         self.check_access(caller.access)?;
         let mut children = BTreeMap::<_, Vec<_>>::new();
         for (id, group) in self.groups() {
-            if let Some(parent) = group.parent() {
-                children.entry(parent).or_default().push((id, group));
+            for ancestor in self.above(group) {
+                children.entry(ancestor).or_default().push((id, group));
             }
         }
-        let waiting_inside: BTreeSet<_> = self
+        let mut waiting_inside = BTreeSet::new();
+        for (parent, _) in self
             .inner_groups()
             .filter(|(_, id)| self.waiting.contains_key(*id))
-            .map(|(parent, _)| parent)
-            .collect();
-        let (inner, roots): (Vec<_>, Vec<_>) = self
-            .groups()
-            .partition(|(_, group)| group.parent().is_some());
+        {
+            waiting_inside.insert(parent);
+            if let Some(above) = self.group(parent).and_then(HeldGroup::parent) {
+                waiting_inside.insert(above);
+            }
+        }
+        let mut ordered: Vec<_> = self.groups().collect();
+        ordered.sort_by_key(|(_, group)| self.above(group).count());
         let mut found = Vec::new();
         let mut selected = BTreeSet::new();
         let mut blocked_parents = BTreeSet::new();
         let mut groups = 0;
         let mut grants = 0;
-        for (id, group) in roots.into_iter().chain(inner) {
+        for (id, group) in ordered {
             let inside = children.get(id).map_or(&[][..], Vec::as_slice);
             if self.waiting.contains_key(id)
-                || group.parent().is_some_and(|parent| {
+                || self.above(group).any(|parent| {
                     selected.contains(parent)
                         || blocked_parents.contains(parent)
                         || self.waiting.contains_key(parent)
@@ -137,10 +150,10 @@ impl KeyRing {
                     group.members().iter().any(|person| {
                         person.account != caller.identity.account() && stops(trust, group, person)
                     })
-                }) || group
-                    .parent()
-                    .and_then(|id| self.group(id))
-                    .is_some_and(|parent| closed_to(caller, trust, parent).is_some()));
+                }) || self
+                    .above(group)
+                    .filter_map(|id| self.group(id))
+                    .any(|parent| closed_to(caller, trust, parent).is_some()));
             if stopped || count > MAX_CHANGES || people > MAX_GRANTS {
                 blocked_parents.insert(id);
                 continue;

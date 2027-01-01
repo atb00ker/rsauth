@@ -404,7 +404,7 @@ fn a_manager_of_the_parent_changes_an_inner_group() {
 }
 
 #[test]
-fn only_two_levels() {
+fn only_three_levels() {
     let mut state = stored();
     state
         .groups
@@ -412,20 +412,29 @@ fn only_two_levels() {
     state
         .groups
         .insert(group_id(CHILD), private_row(2, ANN, Some(ROOT)));
-    let sibling = private(OTHER, 3, true, Some(ROOT));
-    check(&state, vec![sibling.clone()]).unwrap();
+    check(&state, vec![private(OTHER, 3, true, Some(CHILD))]).unwrap();
     refuse(
-        check(&state, vec![private(OTHER, 3, true, Some(CHILD))]),
+        check(
+            &state,
+            vec![
+                private(OTHER, 3, true, Some(CHILD)),
+                private(98, 4, true, Some(OTHER)),
+            ],
+        ),
         "SHARING_CONFLICT",
     );
     refuse(
         check(&state, vec![private(OTHER, 3, true, Some(98))]),
         "SHARING_CONFLICT",
     );
+    refuse(
+        check(&state, vec![private(ROOT, 1, false, Some(CHILD))]),
+        "SHARING_CONFLICT",
+    );
 }
 
 #[test]
-fn a_group_with_children_cannot_be_moved_under_another_group() {
+fn moving_a_subtree_must_keep_every_descendant_within_three_levels() {
     let mut state = stored();
     state
         .groups
@@ -438,6 +447,10 @@ fn a_group_with_children_cannot_be_moved_under_another_group() {
     state
         .groups
         .insert(group_id(CHILD), private_row(2, ANN, Some(ROOT)));
+    check(&state, vec![moving.clone()]).unwrap();
+    state
+        .groups
+        .insert(group_id(98), private_row(3, ANN, Some(CHILD)));
     refuse(check(&state, vec![moving]), "SHARING_CONFLICT");
 }
 

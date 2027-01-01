@@ -177,9 +177,17 @@ async fn snapshot(
 
 /// The groups the account `$1` sees and those it lost since `$2`, after `($4, $5)` in the order
 /// of position and group, at most `$3`.
-const ENTRIES: &str = "WITH mine AS MATERIALIZED (
+const ENTRIES: &str = "WITH RECURSIVE mine AS MATERIALIZED (
        SELECT group_id, position, joined_epoch, accepted FROM auth.sharing_members
          WHERE user_id = $1
+     ), inherited(id, latest, began, depth) AS (
+       SELECT g.id, GREATEST(g.position, m.position), GREATEST(g.placed, m.position), 1
+         FROM mine AS m JOIN auth.sharing_groups AS g ON g.parent_id = m.group_id
+         WHERE m.accepted AND g.owner_id IS NULL
+       UNION ALL
+       SELECT g.id, GREATEST(g.position, up.began), GREATEST(g.placed, up.began), up.depth + 1
+         FROM inherited AS up JOIN auth.sharing_groups AS g ON g.parent_id = up.id
+         WHERE up.depth < 2 AND g.owner_id IS NULL
      ), visible AS (
        SELECT id, position AS latest, position AS began, false AS through, NULL::bigint AS joined
          FROM auth.sharing_groups WHERE owner_id = $1 AND position >= $4
@@ -190,9 +198,7 @@ const ENTRIES: &str = "WITH mine AS MATERIALIZED (
            FROM mine AS m JOIN auth.sharing_groups AS g ON g.id = m.group_id
            WHERE g.owner_id IS NULL
          UNION ALL
-         SELECT g.id, GREATEST(g.position, m.position), GREATEST(g.placed, m.position), true, NULL
-           FROM mine AS m JOIN auth.sharing_groups AS g ON g.parent_id = m.group_id
-           WHERE m.accepted AND g.owner_id IS NULL
+         SELECT id, latest, began, true, NULL FROM inherited
        ) AS shared GROUP BY id HAVING max(latest) >= $4
      ), entries AS (
        SELECT id, latest, began, through, joined, false AS lost FROM visible
@@ -320,12 +326,14 @@ pub(crate) async fn view(
     let through: Option<bool> = sqlx::query_scalar(
         "SELECT EXISTS (
            SELECT 1 FROM auth.sharing_members AS m
-             WHERE m.group_id = g.parent_id AND m.user_id = $2 AND m.accepted
+             WHERE m.group_id IN (g.parent_id, parent.parent_id) AND m.user_id = $2 AND m.accepted
          )
-           FROM auth.sharing_groups AS g WHERE g.id = $1 AND (
+           FROM auth.sharing_groups AS g
+           LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+           WHERE g.id = $1 AND (
              g.owner_id = $2 OR (g.owner_id IS NULL AND EXISTS (
                SELECT 1 FROM auth.sharing_members AS m WHERE m.user_id = $2
-                 AND (m.group_id = g.id OR (m.group_id = g.parent_id AND m.accepted))
+                 AND (m.group_id = g.id OR (m.group_id IN (g.parent_id, parent.parent_id) AND m.accepted))
              ))
            )",
     )

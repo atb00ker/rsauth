@@ -49,10 +49,7 @@ impl<'a> Read<'a> {
         let head = parent.header().ok_or(VaultError::Seal)?;
         let manager = head.manager(&self.header.signer).ok_or(VaultError::Seal)?;
         let listed = self.signer()?;
-        if parent.parent().is_some()
-            || place.kid != parent.keys.kid().to_string()
-            || manager.key() != listed.key()
-        {
+        if place.kid != parent.keys.kid().to_string() || manager.key() != listed.key() {
             return Err(VaultError::Seal);
         }
         self.signed.check(&manager.signing)

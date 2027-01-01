@@ -1850,6 +1850,14 @@ Call `auth.check_job_on(&mut tx, opened)` before writing any application rows. I
 
 A disabled account returns `Unauthorized`, a closed vault returns `VaultClosed`, and a rotation or other vault change returns `VaultConflict`. Roll back on any error. Retry with a new job only while the original application authorization is still valid. If the transaction also changes groups, acquire the sharing locks through `sharing_on` before calling `check_job_on`. [Transaction-bound vault tests](../crates/rsauth/tests/facade/postgres/vault_job_transaction.rs)
 
+### Nest Groups Three Levels Deep
+
+Use the existing KeyRing operations to create a goal, a project under the goal, and a task under the project. Give a task-only recipient a direct grant on the task. Acceptance opens the task and any descendants within the depth limit. It does not open the project or goal. Accepted goal and project recipients inherit the task through the immediate parent slots.
+
+Send moves and detachments as a single planned batch, including record placement changes in the application transaction. A successful move preserves direct grants and replaces the inherited audience. If the batch conflicts, refresh the ring and replan from its current placement.
+
+When a device returns online, apply all pages in a read round and fetch the groups the ring asks to retry individually. The ring opens ancestors before children and uses the signed headers and retained keys to check history. A device with only a task grant can open it without fetching either ancestor.
+
 ### Share From a Server Job
 
 For an action the account owner authorized, use `vault.open_for_job(owner, "share scheduled records", …)`. The fixed reason goes in the vault-open audit log. The callback borrows a `JobVault` valid for the account and RSAuth instance that opened it. Decide which requester may schedule the action and what application rows it may affect before opening the vault. Keep account keys inside the callback.

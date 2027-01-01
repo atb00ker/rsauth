@@ -5,7 +5,8 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::repositories::groups::{
-    delete_unreachable, lock_groups, require_transaction, tell_gone, tick,
+    delete_unreachable, group_roots, lock_groups, require_transaction, stamp_groups, tell_gone,
+    tick,
 };
 use crate::repositories::shared::{retry_auth, retryable};
 
@@ -42,12 +43,16 @@ pub async fn accept(conn: &mut PgConnection, group: GroupId, user: UserId) -> Au
         .execute(&mut *conn)
         .await
         .map_err(retryable(key))?;
-    mark_position(conn, &[group], position, key)
+    stamp_groups(conn, position, &[group], key)
         .await
         .map_err(retry_auth)?;
     sqlx::query(
-        "DELETE FROM auth.sharing_gone WHERE user_id = $2
-             AND group_id IN (SELECT id FROM auth.sharing_groups WHERE parent_id = $1)",
+        "WITH RECURSIVE visible(id) AS (
+             SELECT $1::uuid
+             UNION SELECT child.id FROM auth.sharing_groups AS child
+                 JOIN visible ON child.parent_id = visible.id
+         )
+         DELETE FROM auth.sharing_gone WHERE user_id = $2 AND group_id IN (SELECT id FROM visible)",
     )
     .bind(group)
     .bind(user)
@@ -147,11 +152,15 @@ async fn depart(
 ) -> AuthResult<()> {
     let position = tick(conn, key).await.map_err(retry_auth)?;
     sqlx::query(
-        "INSERT INTO auth.sharing_gone (position, user_id, group_id)
-         SELECT $3, $2, g.id FROM auth.sharing_groups AS g
-         WHERE g.id = ANY($1) OR (g.parent_id = ANY($1) AND EXISTS (
-             SELECT 1 FROM auth.sharing_members AS m
-             WHERE m.group_id = g.parent_id AND m.user_id = $2 AND m.accepted))
+        "WITH RECURSIVE lost(id, inherited) AS (
+             SELECT g.id, m.accepted FROM auth.sharing_groups AS g
+             JOIN auth.sharing_members AS m ON m.group_id = g.id AND m.user_id = $2
+             WHERE g.id = ANY($1)
+             UNION SELECT child.id, true FROM auth.sharing_groups AS child
+                 JOIN lost ON child.parent_id = lost.id AND lost.inherited
+         )
+         INSERT INTO auth.sharing_gone (position, user_id, group_id)
+         SELECT DISTINCT $3::bigint, $2::uuid, id FROM lost
          ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",
     )
     .bind(groups)
@@ -176,7 +185,7 @@ async fn depart(
     .execute(&mut *conn)
     .await
     .map_err(retryable(key))?;
-    mark_position(conn, groups, position, key)
+    stamp_groups(conn, position, groups, key)
         .await
         .map_err(retry_auth)?;
     sqlx::query(
@@ -184,7 +193,9 @@ async fn depart(
             SELECT group_id, user_id FROM auth.sharing_members WHERE group_id = ANY($1)
             UNION
             SELECT g.id, m.user_id FROM auth.sharing_groups AS g
-            JOIN auth.sharing_members AS m ON m.group_id = g.parent_id AND m.accepted
+            LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+            JOIN auth.sharing_members AS m
+              ON m.group_id IN (g.parent_id, parent.parent_id) AND m.accepted
             WHERE g.id = ANY($1)
          ) AS sees
          WHERE gone.user_id = $2 AND gone.user_id = sees.user_id AND gone.group_id = sees.group_id",
@@ -202,21 +213,6 @@ async fn depart(
         .map_err(retryable(key))
 }
 
-async fn mark_position(
-    conn: &mut PgConnection,
-    groups: &[Uuid],
-    position: i64,
-    key: &'static str,
-) -> AuthResult<()> {
-    sqlx::query("UPDATE auth.sharing_groups SET position = $2 WHERE id = ANY($1)")
-        .bind(groups)
-        .bind(position)
-        .execute(conn)
-        .await
-        .map_err(retryable(key))?;
-    Ok(())
-}
-
 /// Holds the named group rows against changes until the caller finishes its transaction.
 pub async fn lock(conn: &mut PgConnection, groups: &[GroupId]) -> AuthResult<()> {
     let key = "rsauth.sharing.lock.failed";
@@ -224,15 +220,30 @@ pub async fn lock(conn: &mut PgConnection, groups: &[GroupId]) -> AuthResult<()>
     let mut ids: Vec<_> = groups.iter().map(GroupId::as_uuid).collect();
     ids.sort_unstable();
     ids.dedup();
-    let locked: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM auth.sharing_groups WHERE id = ANY($1)
-         ORDER BY (parent_id IS NOT NULL), id FOR SHARE",
+    let roots = group_roots(conn, &ids, key).await.map_err(retry_auth)?;
+    let held: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM auth.sharing_groups WHERE id = ANY($1) AND parent_id IS NULL ORDER BY id FOR SHARE",
     )
-    .bind(&ids)
-    .fetch_all(conn)
+    .bind(&roots)
+    .fetch_all(&mut *conn)
     .await
     .map_err(retryable(key))?;
-    if locked.len() != ids.len() {
+    if held != group_roots(conn, &ids, key).await.map_err(retry_auth)? {
+        return Err(AuthError::SharingConflict);
+    }
+    let locked: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT g.id FROM auth.sharing_groups AS g
+         LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+         WHERE g.id = ANY($1)
+         ORDER BY (g.parent_id IS NOT NULL), (parent.parent_id IS NOT NULL), g.id FOR SHARE OF g",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(retryable(key))?;
+    if locked.len() != ids.len()
+        || held != group_roots(conn, &ids, key).await.map_err(retry_auth)?
+    {
         return Err(AuthError::SharingConflict);
     }
     Ok(())
@@ -256,18 +267,24 @@ pub(in crate::repositories) async fn membership_rows(
     let key = "rsauth.sharing.memberships.failed";
     let ids: Vec<_> = groups.iter().map(GroupId::as_uuid).collect();
     let rows: Vec<MembershipRow> = sqlx::query_as(
-        "SELECT g.id, g.kid, g.epoch, up.group_id AS through,
-                g.owner_id IS NOT NULL OR up.group_id IS NOT NULL OR COALESCE(m.accepted, false) AS accepted,
+        "SELECT g.id, g.kid, g.epoch, CASE WHEN up.accepted THEN g.parent_id END AS through,
+                g.owner_id IS NOT NULL OR up.accepted OR COALESCE(m.accepted, false) AS accepted,
                 g.owner_id IS NOT NULL OR CASE
                     WHEN g.parent_id IS NULL THEN COALESCE(m.manager AND m.accepted, false)
-                    ELSE COALESCE(up.manager, false)
+                    ELSE COALESCE(root_seat.manager AND root_seat.accepted, false)
                 END AS manager
          FROM auth.sharing_groups AS g
          LEFT JOIN auth.sharing_members AS m ON m.group_id = g.id AND m.user_id = $1
-         LEFT JOIN auth.sharing_members AS up
-             ON up.group_id = g.parent_id AND up.user_id = $1 AND up.accepted
+         LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+         LEFT JOIN auth.sharing_members AS root_seat
+             ON root_seat.group_id = COALESCE(parent.parent_id, g.parent_id) AND root_seat.user_id = $1
+         CROSS JOIN LATERAL (
+             SELECT EXISTS (SELECT 1 FROM auth.sharing_members AS seat
+                 WHERE seat.group_id IN (g.parent_id, parent.parent_id)
+                   AND seat.user_id = $1 AND seat.accepted) AS accepted
+         ) AS up
          WHERE g.id = ANY($2) AND (g.owner_id = $1 OR
-           (g.owner_id IS NULL AND (m.user_id IS NOT NULL OR up.user_id IS NOT NULL)))
+           (g.owner_id IS NULL AND (m.user_id IS NOT NULL OR up.accepted)))
          ORDER BY g.id",
     )
     .bind(user.as_uuid())
@@ -339,7 +356,9 @@ pub async fn remove(conn: &mut PgConnection, groups: &[GroupId]) -> AuthResult<u
              SELECT m.user_id, m.group_id FROM auth.sharing_members AS m WHERE m.group_id = ANY($1)
              UNION
              SELECT m.user_id, g.id FROM auth.sharing_groups AS g
-              JOIN auth.sharing_members AS m ON m.group_id = g.parent_id AND m.accepted
+              LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
+            JOIN auth.sharing_members AS m
+              ON m.group_id IN (g.parent_id, parent.parent_id) AND m.accepted
               WHERE g.id = ANY($1)
          ) AS seen
          ON CONFLICT (user_id, group_id) DO UPDATE SET position = EXCLUDED.position",

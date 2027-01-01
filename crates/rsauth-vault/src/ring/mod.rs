@@ -465,10 +465,11 @@ impl KeyRing {
         if self.access == Access::Server || !trust.stops_on_change() {
             return false;
         }
-        let parent = group.parent().and_then(|id| self.group(id));
-        std::iter::once(group)
-            .chain(parent)
-            .any(|group| group.names_another_key(trust).is_some())
+        std::iter::successors(Some(group), |group| {
+            group.parent().and_then(|id| self.group(id))
+        })
+        .take(3)
+        .any(|group| group.names_another_key(trust).is_some())
     }
 
     fn check_access(&self, access: Access) -> Result<(), VaultError> {

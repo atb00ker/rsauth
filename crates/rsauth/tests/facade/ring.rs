@@ -1,4 +1,5 @@
 mod changed_keys;
+mod depth;
 pub(crate) mod device;
 mod random;
 mod regressions;

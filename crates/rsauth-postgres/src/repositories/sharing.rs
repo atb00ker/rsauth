@@ -162,17 +162,18 @@ impl SharingRepository for SqlxSharingRepository {
             .await
             .map_err(internal(FAILED))?;
         let managers: Vec<Uuid> = sqlx::query_scalar(
-            "WITH changed AS (
+            "WITH RECURSIVE changed AS (
                  SELECT id FROM auth.sharing_groups WHERE position > $1
              ), candidates AS (
                  SELECT id FROM changed
                  UNION
-                 SELECT child.id FROM changed
-                     JOIN auth.sharing_groups AS child ON child.parent_id = changed.id
+                 SELECT child.id FROM candidates
+                     JOIN auth.sharing_groups AS child ON child.parent_id = candidates.id
              ), due AS (
-                 SELECT DISTINCT COALESCE(g.parent_id, g.id) AS id
+                 SELECT DISTINCT COALESCE(parent.parent_id, g.parent_id, g.id) AS id
                  FROM candidates
                  JOIN auth.sharing_groups AS g ON g.id = candidates.id
+                 LEFT JOIN auth.sharing_groups AS parent ON parent.id = g.parent_id
                  JOIN auth.sharing_headers AS h ON h.group_id = g.id AND h.epoch = g.epoch
                  -- Reads objects only: one other element would fail the scan for every account.
                  CROSS JOIN LATERAL jsonb_to_recordset(jsonb_path_query_array(

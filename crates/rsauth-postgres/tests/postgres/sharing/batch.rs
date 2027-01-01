@@ -655,7 +655,7 @@ async fn a_batch_writer_retries_when_a_waiting_child_becomes_a_parent(pool: PgPo
             let waiting: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
                  WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
-                   AND query LIKE '%id <> ALL%')",
+                   AND query LIKE '%parent_id IS NULL ORDER BY id FOR UPDATE%')",
             )
             .bind(blocker)
             .fetch_one(&pool)
