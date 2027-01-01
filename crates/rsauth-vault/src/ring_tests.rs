@@ -1,3 +1,4 @@
+mod record_checkpoint;
 mod record_snapshot;
 
 use std::collections::BTreeMap;

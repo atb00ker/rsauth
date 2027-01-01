@@ -11,9 +11,10 @@ use crate::key::Kid;
 use crate::ring::storage::JsonLength;
 use crate::ring::{HeldGroup, KeyRing};
 use crate::slot::check_id;
-use crate::{Envelope, Keys, Random};
+use crate::{Envelope, Keys, Random, Trust};
 
 const SNAPSHOT: &str = "rsauth/record-snapshot/v1";
+const CHECKPOINT: &str = "rsauth/record-checkpoint/v1";
 const MAX_PLAINTEXT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SEALED_TEXT_BYTES: usize = (MAX_PLAINTEXT_BYTES + 64).div_ceil(3) * 4;
 
@@ -40,6 +41,10 @@ impl SnapshotScope<'_> {
 
     fn fields(&self) -> [&[u8]; 4] {
         [self.account, self.group, self.feed, self.boundary].map(str::as_bytes)
+    }
+
+    fn feed_fields(&self) -> [&[u8]; 3] {
+        [self.group, self.feed, self.boundary].map(str::as_bytes)
     }
 }
 
@@ -74,10 +79,10 @@ type Records = BTreeMap<String, BTreeMap<String, Witness>>;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Evidence {
+struct Evidence<R = Records> {
     history: String,
     position: i64,
-    records: Records,
+    records: R,
 }
 
 /// Account-sealed evidence of which exact encrypted records a device accepted.
@@ -93,6 +98,21 @@ impl fmt::Debug for RecordSnapshot {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RecordSnapshot")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Portable evidence from a trusted device. The record feed can store `sealed`.
+/// Deliver `fingerprint` separately through the application's authenticated approval channel.
+pub struct RecordCheckpoint {
+    pub fingerprint: String,
+    pub sealed: String,
+}
+
+impl fmt::Debug for RecordCheckpoint {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RecordCheckpoint")
             .finish_non_exhaustive()
     }
 }
@@ -116,7 +136,8 @@ impl fmt::Debug for RecordRepair<'_> {
 
 impl KeyRing {
     /// Records a complete feed boundary after the application has read and accepted its full
-    /// inventory. Carry forward an older-key record only when it exactly matches prior evidence.
+    /// inventory. New or changed records must use the current key. An older-key record may
+    /// carry forward when it exactly matches prior evidence.
     pub fn record_snapshot<'a>(
         &self,
         scope: SnapshotScope<'_>,
@@ -129,6 +150,7 @@ impl KeyRing {
             prior.check(self, scope)?;
         }
         let mut saved = Records::new();
+        let current_kid = group.keys().kid().to_string();
         for record in records {
             if record.group != scope.group {
                 return Err(VaultError::Restored);
@@ -144,8 +166,8 @@ impl KeyRing {
             let witness = Witness::new(record);
             if previous.is_some_and(|prior| prior.matching_id(record, &witness.digest).is_some()) {
                 group.key(&record.envelope.kid)?;
-            } else {
-                self.admit(scope.group, &record.envelope.kid)?;
+            } else if record.envelope.kid != current_kid {
+                return Err(VaultError::OtherKey);
             }
             if saved
                 .entry(record.kind.to_owned())
@@ -176,16 +198,49 @@ impl KeyRing {
         sealed: Option<&str>,
     ) -> Result<RecordSnapshot, VaultError> {
         scope.check()?;
-        let text = sealed
-            .filter(|text| text.len() <= MAX_SEALED_TEXT_BYTES)
-            .ok_or(VaultError::Restored)?;
-        let (kid, ciphertext) = text.split_once('.').ok_or(VaultError::Restored)?;
-        if Kid::parse(kid).map_err(|_| VaultError::Restored)? != *keys.kid() {
+        let (kid, ciphertext) = evidence_parts(sealed)?;
+        if kid != *keys.kid() {
             return Err(VaultError::OtherKey);
         }
-        let ciphertext = decode(ciphertext, "record snapshot").map_err(|_| VaultError::Restored)?;
+        self.open_evidence(keys, SNAPSHOT, &scope.fields(), scope, ciphertext)
+    }
+
+    /// Opens a checkpoint against the expected feed and boundary and the checked sharing ring.
+    /// The expected fingerprint must come from a trusted source outside the record response.
+    /// The returned snapshot is scoped to the receiving account for later local storage.
+    pub fn open_record_checkpoint(
+        &self,
+        scope: SnapshotScope<'_>,
+        trusted_fingerprint: &str,
+        sealed: Option<&str>,
+    ) -> Result<RecordSnapshot, VaultError> {
+        scope.check()?;
+        let sealed = sealed
+            .filter(|text| text.len() <= MAX_SEALED_TEXT_BYTES)
+            .ok_or(VaultError::Restored)?;
+        if trusted_fingerprint != checkpoint_fingerprint(sealed) {
+            return Err(VaultError::Restored);
+        }
+        let (_, group) = self.snapshot_group(scope.group)?;
+        group.header().ok_or(VaultError::Restored)?;
+        let (kid, ciphertext) = evidence_parts(Some(sealed))?;
+        let key = group
+            .key(&kid.to_string())
+            .map_err(|_| VaultError::Restored)?;
+        self.open_evidence(&key, CHECKPOINT, &scope.feed_fields(), scope, ciphertext)
+    }
+
+    fn open_evidence(
+        &self,
+        keys: &Keys,
+        label: &str,
+        fields: &[&[u8]],
+        scope: SnapshotScope<'_>,
+        ciphertext: &str,
+    ) -> Result<RecordSnapshot, VaultError> {
+        let ciphertext = decode(ciphertext, "record evidence").map_err(|_| VaultError::Restored)?;
         let plain = keys
-            .decrypt(SNAPSHOT, &scope.fields(), &ciphertext)
+            .decrypt(label, fields, &ciphertext)
             .map_err(|_| VaultError::Restored)?;
         if plain.len() > MAX_PLAINTEXT_BYTES {
             return Err(VaultError::Restored);
@@ -220,16 +275,68 @@ impl RecordSnapshot {
     /// Seals evidence for device storage. Save it atomically with the application's trusted
     /// boundary. It can be resealed under the new account key after an account rotation.
     pub fn seal(&self, source: &mut dyn Random, keys: &Keys) -> Result<String, VaultError> {
+        self.seal_evidence(
+            source,
+            keys,
+            SNAPSHOT,
+            &self.scope().fields(),
+            self.saved.position,
+        )
+    }
+
+    /// Seals a previously verified live inventory with the current shared group key.
+    /// Approve its fingerprint only for the exact app history and boundary this snapshot covers.
+    pub fn seal_checkpoint(
+        &self,
+        ring: &KeyRing,
+        trust: &Trust,
+        source: &mut dyn Random,
+    ) -> Result<RecordCheckpoint, VaultError> {
+        let scope = self.scope();
+        let group = self.check(ring, scope)?;
+        group.header().ok_or(VaultError::Restored)?;
+        if ring.holds(trust, group) {
+            return Err(VaultError::invalid(
+                "Compare the changed sharing key before publishing a record checkpoint.",
+            ));
+        }
+        let sealed = self.seal_evidence(
+            source,
+            group.keys(),
+            CHECKPOINT,
+            &scope.feed_fields(),
+            ring.position,
+        )?;
+        let fingerprint = checkpoint_fingerprint(&sealed);
+        Ok(RecordCheckpoint {
+            fingerprint,
+            sealed,
+        })
+    }
+
+    fn seal_evidence(
+        &self,
+        source: &mut dyn Random,
+        keys: &Keys,
+        label: &str,
+        fields: &[&[u8]],
+        position: i64,
+    ) -> Result<String, VaultError> {
+        let evidence = Evidence {
+            history: self.saved.history.clone(),
+            position,
+            records: &self.saved.records,
+        };
         let mut length = JsonLength::default();
-        serde_json::to_writer(&mut length, &self.saved).map_err(|_| VaultError::Seal)?;
+        serde_json::to_writer(&mut length, &evidence).map_err(|_| VaultError::Seal)?;
         if length.0 > MAX_PLAINTEXT_BYTES {
             return Err(VaultError::invalid(
                 "Record snapshot exceeds the size limit.",
             ));
         }
         let mut plain = Zeroizing::new(vec![0; length.0]);
-        serde_json::to_writer(plain.as_mut_slice(), &self.saved).map_err(|_| VaultError::Seal)?;
-        let sealed = keys.encrypt(source, SNAPSHOT, &self.scope().fields(), &plain)?;
+        serde_json::to_writer(plain.as_mut_slice(), &evidence).map_err(|_| VaultError::Seal)?;
+        let sealed = keys.encrypt(source, label, fields, &plain)?;
         Ok(format!("{}.{}", keys.kid(), encode(&sealed)))
     }
 
@@ -339,6 +446,21 @@ impl Witness {
             digest: record_digest(record),
         }
     }
+}
+
+fn checkpoint_fingerprint(sealed: &str) -> String {
+    encode(&Sha256::digest(sealed.as_bytes()))
+}
+
+fn evidence_parts(sealed: Option<&str>) -> Result<(Kid, &str), VaultError> {
+    let (kid, ciphertext) = sealed
+        .filter(|text| text.len() <= MAX_SEALED_TEXT_BYTES)
+        .and_then(|text| text.split_once('.'))
+        .ok_or(VaultError::Restored)?;
+    Ok((
+        Kid::parse(kid).map_err(|_| VaultError::Restored)?,
+        ciphertext,
+    ))
 }
 
 fn record_digest(record: SnapshotRecord<'_>) -> [u8; 32] {
