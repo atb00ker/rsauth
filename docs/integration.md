@@ -2108,6 +2108,14 @@ Offer **Accept** only after the ring opens the invited group. An invitation appe
 
 **Close the account to the server.** Run a complete group round and pass the ring to `Keys::enable_end_to_end`. Keep the returned ring, trust, and sharing identity once the rotation succeeds. The closing device records the checked headers. Other devices unlock again and read their groups from the start against that trust. Run the group chores and record migration, and say whether it has finished. The change protects what is written from then on. [Switch the Setting](#switch-the-setting)
 
+##### Repair a Device's Record Cache
+
+After a complete, verified record read, call `KeyRing::record_snapshot` with the full accepted inventory, before advancing the record admission marks. Pass a `SnapshotScope` with the account, group, feed identity, and boundary of the completed read. Use the same records the application accepted through its normal validation. A record retained under a historical key may carry forward from the prior authenticated snapshot if its identity, version, key ID, and ciphertext still match. Seal the result with the account key and store it on the device atomically with the trusted feed boundary and sealed ring. Keep that metadata separate from the record cache. Open or reseal it across account-key rotation the same way as other local vault data.
+
+For a repair, first apply the sharing updates through the regular key ring flow and handle any restore or lost access. Open the snapshot with the scope saved on the device, then call `RecordSnapshot::repair`. Pass existing cache records to `retain` and request the remaining kind and ID pairs from the app's record feed. For each reply, pass its actual group, kind, ID, version, and encrypted envelope to `accept`. Use the returned key only with that envelope and the app's normal record decoder. Stage all decoded records. Commit them and mark the repair complete only after every decode succeeds and `finish` returns `Ok(true)`.
+
+On an incomplete response, retain the saved cache and boundary and retry. On missing or invalid evidence, a changed history, or a rejected record, preserve the saved copy and enter the application's restore review flow. The application supplies a feed identity that distinguishes its record history, validates its record response and permissions, and controls persistence. Records outside the reviewed snapshot go through ordinary admission. A snapshot can verify a cache repair only while the device retains its trusted scope and evidence.
+
 ##### After Restoring a Backup
 
 Before restarting the restored app, [end restored access](#after-restoring-a-database-backup). It gives the sharing state a new history, so devices get `Restored` at their next read. A device that knows a later position than the server's, also one that starts without a list of groups, gets it too. [PostgreSQL restore test](../crates/rsauth-postgres/tests/postgres/sharing/restore.rs)

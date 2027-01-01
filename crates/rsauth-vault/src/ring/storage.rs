@@ -17,7 +17,7 @@ use crate::slot::check_id;
 const RING: &str = "rsauth/ring/v1";
 
 #[derive(Default)]
-struct JsonLength(usize);
+pub(super) struct JsonLength(pub(super) usize);
 
 impl Write for JsonLength {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {

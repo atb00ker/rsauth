@@ -1,3 +1,5 @@
+mod record_snapshot;
+
 use std::collections::BTreeMap;
 
 use crate::group::{GroupHeader, GroupState, PastKey, Person as GroupPerson, SignedHeader};
