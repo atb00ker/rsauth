@@ -110,6 +110,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] Application rows and sharing changes commit in one transaction. Run RSAuth before application writes. Keep the writes short: other group changes wait for the commit.
 - [ ] Store the ring and record position together with the records. If the writes are separate, commit the records and their position first.
 - [ ] Read group changes and capture the record snapshot before asking for the latest record position.
+- [ ] Fresh devices authenticate the checkpoint fingerprint and feed boundary independently of the record response. Missing or invalid evidence leaves the scoped data and verified position untouched. [Checkpoint integration](./integration.md#bootstrap-a-device-from-an-approved-checkpoint)
 - [ ] Use `admit` for every record newer than the device's copy. Use `HeldGroup::key` for records already on the device and for a complete reread.
 - [ ] For partial cache repair, keep the sealed snapshot and its trusted boundary on the device. Match every recovered record against that snapshot and finish only after all missing records verify and decode. Use restore review if the snapshot is unavailable or the history changed. [Repair a Device's Record Cache](./integration.md#repair-a-devices-record-cache)
 - [ ] Removing access proceeds even when another person's key changed. Leave that person out too, then bring them back after their new key is accepted.

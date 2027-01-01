@@ -24,7 +24,9 @@ pub use crate::ring::request::{
     Changed, GroupEdit, Operation, People, Plan, Planned, ReplacedKey, SealedTrust, SharingChanges,
 };
 pub use crate::ring::round::{GroupPage, Round};
-pub use crate::ring::snapshot::{RecordRepair, RecordSnapshot, SnapshotRecord, SnapshotScope};
+pub use crate::ring::snapshot::{
+    RecordCheckpoint, RecordRepair, RecordSnapshot, SnapshotRecord, SnapshotScope,
+};
 
 /// The keys and synchronization state for the groups one account can open on this device.
 #[derive(Clone)]

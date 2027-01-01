@@ -448,9 +448,9 @@ pub mod vault {
         BOX_ALGORITHM, Caller, Changed, Familiarity, GROUP_SCHEME, Grant, GroupEdit, GroupHeader,
         GroupPage, GroupRest, GroupState, HeldGroup, Identity, KeyChange, KeyRing, MAX_LISTED,
         MAX_MEMBERS, Member, Notice, Operation, OwnSlot, Parent, PastKey, People, Person, Plan,
-        Planned, PublicKey, RecordRepair, RecordSnapshot, ReplacedKey, Round, SHARING_SCHEME,
-        SaveSharing, SealedTrust, Sharing, SharingChanges, SignedHeader, SnapshotRecord,
-        SnapshotScope, Trust,
+        Planned, PublicKey, RecordCheckpoint, RecordRepair, RecordSnapshot, ReplacedKey, Round,
+        SHARING_SCHEME, SaveSharing, SealedTrust, Sharing, SharingChanges, SignedHeader,
+        SnapshotRecord, SnapshotScope, Trust,
     };
 
     #[cfg(feature = "vault-os")]
