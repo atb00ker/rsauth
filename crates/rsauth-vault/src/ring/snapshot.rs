@@ -1,3 +1,5 @@
+mod approval;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -12,6 +14,8 @@ use crate::ring::storage::JsonLength;
 use crate::ring::{HeldGroup, KeyRing};
 use crate::slot::check_id;
 use crate::{Envelope, Keys, Random, Trust};
+
+pub use crate::ring::snapshot::approval::RecordCheckpointApproval;
 
 const SNAPSHOT: &str = "rsauth/record-snapshot/v1";
 const CHECKPOINT: &str = "rsauth/record-checkpoint/v1";

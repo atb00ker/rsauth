@@ -45,6 +45,7 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- End-to-end group managers can sign record checkpoint approvals for verification by devices with checked sharing state ([#404](https://github.com/atb00ker/rsauth/issues/404)). See [checkpoint publisher verification](./docs/integration.md#verify-a-checkpoint-publisher-from-checked-sharing-state).
 - Newly authorized native vault devices can [verify an approved record checkpoint](./docs/integration.md#bootstrap-a-device-from-an-approved-checkpoint) to read accepted historical group records ([#400](https://github.com/atb00ker/rsauth/issues/400)). The app authenticates the fingerprint and boundary and commits only the complete verified inventory. New or changed records in a snapshot must use the current group key.
 - Native vault clients can seal evidence of a complete record snapshot and repair missing cached records that exactly match it, including records under earlier group keys ([#394](https://github.com/atb00ker/rsauth/issues/394)). See [Repair a Device's Record Cache](./docs/integration.md#repair-a-devices-record-cache).
 - Sharing supports three nested levels with direct grants at every level. Transactional moves retain direct grants and update inherited access together with record placement ([#393](https://github.com/atb00ker/rsauth/issues/393)).

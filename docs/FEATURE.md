@@ -82,6 +82,7 @@ RSAuth is a Rust library in the application's server, with PostgreSQL storage by
 | [F-V22](#f-v22-a-retained-native-snapshot-can-repair-a-record-cache) | A retained native snapshot can repair a record cache | Supported | Connected vault and sharing clients |
 | [F-V23](#f-v23-an-approved-portable-checkpoint-can-initialize-a-native-device) | An approved portable checkpoint can initialize a native device | Supported | Connected vault and sharing clients |
 | [F-V24](#f-v24-restored-sharing-state-triggers-an-explicit-resync) | Restored sharing state triggers an explicit resync | Supported | Connected vault and sharing clients |
+| [F-V25](#f-v25-a-device-verifies-a-checkpoint-publishers-signed-approval) | A device verifies a checkpoint publisher’s signed approval | Supported | Device-only vaults with checked governing ancestry |
 | [F-R01](#f-r01-recover-an-unverifiable-group-into-the-same-collection) | Recover an Unverifiable Group Into the Same Collection | Required | See the approved outcome |
 | [F-R02](#f-r02-authenticate-a-checkpoint-publisher-from-checked-sharing-state) | Authenticate a Checkpoint Publisher From Checked Sharing State | Required | See the approved outcome |
 | [F-R03](#f-r03-support-native-windows-vault-authenticators) | Support Native Windows Vault Authenticators | Required | See the approved outcome |
@@ -559,6 +560,14 @@ The reviewed server supports Rust 1.94 or newer. Hosted coverage exercises Postg
 
 **Supported.** Before serving a restored PostgreSQL backup, operators run `end_restored_access` and app restore cleanup in one transaction. This invalidates prior access and changes the shared history. A device encountering another history or a server position behind its checked position gets `Restored`. Server-readable clients discard their ring and re-read. Devices that remember a device-only account ask the user to confirm the restore before clearing vault memory and kept keys, reopening the vault, accepting restored trust, and reading the groups from the beginning. Display memberships that may have reappeared. Keep the local verified state until confirmation, and decline to let an older app feed boundary silently replace a newer verified boundary.
 
+### F-V25 A device verifies a checkpoint publisher's signed approval
+
+**Supported.** For end-to-end shared groups, an accepted current manager whose signing identity matches the checked group and its governing ancestry can call `RecordSnapshot::approve_checkpoint`. The app may further restrict who can publish. The operation returns an encrypted checkpoint and a signed approval. The approval binds the publisher, sharing history and position, group and governing header digests, app feed history, exact boundary and checkpoint fingerprint. Store both through app-owned storage. The feed is an immutable inventory at the approved boundary.
+
+The recipient finishes sharing sync and calls `KeyRing::open_approved_record_checkpoint` with its current ring and trust, expected scope, approval and encrypted checkpoint. Verify the publisher against the current checked authority before opening the checkpoint. Reject an older local ring when saved trust already remembers later sharing state. A changed group or governing header needs a new approval. Removal, departure or replacement of a publisher's key invalidates their previous approval once that state is known. App sync supplies the independently expected boundary and must refuse rollback. Complete record repair and decoding are still required before saving the inventory or moving its verified cursor.
+
+A direct-only recipient of a nested group may have the child key without enough evidence to check the governing ancestry. It cannot use this approval path until it has that proof. Server-readable mode has a different trust model and does not use this approval. Independently authenticated checkpoint fingerprints remain an alternative where the application provides that channel.
+
 ## Vault and Sharing Acceptance Examples
 
 | Feature | Example and expected result |
@@ -587,6 +596,7 @@ The reviewed server supports Rust 1.94 or newer. Hosted coverage exercises Postg
 | F-V22 | Clear one cached row while retaining the verified local snapshot. An exact repair completes it. A changed row or missing page leaves the last verified boundary untouched. |
 | F-V23 | Start a clean device after rotation with independently approved evidence. It reads the exact historical inventory. A same-ID changed envelope or incomplete inventory remains uncommitted. |
 | F-V24 | Restore an older database and see a new sharing history. Ask the device-only user before resetting the read state and reloading groups. Keep the earlier app copy if the group cannot be verified. |
+| F-V25 | A fresh authorized recipient verifies a current manager’s approval after rotation and repairs the exact historical records. A changed boundary, fingerprint, older header or missing ancestor proof leaves its trusted state unchanged. |
 
 ## Approved Work Remaining
 
@@ -602,7 +612,7 @@ Recheck the reviewed state under locks and apply the provider change and the rec
 
 **Required.** A newly authorized device must be able to verify an authorized publisher's approval from app-owned storage using checked sharing state. Bind publisher and authority, the RSAuth sharing history, group, app feed history, exact boundary and fingerprint of the encrypted checkpoint. Fresh sign-in and accepting a supported share should suffice for the checkpoint flow after the ordinary sharing verification. The app chooses the expected immutable feed and boundary and refuses rollback. The existing checkpoint verifier still checks the exact encrypted inventory and completeness. A recipient fails closed if approval is absent, outside its group or feed, from an unauthorized or stale publisher, or if the inventory cannot be verified. An approval does not imply authority to alter a different group or delete app records beyond the complete verified scope.
 
-The reviewed product supports an encrypted checkpoint and independent authentication of its fingerprint. It does not authenticate the publisher of an approval obtained from record storage.
+F-V25 implements signed approval for end-to-end recipients with checked governing ancestry. The remaining case is a direct-only nested recipient whose ordinary sharing view does not include the authority needed to verify the publisher. Provide that proof without granting ancestor record or decryption access.
 
 **Acceptance examples.** A currently authorized device can verify a genuine approval and read unchanged historical records without an additional fingerprint exchange. A modified approval or an approval outside the publisher's current authority is refused. A partial response leaves the verified position unchanged.
 
@@ -647,7 +657,7 @@ The reviewed product supports an encrypted checkpoint and independent authentica
 | ID | Area | Decision or missing evidence |
 | --- | --- | --- |
 | O-01 | F-R01 | Choose the independent source of current shared ownership and transition authorization after restore. A historic manager, a restored owner row and a group key do not each establish current app ownership. Define how the same collection ID, new sharing generation, reviewed descendants and a retry receipt are independently verified. |
-| O-02 | F-R02 | The signed publisher transport and its accepted authority policy are pending at this revision. App authorization and freshness policy still matter even when a signature is valid. Verify how a recipient who only has direct access to a nested collection can check governing publisher authority without receiving decryption access to its ancestors. |
+| O-02 | F-R02 | Signed approvals require the checked governing ancestry. Define how a direct-only nested recipient can check its current publisher authority without receiving access to the ancestor data or keys. App authorization and freshness policy still apply even when a signature is valid. |
 | O-03 | F-R03, F-R04 | Physical and provider platform claims require the hardware matrix. Current browser and software-key tests do not establish every documented hardware/browser combination. |
 | O-04 | F-R05–F-R07 | Choose a future TOTP default after client compatibility checks, a password suite after standards and library availability, and the TLS cutover after provider support. |
 | O-05 | Future scope | Fine-grained product permissions, simultaneous multiple OpenID Connect issuers, and tokens for independent services are design directions. Their required behavior and delivery conditions are undecided. Product-specific encryption adoption and client UX stay with each application. |

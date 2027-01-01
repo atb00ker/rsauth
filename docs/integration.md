@@ -2147,6 +2147,16 @@ A newly authorized native device can use the same inventory verifier with an app
 
 Existing groups need one approved checkpoint per retained feed history before the app can rely on this path. There is no RSAuth schema migration. An existing device with a verified complete snapshot can publish it for that boundary. If nobody holds trusted evidence for older-key entries, initialize from a verified current-key inventory. Keep the existing reseal and verification flow until that inventory is available.
 
+#### Verify a Checkpoint Publisher From Checked Sharing State
+
+For end-to-end groups, call `RecordSnapshot::approve_checkpoint` with the publisher's checked key ring, `Caller` and `Trust`. The publisher must be an accepted current manager with the signing key listed in the checked group and its governing ancestry. The app may narrow who can publish. Store the returned encrypted `RecordCheckpoint::sealed` and serialized `RecordCheckpointApproval` in app-owned storage. Reuse the same stored result if retrying publication.
+
+The recipient syncs its sharing ring and saved trust together first, then calls `KeyRing::open_approved_record_checkpoint` with its expected `SnapshotScope`, checked `Trust`, the approval and the encrypted blob. Supply the group, app feed history and expected boundary from the application's sync state. The signature binds those values, RSAuth sharing history, the current group and ancestor header digests, the publisher and the exact fingerprint. This reuses the regular sharing trust model. An approval does not establish trust in a sharing identity by itself.
+
+A change to the checked group or governing ancestor header requires a new approval, including after a publisher is removed, loses manager authority or replaces their signing key. A departed manager or one whose currently reported key conflicts with the signed roster is refused even before a header is renewed. For a nested group, the recipient needs the checked ancestry up to the governing group. A direct-only invitation can supply the child key while leaving its ancestors unavailable. In that case the signed approval fails closed. The independently authenticated checkpoint path above remains available.
+
+Use an immutable record inventory at each boundary. Compare the expected boundary to the app's verified position before opening and keep the approved scope with the atomically saved inventory. On an empty device, the signed approval establishes who approved the supplied boundary. The application still needs its own freshness policy for choosing that boundary. Run the existing `RecordSnapshot::repair` flow and commit only after complete verification and decoding.
+
 ##### After Restoring a Backup
 
 Before restarting the restored app, [end restored access](#after-restoring-a-database-backup). It gives the sharing state a new history, so devices get `Restored` at their next read. A device that knows a later position than the server's, also one that starts without a list of groups, gets it too. [PostgreSQL restore test](../crates/rsauth-postgres/tests/postgres/sharing/restore.rs)

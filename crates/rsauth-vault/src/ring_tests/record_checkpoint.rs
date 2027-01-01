@@ -1,3 +1,5 @@
+mod approval;
+
 use crate::ring_tests::BACKUP;
 use crate::sharing_tests::{ALICE, BOB, GROUP, OTHER};
 use crate::tests::stream;
@@ -95,8 +97,17 @@ fn an_approved_checkpoint_bootstraps_a_fresh_device_after_member_removal() {
             .is_err()
     );
     alice.accept(&bob);
-    let checkpoint = snapshot
-        .seal_checkpoint(&source, &alice.trust, &mut random)
+    let (checkpoint, approval) = snapshot
+        .approve_checkpoint(
+            &source,
+            Caller {
+                identity: &alice.identity,
+                keys: &alice_keys,
+                access: alice.access,
+            },
+            &alice.trust,
+            &mut random,
+        )
         .unwrap();
 
     let state = server.state(BOB, 1);
@@ -170,7 +181,14 @@ fn an_approved_checkpoint_bootstraps_a_fresh_device_after_member_removal() {
         VaultError::OtherKey
     );
 
-    let snapshot = open(&reader).unwrap();
+    let snapshot = reader
+        .open_approved_record_checkpoint(
+            scope("18"),
+            &bob.trust,
+            &approval,
+            Some(&checkpoint.sealed),
+        )
+        .unwrap();
     let changed = first_key
         .seal_json(&mut random, LABEL, "task", "one", "different")
         .unwrap();
