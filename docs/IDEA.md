@@ -2,7 +2,7 @@
 
 ## The Idea
 
-RSAuth is one shared authentication and authorization foundation for the owner's host39 apps, so that sign-in, access decisions and, where appropriate, end-to-end encryption are built once instead of reimplemented in each repository. Every application becomes a client of one library, and security fixes and new sign-in methods land once. It serves the person who uses an app and the maintainer who integrates it. Encryption is a feature for ordinary users. It must bring no significant slowdown, no obscure workflow and not many extra passwords. The code stays clean and maintainable. The detailed intent is in [requirements](./product/requirements.md).
+RSAuth is one shared authentication and authorization foundation for the owner's host39 apps, so that sign-in, access decisions and, where appropriate, end-to-end encryption are built once instead of reimplemented in each repository. Every application becomes a client of one library, and security fixes and new sign-in methods land once. It serves the person who uses an app and the maintainer who integrates it. Encryption is a feature for ordinary users. It must bring no significant slowdown, no obscure workflow and not many extra passwords. The code stays clean and maintainable. The [feature specification](./FEATURE.md) defines current behavior and approved work. The detailed product intent is in [requirements](./product/requirements.md).
 
 ## Who Uses It
 
@@ -36,7 +36,7 @@ RSAuth is one shared authentication and authorization foundation for the owner's
 - It must be clear which information is protected end to end and what the server needs to read ([data on the server](./server-data.md)).
 - Email addresses stay readable so that mail can be delivered. Display names are encrypted on the server, not end to end ([findings](./product/name-encryption.md)).
 - Passwords never reach the server.
-- A method that is off has no code path, and no provider is contacted unless its method is built in and turned on.
+- A sign-in method omitted from the build has no code in the installed library. A method disabled at startup exposes no active routes and makes no provider requests.
 - Until 1.0.0 there is no backward compatibility, and each release says what an application must change. The owner decides every version.
 - Limits and lifetimes are settings with defaults that the maintainer can change. They are listed in the [design](./design/rsauth.md#configuration).
 
