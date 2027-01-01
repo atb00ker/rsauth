@@ -20,6 +20,7 @@ use crate::values::{AuthMethod, IpRange, Password};
 pub(super) const METHODS: &str = "AUTH_METHODS";
 pub(super) const REGISTRATION: &str = "AUTH_REGISTRATION";
 pub(super) const ACCESS_TOKENS: &str = "AUTH_ACCESS_TOKENS";
+const READ_CREDENTIALS: &str = "AUTH_READ_CREDENTIALS";
 pub(super) const ACCESS_TOKEN_MAX_DAYS: &str = "AUTH_ACCESS_TOKEN_MAX_DAYS";
 pub(super) const FACTORS_END_TOKENS: &str = "AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE";
 pub(super) const SETUP_TOKEN: &str = "AUTH_SETUP_TOKEN";
@@ -48,6 +49,7 @@ pub(super) const ORDER: &[&str] = &[
     opaque::ENROLL_HOURS,
     REGISTRATION,
     ACCESS_TOKENS,
+    READ_CREDENTIALS,
     ACCESS_TOKEN_MAX_DAYS,
     FACTORS_END_TOKENS,
     SETUP_TOKEN,
@@ -317,8 +319,8 @@ impl AuthConfig {
             )
         }) && reader.flag(TLS_HYBRID_ONLY, false);
         let access_tokens = reader.flag(ACCESS_TOKENS, defaults.access_tokens);
-        // Read only while access tokens are on.
-        let access_token_days = if access_tokens {
+        let read_credentials = reader.flag(READ_CREDENTIALS, defaults.read_credentials);
+        let access_token_days = if access_tokens || read_credentials {
             reader.number(
                 ACCESS_TOKEN_MAX_DAYS,
                 DEFAULT_ACCESS_TOKEN_DAYS,
@@ -349,6 +351,7 @@ impl AuthConfig {
             .password_min_length(password_min_length)
             .registration(registration)
             .access_tokens(access_tokens)
+            .read_credentials(read_credentials)
             .access_token_max(SignedDuration::from_hours(
                 24 * i64::from(access_token_days),
             ))

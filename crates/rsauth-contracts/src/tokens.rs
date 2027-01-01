@@ -98,14 +98,13 @@ pub struct AccessTokenResponse {
     pub last_used_at: Option<Timestamp>,
 }
 
-/// A token just created (`POST /auth/tokens`): `token` is shown only now; the server keeps
-/// only its hash.
+/// The one-time response from `POST /auth/tokens` or `POST /auth/read-credentials`.
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 #[schema(as = rsauth::CreatedAccessTokenResponse)]
 pub struct CreatedAccessTokenResponse {
-    /// Starts with `rsauth_pat_`. Send it as `Authorization: Bearer <token>`.
+    /// Bearer token with prefix `rsauth_pat_` for personal tokens or `rsauth_read_` for read credentials.
     pub token: String,
     pub access_token: AccessTokenResponse,
 }

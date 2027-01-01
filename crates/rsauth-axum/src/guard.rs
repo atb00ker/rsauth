@@ -113,8 +113,8 @@ impl Guard {
         self
     }
 
-    /// Makes this a route for service clients: admits only personal access tokens that hold
-    /// `scope` (`AUTH_ACCESS_TOKENS`), never a session. The application still decides which of
+    /// Makes this a route for service clients: admits scoped credentials that hold
+    /// `scope`, never a session. The application still decides which of
     /// the account's projects or records the token may reach; `AuthUser::access` names the
     /// token and its scopes.
     #[must_use]
@@ -213,10 +213,7 @@ impl Guard {
             };
         };
         let verified = match self.scope {
-            Some(scope) => match self.auth.access_tokens() {
-                Some(tokens) => tokens.verify(token, scope).await,
-                None => Err(AuthError::Unauthorized),
-            },
+            Some(scope) => self.auth.verify_scoped(token, scope).await,
             None => self.auth.identify(token).await,
         };
         match verified {
@@ -343,7 +340,7 @@ fn unreadable(error: &axum::Error) -> HttpError {
 
 /// The token of the `Authorization` header ([`bearer`]), or `None` when the header is missing,
 /// not text, uses another scheme, or holds no plausible token.
-fn token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn token(headers: &HeaderMap) -> Option<&str> {
     headers.get(AUTHORIZATION)?.to_str().ok().and_then(bearer)
 }
 

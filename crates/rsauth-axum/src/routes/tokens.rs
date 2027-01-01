@@ -1,18 +1,19 @@
-//! `/auth/tokens` routes: the caller's personal access tokens for service clients (ADR-022).
-//! Mounted while `AUTH_ACCESS_TOKENS` is on, behind the session guard, so only a signed-in
-//! session manages them.
+//! Routes for personal access tokens and delegated read credentials.
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use rsauth_contracts::{
     AccessTokenResponse, AccessTokenScope, CreateAccessTokenRequest, CreatedAccessTokenResponse,
     DetailsResponse, ErrorResponse, ListResponse,
 };
-use rsauth_core::{AccessToken, AccessTokenId, AuthResult, NewAccessToken, Scope};
+use rsauth_core::{
+    AccessToken, AccessTokenId, AuthError, AuthResult, CreatedAccessToken, NewAccessToken, Scope,
+};
 
 use crate::error::HttpError;
 use crate::extract::{AuthUser, IdPath, JsonBody};
+use crate::guard::token;
 use crate::state::AuthState;
 
 /// The caller's personal access tokens that have not expired, newest first.
@@ -59,26 +60,87 @@ pub(crate) async fn create(
     State(state): State<AuthState>,
     user: AuthUser,
     JsonBody(body): JsonBody<CreateAccessTokenRequest>,
-) -> Result<
-    (
-        StatusCode,
-        Json<DetailsResponse<CreatedAccessTokenResponse>>,
-    ),
-    HttpError,
-> {
-    let scopes = body
-        .scopes
-        .iter()
-        .map(|scope| to_scope(*scope))
-        .collect::<AuthResult<Vec<_>>>()?;
+) -> Result<CreatedResponse, HttpError> {
     let created = state
         .access_tokens()?
-        .create(
-            &user,
-            NewAccessToken::new(body.name, scopes, body.expires_in_days),
-        )
+        .create(&user, to_input(body)?)
         .await?;
-    Ok((
+    Ok(created_response(&created))
+}
+
+/// Creates a delegated read credential from an interactive session.
+#[utoipa::path(
+    post,
+    path = "/auth/read-credentials",
+    operation_id = "rsauth_create_read_credential",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    request_body = CreateAccessTokenRequest,
+    responses(
+        (status = 201, description = "Read credential issued once", body = DetailsResponse<CreatedAccessTokenResponse>),
+        (status = 400, description = "Invalid input or scope other than read (`VALIDATION_ERROR`)", body = ErrorResponse),
+        (status = 401, description = "Missing session (`UNAUTHORIZED`), stale sign-in (`REAUTH_REQUIRED`), or MFA required (`STEP_UP_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn create_read(
+    State(state): State<AuthState>,
+    user: AuthUser,
+    JsonBody(body): JsonBody<CreateAccessTokenRequest>,
+) -> Result<CreatedResponse, HttpError> {
+    let tokens = state
+        .auth()
+        .read_credentials()
+        .ok_or(AuthError::Unauthorized)?;
+    let created = tokens
+        .create_read_credential(&user, to_input(body)?)
+        .await?;
+    Ok(created_response(&created))
+}
+
+/// Revokes the read credential in the authorization header.
+#[utoipa::path(
+    delete,
+    path = "/auth/read-credentials/current",
+    operation_id = "rsauth_revoke_current_read_credential",
+    tag = "rsauth.auth",
+    security(("bearerAuth" = [])),
+    responses(
+        (status = 204, description = "Presented credential revoked"),
+        (status = 401, description = "Missing, expired, or revoked read credential (`UNAUTHORIZED`)", body = ErrorResponse),
+        (status = 403, description = "The account waits for approval (`ACCOUNT_PENDING`)", body = ErrorResponse),
+    )
+)]
+pub(crate) async fn revoke_read(
+    State(state): State<AuthState>,
+    headers: HeaderMap,
+) -> Result<StatusCode, HttpError> {
+    let tokens = state
+        .auth()
+        .read_credentials()
+        .ok_or(AuthError::Unauthorized)?;
+    tokens
+        .revoke_read_credential(token(&headers).ok_or(AuthError::Unauthorized)?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+type CreatedResponse = (
+    StatusCode,
+    Json<DetailsResponse<CreatedAccessTokenResponse>>,
+);
+
+fn to_input(body: CreateAccessTokenRequest) -> AuthResult<NewAccessToken> {
+    let scopes = body
+        .scopes
+        .into_iter()
+        .map(to_scope)
+        .collect::<AuthResult<Vec<_>>>()?;
+    Ok(NewAccessToken::new(body.name, scopes, body.expires_in_days))
+}
+
+fn created_response(created: &CreatedAccessToken) -> CreatedResponse {
+    (
         StatusCode::CREATED,
         Json(DetailsResponse {
             data: CreatedAccessTokenResponse {
@@ -86,7 +148,7 @@ pub(crate) async fn create(
                 access_token: to_response(&created.access_token),
             },
         }),
-    ))
+    )
 }
 
 /// Revokes one of the caller's personal access tokens.

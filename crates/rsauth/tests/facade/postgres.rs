@@ -7,6 +7,8 @@
 //! `cargo test --workspace --all-features -- --ignored` runs them.
 
 mod device_browser;
+#[cfg(feature = "password")]
+mod read_credentials;
 #[cfg(all(
     feature = "apple",
     feature = "auth0",

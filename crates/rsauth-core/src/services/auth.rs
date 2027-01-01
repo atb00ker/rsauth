@@ -14,7 +14,7 @@ use crate::entities::{ACCESS_TOKEN_PREFIX, AcceptedWays, Principal, User, UserPa
 use crate::error::{AuthError, AuthResult};
 use crate::name_only_debug::name_only_debug;
 use crate::ports::{Clock, Ports, UserRepository};
-use crate::services::access_tokens::AccessTokenService;
+use crate::services::access_tokens::{AccessTokenService, READ_CREDENTIAL_PREFIX};
 use crate::services::bodies::{HeldBodies, HeldBody};
 #[cfg(feature = "email")]
 use crate::services::email::EmailService;
@@ -77,6 +77,7 @@ pub struct AuthService {
     sharing: Arc<SharingService>,
     bodies: Arc<HeldBodies>,
     access_tokens: Option<Arc<AccessTokenService>>,
+    read_credentials: Option<Arc<AccessTokenService>>,
     mfa: Option<Arc<MfaService>>,
     #[cfg(feature = "passkey")]
     passkey: Option<Arc<PasskeyService>>,
@@ -185,11 +186,13 @@ impl AuthService {
         };
         let vault = Arc::new(VaultService::new(&ports, &config)?);
         let sharing = Arc::new(SharingService::new(&ports, &config, vault.clone()));
-        let access_tokens = if config.access_tokens() {
+        let token_service = if config.access_tokens() || config.read_credentials() {
             Some(Arc::new(AccessTokenService::new(&ports, &config)?))
         } else {
             None
         };
+        let access_tokens = token_service.clone().filter(|_| config.access_tokens());
+        let read_credentials = token_service.filter(|_| config.read_credentials());
         #[cfg(feature = "password")]
         let opaque = match &sessions {
             Some(sessions) if config.enabled(AuthMethod::Password) => {
@@ -246,6 +249,7 @@ impl AuthService {
             sharing,
             bodies: Arc::default(),
             access_tokens,
+            read_credentials,
             mfa,
             #[cfg(feature = "passkey")]
             passkey,
@@ -352,6 +356,20 @@ impl AuthService {
         self.access_tokens.as_ref()
     }
 
+    /// Delegated read credentials when the application enables them.
+    pub fn read_credentials(&self) -> Option<&Arc<AccessTokenService>> {
+        self.read_credentials.as_ref()
+    }
+
+    /// Verifies a scoped bearer using whichever scoped credential types are enabled.
+    pub async fn verify_scoped(&self, bearer: &str, scope: crate::Scope) -> AuthResult<Principal> {
+        self.access_tokens()
+            .or(self.read_credentials())
+            .ok_or(AuthError::Unauthorized)?
+            .verify(bearer, scope)
+            .await
+    }
+
     /// Two-factor authentication, while it is on (`AUTH_MFA`, ADR-008) and a method that issues
     /// sessions is enabled.
     pub fn mfa(&self) -> Option<&Arc<MfaService>> {
@@ -430,9 +448,8 @@ impl AuthService {
         if bearer.is_empty() {
             return Err(AuthError::Unauthorized);
         }
-        // Personal access tokens answer only routes that name a scope
-        // (`AccessTokenService::verify`), never the session lookup.
-        if bearer.starts_with(ACCESS_TOKEN_PREFIX) {
+        // Scoped credentials use the token store, separate from session and provider credentials.
+        if bearer.starts_with(ACCESS_TOKEN_PREFIX) || bearer.starts_with(READ_CREDENTIAL_PREFIX) {
             return Err(AuthError::Unauthorized);
         }
         if bearer.contains('.') {
@@ -584,7 +601,7 @@ impl AuthService {
         if let Some(passkey) = &self.passkey {
             purged += passkey.purge().await?;
         }
-        if let Some(access_tokens) = &self.access_tokens {
+        if let Some(access_tokens) = self.access_tokens().or(self.read_credentials()) {
             purged += access_tokens.purge().await?;
         }
         Ok(purged)

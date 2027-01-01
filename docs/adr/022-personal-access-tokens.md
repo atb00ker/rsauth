@@ -21,7 +21,7 @@ The forces:
 
 ### The Feature
 
-- `AUTH_ACCESS_TOKENS=true` turns personal access tokens on (default `false`). While off there is no `AccessTokenService`, no `/auth/tokens` route, no storage access, and a presented token is refused before it is read. `AUTH_ACCESS_TOKEN_MAX_DAYS` (1 to 3650, default 365) caps the lifetime a new token may ask for. `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` (default `true`) decides what a changed second factor does with them. Both are read only while access tokens are on.
+- `AUTH_ACCESS_TOKENS=true` turns personal access tokens on (default `false`). While off, `/auth/tokens` is absent and personal tokens are refused before lookup. `AUTH_ACCESS_TOKEN_MAX_DAYS` (1 to 3650, default 365) caps the lifetime a new token may ask for. `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` (default `true`) decides what a changed second factor does with them. The factor setting is read only while personal tokens are on. The lifetime setting is read while either personal tokens or read credentials are on.
 - Tokens are a credential, not a sign-in method: no entry in `AUTH_METHODS`, no session, no second step. A verified token's caller is a `Principal` with `method` `access_token`, no session, no sign-in time, and `access` naming the token and its scopes.
 
 ### Tokens
@@ -35,11 +35,15 @@ The forces:
 - **The person's choice.** With `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE=false` each of these requests says whether the tokens end or keep working (`accessTokens`: `end` or `keep`, `AccessTokenChoice` in Rust). One without the choice is refused (`422 ACCESS_TOKEN_CHOICE_REQUIRED`) before anything is spent, and nothing is preselected. `GET /auth/setup` answers `accessTokenChoice`, so a client knows whether to ask. While the server decides, a request with a choice is refused (`VALIDATION_ERROR` on `accessTokens`) rather than ignored, since a person who chose to keep the tokens would lose them without a word.
 - **Listing and revocation.** `GET /auth/tokens` lists the caller's unexpired tokens without the secret; `DELETE /auth/tokens/{id}` revokes one. Both need a session, so a leaked token cannot list, extend, or replace itself. `AuthService::purge` deletes expired tokens.
 
+### Delegated Read Credentials
+
+`AUTH_READ_CREDENTIALS=true` enables [read credentials](../integration.md#read-credentials) independently. The same store, scope checks, expiry and reset rules apply. `POST /auth/read-credentials` accepts a recent session that meets the MFA policy and requires exactly the `read` scope. The resulting bearer has a `rsauth_read_` prefix. `DELETE /auth/read-credentials/current` revokes the presented read credential. It accepts no token ID. The client can end its temporary interactive session after issuance.
+
 ### Routes That Require a Scope
 
 - `AccessTokenService::verify(bearer, scope)` hashes the token, loads it with its account, and refuses (`401`) anything that is not a live access token or belongs to a disabled or deleted account; a pending account gets `ACCOUNT_PENDING`, and a token without the scope `403`. The role in the `Principal` is the account's current one.
-- With axum, `auth.guard().scope(Scope::Read)` puts that check in front of the application's service routes. A guard with a scope admits only access tokens; a guard without one refuses them, also when an outer guard verified the request first. So a session never satisfies a scoped route and a token never reaches a session route, including every RSAuth route.
-- Without axum, the application calls `auth.access_tokens()?.verify(token, scope)` for its service routes and `auth.verify(token)` for the others. `Principal::require_scope` checks a caller it already holds.
+- With axum, `auth.guard().scope(Scope::Read)` puts that check in front of the application's service routes. A guard with a scope admits only access tokens; a guard without one refuses them, also when an outer guard verified the request first. So a session never satisfies a scoped route and a token never reaches a session route.
+- Without axum, the application calls `auth.service().verify_scoped(token, scope)` for its service routes and `auth.verify(token)` for the others. `Principal::require_scope` checks a caller it already holds.
 - The core keeps the two apart too, not only the guard: every RSAuth operation on a caller (its account, sessions, password, second factors, vault, identity links, administration) starts with `Principal::require_sign_in` and answers a token caller with `401`. A service route that hands its token caller to an RSAuth service by mistake reaches nothing, also for an administrator's token and also while `AUTH_MFA` is on, whose step-up does not cover tokens.
 
 ## Consequences

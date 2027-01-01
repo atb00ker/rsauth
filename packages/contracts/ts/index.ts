@@ -317,6 +317,8 @@ export const authRoutes = {
   session: (id: string) => `/auth/sessions/${encodeURIComponent(id)}`,
   revokeOtherSessions: "/auth/sessions/revoke-others",
   accessTokens: "/auth/tokens",
+  readCredentials: "/auth/read-credentials",
+  revokeReadCredential: "/auth/read-credentials/current",
   accessToken: (id: string) => `/auth/tokens/${encodeURIComponent(id)}`,
   users: "/admin/users",
   user: (id: string) => `/admin/users/${encodeURIComponent(id)}`,
@@ -1404,6 +1406,11 @@ export const createAccessTokenRequestSchema = z.object({
   expiresInDays: z.number().int().min(1),
 }) satisfies z.ZodType<CreateAccessTokenRequest>;
 
+/** `POST /auth/read-credentials`. */
+export const createReadCredentialRequestSchema = createAccessTokenRequestSchema.extend({
+  scopes: z.tuple([z.literal("read")]),
+});
+
 /** One token of `GET /auth/tokens`; the token itself is never listed. */
 export const accessTokenResponseSchema = z.object({
   id: z.uuid(),
@@ -1421,6 +1428,12 @@ export const accessTokenResponseSchema = z.object({
 export const createdAccessTokenResponseSchema = z.object({
   token: z.string().startsWith("rsauth_pat_"),
   accessToken: accessTokenResponseSchema,
+}) satisfies z.ZodType<CreatedAccessTokenResponse>;
+
+/** The one-time answer to `POST /auth/read-credentials`. */
+export const createdReadCredentialResponseSchema = z.object({
+  token: z.string().startsWith("rsauth_read_"),
+  accessToken: accessTokenResponseSchema.extend({ scopes: z.tuple([z.literal("read")]) }),
 }) satisfies z.ZodType<CreatedAccessTokenResponse>;
 
 export const listUsersQuerySchema = z.object({
@@ -1946,6 +1959,10 @@ export const sessionListBodySchema = listResponseSchema(sessionResponseSchema);
 export const accessTokenListBodySchema = listResponseSchema(accessTokenResponseSchema);
 /** `POST /auth/tokens` (`201`) */
 export const createdAccessTokenBodySchema = detailsResponseSchema(createdAccessTokenResponseSchema);
+/** `POST /auth/read-credentials` (`201`) */
+export const createdReadCredentialBodySchema = detailsResponseSchema(
+  createdReadCredentialResponseSchema
+);
 /** `GET /admin/users` */
 export const userListBodySchema = listResponseSchema(userResponseSchema);
 /** `GET`, `POST`, and `PATCH /auth/vault`, and `POST /auth/vault/rotate` */

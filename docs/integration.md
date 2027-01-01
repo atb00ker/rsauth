@@ -166,7 +166,8 @@ A setting that would do nothing stops the start too, so a typo or a forgotten sw
 | `AUTH_IP_FAILURE_LIMIT` | `30` | Failed logins per client IP per 15 minutes |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `60` | Requests per client IP per minute to the public auth routes |
 | `AUTH_ACCESS_TOKENS` | `false` | Turns on personal access tokens for service clients: `auth.access_tokens()`, the `/auth/tokens` routes, and storage access ([Personal Access Tokens](#personal-access-tokens)) |
-| `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | While `AUTH_ACCESS_TOKENS` is on: longest lifetime a new access token may ask for (1 to 3650 days) |
+| `AUTH_READ_CREDENTIALS` | `false` | Turns on [read credentials](#read-credentials), independently of personal access tokens |
+| `AUTH_ACCESS_TOKEN_MAX_DAYS` | `365` | While either token feature is on: longest lifetime a new credential may ask for (1 to 3650 days) |
 | `AUTH_ACCESS_TOKENS_END_ON_FACTOR_CHANGE` | `true` | While `AUTH_ACCESS_TOKENS` is on: every added or removed second factor ends the account's access tokens. `false` lets the person choose with each change ([Personal Access Tokens](#personal-access-tokens)) |
 | `AUTH_SIGNUP_LINK_URL` | none | Turns on self-signup notifications: your decision page for the mailed Approve and Reject links ([Self-Signup With Approval](#self-signup-with-approval)) |
 | `AUTH_SIGNUP_NOTIFY` | administrators | Addresses that get the approval mail instead of the active administrators with a verified address. Set it unless an administrator has one: only email sign-in verifies addresses, and with nobody to mail the start logs `rsauth.signup.nobody-to-notify` |
@@ -619,7 +620,7 @@ let mcp_writes = OpenApiRouter::new()
     .layer(auth.guard().scope(Scope::Write));
 ```
 
-A scoped guard admits only access tokens: a browser session gets `401` there, and a token without the scope `403`. Every other guard, and every RSAuth route, refuses access tokens. The token and its account are loaded on every request, so revocation, expiry, and a disabled or deleted account take effect at once, and `user.role` is the account's current role. `user.access` names the token (`token_id`) and its `scopes`; which projects or records the account may reach stays the application's rule. Without axum, call `auth.access_tokens()?.verify(token, Scope::Read)` for those routes. RSAuth's own services refuse a token caller (`401`) whichever route hands it on, so a service route cannot administer accounts or touch the vault, sessions, password, or factors with it; `Principal::require_sign_in` gives the application's own session-only code the same check.
+A scoped guard admits only access tokens: a browser session gets `401` there, and a token without the scope `403`. Guards without a scope refuse access tokens. RSAuth accepts a read credential on its own revocation route. The token and its account are loaded on every request, so revocation, expiry, and a disabled or deleted account take effect at once, and `user.role` is the account's current role. `user.access` names the token (`token_id`) and its `scopes`; which projects or records the account may reach stays the application's rule. Without axum, call `auth.access_tokens()?.verify(token, Scope::Read)` for those routes. RSAuth's own services refuse a token caller (`401`) whichever route hands it on, so a service route cannot administer accounts or touch the vault, sessions, password, or factors with it; `Principal::require_sign_in` gives the application's own session-only code the same check.
 
 A password change or recovery, a change or removal of the email address, an administrator's password reset or change of the account, and an administrator's reset of second factors revoke the account's tokens with its sessions; deleting the account deletes them. Signing out and revoking other sessions leave tokens alone, so a person who suspects a leak also revokes tokens from the token list.
 
@@ -637,6 +638,17 @@ async fn admitted(auth: &RsAuth, owner: UserId, made: jiff::Timestamp) -> AuthRe
 ```
 
 It is `false` for a disabled or pending account, and for a credential from before the account's access was last ended (`User::access_ended_at`), also with `AUTH_ACCESS_TOKENS` off.
+
+### Read Credentials
+
+Set `AUTH_READ_CREDENTIALS=true` (Rust builder: `.read_credentials(true)`). `AUTH_ACCESS_TOKENS` may stay off. Use the application's interactive sign-in, or the [browser approval flow](#browser-approval-for-a-device) for a client that cannot open its own interactive session.
+
+1. With the new session as `Authorization: Bearer <session>`, send `POST /auth/read-credentials` with `Content-Type: application/json` and `{"name":"MCP client","scopes":["read"],"expiresInDays":7}`. Use the application's auth router prefix on every call. Issuance requires a recent sign-in and any required MFA. The `201` response contains the credential once in `data.token`. For TypeScript clients, use `authRoutes.readCredentials`, `createdReadCredentialBodySchema` and `authRoutes.revokeReadCredential` from `@rsauth/contracts`. Use only `["read"]`, and choose a lifetime within `AUTH_ACCESS_TOKEN_MAX_DAYS`.
+2. End the temporary session with `POST /auth/logout` using the session bearer. Expect `204`. Discard the session and retain only the read credential in the client's private storage.
+3. Send `Authorization: Bearer <credential>` for service reads. The server uses `auth.guard().scope(Scope::Read)` or `auth.service().verify_scoped(bearer, Scope::Read)` and applies its normal role and record permissions. For MCP methods on a shared HTTP endpoint, authorize each operation by what it does. Require a write scope or a session for mutations. A read credential fails write-scope and session-only authorization.
+4. To log the client out, send `DELETE /auth/read-credentials/current` with the read credential as the bearer and no body, then discard it. The server returns `204` when it revokes that credential and `401` when the bearer has already expired or been revoked. The route takes no credential ID.
+
+The read credential uses the account's current role. It shares the personal token limit and access cutoffs, including password recovery, administrative resets and post-restore revocation. When both features are on, a signed-in owner can also manage their read credentials from the existing token list. When read credentials are disabled, the issuance and revocation routes are absent and existing read credentials cannot authenticate.
 
 ## 9. Test the Application
 
