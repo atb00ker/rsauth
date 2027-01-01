@@ -2,11 +2,10 @@
 import type { AccessTokenResponse } from "./AccessTokenResponse";
 
 /**
- * A token just created (`POST /auth/tokens`): `token` is shown only now; the server keeps
- * only its hash.
+ * The one-time response from `POST /auth/tokens` or `POST /auth/read-credentials`.
  */
 export type CreatedAccessTokenResponse = { 
 /**
- * Starts with `rsauth_pat_`. Send it as `Authorization: Bearer <token>`.
+ * Bearer token with prefix `rsauth_pat_` for personal tokens or `rsauth_read_` for read credentials.
  */
 token: string, accessToken: AccessTokenResponse, };

@@ -126,6 +126,7 @@ pub struct AuthConfig {
     encryption: Option<EncryptionConfig>,
     registration: Signups,
     access_tokens: bool,
+    read_credentials: bool,
     access_token_max: SignedDuration,
     factors_end_tokens: bool,
     setup_token: Option<String>,
@@ -173,6 +174,7 @@ impl Default for AuthConfig {
             encryption: None,
             registration: Signups::Off,
             access_tokens: false,
+            read_credentials: false,
             access_token_max: SignedDuration::from_hours(24 * i64::from(DEFAULT_ACCESS_TOKEN_DAYS)),
             factors_end_tokens: true,
             setup_token: None,
@@ -384,6 +386,11 @@ impl AuthConfig {
         self.access_tokens
     }
 
+    /// Whether interactive sign-in can issue delegated read credentials.
+    pub fn read_credentials(&self) -> bool {
+        self.read_credentials
+    }
+
     /// The longest lifetime a new personal access token may ask for
     /// (`AUTH_ACCESS_TOKEN_MAX_DAYS`, 1 to 3650 days, default 365).
     pub fn access_token_max(&self) -> SignedDuration {
@@ -523,6 +530,7 @@ impl fmt::Debug for AuthConfig {
             .field("registration", &self.registration)
             .field("signup", &self.signup)
             .field("access_tokens", &self.access_tokens)
+            .field("read_credentials", &self.read_credentials)
             .field("access_token_max", &self.access_token_max)
             .field("factors_end_tokens", &self.factors_end_tokens)
             .field("mfa", &self.mfa)
@@ -687,6 +695,12 @@ impl AuthConfigBuilder {
     /// Turns personal access tokens on or off.
     pub fn access_tokens(mut self, enabled: bool) -> Self {
         self.config.access_tokens = enabled;
+        self
+    }
+
+    /// Enables read-only credentials independently of personal access tokens. Default false.
+    pub fn read_credentials(mut self, enabled: bool) -> Self {
+        self.config.read_credentials = enabled;
         self
     }
 
@@ -1109,6 +1123,7 @@ mod tests {
         assert!(config.microsoft().is_none());
         assert_eq!(config.registration(), Signups::Off);
         assert!(!config.access_tokens());
+        assert!(!config.read_credentials());
         assert!(config.factors_end_tokens());
         assert!(!config.access_token_choice());
         assert_eq!(
@@ -1128,6 +1143,21 @@ mod tests {
         assert_eq!(config.rate_limit_per_minute(), 60);
         assert_eq!(config.touch_interval(), SignedDuration::from_hours(1));
         assert_eq!(config.recent_sign_in(), SignedDuration::from_mins(10));
+    }
+
+    #[test]
+    fn opts_in_to_read_credentials_without_personal_tokens() {
+        let config = AuthConfig::parse(&env(&[
+            ("AUTH_READ_CREDENTIALS", "true"),
+            ("AUTH_ACCESS_TOKEN_MAX_DAYS", "7"),
+        ]))
+        .expect("valid");
+        assert!(config.read_credentials());
+        assert!(!config.access_tokens());
+        assert_eq!(
+            config.access_token_max(),
+            SignedDuration::from_hours(7 * 24)
+        );
     }
 
     #[test]

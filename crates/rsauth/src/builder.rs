@@ -75,8 +75,7 @@ pub enum BuildError {
         missing: &'static str,
     },
 
-    /// Personal access tokens are on (`AUTH_ACCESS_TOKENS`) but custom ports have no storage
-    /// for them.
+    /// A scoped credential feature is enabled but custom ports lack its token storage.
     #[error(
         "Access tokens are enabled but the ports have no access token storage (Ports::access_tokens)"
     )]
@@ -319,6 +318,11 @@ impl RsAuth {
     /// Personal access tokens for service clients (ADR-022), while `AUTH_ACCESS_TOKENS` is on.
     pub fn access_tokens(&self) -> Option<&Arc<AccessTokenService>> {
         self.auth.access_tokens()
+    }
+
+    /// Delegated read credentials, while `AUTH_READ_CREDENTIALS` is on.
+    pub fn read_credentials(&self) -> Option<&Arc<AccessTokenService>> {
+        self.auth.read_credentials()
     }
 
     /// Two-factor authentication (ADR-008), while `AUTH_MFA` is on.
@@ -860,7 +864,7 @@ fn check(ports: &Ports, config: &AuthConfig) -> Result<(), BuildError> {
             missing: "the ports have no identity storage (Ports::identities)",
         });
     }
-    if config.access_tokens() && ports.access_tokens.is_none() {
+    if (config.access_tokens() || config.read_credentials()) && ports.access_tokens.is_none() {
         return Err(BuildError::AccessTokensUnavailable);
     }
     if config.mfa().is_some() {
@@ -1006,7 +1010,7 @@ fn postgres_ports(
     } else {
         ports
     };
-    let ports = if config.access_tokens() {
+    let ports = if config.access_tokens() || config.read_credentials() {
         ports.access_tokens(Arc::new(rsauth_postgres::SqlxAccessTokenRepository::new(
             pool.clone(),
             names.clone(),

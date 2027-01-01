@@ -99,6 +99,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 #### Personal Access Tokens
 
+- Applications can opt in to [revocable read-only credentials](./docs/integration.md#read-credentials) from a recent sign-in with `AUTH_READ_CREDENTIALS=true`, independently of personal tokens ([#397](https://github.com/atb00ker/rsauth/issues/397)).
+
 - Off unless `AUTH_ACCESS_TOKENS=true` ([ADR-022](./docs/adr/022-personal-access-tokens.md)): a person creates a token for a service client from a recent session (`POST /auth/tokens`), names its scopes (`read`, `write`) and its expiry (up to `AUTH_ACCESS_TOKEN_MAX_DAYS`, default 365), and sees it once; RSAuth stores its SHA-256. `GET /auth/tokens` lists and `DELETE /auth/tokens/{id}` revokes; both need a session.
 - `auth.guard().scope(Scope::Read)` (or `AccessTokenService::verify` without axum) admits only access tokens holding the scope; browser sessions never pass it, and every other guard, RSAuth route and RSAuth service refuses access tokens. A password change or recovery and an administrator's change or reset revoke them.
 

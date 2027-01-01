@@ -15,6 +15,8 @@ import {
   codeForServer,
   createAccessTokenRequestSchema,
   createdAccessTokenBodySchema,
+  createdReadCredentialBodySchema,
+  createReadCredentialRequestSchema,
   createVaultRequestSchema,
   deviceCodeResponseSchema,
   deviceDecisionRequestSchema,
@@ -281,6 +283,40 @@ describe("responses", () => {
       total: 1,
     });
     assert.equal(body.items[0]?.current, true);
+  });
+
+  test("read credentials", () => {
+    const input = { name: "MCP client", scopes: ["read"], expiresInDays: 7 };
+    assert.deepEqual(createReadCredentialRequestSchema.parse(input), input);
+    assert.equal(
+      createReadCredentialRequestSchema.safeParse({ ...input, scopes: ["write"] }).success,
+      false
+    );
+    const data = {
+      token: "rsauth_read_example",
+      accessToken: {
+        id: "01a21911-ec18-76f6-861e-f709a14da804",
+        name: input.name,
+        scopes: input.scopes,
+        createdAt: "2026-11-26T18:15:34.680729Z",
+        expiresAt: "2026-12-03T18:15:34.680729Z",
+      },
+    };
+    assert.deepEqual(createdReadCredentialBodySchema.parse({ data }).data, data);
+    assert.equal(createdAccessTokenBodySchema.safeParse({ data }).success, false);
+    assert.equal(
+      createdReadCredentialBodySchema.safeParse({ data: { ...data, token: "rsauth_pat_example" } })
+        .success,
+      false
+    );
+    assert.equal(
+      createdReadCredentialBodySchema.safeParse({
+        data: { ...data, accessToken: { ...data.accessToken, scopes: ["read", "write"] } },
+      }).success,
+      false
+    );
+    assert.equal(authRoutes.readCredentials, "/auth/read-credentials");
+    assert.equal(authRoutes.revokeReadCredential, "/auth/read-credentials/current");
   });
 
   test("personal access tokens", () => {

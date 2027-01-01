@@ -131,6 +131,9 @@ pub const SECURITY_SCHEME: &str = "bearerAuth";
 /// - Personal access tokens, while `AUTH_ACCESS_TOKENS` is on (signed in with a session):
 ///   `GET` and `POST /auth/tokens` and `DELETE /auth/tokens/{id}`. The application's service
 ///   routes admit the tokens with `auth.guard().scope(...)`.
+/// - Delegated read credentials, while `AUTH_READ_CREDENTIALS` is on:
+///   `POST /auth/read-credentials` with an interactive session, and
+///   `DELETE /auth/read-credentials/current` with the delegated credential.
 /// - Two-factor authentication, while `AUTH_MFA` is on: `POST /auth/mfa/verify` (public, rate
 ///   limited), `POST /auth/mfa/totp/begin` and `POST /auth/mfa/totp/confirm` (signed in, or
 ///   public with an enrollment challenge; rate limited), and `POST /auth/mfa/step-up`,
@@ -286,6 +289,10 @@ fn optional_routes(
         signed_in = signed_in
             .routes(routes!(tokens::list, tokens::create))
             .routes(routes!(tokens::revoke));
+    }
+    if auth.read_credentials().is_some() {
+        signed_in = signed_in.routes(routes!(tokens::create_read));
+        public = public.routes(routes!(tokens::revoke_read));
     }
     #[cfg(feature = "email")]
     if let Some(email) = auth.email() {

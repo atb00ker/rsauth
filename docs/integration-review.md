@@ -60,6 +60,7 @@ For a client that can connect to more than one server. Run the client against a 
 - [ ] The scope follows what a request does. Tools that take reads and writes by the same method check the scope in each tool.
 - [ ] Routes for administration, devices, encryption, and other credentials take sessions only (`Principal::require_sign_in`, or a guard without a scope).
 - [ ] A token cannot make anything that gives access for longer than the token itself, such as an application password or a new key.
+- [ ] A [read-credential client](./integration.md#read-credentials) ends its temporary sign-in session and revokes its read credential on logout.
 
 ### Credentials of the Application
 
