@@ -110,6 +110,7 @@ Tickets in addresses, passwords for other programs, device keys, editor grants, 
 - [ ] Store the ring and record position together with the records. If the writes are separate, commit the records and their position first.
 - [ ] Read group changes and capture the record snapshot before asking for the latest record position.
 - [ ] Use `admit` for every record newer than the device's copy. Use `HeldGroup::key` for records already on the device and for a complete reread.
+- [ ] For partial cache repair, keep the sealed snapshot and its trusted boundary on the device. Match every recovered record against that snapshot and finish only after all missing records verify and decode. Use restore review if the snapshot is unavailable or the history changed. [Repair a Device's Record Cache](./integration.md#repair-a-devices-record-cache)
 - [ ] Removing access proceeds even when another person's key changed. Leave that person out too, then bring them back after their new key is accepted.
 - [ ] Offer **Accept** only for an invitation the key ring opened.
 - [ ] Show groups that fail to open and disable writes to them.

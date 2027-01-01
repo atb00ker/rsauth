@@ -45,6 +45,8 @@ The first release of RSAuth: reusable authentication and authorization for Rust 
 
 ### Added
 
+- Native vault clients can seal evidence of a complete record snapshot and repair missing cached records that exactly match it, including records under earlier group keys ([#394](https://github.com/atb00ker/rsauth/issues/394)). See [Repair a Device's Record Cache](./docs/integration.md#repair-a-devices-record-cache).
+
 #### Library
 
 - The `rsauth` facade crate, the only supported Rust surface and the composition root: `RsAuth::builder()` takes the application's `PgPool` (`pool`) or custom ports (`ports`) and the settings (`config`), and `build()` checks the `auth` schema and starts the services. Cargo features: one per sign-in method (`email` and `password` by default, `forward`, `passkey`, `microsoft`, `oidc`, `google`, `apple`, `okta`, `auth0`), `postgres` (default), `opaque`, `axum`, `smtp`, `webauthn`, `vault`, `vault-os`, `vault-ctap`, `migrate`, `contracts`, `crypto`, `testing` (in-memory fakes of every port) and `ts`. The default features hold no HTTP or OpenAPI crate ([ADR-004](./docs/adr/004-functions-first.md)).
